@@ -9,7 +9,7 @@ use crate::world::World;
 
 /// Where a creature stands to use an object, and how near that place it has to come.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Reach {
+pub struct Reach {
     /// The place.
     pub place: Vec3,
     /// How near it has to come, in metres.

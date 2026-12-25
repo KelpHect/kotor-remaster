@@ -9,7 +9,6 @@ idle 5
 goto 112.5,79.5 through timeout=120
 module tar_m02ac timeout=40
 use tar02_cantdoor timeout=120
-goto 90,23 through timeout=15
 module tar_m02ae timeout=40
 goto 121,107 timeout=60
 idle 6

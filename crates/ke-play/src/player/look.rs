@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use ke_frame::ObjectId;
 use ke_game::object::{Object, ObjectType};
-use ke_game::{Global, World, item};
+use ke_game::{Global, World, item, view};
 use ke_math::Vec3;
 
 use super::Sight;
@@ -83,7 +83,11 @@ pub(super) fn check(
             let is_in = world.party.members().iter().filter_map(|id| world.objects.get(*id)).any(|o| has_tag(o, tag));
             verdict(is_in, if is_in { String::new() } else { "it isn't in the party".to_owned() })
         }
-        _ => Err("this engine can't tell yet".to_owned()),
+        Expectation::Credits => {
+            let credits = view(world, sight.content, sight.output).credits;
+            verdict(credits.is_some(), "the credits don't run".to_owned())
+        }
+        Expectation::Disarmed(..) => Err("this engine can't tell yet".to_owned()),
     }
 }
 

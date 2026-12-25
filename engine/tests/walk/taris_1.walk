@@ -19,6 +19,5 @@ goto sithguard stop=4 timeout=240
 dialogue first timeout=5 optional
 idle 5
 use tar02_lowdoor timeout=60
-goto 134,131 through timeout=60
 module tar_m03aa timeout=60
 expect module tar_m03aa

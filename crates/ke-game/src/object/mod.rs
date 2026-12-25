@@ -35,7 +35,7 @@ mod hook;
 mod locals;
 pub(crate) mod lock;
 pub(crate) mod look;
-pub(crate) mod reach;
+pub mod reach;
 pub(crate) mod remains;
 mod solid;
 mod sounds;

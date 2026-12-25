@@ -123,6 +123,10 @@ impl Using {
             }
             Goal::Unlock => (!is_locked).then(String::new),
             Goal::Way => thing.door().is_some_and(|door| door.leaf() != Leaf::Closed).then(String::new),
+            // A script often lets somebody say something about a door that doesn't open.
+            Goal::Open(DoorResult::Any) if self.asked.is_some() && sight.world.dialogue.is_active() => {
+                Some("somebody talks about it".to_owned())
+            }
             Goal::Open(DoorResult::NeedsKey(_)) => None,
             Goal::Use | Goal::Open(_) if sight.world.supplies.screen == Some(Screen::Container(self.thing)) => {
                 Some("it is open".to_owned())

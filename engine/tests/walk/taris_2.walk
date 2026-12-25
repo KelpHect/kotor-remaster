@@ -15,7 +15,6 @@ talk tar03_hiddenbek timeout=60
 dialogue index 1 1 timeout=120
 idle 3
 use tar03_bekdoor timeout=60
-goto 362,197.6 through timeout=60
 module tar_m11aa timeout=30
 goto GadonThek112 stop=3 timeout=300
 talk GadonThek112 timeout=60

@@ -1,6 +1,7 @@
 //! Fights: the player orders attacks, one enemy after the other, until none is near.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+use std::collections::btree_map::{BTreeMap, Entry};
 
 use ke_frame::{Command, ObjectId, PlayerAction};
 use ke_game::faction::{self, ENEMY};
@@ -22,7 +23,9 @@ pub(super) struct Fallen {
     /// Everybody who was seen lying dead in this module, with the tag in small letters and the place. Most of them vanish
     /// after a while.
     dead: BTreeMap<ObjectId, (String, Vec3)>,
-    /// The enemies that no line has counted yet.
+    /// Who was an enemy when he was last seen alive. The dead are nobody's enemies any more.
+    enemies: BTreeSet<ObjectId>,
+    /// The enemies among the dead that no line has counted yet.
     new: BTreeSet<ObjectId>,
 }
 
@@ -33,16 +36,21 @@ impl Fallen {
         const NEAR: f32 = 40.0;
         let module = sight.world.module.object;
         if self.module != module {
-            (self.module, self.dead) = (module, BTreeMap::new());
+            (self.module, self.dead, self.enemies) = (module, BTreeMap::new(), BTreeSet::new());
         }
-        for creature in creatures(sight).filter(|creature| sight.world.is_dead(creature.id())) {
-            if self.dead.contains_key(&creature.id()) {
-                continue;
-            }
-            let tag = creature.tag().to_string().to_ascii_lowercase();
-            self.dead.insert(creature.id(), (tag, creature.position()));
-            if is_enemy(sight, creature) && distance(sight, creature) <= NEAR {
-                self.new.insert(creature.id());
+        for creature in creatures(sight) {
+            let id = creature.id();
+            if !sight.world.is_dead(id) {
+                if is_enemy(sight, creature) {
+                    self.enemies.insert(id)
+                } else {
+                    self.enemies.remove(&id)
+                };
+            } else if let Entry::Vacant(entry) = self.dead.entry(id) {
+                entry.insert((creature.tag().to_string().to_ascii_lowercase(), creature.position()));
+                if self.enemies.contains(&id) && distance(sight, creature) <= NEAR {
+                    self.new.insert(id);
+                }
             }
         }
     }

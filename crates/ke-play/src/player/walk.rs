@@ -5,6 +5,7 @@ use std::f32::consts::TAU;
 
 use ke_frame::ObjectId;
 use ke_game::movement::{self, Obstacle};
+use ke_game::object::reach::Reach;
 use ke_game::object::{Object, ObjectType};
 use ke_math::{Vec2, Vec3};
 
@@ -15,8 +16,9 @@ use crate::route::Place;
 /// Steers the leader to a place, and lets it open the doors that are closed on the way.
 #[derive(Debug)]
 pub(super) struct Walk {
-    /// What the leader shall come near to.
+    /// What the leader shall come near to, and where the way there ends. The way to a door ends before it.
     target: Vec3,
+    end: Vec3,
     /// How near is near enough, in metres.
     stop: f32,
     /// How far the player pushes the stick: 1 for running.
@@ -52,6 +54,7 @@ impl Walk {
     pub(super) fn to(target: Vec3, stop: f32) -> Self {
         Self {
             target,
+            end: target,
             stop,
             push: 1.0,
             way: None,
@@ -63,6 +66,12 @@ impl Walk {
             door: None,
             met: (ObjectId::INVALID, 0),
         }
+    }
+
+    /// The same walk along a way to another place.
+    fn by(mut self, end: Vec3) -> Self {
+        self.end = end;
+        self
     }
 
     /// The same walk without running.
@@ -97,7 +106,7 @@ impl Walk {
         }
         let way = match &mut self.way {
             Some(way) => way,
-            None => match look_for_way(self.target, self.stop, sight) {
+            None => match look_for_way(self.end, self.stop, sight) {
                 Ok(way) => {
                     self.is_partial = false;
                     self.way.insert(way.into())
@@ -163,9 +172,14 @@ impl Walk {
         Stride::Going
     }
 
-    /// Goes straight on in the direction of the last step.
-    fn push_on(&self, hands: &mut Hands) {
-        (hands.input.heading, hands.input.movement) = (self.heading, Vec2::Y * self.push);
+    /// Goes straight to the target, and on behind it, whatever is there.
+    fn push_on(&mut self, sight: Sight<'_>, hands: &mut Hands) {
+        let ahead = flat(self.target, sight.place());
+        if ahead.length() > self.stop.max(0.2) {
+            self.steer(ahead, sight, hands);
+        } else {
+            (hands.input.heading, hands.input.movement) = (self.heading, Vec2::Y * self.push);
+        }
     }
 
     /// The faster the leader goes, the wider its turns are, and it only turns while it goes. So the player holds back before
@@ -200,11 +214,12 @@ fn look_for_way(target: Vec3, stop: f32, sight: Sight<'_>) -> Result<Vec<Vec3>, 
     let (leader, from) = (sight.leader(), sight.place());
     let way = |to| movement::way(world, content, leader, from, to);
     let direct = way(target);
-    if direct.is_ok() || stop < 0.6 {
-        return direct;
-    }
+    let Err(obstacle) = direct else { return direct };
+    // Nobody can stand inside of a thing or of somebody else, so whoever wants to go there stops beside it. A door is opened.
+    let is_door = |id| world.objects.get(id).is_some_and(|object| object.door().is_some());
+    let reach = if matches!(obstacle, Obstacle::Object(id) if is_door(id)) { stop } else { stop.max(2.3) };
     const DIRECTIONS: u8 = 12;
-    for distance in [0.8, 1.2, 1.7, 2.3, 3.0, 4.0].into_iter().take_while(|distance| *distance <= stop) {
+    for distance in [0.8, 1.2, 1.7, 2.3, 3.0, 4.0].into_iter().take_while(|distance| *distance <= reach) {
         let around = (0..DIRECTIONS).map(|number| Vec2::from_angle(f32::from(number) * TAU / f32::from(DIRECTIONS)));
         let places = around.map(|direction| target + (direction * distance).extend(0.0));
         let places = places.filter(|place| movement::can_stand(world, content, leader, *place));
@@ -278,8 +293,9 @@ impl Goto {
         Self { place, stop, slowly, through, timeout, walk: None, module }
     }
 
-    /// Where to go, and how near is near enough.
-    fn target(&self, sight: Sight<'_>) -> Result<(Vec3, f32), String> {
+    /// Where to go.
+    fn plan(&self, sight: Sight<'_>) -> Result<Walk, String> {
+        let mut end = None;
         let (place, usual) = match &self.place {
             Place::Point(point) => (point.extend(sight.place().z), 0.5),
             Place::Tag(tag) => {
@@ -291,10 +307,15 @@ impl Goto {
                     ObjectType::Door => 1.8,
                     _ => 1.5,
                 };
+                if object.door().is_some() && !self.through {
+                    let reach = Reach::of(sight.world, sight.content, sight.leader(), object.id());
+                    end = reach.map(|reach| reach.place);
+                }
                 (inside(object, sight), usual)
             }
         };
-        Ok((place, self.stop.unwrap_or(usual)))
+        let walk = Walk::to(place, self.stop.unwrap_or(usual)).by(end.unwrap_or(place));
+        Ok(if self.slowly { walk.slowly() } else { walk })
     }
 }
 
@@ -331,11 +352,8 @@ impl Work for Goto {
         }
         let walk = match &mut self.walk {
             Some(walk) => walk,
-            None => match self.target(sight) {
-                Ok((target, stop)) => {
-                    let walk = Walk::to(target, stop);
-                    self.walk.insert(if self.slowly { walk.slowly() } else { walk })
-                }
+            None => match self.plan(sight) {
+                Ok(walk) => self.walk.insert(walk),
                 Err(problem) => return Progress::Failed(problem),
             },
         };
@@ -343,7 +361,7 @@ impl Work for Goto {
             Stride::Going => Progress::Going,
             // Whoever wants to go through goes on until the module changes.
             Stride::Arrived if self.through => {
-                walk.push_on(hands);
+                walk.push_on(sight, hands);
                 Progress::Going
             }
             Stride::Arrived => Progress::Done(String::new()),

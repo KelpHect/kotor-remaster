@@ -8,6 +8,7 @@ mod fight;
 mod habits;
 mod look;
 mod remedy;
+mod ride;
 mod talk;
 mod things;
 mod tour;
@@ -305,6 +306,8 @@ impl Player {
             Step::Loot { wanted, timeout } => return things::loot(wanted, *timeout, sight, hands, elapsed),
             Step::Deposit { item } => return things::deposit(item, sight, hands),
             Step::CloseLoot => return things::close(sight, hands),
+            Step::Race { highest_gear, timeout } => Box::new(ride::Race::new(*highest_gear, *timeout)),
+            Step::Turret { timeout } => Box::new(ride::Turret::new(*timeout)),
             Step::Heal { below } => Box::new(remedy::Healing::new(*below)),
             Step::Equip { item } => Box::new(things::Dressing::new(item.as_deref(), sight)),
             _ => return Progress::Failed("this engine can't do that yet".to_owned()),
