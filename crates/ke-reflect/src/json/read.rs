@@ -6,6 +6,9 @@ use crate::path::Step;
 use crate::versions::Versions;
 use crate::{Decoder, Encoder, Field, Fields, Kind, Limits, Reflect, Type, Variant};
 
+/// Problems to collect. A text with more of them is of another kind altogether.
+const MOST_PROBLEMS: usize = 50;
+
 /// Reads a value in two steps: the description turns the JSON into the binary form, and the type reads that.
 pub(super) fn value<T: Reflect>(json: &Json, versions: &Versions) -> Result<T, JsonError> {
     let bytes = encode(T::describe(), Limits::default(), "", json, versions)?;
@@ -160,6 +163,12 @@ impl<'a> Reader<'a> {
                 out.text(&writer.finish());
             }
             (Kind::Option(_), JsonValue::Null) => out.byte(0),
+            // One whose value can be null itself stands in a list, so that both nulls can be told apart.
+            (Kind::Option(item), JsonValue::List(items)) if can_be_null(item()) && items.len() == 1 => {
+                out.byte(1);
+                self.value(item(), limited, &items[0], out);
+            }
+            (Kind::Option(item), _) if can_be_null(item()) => self.expected("null or a list with one value", json),
             (Kind::Option(item), _) => {
                 out.byte(1);
                 self.value(item(), limited, json, out);
@@ -354,7 +363,9 @@ impl<'a> Reader<'a> {
     }
 
     fn problem(&mut self, json: &Json, text: String) {
-        self.problems.push(Problem { line: json.line, path: Step::join(&self.path), text });
+        if self.problems.len() < MOST_PROBLEMS {
+            self.problems.push(Problem { line: json.line, path: Step::join(&self.path), text });
+        }
     }
 }
 
@@ -364,6 +375,15 @@ fn number<T: FromStr + Copy>(json: &Json, is_finite: fn(T) -> bool) -> Option<T>
         JsonValue::Number(text) => text.parse().ok().filter(|value| is_finite(*value)),
         JsonValue::Text(text) if matches!(&**text, "NaN" | "Infinity" | "-Infinity") => text.parse().ok(),
         _ => None,
+    }
+}
+
+/// Whether null is one of the values of a type.
+pub(super) fn can_be_null(ty: &'static Type) -> bool {
+    match &ty.kind {
+        Kind::Option(_) | Kind::Json => true,
+        Kind::Struct(fields) => fields.transparent().is_some_and(|field| can_be_null((field.describe)())),
+        _ => false,
     }
 }
 

@@ -12,4 +12,10 @@ union Bits { //~ only a struct or an enum can derive `Reflect`
 #[derive(Reflect)]
 struct Pair<T>(T, T); //~ a type with parameters can't derive `Reflect`
 
+#[derive(Reflect)]
+struct Cache { //~ nothing of this type is stored; mark the fields that hold it `#[reflect(rebuilt)]` instead
+    #[reflect(rebuilt)]
+    count: u32,
+}
+
 fn main() {}

@@ -113,6 +113,13 @@ pub fn item(input: TokenStream) -> Result<Item> {
         ("enum", Some(TokenTree::Group(group))) => Body::Enum(variants(&name, group.stream())?),
         _ => return Err(Mistake::new(keyword.span(), "only a struct or an enum can derive `Reflect`")),
     };
+    if let Body::Struct(Fields { list, .. }) = &body
+        && !list.is_empty()
+        && list.iter().all(|field| field.options.rebuilt)
+    {
+        let text = "nothing of this type is stored; mark the fields that hold it `#[reflect(rebuilt)]` instead";
+        return Err(Mistake::new(name.span(), text));
+    }
     let item = Item { name, docs: attributes.docs, options, body };
     check_versions(&item)?;
     Ok(item)

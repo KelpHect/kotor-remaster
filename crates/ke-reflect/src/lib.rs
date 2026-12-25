@@ -81,7 +81,7 @@ mod versions;
 mod walk;
 
 pub use change::{Change, PartError, Value, read_part, remove_part, write_part};
-pub use command::{Call, Command, CommandError, Commands, Deadline};
+pub use command::{Call, Command, CommandError, Commands, Deadline, page};
 pub use compare::compare;
 pub use decode::{DecodeError, Decoder};
 pub use describe::{Describe, Field, Fields, Kind, Limits, Type, Variant};

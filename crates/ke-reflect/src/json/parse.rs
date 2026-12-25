@@ -51,6 +51,11 @@ impl<'a> Json<'a> {
         members.iter().find(|(member, _)| member == name).map(|(_, value)| value)
     }
 
+    /// The names and values of an object. Anything else has none.
+    pub fn members(&self) -> &[(Cow<'a, str>, Self)] {
+        if let JsonValue::Object(members) = &self.value { members } else { &[] }
+    }
+
     /// The items of a list. Anything else has none.
     pub fn items(&self) -> &[Self] {
         if let JsonValue::List(items) = &self.value { items } else { &[] }
@@ -123,19 +128,27 @@ impl<'a> Parser<'a> {
                 return Err(self.expected("a name in quotes"));
             }
             let name = self.string()?;
-            if members.iter().any(|(member, _)| *member == name) {
-                return Err(self.problem(format!("the name `{name}` appears twice")));
-            }
             if !self.eat(b':') {
                 return Err(self.expected("`:`"));
             }
             members.push((name, self.value()?));
             if self.eat(b'}') {
-                return Ok(JsonValue::Object(members));
+                return self.without_duplicates(members);
             }
             if !self.eat(b',') {
                 return Err(self.expected("`,` or `}`"));
             }
+        }
+    }
+
+    fn without_duplicates(&self, members: Vec<(Cow<'a, str>, Json<'a>)>) -> Result<JsonValue<'a>, Problem> {
+        let mut names: Vec<(&str, u32)> = members.iter().map(|(name, value)| (&**name, value.line)).collect();
+        names.sort_unstable();
+        match names.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+            Some(&[_, (name, line)]) => {
+                Err(Problem { line, ..self.problem(format!("the name `{name}` appears twice")) })
+            }
+            _ => Ok(JsonValue::Object(members)),
         }
     }
 

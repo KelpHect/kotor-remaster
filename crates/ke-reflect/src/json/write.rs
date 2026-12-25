@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use super::read::has_text_form;
+use super::read::{can_be_null, has_text_form};
 use super::{Json, JsonValue};
 use crate::versions::{Reach, definitions};
 use crate::{DecodeError, Decoder, Encoder, Fields, Kind, Reflect, Type};
@@ -146,13 +146,11 @@ impl JsonWriter {
             }
             Kind::Text => self.text(input.text()?),
             Kind::Json => self.raw(input.text()?),
-            Kind::Option(item) => {
-                if bool::decode(input)? {
-                    self.any(item(), input)?;
-                } else {
-                    self.raw("null");
-                }
-            }
+            Kind::Option(item) => match (bool::decode(input)?, can_be_null(item())) {
+                (false, _) => self.raw("null"),
+                (true, false) => self.any(item(), input)?,
+                (true, true) => self.items(item(), 1, input)?,
+            },
             Kind::List(item) | Kind::Set(item) => {
                 let count = input.count()?;
                 self.items(item(), count, input)?;

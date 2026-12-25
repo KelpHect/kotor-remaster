@@ -39,13 +39,14 @@ pub enum Which {
 const LABEL: &str = "engine";
 
 pub const USAGE: &str = "\
-usage: ke [options] describe [name=COMMAND]
-       ke [options] COMMAND [name=value ...]
+usage: ke [options] describe [NAME]
+       ke [options] COMMAND [ARGUMENT ...]
        ke [options] mcp
 
-Gives a command to the engine and prints its answer as JSON. `describe` lists what there is and describes a command, a
-target or a type. Arguments can also be one JSON object, or `-` to read it from standard input. `mcp` serves the same
-commands to an agent over standard input and output.
+Gives a command to the engine and prints its answer as JSON. `describe` lists what there is, and describes a command, a
+target or a type. An argument is `name=value`, or the value alone when it comes in its place. All of them can also be
+one JSON object, or `-` to read it from standard input. `mcp` serves the same commands to an agent over standard input
+and output.
 
   --running          ask the engine that runs with --tools; with --running=LABEL the one with --tools=LABEL
   --engine PROGRAM   start this engine and not the one beside ke; `test` is a small one for trying the tools out

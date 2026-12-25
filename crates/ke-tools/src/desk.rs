@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::fs;
 
 use ke_reflect::json::{self, AnyJson};
-use ke_reflect::{Change, CommandError, Reflect, Type, Value, commands};
+use ke_reflect::{Change, CommandError, Reflect, Type, Value, commands, page};
 
 use crate::history::Step;
 use crate::tools::{About, Target, Tools, shorten};
@@ -95,12 +95,13 @@ struct Part {
 
 /// What a change by path did.
 #[derive(Reflect)]
-struct Changed {
-    path: String,
-    /// Null when the part is new.
-    before: Option<AnyJson>,
-    /// Null when the part was taken out.
-    after: Option<AnyJson>,
+enum Changed {
+    /// The part has a new value.
+    Replaced { path: String, before: AnyJson, after: AnyJson },
+    /// The part is new.
+    Added { path: String, after: AnyJson },
+    /// The part has gone.
+    Removed { path: String, before: AnyJson },
 }
 
 /// The command that was taken back or repeated.
@@ -162,7 +163,7 @@ impl<H: 'static> Desk<'_, H> {
                 kind: ListedKind::Target,
                 about: first_sentence(target.ty.docs),
             });
-            let (entries, next) = page(commands.chain(targets).collect(), limit, cursor.as_deref())?;
+            let (entries, next) = page(commands.chain(targets), limit, cursor.as_deref())?;
             return Ok(Description::All { entries, next });
         };
         if let Some(About { docs, changes, arguments, answer, .. }) =
@@ -290,7 +291,7 @@ impl<H: 'static> Desk<'_, H> {
         #[reflect(default)]
         cursor: Option<String>,
     ) -> Result<Steps, CommandError> {
-        let (steps, next) = page(self.tools.history.done.iter().rev().collect(), limit, cursor.as_deref())?;
+        let (steps, next) = page(self.tools.history.done.iter().rev(), limit, cursor.as_deref())?;
         let line = |step: &Step| StepLine {
             command: step.what.clone(),
             changes: step.changes.iter().take(5).map(|(_, change)| shorten(&change.to_string(), GLIMPSE)).collect(),
@@ -378,12 +379,17 @@ impl<H: 'static> Desk<'_, H> {
 }
 
 impl From<Change> for Changed {
-    fn from(change: Change) -> Self {
-        let json = |value: Option<Value>| {
-            value.map(|value| AnyJson::new(value.to_string()).expect("a value is written as JSON"))
-        };
-        Self { path: change.path, before: json(change.before), after: json(change.after) }
+    fn from(Change { path, before, after }: Change) -> Self {
+        match (before.map(json), after.map(json)) {
+            (Some(before), Some(after)) => Self::Replaced { path, before, after },
+            (None, Some(after)) => Self::Added { path, after },
+            (before, None) => Self::Removed { path, before: before.unwrap_or_default() },
+        }
     }
+}
+
+fn json(value: Value) -> AnyJson {
+    AnyJson::new(value.to_string()).expect("a value is written as JSON")
 }
 
 fn find<'a, H>(targets: &'a [Target<H>], name: &str) -> Result<&'a Target<H>, CommandError> {
@@ -400,17 +406,6 @@ fn find<'a, H>(targets: &'a [Target<H>], name: &str) -> Result<&'a Target<H>, Co
 
 fn schema(text: String) -> AnyJson {
     AnyJson::new(text).expect("a schema is JSON")
-}
-
-/// The part of a list that was asked for, and the cursor for the rest. The cursor is the position in the list.
-fn page<T>(items: Vec<T>, limit: u32, cursor: Option<&str>) -> Result<(Vec<T>, Option<String>), CommandError> {
-    let start: usize = match cursor {
-        None => 0,
-        Some(cursor) => cursor.parse().map_err(|_| format!("`{cursor}` isn't a cursor of an earlier answer"))?,
-    };
-    let end = start.saturating_add(limit as usize);
-    let next = (end < items.len()).then(|| end.to_string());
-    Ok((items.into_iter().skip(start).take(limit as usize).collect(), next))
 }
 
 /// The documentation up to the first full stop at the end of a word, on one line.

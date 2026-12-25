@@ -129,13 +129,11 @@ fn run_jobs(work: &Receiver<Job>, events: &Sender<Event>, open: impl Fn() -> Res
 
 /// Asks the engine for all its commands, and for the description of each.
 fn list_tools(engine: &mut Engine, time_limit: f32) -> Result<Vec<Tool>, Failure> {
-    let mut ask = |arguments: String| {
-        let arguments = AnyJson::new(arguments).expect("the names of commands need no quotes");
-        match engine.call(&Request { command: "describe".to_owned(), arguments, time_limit }) {
+    let mut ask =
+        |arguments: AnyJson| match engine.call(&Request { command: "describe".to_owned(), arguments, time_limit }) {
             Response::Answer(answer) => Ok(answer),
             Response::Failure(failure) => Err(failure),
-        }
-    };
+        };
     let text = |json: &Json<'_>, name: &str| json.get(name).and_then(Json::as_text).unwrap_or_default().to_owned();
     let copy = |json: &Json<'_>, name: &str| {
         let mut writer = JsonWriter::one_line();
@@ -145,7 +143,8 @@ fn list_tools(engine: &mut Engine, time_limit: f32) -> Result<Vec<Tool>, Failure
     let mut tools = Vec::new();
     let mut cursor = Some("0".to_owned());
     while let Some(start) = cursor {
-        let list = ask(format!(r#"{{"cursor": "{start}"}}"#))?;
+        let page = AnyJson::new(format!(r#"{{"cursor": "{start}"}}"#)).expect("a cursor is a number");
+        let list = ask(page)?;
         let list = list.parse();
         let Some(list) = list.get("All") else { break };
         cursor = list.get("next").and_then(Json::as_text).map(str::to_owned);
@@ -153,7 +152,7 @@ fn list_tools(engine: &mut Engine, time_limit: f32) -> Result<Vec<Tool>, Failure
             if text(entry, "kind") == "Target" {
                 continue;
             }
-            let about = ask(format!(r#"{{"name": "{}"}}"#, text(entry, "name")))?;
+            let about = ask(crate::named(&text(entry, "name")))?;
             let about = about.parse();
             let Some(about) = about.get("Command") else { continue };
             tools.push(Tool {

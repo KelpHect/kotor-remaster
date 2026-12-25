@@ -31,12 +31,8 @@ pub fn expand(options: TokenStream, block: TokenStream) -> Result<TokenStream> {
         return Err(Mistake::new(option.span(), "`commands` has no options"));
     }
     let mut tokens: Vec<TokenTree> = block.into_iter().collect();
-    let body = match tokens.pop() {
-        Some(TokenTree::Group(body)) if body.delimiter() == Delimiter::Brace => body,
-        _ => return Err(Mistake::new(Span::call_site(), "`commands` goes over an `impl` block")),
-    };
     let start = tokens.iter().position(|token| matches!(token, TokenTree::Ident(word) if word.to_string() == "impl"));
-    let Some(start) = start else {
+    let (Some(start), Some(TokenTree::Group(body))) = (start, tokens.pop()) else {
         return Err(Mistake::new(Span::call_site(), "`commands` goes over an `impl` block"));
     };
     let (parameters, ty) = split_generics(&tokens[start + 1..]);
@@ -137,7 +133,7 @@ fn parameters(function: &Ident, group: &Group) -> Result<(bool, Vec<Parameter>, 
         plain.extend(TokenStream::from(comma()));
         plain.extend([TokenTree::from(name.clone()), colon]);
         plain.extend(ty.clone());
-        parameters.push(if ty.to_string() == DEADLINE {
+        parameters.push(if ty.clone().into_iter().last().is_some_and(|word| word.to_string() == DEADLINE) {
             Parameter::Deadline
         } else {
             let options = FieldOptions::read(attributes.settings)?;

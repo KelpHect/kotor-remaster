@@ -119,6 +119,59 @@ impl Deadline {
     }
 }
 
+/// The part of a long list that a caller asked for, and the cursor with which it gets the rest.
+///
+/// A command that answers with a list has the arguments `limit` and `cursor`, and passes the new cursor on as `next`:
+///
+/// ```
+/// # use ke_reflect::{CommandError, Reflect, commands, page};
+/// # struct World { tags: Vec<String> }
+/// /// Tags of objects.
+/// #[derive(Reflect)]
+/// struct Tags {
+///     tags: Vec<String>,
+///     /// The `cursor` for the rest of the list, if there is more.
+///     next: Option<String>,
+/// }
+///
+/// #[commands]
+/// impl World {
+///     /// Lists the tags of all objects.
+///     fn tags(
+///         &self,
+///         /// How many to list at most.
+///         #[reflect(default = 100, range = 1..=1000)]
+///         limit: u32,
+///         /// `next` of the answer before, to go on with the list.
+///         #[reflect(default)]
+///         cursor: Option<String>,
+///     ) -> Result<Tags, CommandError> {
+///         let (tags, next) = page(self.tags.iter().cloned(), limit, cursor.as_deref())?;
+///         Ok(Tags { tags, next })
+///     }
+/// }
+/// ```
+///
+/// The cursor is the position in the list. When the list changes between two calls, entries can be missing or come twice.
+///
+/// # Errors
+///
+/// Fails when the cursor isn't one.
+pub fn page<T>(
+    items: impl IntoIterator<Item = T>,
+    limit: u32,
+    cursor: Option<&str>,
+) -> Result<(Vec<T>, Option<String>), CommandError> {
+    let start: usize = match cursor {
+        None => 0,
+        Some(cursor) => cursor.parse().map_err(|_| format!("`{cursor}` isn't a cursor of an earlier answer"))?,
+    };
+    let mut items = items.into_iter().skip(start);
+    let page: Vec<T> = items.by_ref().take(limit as usize).collect();
+    let next = items.next().map(|_| (start + page.len()).to_string());
+    Ok((page, next))
+}
+
 /// Why a command didn't do what was asked, for whoever asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommandError {

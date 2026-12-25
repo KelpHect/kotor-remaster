@@ -1,5 +1,5 @@
 use super::JsonWriter;
-use super::read::has_text_form;
+use super::read::{can_be_null, has_text_form};
 use super::write::{head_versions, is_simple};
 use crate::versions::{Reach, definitions, is_definition};
 use crate::{Decoder, Encoder, Field, Fields, Kind, Limits, Type, Variant};
@@ -133,7 +133,16 @@ impl JsonWriter {
             Kind::Option(item) => {
                 self.name("anyOf");
                 self.list();
-                self.part(root, item(), inner, None);
+                if can_be_null(item()) {
+                    self.object();
+                    self.kind("array");
+                    self.name("items");
+                    self.part(root, item(), inner, None);
+                    self.length(1);
+                    self.end();
+                } else {
+                    self.part(root, item(), inner, None);
+                }
                 self.short_object();
                 self.kind("null");
                 self.end();

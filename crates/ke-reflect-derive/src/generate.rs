@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 
 use proc_macro::{Delimiter, Group, TokenStream, TokenTree};
 
-use crate::parse::{Body, DefaultValue, Field, Fields, Item, at};
+use crate::parse::{Body, DefaultValue, Field, Fields, Item, Variant, at};
 
 pub const TRAIT: &str = "::ke_reflect::Reflect";
 const NONE: &str = "::core::option::Option::None";
@@ -17,7 +17,7 @@ pub fn reflect(item: &Item) -> TokenStream {
     let previous = item.options.from.clone().map(|old| code.hole(old));
     let (kind, encode, decode, edit) = match &item.body {
         Body::Struct(fields) => structure(&mut code, item, fields),
-        Body::Enum(_) => enumeration(&mut code, item),
+        Body::Enum(variants) => enumeration(&mut code, variants),
     };
     let described_name = item.options.name.clone().unwrap_or_else(|| plain(&item.name.to_string()).to_owned());
     let docs = &item.docs;
@@ -107,8 +107,7 @@ fn structure(code: &mut Code, item: &Item, fields: &Fields) -> Parts {
     (format!("::ke_reflect::Kind::Struct({described})"), encode, decode, edit)
 }
 
-fn enumeration(code: &mut Code, item: &Item) -> Parts {
-    let Body::Enum(variants) = &item.body else { unreachable!("only called for enums") };
+fn enumeration(code: &mut Code, variants: &[Variant]) -> Parts {
     let [mut kind, mut encode, mut decode, mut edit] = [const { String::new() }; 4];
     for (number, variant) in variants.iter().enumerate() {
         let name = variant.name.to_string();

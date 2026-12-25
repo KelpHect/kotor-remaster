@@ -75,7 +75,7 @@ fn call(options: &Options, command: &str, words: &[String]) -> Result<AnyJson, F
             text
         }
         [word] if word.starts_with('{') => word.clone(),
-        words => named_arguments(&mut engine, options.time_limit, command, words)?,
+        words => arguments_of(&mut engine, options.time_limit, command, words)?,
     };
     let arguments = AnyJson::new(arguments).map_err(|error| wrong(error.to_string()))?;
     ask(&mut engine, &Request { command: command.to_owned(), arguments, time_limit: options.time_limit })
@@ -88,26 +88,35 @@ fn ask(engine: &mut Engine, request: &Request) -> Result<AnyJson, Failure> {
     }
 }
 
-/// Makes an object of words such as `limit=5`.
-fn named_arguments(engine: &mut Engine, time_limit: f32, command: &str, words: &[String]) -> Result<String, Failure> {
+/// Makes an object of words: `limit=5`, or a value alone, which goes to the next argument without one.
+fn arguments_of(engine: &mut Engine, time_limit: f32, command: &str, words: &[String]) -> Result<String, Failure> {
     if words.is_empty() {
         return Ok("{}".to_owned());
     }
     // Whether `5` is a number or a text depends on the command.
-    let arguments = format!(r#"{{"name": {}}}"#, quoted(command));
-    let arguments = AnyJson::new(arguments).expect("a quoted name is JSON");
-    let about = ask(engine, &Request { command: "describe".to_owned(), arguments, time_limit })?;
+    let about = ask(engine, &Request { command: "describe".to_owned(), arguments: named(command), time_limit })?;
     let about = about.parse();
     let known = ["Command", "arguments", "properties"].iter().try_fold(&about, |json, name| json.get(name));
+    let known = known.map(Json::members).unwrap_or_default();
+    let mut given: Vec<(&str, &str)> = Vec::new();
+    let is_name = |text: &str| text.chars().all(|letter| letter.is_ascii_alphanumeric() || letter == '_');
+    for word in words {
+        let pair = word.split_once('=').filter(|(name, _)| is_name(name));
+        let next = known.iter().map(|(name, _)| &**name).find(|name| given.iter().all(|(other, _)| other != name));
+        given.push(match (pair, next) {
+            (Some(pair), _) => pair,
+            (None, Some(name)) => (name, word),
+            (None, None) => {
+                let text = format!("`{word}` is too much; `{command}` takes {} arguments", known.len());
+                return Err(Failure::new(FailureKind::WrongArguments, text));
+            }
+        });
+    }
     let mut writer = JsonWriter::one_line();
     writer.object();
-    for word in words {
-        let Some((name, value)) = word.split_once('=') else {
-            let text = format!("`{word}` is no argument; write `name=value` or all arguments as a JSON object");
-            return Err(Failure::new(FailureKind::WrongArguments, text));
-        };
+    for (name, value) in given {
         writer.name(name);
-        let is_text = known.and_then(|known| known.get(name)).is_some_and(takes_text);
+        let is_text = known.iter().any(|(argument, schema)| argument == name && takes_text(schema));
         match Json::parse(value) {
             Ok(value) if !is_text => writer.json(&value),
             _ => writer.text(value),
@@ -117,17 +126,21 @@ fn named_arguments(engine: &mut Engine, time_limit: f32, command: &str, words: &
     Ok(writer.finish())
 }
 
+/// The arguments with which `describe` describes one thing.
+fn named(name: &str) -> AnyJson {
+    let mut writer = JsonWriter::one_line();
+    writer.object();
+    writer.name("name");
+    writer.text(name);
+    writer.end();
+    AnyJson::new(writer.finish()).expect("the writer writes JSON")
+}
+
 /// Whether the JSON Schema of an argument asks for a text.
 fn takes_text(schema: &Json<'_>) -> bool {
     let is_string = schema.get("type").and_then(Json::as_text) == Some("string");
     let choices = schema.get("anyOf").map(Json::items).unwrap_or_default();
     is_string || choices.iter().any(takes_text)
-}
-
-fn quoted(text: &str) -> String {
-    let mut writer = JsonWriter::one_line();
-    writer.text(text);
-    writer.finish()
 }
 
 /// In lines for people, on one line for programs.

@@ -449,6 +449,8 @@ impl<K: Reflect + Ord, V: Reflect> Reflect for BTreeMap<K, V> {
 
 /// The items of a list with its length before them.
 fn items<T: Reflect>(input: &mut Decoder<'_>) -> Result<Vec<T>> {
+    // The count of items is checked against the bytes that are left, so each item has to take some.
+    const { assert!(size_of::<T>() > 0, "a list of values without content can't be stored; store their number") };
     let count = input.count()?;
     input.inside(|input| {
         let mut items = Vec::with_capacity(count.min(RESERVE / size_of::<T>().max(1)));

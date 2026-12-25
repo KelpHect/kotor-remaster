@@ -34,7 +34,7 @@ pub(crate) use write::key_name;
 use crate::versions::Versions;
 use crate::{Decoder, Encoder, Reflect};
 
-/// Why a JSON text was refused. It lists every problem, so that one attempt is enough to see them all.
+/// Why a JSON text was refused. It lists the first fifty problems, so that few attempts are enough to solve them all.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JsonError {
     /// At least one.

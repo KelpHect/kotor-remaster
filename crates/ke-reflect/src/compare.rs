@@ -41,12 +41,17 @@ impl Comparison {
     /// Compares the next value of both sides and moves behind it.
     fn value(&mut self, ty: &'static Type, a: &mut Decoder<'_>, b: &mut Decoder<'_>) -> Result<(), DecodeError> {
         let start = (a.clone(), b.clone());
-        match &ty.kind {
-            Kind::Option(item) => {
-                if (a.byte()?, b.byte()?) == (1, 1) {
-                    return self.value(item(), a, b);
-                }
+        // Options and types that only wrap another one have no step of their own. So a path to what is in them is one to
+        // them, and a change there has to hold the whole value.
+        let mut inside = ty;
+        loop {
+            match &inside.kind {
+                Kind::Option(item) if (a.byte()?, b.byte()?) == (1, 1) => inside = item(),
+                Kind::Struct(fields) if let Some(field) = fields.transparent() => inside = (field.describe)(),
+                _ => break,
             }
+        }
+        match &inside.kind {
             Kind::List(item) => {
                 let (left, right) = (a.count()?, b.count()?);
                 return self.items(item(), left, right, a, b);

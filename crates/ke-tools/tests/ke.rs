@@ -43,7 +43,7 @@ fn it_lists_and_describes_commands() {
 }
 
 #[test]
-fn arguments_come_in_three_forms() {
+fn arguments_come_in_every_form() {
     assert_eq!(answer(&["echo", "text=5"]), r#"{"text": "5"}"#, "the command wants a text");
     assert_eq!(answer(&["echo", r#"{"text": "a \"b\""}"#]), r#"{"text": "a \"b\""}"#);
     assert_eq!(
@@ -51,9 +51,12 @@ fn arguments_come_in_three_forms() {
         (0, r#"{"text": "ção"}"#.to_owned(), String::new())
     );
     let changed = answer(&["change", "target=garden", "path=plants[1].state", "value=Green"]);
-    assert_eq!(changed, r#"{"path": "plants[1].state", "before": {"Ripe": 12}, "after": "Green"}"#);
-    let changed = answer(&["change", "target=garden", "path=water", "value=2.5"]);
-    assert_eq!(changed, r#"{"path": "water", "before": 5.0, "after": 2.5}"#);
+    assert_eq!(changed, r#"{"Replaced": {"path": "plants[1].state", "before": {"Ripe": 12}, "after": "Green"}}"#);
+    let changed = answer(&["change", "garden", "water", "2.5"]);
+    assert_eq!(changed, r#"{"Replaced": {"path": "water", "before": 5.0, "after": 2.5}}"#);
+    let added = answer(&["change", "value={\"kind\": \"5\"}", "garden", "plants[2]"]);
+    assert!(added.starts_with(r#"{"Added": {"path": "plants[2]", "after": {"kind": "5", "#), "{added}");
+    assert_eq!(answer(&["describe", "water"]), answer(&["describe", "name=water"]));
 }
 
 #[test]
@@ -71,7 +74,8 @@ fn the_exit_code_says_what_went_wrong() {
     );
     assert_eq!(failure(&["dance"]).0, 2);
     assert_eq!(failure(&["water", "factor=5"]).0, 2);
-    assert_eq!(failure(&["water", "factor"]).0, 2);
+    assert_eq!(failure(&["water", "much"]).0, 2);
+    assert_eq!(failure(&["water", "1.5", "2"]).0, 2);
     assert_eq!(failure(&["water", "{"]).0, 2);
     assert_eq!(failure(&["--time-limit", "never", "water"]).0, 2);
     assert_eq!(failure(&["--engine", "there-is-none.exe", "water"]).0, 3);
