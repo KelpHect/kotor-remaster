@@ -2,15 +2,25 @@
 //!
 //! A shader is a file named `<name>.<stage>.hlsl` with an entry point called `main`, where the stage is `as`, `ms`,
 //! `ps` or `cs`. [`compile_folder`] turns each into DXIL in `OUT_DIR` and writes `OUT_DIR/shaders.rs`, which holds one
-//! `Shader` constant per file: `sky_view.cs.hlsl` becomes `SKY_VIEW_CS`.
+//! `Shader` constant per file: `sky_view.cs.hlsl` becomes `SKY_VIEW_CS`. Those of a folder further down are in a module with
+//! its name: `sky/view.cs.hlsl` becomes `sky::VIEW_CS`.
+//!
+//! A shader is compiled again only when it, a `.hlsli` file or the compiler has changed. So shaders can lie beside the Rust
+//! code that uses them, although cargo then runs the build script after every change to that code.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 use std::{env, fs, thread};
 
 /// Shader model of every shader. 6.6 is what the required hardware guarantees.
 const MODEL: &str = "6_6";
+
+/// How every shader is compiled.
+const FLAGS: &[&str] = &["-HV", "2021", "-enable-16bit-types", "-O3", "-Qstrip_debug"];
 
 /// Version folder names inside the SDK cache, pinned by `cargo xtask sdk`.
 const DXC: &str = "microsoft.direct3d.dxc/build/native/bin/x64/dxc.exe";
@@ -21,6 +31,14 @@ struct Source {
     name: String,
     stage: &'static str,
     rust_stage: &'static str,
+}
+
+/// The shaders of a folder.
+#[derive(Default)]
+struct Folder {
+    sources: Vec<Source>,
+    /// Folders further down with shaders in them, by name.
+    folders: BTreeMap<String, Folder>,
 }
 
 /// Where `cargo xtask sdk` unpacks the DirectX packages.
@@ -39,45 +57,49 @@ pub fn sdk_folder() -> PathBuf {
     )
 }
 
-/// Compiles every shader in `folder` and writes the module that embeds them.
+/// Compiles every shader in `folder` and the folders below it, and writes the module that embeds them.
 ///
-/// `shader_type` is the path of `ke_gpu::Shader` as the including crate sees it.
+/// A shader may include files from `includes` and from beside itself. `shader_type` is the path of `ke_gpu::Shader` as the
+/// including crate sees it.
 ///
 /// # Panics
 ///
 /// Panics with the compiler's messages when a shader doesn't compile, which is how a build script reports an error.
 pub fn compile_folder(folder: &Path, includes: &[&Path], shader_type: &str) {
     println!("cargo::rerun-if-changed={}", folder.display());
+    let mut headers = Vec::new();
     for include in includes {
         println!("cargo::rerun-if-changed={}", include.display());
+        list_headers(include, &mut headers);
     }
+    list_headers(folder, &mut headers);
+    headers.sort();
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
-    let sources = list(folder);
-    let failures: Vec<String> = thread::scope(|scope| {
-        let jobs: Vec<_> = sources
-            .iter()
-            .map(|source| {
-                let target = out.join(format!("{}.{}.dxil", source.name, source.stage));
-                let profile = format!("{}_{MODEL}", source.stage);
-                scope.spawn(move || run_dxc(&source.path, &profile, "main", &target, includes))
-            })
-            .collect();
-        jobs.into_iter().filter_map(|job| job.join().expect("a compile thread doesn't panic").err()).collect()
+    let tree = Folder::list(folder);
+    let compiler = Compiler::new(includes, &headers);
+
+    let mut waiting = Vec::new();
+    tree.for_each(&out, &mut |source, target| waiting.push((source, target)));
+    let (waiting, failures) = (Mutex::new(waiting), Mutex::new(Vec::new()));
+    let threads = env::var("NUM_JOBS").ok().and_then(|jobs| jobs.parse().ok()).unwrap_or(4_usize);
+    thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                let next = || waiting.lock().expect("no thread panics with the list").pop();
+                while let Some((source, target)) = next() {
+                    if let Err(failure) = compiler.compile(source, &target) {
+                        failures.lock().expect("no thread panics with the list").push(failure);
+                    }
+                }
+            });
+        }
     });
+    let mut failures = failures.into_inner().expect("the threads are done");
+    failures.sort();
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+
     let mut module = String::new();
-    for Source { name, stage, rust_stage, .. } in &sources {
-        let constant = format!("{name}_{stage}").to_uppercase();
-        write!(
-            module,
-            "/// `{name}.{stage}.hlsl`\n\
-             #[allow(dead_code, reason = \"a program doesn't use every shader of the folder\")]\n\
-             pub static {constant}: {shader_type} = {shader_type} {{\n    \
-             name: \"{name}.{stage}\",\n    stage: {shader_type}Stage::{rust_stage},\n    \
-             dxil: include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{name}.{stage}.dxil\")),\n}};\n",
-        )
-        .expect("writing to a string");
-    }
+    tree.write_module(shader_type, "", &mut module);
     fs::write(out.join("shaders.rs"), module).expect("OUT_DIR is writable");
 }
 
@@ -90,50 +112,150 @@ pub fn compile_root_signature(file: &Path, macro_name: &str) {
     println!("cargo::rerun-if-changed={}", file.display());
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
     let target = out.join(file.with_extension("rootsig").file_name().expect("the file has a name"));
-    if let Err(message) = run_dxc(file, "rootsig_1_1", macro_name, &target, &[]) {
+    if let Err(message) = Compiler::new(&[], &[]).run(file, "rootsig_1_1", macro_name, &target) {
         panic!("\n{message}");
     }
 }
 
-fn list(folder: &Path) -> Vec<Source> {
-    let mut sources: Vec<Source> = fs::read_dir(folder)
-        .unwrap_or_else(|error| panic!("{}: {error}", folder.display()))
-        .filter_map(|entry| {
-            let path = entry.expect("a readable folder entry").path();
-            let file = path.file_name()?.to_str()?;
-            let (name, stage) = file.strip_suffix(".hlsl")?.rsplit_once('.')?;
-            let (stage, rust_stage) = match stage {
-                "as" => ("as", "Amplification"),
-                "ms" => ("ms", "Mesh"),
-                "ps" => ("ps", "Pixel"),
-                "cs" => ("cs", "Compute"),
-                other => panic!("{file}: unknown shader stage `{other}`"),
-            };
-            Some(Source { name: name.to_owned(), stage, rust_stage, path })
-        })
-        .collect();
-    sources.sort_by(|a, b| a.path.cmp(&b.path));
-    sources
+/// The files in a folder and the folders in it, each in the order of their names.
+fn entries(folder: &Path) -> [Vec<PathBuf>; 2] {
+    let list = fs::read_dir(folder).unwrap_or_else(|error| panic!("{}: {error}", folder.display()));
+    let mut paths: Vec<PathBuf> = list.map(|entry| entry.expect("a readable folder entry").path()).collect();
+    paths.sort();
+    let (folders, files) = paths.into_iter().partition(|path| path.is_dir());
+    [files, folders]
 }
 
-fn run_dxc(file: &Path, profile: &str, entry: &str, target: &Path, includes: &[&Path]) -> Result<(), String> {
-    let dxc = sdk_folder().join(DXC);
-    let mut command = Command::new(&dxc);
-    command.args(["-nologo", "-WX", "-T", profile]);
-    if !profile.starts_with("rootsig") {
-        command.args(["-HV", "2021", "-enable-16bit-types", "-O3", "-Qstrip_debug"]);
+/// All files that shaders can include, in a folder and those below it.
+fn list_headers(folder: &Path, headers: &mut Vec<PathBuf>) {
+    let [files, folders] = entries(folder);
+    headers.extend(files.into_iter().filter(|file| file.extension().is_some_and(|extension| extension == "hlsli")));
+    folders.iter().for_each(|folder| list_headers(folder, headers));
+}
+
+impl Folder {
+    fn list(folder: &Path) -> Self {
+        let [files, folders] = entries(folder);
+        let below = folders.iter().filter_map(|folder| {
+            let name = folder.file_name()?.to_str()?.to_owned();
+            Some((name, Self::list(folder))).filter(|(_, below)| !below.is_empty())
+        });
+        Self { sources: files.into_iter().filter_map(Source::of).collect(), folders: below.collect() }
     }
-    command.args(["-E", entry, "-Fo"]).arg(target);
-    for include in includes {
-        command.arg("-I").arg(include);
+
+    fn is_empty(&self) -> bool {
+        self.sources.is_empty() && self.folders.is_empty()
     }
-    let output = command
-        .arg(file)
-        .output()
-        .map_err(|error| format!("{}: {error}. Run `cargo xtask sdk` to fetch the DirectX packages.", dxc.display()))?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(format!("{}\n{}", file.display(), String::from_utf8_lossy(&output.stderr)))
+
+    /// Hands out every shader with the file it compiles to.
+    fn for_each<'a>(&'a self, out: &Path, visit: &mut impl FnMut(&'a Source, PathBuf)) {
+        for source in &self.sources {
+            visit(source, out.join(source.compiled_name()));
+        }
+        for (name, folder) in &self.folders {
+            let out = out.join(name);
+            fs::create_dir_all(&out).expect("OUT_DIR is writable");
+            folder.for_each(&out, visit);
+        }
+    }
+
+    fn write_module(&self, shader_type: &str, place: &str, module: &mut String) {
+        for source in &self.sources {
+            let Source { name, stage, rust_stage, .. } = source;
+            let constant = format!("{name}_{stage}").to_uppercase();
+            write!(
+                module,
+                "/// `{place}{name}.{stage}.hlsl`\n\
+                 #[allow(dead_code, reason = \"a program doesn't use every shader of the folder\")]\n\
+                 pub static {constant}: {shader_type} = {shader_type} {{\n    \
+                 name: \"{place}{name}.{stage}\",\n    stage: {shader_type}Stage::{rust_stage},\n    \
+                 dxil: include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{place}{}\")),\n}};\n",
+                source.compiled_name()
+            )
+            .expect("writing to a string");
+        }
+        for (name, folder) in &self.folders {
+            let place = format!("{place}{name}/");
+            writeln!(module, "/// The shaders in `{place}`.\npub mod {name} {{").expect("writing to a string");
+            folder.write_module(shader_type, &place, module);
+            module.push_str("}\n");
+        }
+    }
+}
+
+impl Source {
+    fn of(path: PathBuf) -> Option<Self> {
+        let file = path.file_name()?.to_str()?;
+        let (name, stage) = file.strip_suffix(".hlsl")?.rsplit_once('.')?;
+        let (stage, rust_stage) = match stage {
+            "as" => ("as", "Amplification"),
+            "ms" => ("ms", "Mesh"),
+            "ps" => ("ps", "Pixel"),
+            "cs" => ("cs", "Compute"),
+            other => panic!("{file}: unknown shader stage `{other}`"),
+        };
+        Some(Self { name: name.to_owned(), stage, rust_stage, path })
+    }
+
+    fn compiled_name(&self) -> String {
+        format!("{}.{}.dxil", self.name, self.stage)
+    }
+}
+
+/// The compiler with what all shaders of a crate have in common.
+struct Compiler<'a> {
+    program: PathBuf,
+    includes: &'a [&'a Path],
+    /// Stands for the compiler and everything that a shader can include.
+    surroundings: u64,
+}
+
+impl<'a> Compiler<'a> {
+    fn new(includes: &'a [&'a Path], headers: &[PathBuf]) -> Self {
+        let program = sdk_folder().join(DXC);
+        let mut hasher = DefaultHasher::new();
+        fs::metadata(&program).and_then(|file| file.modified()).ok().hash(&mut hasher);
+        (MODEL, FLAGS).hash(&mut hasher);
+        for header in headers {
+            header.hash(&mut hasher);
+            fs::read(header).unwrap_or_default().hash(&mut hasher);
+        }
+        Self { program, includes, surroundings: hasher.finish() }
+    }
+
+    /// Compiles a shader, unless the result of an earlier run is still right.
+    fn compile(&self, source: &Source, target: &Path) -> Result<(), String> {
+        let mut hasher = DefaultHasher::new();
+        self.surroundings.hash(&mut hasher);
+        fs::read(&source.path).map_err(|error| format!("{}: {error}", source.path.display()))?.hash(&mut hasher);
+        let made_from = format!("{:016x}", hasher.finish());
+        let note = target.with_extension("made_from");
+        if target.exists() && fs::read_to_string(&note).is_ok_and(|before| before == made_from) {
+            return Ok(());
+        }
+        let _ = fs::remove_file(&note);
+        self.run(&source.path, &format!("{}_{MODEL}", source.stage), "main", target)?;
+        fs::write(&note, made_from).map_err(|error| format!("{}: {error}", note.display()))
+    }
+
+    fn run(&self, file: &Path, profile: &str, entry: &str, target: &Path) -> Result<(), String> {
+        let mut command = Command::new(&self.program);
+        command.args(["-nologo", "-WX", "-T", profile]);
+        if !profile.starts_with("rootsig") {
+            command.args(FLAGS);
+        }
+        command.args(["-E", entry, "-Fo"]).arg(target);
+        for include in self.includes {
+            command.arg("-I").arg(include);
+        }
+        let output = command.arg(file).output().map_err(|error| {
+            let program = self.program.display();
+            format!("{program}: {error}. Run `cargo xtask sdk` to fetch the DirectX packages.")
+        })?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(format!("{}\n{}", file.display(), String::from_utf8_lossy(&output.stderr)))
+        }
     }
 }
