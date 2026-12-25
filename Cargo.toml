@@ -24,6 +24,7 @@ ke-jobs = { path = "crates/ke-jobs" }
 ke-platform = { path = "crates/ke-platform" }
 ke-log = { path = "crates/ke-log" }
 ke-math = { path = "crates/ke-math" }
+ke-movie = { path = "crates/ke-movie" }
 ke-reflect = { path = "crates/ke-reflect" }
 ke-reflect-derive = { path = "crates/ke-reflect-derive" }
 ke-render = { path = "crates/ke-render" }

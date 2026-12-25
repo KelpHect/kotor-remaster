@@ -88,6 +88,13 @@ name = "ke-math"
 version = "0.1.0"
 
 [[package]]
+name = "ke-movie"
+version = "0.1.0"
+dependencies = [
+ "ke-formats",
+]
+
+[[package]]
 name = "ke-platform"
 version = "0.1.0"
 dependencies = [
