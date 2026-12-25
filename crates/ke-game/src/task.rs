@@ -10,6 +10,7 @@ use ke_frame::{ObjectId, Sound, SoundEvent, SoundGroup};
 use ke_reflect::Reflect;
 use ke_script::{Action, Continuation, Text};
 
+use crate::animation;
 use crate::clock::Time;
 use crate::script::{Ctx, Table};
 
@@ -30,6 +31,8 @@ pub enum Task {
     Wait(u64),
     /// Let a sound be heard: `PlaySound`.
     Sound(ResRef),
+    /// Do something with the body for as long as it takes: `ActionPlayAnimation`.
+    Animate(animation::Task),
 }
 
 /// How far a task got in one turn.
@@ -45,6 +48,13 @@ impl Tasks {
     /// Adds a task behind the others.
     pub fn push(&mut self, task: Task) {
         self.waiting.push_back(task);
+    }
+
+    /// Takes away the next tasks for as long as they are such ones.
+    pub(crate) fn leave_out(&mut self, is_one: impl Fn(&Task) -> bool) {
+        while self.waiting.front().is_some_and(&is_one) {
+            self.waiting.pop_front();
+        }
     }
 
     /// Takes all tasks away.
@@ -66,9 +76,9 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {
     loop {
         // The task is out of the queue while it runs. What its script adds or clears doesn't touch it.
         let Some(object) = ctx.world.objects.get_mut(id) else { return };
-        let Some(task) = object.tasks.waiting.pop_front() else { return };
+        let Some(mut task) = object.tasks.waiting.pop_front() else { return };
         let (begun, place) = (*object.tasks.begun.get_or_insert(now), object.position());
-        let progress = match &task {
+        let progress = match &mut task {
             _ if ctx.world.is_dead(id) => Progress::Over,
             Task::Do(piece) => {
                 ctx.resume(piece.clone(), id);
@@ -92,6 +102,7 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {
                 }));
                 Progress::Over
             }
+            Task::Animate(own) => animation::work(ctx, id, own, begun),
         };
         let Some(object) = ctx.world.objects.get_mut(id) else { return };
         match progress {

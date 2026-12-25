@@ -1,0 +1,158 @@
+//! What bodies do: which clips play on creatures, doors and placeables, since when, and how fast.
+//!
+//! The rules say what an object does, by a number: an [`Animation`]. Everything else follows from that at the end of the
+//! step, as on the original's client: which clip the object's own model has for it, what comes between two of them, and what
+//! a body does when nobody asks anything of it.
+//!
+//! | You want | Use |
+//! |---|---|
+//! | an object to do something from now on, or once | [`set`] |
+//! | a creature to stand ready for a fight, or at ease | [`set_ready`] |
+//! | a creature to lie, sleep or sway instead of standing about | [`set_ambient`] |
+//! | somebody to act in a conversation | [`act`], [`stop_acting`], [`is_acting`] |
+//! | the length of a clip, or when something happens in it | [`millis`], [`millis_to`] |
+//!
+//! Doors and placeables need none of the first: they are looked at in every step, and their clips follow their state.
+
+mod body;
+mod clips;
+pub(crate) mod handlers;
+mod manner;
+mod number;
+mod plays;
+mod state;
+mod things;
+
+use ke_frame::ObjectId;
+
+pub use clips::Clip;
+pub use manner::{Ambient, Manner};
+pub use number::{Animation, Wield};
+pub use plays::{Play, Plays};
+pub use state::State;
+
+pub(crate) use clips::{Models, Rows};
+pub(crate) use handlers::{Task, work};
+pub(crate) use number::Stance;
+
+use body::Body;
+use state::Moment;
+
+use crate::content::Content;
+use crate::object::Object;
+use crate::script::Ctx;
+use crate::world::World;
+
+/// How many steps a clip that is as long as a second takes.
+const STEPS_PER_SECOND: f64 = crate::clock::Clock::STEPS_PER_SECOND as f64;
+
+/// Lets an object do something: from now on, when it is a loop, or once. A speed of 1 is that of the clip.
+///
+/// Whoever is dead or down does nothing any more but lie there. A creature that is asleep, stunned or the like does that
+/// instead of standing about, and one with less than a fifth of its hit points limps (K1 0x004f0d70, K2 0x0056d350).
+pub fn set(world: &mut World, content: &Content, id: ObjectId, animation: Animation, speed: f32) {
+    let is_down = is_down(world, id);
+    let Some(object) = world.objects.get_mut(id) else { return };
+    let Some(body) = Body::of(object, content) else { return };
+    let is_wounded = is_wounded(object, content);
+    let animation = object.creature().map_or(animation, |creature| creature.manner.show(animation, is_wounded));
+    if let (Some(placeable), Some(pose)) = (object.placeable_mut(), things::pose(animation)) {
+        placeable.pose = pose;
+    }
+    if is_down && !matches!(animation, Animation::DEAD | Animation::DEAD_ON_FACE | Animation::DEAD_PRONE) {
+        return;
+    }
+    object.animation.want(animation, speed, &body);
+}
+
+/// Whether nobody can move this creature any more: it is dead, or a member of the party that is down (K1 0x004ef890).
+fn is_down(world: &World, id: ObjectId) -> bool {
+    let has_no_life = world.objects.get(id).is_some_and(|object| object.hit_points < 1);
+    world.is_dead(id) || world.party.contains(id) && has_no_life
+}
+
+/// Whether a creature moves as if it was in pain (K1 0x004eff30).
+fn is_wounded(object: &Object, content: &Content) -> bool {
+    let Some(creature) = object.creature() else { return false };
+    let hides_it = content.looks().creature(creature.appearance).is_some_and(|look| look.hides_wounds);
+    !hides_it && object.max_hit_points > 0 && object.hit_points as f32 / (object.max_hit_points as f32) < 0.2
+}
+
+/// Lets a creature stand ready for a fight, with its weapons out, or at ease again.
+pub fn set_ready(world: &mut World, content: &Content, id: ObjectId, is_ready: bool) {
+    let creature = world.objects.get_mut(id).and_then(Object::creature_mut);
+    if creature.is_some_and(|creature| std::mem::replace(&mut creature.manner.is_ready, is_ready) != is_ready) {
+        set(world, content, id, Animation::PAUSE, 1.0);
+    }
+}
+
+/// Changes what a creature does instead of standing about (K1 0x004f28d0).
+pub fn set_ambient(world: &mut World, content: &Content, id: ObjectId, ambient: Ambient) {
+    if let Some(creature) = world.objects.get_mut(id).and_then(Object::creature_mut) {
+        creature.manner.ambient = ambient;
+        set(world, content, id, Animation::PAUSE, 1.0);
+    }
+}
+
+/// Lets an object act in a conversation. What it does ends, and the animation starts at once (K1 0x006313a0).
+pub fn act(world: &mut World, content: &Content, id: ObjectId, animation: Animation) {
+    let now = Moment { time: world.clock.now(), step: world.clock.step() };
+    let Some(object) = world.objects.get_mut(id) else { return };
+    let Some(body) = Body::of(object, content) else { return };
+    object.animation.act(animation, now, &body);
+}
+
+/// Lets an object that acted in a conversation do again what the rules want of it (K1 0x00631b70).
+pub fn stop_acting(world: &mut World, content: &Content, id: ObjectId) {
+    let is_creature = world.objects.get(id).is_some_and(|object| object.creature().is_some());
+    let own = world.objects.get(id).map_or(Animation::PAUSE, |object| object.animation.wanted());
+    act(world, content, id, if is_creature { Animation::PAUSE } else { own });
+}
+
+/// Whether an object does something that belongs to a conversation, once or in a loop (K1 0x0063c4a0).
+pub fn is_acting(world: &World, content: &Content, id: ObjectId) -> bool {
+    let now = world.objects.get(id).map(|object| object.animation.now());
+    now.is_some_and(|animation| content.animations().is_in_conversation(animation))
+}
+
+/// How long the clip takes that the model of an object has for an animation, in milliseconds. 0 when it has none.
+pub fn millis(content: &Content, object: &Object, animation: Animation) -> u32 {
+    Body::of(object, content).map_or(0, |body| body.millis(animation) as u32)
+}
+
+/// How long it takes from the start of that clip to the first event with this name, in milliseconds. When there is none in
+/// the clip, it is the time to its end.
+pub fn millis_to(content: &Content, object: &Object, animation: Animation, event: &str) -> u32 {
+    let clip = Body::of(object, content).and_then(|body| body.clip(animation)).map(|(_, clip)| clip);
+    let found = clip.iter().flat_map(|clip| &clip.events).find(|found| found.name.eq_ignore_ascii_case(event));
+    found.map_or_else(|| millis(content, object, animation), |event| (event.time * 1000.0) as u32)
+}
+
+/// Lets every body in the area go on with what it does.
+pub(crate) fn advance(ctx: &mut Ctx<'_>) {
+    let content = ctx.content;
+    let now = Moment { time: ctx.world.clock.now(), step: ctx.world.clock.step() };
+    for id in ctx.world.objects.placed().to_vec() {
+        let is_down = is_down(ctx.world, id);
+        let World { objects, random, .. } = &mut *ctx.world;
+        let Some(object) = objects.get_mut(id) else { continue };
+        let shown = things::shown(object).filter(|shown| *shown != object.animation.wanted());
+        let is_due = object.creature().is_some_and(|creature| creature.manner.is_due(&object.animation, now.time));
+        if shown.is_none() && !is_due && !object.animation.is_busy(now) {
+            continue;
+        }
+        let Some(body) = Body::of(object, content) else { continue };
+        let mut state = std::mem::take(&mut object.animation);
+        if let Some(shown) = shown {
+            state.want(shown, 1.0, &body);
+        }
+        state.advance(now, &body);
+        if !is_down {
+            let is_wounded = is_wounded(object, content);
+            if let Some(creature) = object.creature_mut() {
+                creature.manner.advance(&mut state, now, &body, is_wounded, &mut random.motions);
+            }
+        }
+        object.animation = state;
+    }
+}

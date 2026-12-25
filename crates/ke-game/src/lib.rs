@@ -6,6 +6,8 @@
 #![forbid(unsafe_code)]
 
 pub mod ai;
+pub mod animation;
+mod appearance;
 pub mod area;
 mod clock;
 pub mod combat;
@@ -58,6 +60,7 @@ fn register(table: &mut script::Table) {
     event::register(table);
     globals::register(table);
     area::register(table);
+    animation::handlers::register(table);
     party::register(table);
     task::register(table);
 }

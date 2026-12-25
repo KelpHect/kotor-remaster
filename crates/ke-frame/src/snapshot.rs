@@ -1,5 +1,5 @@
 use ke_formats::ResRef;
-use ke_math::Vec3;
+use ke_math::{Quat, Vec3};
 
 use crate::ObjectId;
 
@@ -61,52 +61,100 @@ pub struct Camera {
     pub field_of_view: f32,
 }
 
-/// Where something stands and which way it faces.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Where something stands and how it is turned.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Place {
     /// Where.
     pub position: Vec3,
-    /// The turn about the vertical axis in radians, against the clock from +X.
-    pub bearing: f32,
+    /// The turn that takes the model's own space to that of the area.
+    pub turn: Quat,
 }
 
-/// A model in the world.
+/// A model in the world. What nobody can see isn't in the picture.
+///
+/// End it with `..Instance::default()`, because it may get more fields: a solid model as it was made, that stands still.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Instance {
     /// The object it belongs to. The same object keeps its id from step to step, so the renderer knows what moved.
     pub object: ObjectId,
     /// The model.
     pub model: ResRef,
+    /// The texture that takes the place of the model's own, such as skin or clothes.
+    pub texture: Option<ResRef>,
     /// Where it stands.
     pub place: Place,
-    /// Whether it is drawn at all.
-    pub visible: bool,
-    /// What it plays. Nothing means the model's resting pose.
-    pub motion: Option<Motion>,
-    /// Models that hang on it: weapons in hands, masks, heads.
+    /// How much larger it is than made.
+    pub scale: f32,
+    /// From 0, where it can't be seen, to 1, where it is solid.
+    pub opacity: f32,
+    /// The clips that move it, in this order: first those that move the whole body, then those that play on top, each from
+    /// old to new. One that has ended is here for as long as something of it can still be seen. Without any the model is in
+    /// its resting pose.
+    pub motions: Vec<Motion>,
+    /// A model whose clips are searched before its own. Cutscenes bring the clips of their actors this way.
+    pub clips_of: Option<ResRef>,
+    /// What hangs on it: weapons in hands, masks, a head.
     pub attachments: Vec<Attachment>,
 }
 
-/// A clip that plays on a model.
-#[derive(Clone, Debug, PartialEq)]
+/// A clip that plays on a model. From this alone everybody can work out which moment of the clip shows at any time.
+///
+/// The same clip, layer and first step mean the same motion in another snapshot.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Motion {
     /// The name of the clip in the model or the models it builds on.
-    pub clip: String,
-    /// The step in which it started.
+    pub clip: ResRef,
+    /// The step in which it started. The next one is the first in which it moves the model.
     pub since: u64,
-    /// How fast it plays; 1 is as made.
+    /// The moment of the clip in that step, in seconds. It lies outside of the clip when the speed has changed since then.
+    pub from: f32,
+    /// How fast it plays: 1 is as made, below 0 is backwards.
     pub speed: f32,
     /// Whether it starts again at its end.
     pub looping: bool,
+    /// Whether it plays on top of the others, or else in their place.
+    pub overlay: bool,
+    /// How many seconds it takes to win the model over from what moved it before. 0 is at once.
+    pub blend: f32,
+    /// How far it had come with that when it started, from 0 to 1.
+    pub weight: f32,
+    /// From the step after this one it lets go of the model bit by bit.
+    pub fade: Option<u64>,
+    /// The last step in which it moves the model.
+    pub cut: Option<u64>,
 }
 
 /// A model that hangs on a node of another.
-#[derive(Clone, Debug, PartialEq)]
+///
+/// End it with `..Attachment::default()`, because it may get more fields.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Attachment {
     /// The model.
     pub model: ResRef,
     /// The name of the node it hangs on.
-    pub node: String,
+    pub node: &'static str,
+    /// The texture that takes the place of the model's own.
+    pub texture: Option<ResRef>,
+    /// Whether it also plays the clips of the body it hangs on, as heads do.
+    pub follows: bool,
+    /// The clips of its own, in the order of [`Instance::motions`].
+    pub motions: Vec<Motion>,
+}
+
+impl Default for Instance {
+    fn default() -> Self {
+        Self {
+            object: ObjectId::INVALID,
+            model: ResRef::default(),
+            texture: None,
+            place: Place::default(),
+            scale: 1.0,
+            opacity: 1.0,
+            motions: Vec::new(),
+            clips_of: None,
+            attachments: Vec::new(),
+        }
+    }
 }
 
 /// A light.

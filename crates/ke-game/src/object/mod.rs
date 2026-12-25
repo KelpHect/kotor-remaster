@@ -57,6 +57,7 @@ pub(crate) use sounds::Noise;
 pub use store::{Objects, Origin};
 pub use touch::Touch;
 
+use crate::animation;
 use crate::clock::Time;
 use crate::combat::Harm;
 use crate::content::Content;
@@ -116,6 +117,8 @@ pub struct Object {
     pub last: Last,
     /// When its heartbeat script ran last. Creatures have their own rhythm in [`Creature::routine`].
     pub heartbeat: Option<Time>,
+    /// What it does with its body.
+    pub animation: animation::State,
 }
 
 impl Object {
@@ -144,6 +147,7 @@ impl Object {
             tasks: Tasks::default(),
             last: Last::default(),
             heartbeat: None,
+            animation: animation::State::default(),
         }
     }
 

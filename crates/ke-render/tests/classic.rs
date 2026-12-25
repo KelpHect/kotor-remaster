@@ -103,10 +103,8 @@ fn objects_move_between_two_steps() {
         instances: vec![Instance {
             object: ObjectId::new(7),
             model: name("thing"),
-            place: Place { position: Vec3::new(x, 0.0, 0.0), bearing: 0.0 },
-            visible: true,
-            motion: None,
-            attachments: Vec::new(),
+            place: Place { position: Vec3::new(x, 0.0, 0.0), ..Place::default() },
+            ..Instance::default()
         }],
         ..Snapshot::default()
     };

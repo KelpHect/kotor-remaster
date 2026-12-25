@@ -1,0 +1,410 @@
+//! What bodies do: which clips play for what the rules want, one after the other.
+
+mod common;
+
+use common::{Code, Play, resref};
+use ke_formats::model::{Clip, ClipList, Event};
+use ke_formats::{Game, ResId, ResType, TwoDa};
+use ke_frame::{Motion, ObjectId, Place};
+use ke_game::animation::{self, Ambient, Animation};
+use ke_game::event::{Event as Happening, What};
+use ke_game::object::{Creature, Kind};
+use ke_game::placeable::Pose;
+use ke_game::{World, snapshot, step};
+use ke_math::Vec3;
+use ke_script::Action;
+
+/// The clips that the tests need: row, name, and s(tationary), p(ause), w(alking), r(unning), l(ooping), o(nce), t(op),
+/// h(ides items), d(ialogue).
+const ROWS: [(usize, &str, &str); 44] = [
+    (0, "walk", "w"),
+    (1, "walkinj", "w"),
+    (2, "run", "r"),
+    (5, "stealth", "w"),
+    (6, "pause1", "spl"),
+    (8, "pauseinj", "spl"),
+    (10, "hturnr", "so"),
+    (11, "hturnl", "so"),
+    (12, "pausesh", "spo"),
+    (13, "pausebrd", "spo"),
+    (15, "pausepsn", "spl"),
+    (18, "listen", "sl"),
+    (20, "sitdown", "so"),
+    (23, "kneel", "so"),
+    (24, "meditate", "sl"),
+    (25, "tlknorm", "sl"),
+    (31, "greeting", "so"),
+    (47, "unlockdr", "soh"),
+    (75, "whirlwind", "sl"),
+    (76, "sleep", "sl"),
+    (79, "prone", "sl"),
+    (80, "die", "so"),
+    (81, "dead", "sl"),
+    (85, "g1y1", "sod"),
+    (86, "g1z1", "so"),
+    (249, "g8r1", "sl"),
+    (253, "cwalk", "w"),
+    (256, "cpause1", "spl"),
+    (274, "cdie", "so"),
+    (275, "cdead", "sl"),
+    (304, "default", "spl"),
+    (307, "dead", "sl"),
+    (308, "on", "sl"),
+    (310, "open", "sl"),
+    (311, "close", "sl"),
+    (312, "close2open", "so"),
+    (313, "open2close", "so"),
+    (331, "opened1", "sl"),
+    (333, "closed", "sl"),
+    (334, "opening1", "so"),
+    (336, "closing1", "so"),
+    (355, "fblock", "sot"),
+    (357, "pause2", "spo"),
+    (381, "getupdead", "so"),
+];
+
+fn table(play: &mut Play, name: &str, text: &str) {
+    let table = TwoDa::read(text.as_bytes()).expect("a table");
+    play.content.insert(ResId::new(resref(name), ResType::TWO_DA), table);
+}
+
+/// A person, a beast, a door and a box, whose clips are as many seconds long as given here.
+fn world(game: Game) -> Play {
+    let mut play = Play::new(game);
+    let mut text =
+        "2DA V2.0\n\nname stationary pause walking running looping fireforget overlay hideequippeditems dialog\n"
+            .to_owned();
+    for row in 0..=400 {
+        let (name, flags) =
+            ROWS.iter().find(|(at, ..)| *at == row).map_or(("****", ""), |(_, name, flags)| (name, flags));
+        let cells = "spwrlothd".chars().map(|flag| if flags.contains(flag) { " 1" } else { " 0" });
+        text += &format!("{row} {name}{}\n", cells.collect::<String>());
+    }
+    table(&mut play, "animations", &text);
+    let looks = "modeltype race modela normalhead driveanimwalk driveanimrun disableinjuredanim";
+    let rows = "0 F p_man **** **** 1.6 5.4 0\n1 S c_beast **** **** 2 6 1\n";
+    table(&mut play, "appearance", &format!("2DA V2.0\n\n{looks}\n{rows}"));
+    table(&mut play, "genericdoors", "2DA V2.0\n\nmodelname\n0 door_a\n");
+    table(&mut play, "placeables", "2DA V2.0\n\nmodelname hostile\n0 plc_box 0\n");
+    let talk = "2DA V2.0\n\nlooping fireforget dialog overlay\n";
+    let talks = (0..=40).map(|row| format!("{row} {}\n", if row == 38 { "1 0 1 1" } else { "0 0 0 0" }));
+    table(&mut play, "dialoganimations", &format!("{talk}{}", talks.collect::<String>()));
+
+    let mut clips = |model: &str, supermodel: Option<&str>, clips: &[(&str, f32)]| {
+        let clip = |(name, length): &(&str, f32)| Clip {
+            name: (*name).into(),
+            length: *length,
+            transition: 0.25,
+            events: if *name == "opening1" { vec![Event { time: 0.75, name: "Door".into() }] } else { Vec::new() },
+        };
+        let list = ClipList { supermodel: supermodel.map(resref), clips: clips.iter().map(clip).collect() };
+        play.content.insert_clips(resref(model), list);
+    };
+    clips("p_man", Some("s_man"), &[]);
+    let man = [
+        ("pause1", 3.0),
+        ("pauseinj", 3.0),
+        ("walk", 1.0),
+        ("walkinj", 2.0),
+        ("stealth", 1.0),
+        ("run", 0.5),
+        ("tlknorm", 4.0),
+        ("listen", 4.0),
+        ("greeting", 2.0),
+        ("hturnl", 1.0),
+        ("hturnr", 1.0),
+        ("pausesh", 1.0),
+        ("pausebrd", 1.0),
+        ("pause2", 1.0),
+        ("pausepsn", 2.0),
+        ("kneel", 1.5),
+        ("meditate", 2.0),
+        ("sleep", 2.0),
+        ("prone", 0.0),
+        ("die", 2.0),
+        ("dead", 0.0),
+        ("getupdead", 3.0),
+        ("g1y1", 0.5),
+        ("g1z1", 1.0),
+        ("g8r1", 1.0),
+        ("fblock", 1.0),
+        ("unlockdr", 1.5),
+        ("cut002w", 1.0),
+    ];
+    clips("s_man", None, &man);
+    clips("c_beast", None, &[("cpause1", 2.0), ("cwalk", 1.0), ("cdie", 1.0), ("cdead", 0.0)]);
+    clips("door_a", None, &[("closed", 0.0), ("opened1", 0.0), ("opening1", 1.5), ("closing1", 1.0)]);
+    clips("plc_box", None, &[("default", 0.0), ("open", 0.0), ("close", 0.0), ("close2open", 0.5), ("on", 1.0)]);
+    play
+}
+
+impl Play {
+    fn man(&mut self) -> ObjectId {
+        let id = self.creature("man", 7.0);
+        let object = self.world.objects.get_mut(id).expect("it is there");
+        (object.hit_points, object.max_hit_points) = (10, 10);
+        id
+    }
+
+    fn set(&mut self, id: ObjectId, animation: Animation) {
+        animation::set(&mut self.world, &self.content, id, animation, 1.0);
+    }
+
+    fn steps(&mut self, count: u32) {
+        (0..count).for_each(|_| drop(self.step()));
+    }
+
+    /// What moves the model after the last step.
+    fn motions(&self, id: ObjectId) -> Vec<Motion> {
+        let picture = snapshot(&self.world, &self.content);
+        let instance = picture.instances.into_iter().find(|instance| instance.object == id);
+        instance.expect("it is in the picture").motions
+    }
+
+    /// The clips that go on, by their names.
+    fn clips(&self, id: ObjectId) -> Vec<String> {
+        let now = self.world.clock.step();
+        let goes_on = |motion: &Motion| motion.cut.is_none_or(|step| step > now) && motion.fade.is_none();
+        self.motions(id).iter().filter(|motion| goes_on(motion)).map(|motion| motion.clip.to_string()).collect()
+    }
+
+    /// Makes steps, and lists the clip that moves the whole body every time it changes, with the step.
+    fn course(&mut self, id: ObjectId, count: u32) -> Vec<(u32, String)> {
+        let mut course: Vec<(u32, String)> = Vec::new();
+        for step in 1..=count {
+            self.step();
+            let clip = self.clips(id).remove(0);
+            if course.last().is_none_or(|(_, last)| *last != clip) {
+                course.push((step, clip));
+            }
+        }
+        course
+    }
+}
+
+fn course(steps: &[(u32, &str)]) -> Vec<(u32, String)> {
+    steps.iter().map(|(step, clip)| (*step, (*clip).to_owned())).collect()
+}
+
+#[test]
+fn everybody_stands_about_in_a_way_of_its_own() {
+    let mut play = world(Game::K1);
+    let man = play.man();
+    let beast = play.place(Kind::Creature(Box::new(Creature { appearance: 1, ..Creature::default() })), "beast", 1.0);
+    let door = play.place(Kind::Door(Box::default()), "door", 2.0);
+    let thing = play.place(Kind::Placeable(Box::default()), "box", 3.0);
+    play.set(door, Animation::CLOSED);
+    play.step();
+    assert_eq!(
+        [man, beast, door, thing].map(|id| play.clips(id).remove(0)),
+        ["pause1", "cpause1", "closed", "default"]
+    );
+    let [motion] = play.motions(man)[..] else { panic!("one clip") };
+    assert!(motion.looping && !motion.overlay);
+    assert_eq!((motion.blend, motion.speed, motion.since), (0.0, 1.0, 1), "it was never in another pose");
+}
+
+#[test]
+fn a_walk_begins_as_far_into_its_clip_as_the_pause_had_come() {
+    let mut play = world(Game::K1);
+    let man = play.man();
+    play.steps(91);
+    play.set(man, Animation::WALK);
+    play.step();
+    let motions = play.motions(man);
+    let [pause, walk] = motions[..] else { panic!("{motions:?}") };
+    assert_eq!((pause.cut, walk.since, walk.blend), (Some(92), 92, 0.25));
+    // 91 steps are half of three seconds, and half of the walk's one.
+    assert!((walk.from - 0.505).abs() < 0.01, "{}", walk.from);
+    play.steps(16);
+    assert_eq!(play.motions(man).len(), 1, "nothing of the pause is left");
+    play.set(man, Animation::PAUSE);
+    play.step();
+    assert_eq!(play.clips(man), ["pause1"]);
+}
+
+/// K1 0x0063e930: between two loops there is what a body has to do to get from one to the other.
+#[test]
+fn a_body_falls_before_it_lies_and_gets_up_before_it_stands() {
+    let mut play = world(Game::K1);
+    let man = play.man();
+    play.step();
+    play.world.objects.get_mut(man).expect("it is there").hit_points = 0;
+    animation::set_ambient(&mut play.world, &play.content, man, Ambient::Dead);
+    assert_eq!(play.course(man, 200), course(&[(1, "die"), (122, "dead")]));
+    assert_eq!(play.motions(man)[0].clip, resref("dead"));
+    play.set(man, Animation::WALK);
+    assert_eq!(play.course(man, 2), course(&[(1, "dead")]), "the dead don't walk");
+    play.world.objects.get_mut(man).expect("it is there").hit_points = 5;
+    animation::set_ambient(&mut play.world, &play.content, man, Ambient::None);
+    assert_eq!(play.course(man, 200), course(&[(1, "getupdead"), (182, "pause1")]));
+}
+
+#[test]
+fn a_fall_is_followed_by_getting_up() {
+    let mut play = world(Game::K1);
+    let man = play.man();
+    animation::set_ambient(&mut play.world, &play.content, man, Ambient::InWhirlwind);
+    play.step();
+    animation::set_ambient(&mut play.world, &play.content, man, Ambient::None);
+    // Half a second for the fall. Getting up has to be over a second after the fall began.
+    assert_eq!(play.course(man, 100), course(&[(1, "g1y1"), (32, "g1z1"), (62, "pause1")]));
+}
+
+#[test]
+fn talking_plays_on_top_of_standing_about() {
+    let mut play = world(Game::K1);
+    let man = play.man();
+    play.step();
+    let is_acting = |play: &Play| animation::is_acting(&play.world, &play.content, man);
+    animation::act(&mut play.world, &play.content, man, Animation::TALK);
+    play.step();
+    assert_eq!((play.clips(man), is_acting(&play)), (vec!["pause1".to_owned(), "tlknorm".to_owned()], true));
+    assert!(play.motions(man)[1].overlay && play.motions(man)[1].looping);
+    animation::act(&mut play.world, &play.content, man, Animation::GREETING);
+    play.step();
+    assert_eq!(play.clips(man), ["pause1", "greeting"]);
+    play.steps(150);
+    assert_eq!((play.clips(man), is_acting(&play)), (vec!["pause1".to_owned()], false));
+    // This one leads through the whole area, so it doesn't matter where the man stands.
+    let place = |play: &Play| snapshot(&play.world, &play.content).instances[0].place;
+    assert_eq!(place(&play).position, Vec3::new(7.0, 0.0, 0.0));
+    animation::act(&mut play.world, &play.content, man, Animation(1201));
+    play.step();
+    assert_eq!((play.clips(man), is_acting(&play)), (vec!["cut002w".to_owned()], true));
+    assert_eq!(place(&play), Place::default());
+    animation::stop_acting(&mut play.world, &play.content, man);
+    play.step();
+    assert_eq!((play.clips(man), is_acting(&play)), (vec!["pause1".to_owned()], false));
+}
+
+#[test]
+fn doors_and_boxes_open_before_they_are_open() {
+    let mut play = world(Game::K1);
+    let door = play.place(Kind::Door(Box::default()), "door", 2.0);
+    let thing = play.place(Kind::Placeable(Box::default()), "box", 3.0);
+    let before = play.creature("before", 4.0);
+    play.world.objects.get_mut(door).expect("it is there").orientation = Vec3::X;
+    let post = |play: &mut Play, what| {
+        let due = play.world.clock.now();
+        play.world.events.post(Happening { due, caller: before, target: door, what });
+    };
+    let pose = |play: &mut Play, pose| {
+        let object = play.world.objects.get_mut(thing).expect("it is there");
+        object.placeable_mut().expect("a placeable").pose = pose;
+    };
+    pose(&mut play, Pose::Closed);
+    play.step();
+    assert_eq!(
+        [door, thing].map(|id| play.clips(id).remove(0)),
+        ["closed", "close"],
+        "that is how they stand at first"
+    );
+    post(&mut play, What::Open);
+    assert_eq!(play.course(door, 120), course(&[(1, "opening1"), (92, "opened1")]));
+    post(&mut play, What::Close);
+    assert_eq!(play.course(door, 120), course(&[(1, "closing1"), (62, "closed")]));
+    pose(&mut play, Pose::Open);
+    assert_eq!(play.course(thing, 120), course(&[(1, "close2open"), (32, "open")]));
+
+    let object = play.world.objects.get(door).expect("it is there");
+    let millis = |animation| animation::millis(&play.content, object, animation);
+    assert_eq!((millis(Animation::DOOR_OPENS), millis(Animation::CLOSED)), (1500, 0));
+    let until = |animation, event| animation::millis_to(&play.content, object, animation, event);
+    assert_eq!((until(Animation::DOOR_OPENS, "door"), until(Animation::DOOR_SHUTS, "door")), (750, 1000));
+}
+
+/// K1 0x004f0d70 and 0x004eff30.
+#[test]
+fn whoever_is_wounded_limps_and_whoever_sneaks_is_careful() {
+    let mut play = world(Game::K1);
+    let man = play.man();
+    play.world.objects.get_mut(man).expect("it is there").hit_points = 1;
+    play.steps(2);
+    assert_eq!(play.clips(man), ["pauseinj"]);
+    play.set(man, Animation::WALK);
+    play.step();
+    assert_eq!(play.clips(man), ["walkinj"]);
+    let object = play.world.objects.get_mut(man).expect("it is there");
+    object.hit_points = 2;
+    object.creature_mut().expect("a creature").manner.sneaks = true;
+    play.set(man, Animation::WALK);
+    play.step();
+    assert_eq!(play.clips(man), ["stealth"], "a fifth is enough");
+}
+
+#[test]
+fn a_creature_stands_ready_for_a_fight() {
+    let mut play = world(Game::K1);
+    let man = play.man();
+    play.step();
+    animation::set_ready(&mut play.world, &play.content, man, true);
+    play.steps(2);
+    assert_eq!(play.clips(man), ["g8r1"]);
+    animation::set_ready(&mut play.world, &play.content, man, false);
+    play.steps(2);
+    assert_eq!(play.clips(man), ["pause1"]);
+}
+
+/// K1 0x0061ad60: after one to two and a half minutes it moves its head or scratches it, and then every 15 to 30 seconds.
+#[test]
+fn whoever_stands_about_for_long_gets_bored() {
+    let mut play = world(Game::K1);
+    let man = play.man();
+    let course = play.course(man, 60 * 240);
+    let gestures: Vec<_> = course.iter().filter(|(_, clip)| clip != "pause1").collect();
+    assert!((3600..=9060).contains(&gestures[0].0), "{gestures:?}");
+    for pair in gestures.windows(2) {
+        assert!((900..=1900).contains(&(pair[1].0 - pair[0].0)), "{gestures:?}");
+    }
+    let kinds = ["hturnl", "hturnr", "pausesh", "pausebrd", "pause2"];
+    assert!(gestures.iter().all(|(_, clip)| kinds.contains(&clip.as_str())), "{gestures:?}");
+}
+
+#[test]
+fn scripts_let_somebody_do_something_for_a_time() {
+    let mut play = world(Game::K1);
+    let man = play.man();
+    play.step();
+    // Meditating for two seconds, and going on with it for a greeting. The loop has a way down and a way up.
+    let task =
+        |code: Code, constant, seconds| code.float(seconds).float(1.0).int(constant).call(Action::ActionPlayAnimation);
+    play.printed(man, task(task(Code::new(), 3, 2.0), 106, 0.0));
+    assert_eq!(play.course(man, 400), course(&[(1, "kneel"), (90, "meditate"), (240, "kneel"), (331, "pause1")]));
+    // For ever, and at once.
+    play.printed(man, task(Code::new(), 22, -1.0));
+    play.steps(500);
+    assert_eq!(play.clips(man), ["sleep"]);
+    play.printed(man, task(Code::new(), 100, -1.0));
+    assert_eq!(play.clips(man), ["sleep"], "what is done once needs a time");
+    play.printed(man, Code::new().float(0.0).float(2.0).int(106).call(Action::PlayAnimation));
+    play.step();
+    let greeting = *play.motions(man).last().expect("it greets");
+    assert_eq!((greeting.clip, greeting.overlay, greeting.speed), (resref("greeting"), true, 1.0));
+}
+
+#[test]
+fn a_box_answers_to_other_numbers() {
+    let mut play = world(Game::K1);
+    let thing = play.place(Kind::Placeable(Box::default()), "box", 3.0);
+    play.step();
+    play.printed(thing, Code::new().float(0.0).float(1.0).int(200).call(Action::ActionPlayAnimation));
+    play.steps(120);
+    assert_eq!(play.clips(thing), ["on"]);
+}
+
+#[test]
+fn what_bodies_do_goes_on_after_loading() {
+    let mut play = world(Game::K1);
+    let man = play.man();
+    play.step();
+    play.set(man, Animation::MEDITATE);
+    play.steps(40);
+    let mut other = World::restore(&play.world.store()).expect("the file is whole");
+    for _ in 0..200 {
+        play.step();
+        step(&mut other, &play.content, &Default::default(), &mut Default::default());
+    }
+    assert_eq!(play.world, other);
+    assert_eq!(play.clips(man), ["meditate"]);
+}

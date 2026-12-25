@@ -6,6 +6,7 @@ use std::sync::{Arc, OnceLock};
 use ke_formats::area::{Are, Git};
 use ke_formats::gff::{Gender, Gff, LocString};
 use ke_formats::ifo::Ifo;
+use ke_formats::model::ClipList;
 use ke_formats::objects::{Source, Utc, Utd, Ute, Uti, Utm, Utp, Uts, Utt};
 use ke_formats::{
     CodePage, FormatError, Game, Lyt, ReadError, ResId, ResRef, ResType, Resources, TalkTable, TwoDa, Walkmesh,
@@ -14,6 +15,8 @@ use ke_frame::Words;
 use ke_rules::Rules;
 use ke_script::{Program, Text};
 
+use crate::animation::{Models, Rows};
+use crate::appearance::Looks;
 use crate::ground::Ground;
 use crate::module;
 use crate::object::Meshes;
@@ -30,6 +33,9 @@ pub struct Content {
     rules: OnceLock<Option<Rules>>,
     ground: OnceLock<Option<Ground>>,
     meshes: OnceLock<Meshes>,
+    looks: OnceLock<Looks>,
+    animations: OnceLock<Rows>,
+    models: Models,
 }
 
 struct Entry {
@@ -137,6 +143,9 @@ impl Content {
             rules: OnceLock::new(),
             ground: OnceLock::new(),
             meshes: OnceLock::new(),
+            looks: OnceLock::new(),
+            animations: OnceLock::new(),
+            models: Models::default(),
         }
     }
 
@@ -155,7 +164,28 @@ impl Content {
             }
         }
         content.read_ground(resources)?;
+        content.read_models(resources)?;
         Ok(content)
+    }
+
+    /// Reads what the models say about their clips that creatures, doors and placeables can have. A script can make any of
+    /// them, or change the looks of somebody.
+    fn read_models(&mut self, resources: &Resources) -> Result<(), ReadError> {
+        let mut open: Vec<ResRef> = self.looks().models().collect();
+        while let Some(model) = open.pop() {
+            let id = ResId::new(model, ResType::MDL);
+            if self.models.contains(model) || resources.find(id).is_none() {
+                continue;
+            }
+            match ClipList::read(&resources.read(id)?) {
+                Ok(clips) => {
+                    open.extend(clips.supermodel);
+                    self.models.insert(model, clips);
+                }
+                Err(error) => ke_log::error!("{id}: {error}"),
+            }
+        }
+        Ok(())
     }
 
     /// Reads the layout of the module's area and the walkmeshes of its rooms. The game has thousands of these files, and only
@@ -251,6 +281,26 @@ impl Content {
     /// The walkmeshes of all kinds of doors and placeables.
     pub(crate) fn meshes(&self) -> &Meshes {
         self.meshes.get_or_init(|| Meshes::new(self))
+    }
+
+    /// What the tables say about how things look.
+    pub(crate) fn looks(&self) -> &Looks {
+        self.looks.get_or_init(|| Looks::read(|name| self.table(name)))
+    }
+
+    /// How the clips of bodies are played.
+    pub(crate) fn animations(&self) -> &Rows {
+        self.animations.get_or_init(|| Rows::read(self.table("animations"), self.table("dialoganimations")))
+    }
+
+    /// The clips of the models.
+    pub(crate) fn models(&self) -> &Models {
+        &self.models
+    }
+
+    /// Takes in what a model says about its clips.
+    pub fn insert_clips(&mut self, model: ResRef, clips: ClipList) {
+        self.models.insert(model, clips);
     }
 
     /// The page of the letters in the files. Without texts it is that of English.

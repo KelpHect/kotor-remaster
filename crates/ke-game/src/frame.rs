@@ -2,14 +2,18 @@
 //!
 //! Both are copies, made only when somebody wants them, so a game without a window doesn't pay for them.
 
+use std::f32::consts::FRAC_PI_2;
+
 use ke_formats::area::Are;
 use ke_formats::{ResId, ResRef, ResType, Rgb};
-use ke_frame::{AreaSettings, Attachment, Fog, Instance, InterfaceView, MemberView, Place, Snapshot};
-use ke_math::Vec3;
+use ke_frame::{AreaSettings, Attachment, Fog, Instance, InterfaceView, MemberView, Motion, Place, Snapshot};
 use ke_math::real::atan2;
+use ke_math::{Quat, Vec3};
 
+use crate::animation::Play;
+use crate::appearance;
 use crate::content::Content;
-use crate::object::{Creature, Object};
+use crate::object::Object;
 use crate::output::Output;
 use crate::world::World;
 
@@ -52,35 +56,35 @@ fn area(name: ResRef, content: &Content) -> AreaSettings {
 
 /// How an object is drawn. Waypoints, sounds and the like aren't.
 fn instance(object: &Object, content: &Content) -> Option<Instance> {
-    let (model, attachments) = if let Some(creature) = object.creature() {
-        body(creature, content)?
+    let (model, head) = if let Some(creature) = object.creature() {
+        (appearance::body_model(creature, content)?, appearance::head_model(creature, content))
     } else if let Some(door) = object.door() {
-        (model(content, "genericdoors", door.appearance, "modelname")?, Vec::new())
+        (appearance::door_model(door, content)?, None)
     } else {
-        (model(content, "placeables", object.placeable()?.appearance, "modelname")?, Vec::new())
+        (appearance::placeable_model(object.placeable()?, content)?, None)
     };
-    let direction = object.orientation;
-    let bearing = atan2(direction.y.into(), direction.x.into()) as f32;
-    let place = Place { position: object.position(), bearing };
-    Some(Instance { object: object.id(), model, place, visible: true, motion: None, attachments })
+    let place = if object.animation.now().is_out_of_place() {
+        Place::default()
+    } else {
+        Place { position: object.position(), turn: turn(object.orientation) }
+    };
+    let head = head.map(|model| Attachment { model, node: "headhook", follows: true, ..Attachment::default() });
+    Some(Instance {
+        object: object.id(),
+        model,
+        place,
+        motions: object.animation.plays().iter().map(motion).collect(),
+        attachments: head.into_iter().collect(),
+        ..Instance::default()
+    })
 }
 
-/// The models of a creature. Appearances of type B have a body for each kind of armour and a separate head; all others are
-/// one model (K1 0x00698a40).
-fn body(creature: &Creature, content: &Content) -> Option<(ResRef, Vec<Attachment>)> {
-    let table = content.table("appearance")?;
-    let row = usize::try_from(creature.appearance).ok()?;
-    let is_simple = !table.text(row, table.column("modeltype"))?.eq_ignore_ascii_case("b");
-    if is_simple {
-        return Some((model(content, "appearance", creature.appearance, "race")?, Vec::new()));
-    }
-    let head = table.int(row, table.column("normalhead")).and_then(|head| model(content, "heads", head, "head"));
-    let head = head.map(|model| Attachment { model, node: "headhook".to_owned() });
-    Some((model(content, "appearance", creature.appearance, "modela")?, head.into_iter().collect()))
+/// The turn of a model that looks this way. Models are made to look along +Y.
+fn turn(direction: Vec3) -> Quat {
+    Quat::from_rotation_z(atan2(direction.y.into(), direction.x.into()) as f32 - FRAC_PI_2)
 }
 
-/// A cell that names a model.
-fn model(content: &Content, table: &str, row: i32, column: &str) -> Option<ResRef> {
-    let table = content.table(table)?;
-    ResRef::new(table.text(usize::try_from(row).ok()?, table.column(column))?)
+fn motion(play: &Play) -> Motion {
+    let Play { clip, since, from, speed, looping, overlay, blend, weight, fade, cut, length: _ } = *play;
+    Motion { clip, since, from, speed, looping, overlay, blend, weight, fade, cut }
 }

@@ -1,6 +1,7 @@
 use ke_frame::{Command, StepInput};
 use ke_script::Machine;
 
+use crate::animation;
 use crate::area::Destination;
 use crate::combat;
 use crate::content::Content;
@@ -15,7 +16,7 @@ use crate::world::World;
 /// Brings the world forward by one sixtieth of a second.
 ///
 /// Within a step the original's order holds (K1 0x004babb0): what the player asked for, then the turns of all objects
-/// with the events between them, then the module and the area. The result depends on nothing but the arguments.
+/// with the events between them, then the module and the area, and at last what their bodies show of it. The result depends on nothing but the arguments.
 ///
 /// When [`World::destination`] is set afterwards, the party leaves: load the content of that module and give it to
 /// [`module::open`](crate::module::open) before the next step.
@@ -32,6 +33,7 @@ pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mu
     turn::run_module(&mut ctx);
     door::settle(&mut ctx);
     module::finish_opening(ctx.world, content);
+    animation::advance(&mut ctx);
     module::leave(&mut ctx);
 }
 

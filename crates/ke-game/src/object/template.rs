@@ -12,6 +12,7 @@ use ke_rules::{Equipment, Sheet};
 
 use super::{Creature, Hook, Hooks, Item, Kind, Lock, Object, direction};
 use crate::ai::{Routine, Senses};
+use crate::animation::Manner;
 use crate::content::Content;
 use crate::door::{Door, Leaf};
 use crate::module::Passage;
@@ -54,6 +55,7 @@ pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Op
         encounter: ObjectId::INVALID,
         routine,
         inside: Vec::new(),
+        manner: Manner::stored(from.state.ambient_animation),
     };
     let mut object = Object::new(Kind::Creature(Box::new(part)), content.encode(&from.tag));
     let CreatureScripts {

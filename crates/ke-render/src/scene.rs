@@ -16,10 +16,10 @@ mod view;
 use std::collections::BTreeMap;
 
 use ke_assets::{AnyHandle, Assets};
-use ke_frame::{Instance, ObjectId, Place, Snapshot};
+use ke_frame::{Instance, ObjectId, Snapshot};
 use ke_gpu::{Device, ViewIndex};
 use ke_graph::{BufferId, Frame, Pass, TextureId};
-use ke_math::{Affine3, Quat, Vec3};
+use ke_math::{Affine3, Vec3};
 
 use crate::rows::{Copies, Table};
 use crate::{RenderError, Shot};
@@ -237,7 +237,7 @@ impl<'f> SceneTables<'f> {
 
 /// Where an object is between two steps.
 fn blend(before: &Instance, after: &Instance, fraction: f32) -> Affine3 {
-    let turn = |place: &Place| Quat::from_rotation_z(place.bearing);
-    let position = before.place.position.lerp(after.place.position, fraction);
-    Affine3::from_rotation_translation(turn(&before.place).slerp(turn(&after.place), fraction), position)
+    let (before, after) = (before.place, after.place);
+    let position = before.position.lerp(after.position, fraction);
+    Affine3::from_rotation_translation(before.turn.slerp(after.turn, fraction), position)
 }

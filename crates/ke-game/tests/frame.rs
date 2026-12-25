@@ -41,9 +41,11 @@ fn everything_that_has_a_model_is_in_the_picture() {
     let seen: Vec<_> = picture.instances.iter().map(|instance| (instance.object, instance.model.as_str())).collect();
     assert_eq!(seen, [(human, "p_body"), (door, "door_a"), (droid, "n_droid"), (thing, "plc_box")]);
     let heads = &picture.instances[0].attachments;
-    assert_eq!((heads[0].model, heads[0].node.as_str(), heads.len()), (resref("p_head"), "headhook", 1));
+    assert_eq!((heads[0].model, heads[0].node, heads.len()), (resref("p_head"), "headhook", 1));
     let place = picture.instances[2].place;
-    assert_eq!((place.position.x, place.bearing), (3.0, std::f32::consts::FRAC_PI_2));
+    assert_eq!((place.position.x, place.turn * Vec3::Y), (3.0, Vec3::Y), "a model looks along +Y by itself");
+    let ahead = picture.instances[0].place.turn * Vec3::Y;
+    assert!(ahead.distance(Vec3::X) < 1e-6, "{ahead:?}");
 }
 
 #[test]

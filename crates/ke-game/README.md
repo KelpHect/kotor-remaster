@@ -37,7 +37,8 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 | saves | `saves/` | `World::store` and `restore`; not the original's files |
 | minigames | `minigames/` | nothing yet |
 | character creation, level-up | `growth/` | nothing yet, apart from `module::add_player` |
-| what others see | `output.rs`, `frame.rs`, `trace.rs` | models and their places, party, first sounds, the record of a run |
+| bodies | `animation/`, `appearance.rs` | which clips play on creatures, doors and placeables, one after the other, and which models they have; no speeds of walking and no weapons yet |
+| what others see | `output.rs`, `frame.rs`, `trace.rs` | models with their places and clips, party, first sounds, the record of a run |
 
 ## How to
 
@@ -76,6 +77,12 @@ triggers, encounters, doors and effects whose ground it left or came to. `Object
 `area::enter` brings an object into the area; the area runs its script for `Arrival::New` only, which is not for creatures
 that a script or the party brings in. Who walks up to a door or a trigger to go through, or clicks it, sends it
 `Signal::Click`. An object on whose ground something happens has a `Region` in `Area::regions`.
+
+**Let a body do something.** `animation::set` says what an object does from now on, or once: `Animation::WALK`,
+`Animation::DODGE`. The number means the same for all bodies; the clip follows from the model, the weapon and the wounds.
+`set_ready` is for whoever draws its weapons, `set_ambient` for who lies, sleeps or sways instead of standing about.
+`millis` tells how long the clip takes, and `millis_to` when something happens in it. What plays between two loops, and how
+one blends into the other, needs no help.
 
 **Cause something.** Where the original posts an event without delay, use `Events::signal` or `Events::post`: it happens in
 the same step, before the next object has its turn, and ends the round of the level. Where it runs a script directly, use

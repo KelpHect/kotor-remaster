@@ -6,6 +6,7 @@ use ke_script::Action;
 
 use super::Object;
 use crate::ai::Routine;
+use crate::animation::Manner;
 use crate::content::Content;
 use crate::script::{Ctx, Table};
 use crate::world::World;
@@ -33,6 +34,8 @@ pub struct Creature {
     pub routine: Routine,
     /// The triggers, encounters, doors and effects that know that it is on their ground.
     pub inside: Vec<ObjectId>,
+    /// How it holds itself.
+    pub manner: Manner,
 }
 
 impl Default for Creature {
@@ -48,6 +51,7 @@ impl Default for Creature {
             encounter: ObjectId::INVALID,
             routine: Routine::default(),
             inside: Vec::new(),
+            manner: Manner::default(),
         }
     }
 }
