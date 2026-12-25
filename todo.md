@@ -47,7 +47,7 @@ The gameplay items below are fixed in the C++ engine as they are found, because 
 
 ## Failing tests of the C++ engine
 
-Each one fails the same way on the build from before the December clean-up. The port must not copy these faults, so settle each against the original first.
+Most fail at the same step on the build from before the December clean-up; the two slow ones were not re-run there. The port must not copy these faults, so settle each against the original first. The tests that open an OpenGL or Vulkan window were not part of this run.
 
 - [ ] Walking stops 1 to 4 m short of the goal with nothing in the way. Probably one fault behind all of these: `kotor_family_pathfinding` (the long walk through `end_m01aa` covers 94 of 217 m), `kotor_walk_tatooine_anchorhead` (`tat_m17aa`), `kotor_walk_kashyyyk_a` and `_d` (`kas_m22ab`, `kas_m25aa`), `kotor_walk_korriban_a`, `_b` and `_c` (`korr_m33aa`, `korr_m35aa`, `korr_m39aa` at the Star Map door), `kotor_walk_unk_a` (`ebo_m41aa` at `newtransition001`).
 - [ ] `kotor_walk_kashyyyk_b` and `_c` expect a fight right after loading in `kas_m22ab` and `kas_m24aa`, but find no enemy.
