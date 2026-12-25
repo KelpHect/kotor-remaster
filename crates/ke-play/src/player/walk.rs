@@ -4,13 +4,15 @@ use std::collections::VecDeque;
 use std::f32::consts::TAU;
 
 use ke_frame::ObjectId;
+use ke_game::combat;
 use ke_game::door::Leaf;
-use ke_game::movement::{self, Obstacle};
+use ke_game::movement::{self, Footing, Line, Obstacle};
 use ke_game::object::reach::Reach;
 use ke_game::object::{Object, ObjectType};
 use ke_math::{Vec2, Vec3};
 
-use super::fight::{self, Fighting};
+use super::eyes;
+use super::fight::{Fighting, View};
 use super::using::Using;
 use super::{Hands, Progress, Sight, Work};
 use crate::route::Place;
@@ -111,13 +113,17 @@ impl Walk {
         }
         let way = match &mut self.way {
             Some(way) => way,
-            None => match look_for_way(self.end, self.stop, sight) {
-                Ok(way) => {
-                    self.is_partial = false;
-                    self.way.insert(way.into())
+            None => {
+                // The game's way can lead right through companions who stand in a corridor.
+                let around = (self.halts > 1).then(|| look_around(self.end, self.stop, sight)).flatten();
+                match around.map_or_else(|| look_for_way(self.end, self.stop, sight), Ok) {
+                    Ok(way) => {
+                        self.is_partial = false;
+                        self.way.insert(way.into())
+                    }
+                    Err(obstacle) => return self.meet(obstacle, sight),
                 }
-                Err(obstacle) => return self.meet(obstacle, sight),
-            },
+            }
         };
         while way.front().is_some_and(|point| flat(*point, place).length() < NEAR) {
             way.pop_front();
@@ -228,6 +234,55 @@ impl Walk {
     }
 }
 
+/// Helps the leader to something that he was told to use and doesn't get to by himself: the player takes the controls and
+/// walks him there.
+#[derive(Debug, Default)]
+pub(super) struct Approach {
+    /// Where the leader stands, and since when, in seconds.
+    rests: Option<(Vec3, f32)>,
+    walk: Option<Box<Walk>>,
+    tries: u32,
+}
+
+/// What the player does for the leader.
+#[derive(Debug, PartialEq)]
+pub(super) enum Help {
+    /// Nothing: he is there, or on his way.
+    Nothing,
+    Steers,
+    /// The leader is as near as the player could get him. He has to be told again what to do.
+    Done,
+}
+
+impl Approach {
+    pub(super) fn go_on(&mut self, thing: ObjectId, sight: Sight<'_>, hands: &mut Hands, elapsed: f32) -> Help {
+        /// How long the leader may stand still, in seconds, and how often the player helps.
+        const PATIENCE: f32 = 1.5;
+        const TRIES: u32 = 3;
+        if let Some(walk) = &mut self.walk {
+            if walk.go_on(sight, hands, elapsed) == Stride::Going {
+                return Help::Steers;
+            }
+            (self.walk, self.rests) = (None, None);
+            return Help::Done;
+        }
+        let place = sight.place();
+        let since = match self.rests {
+            Some((at, since)) if flat(at, place).length() < 0.2 => since,
+            _ => self.rests.insert((place, elapsed)).1,
+        };
+        let Some(Reach { place: goal, range }) = Reach::of(sight.world, sight.content, sight.leader(), thing) else {
+            return Help::Nothing;
+        };
+        if elapsed - since < PATIENCE || flat(goal, place).length() <= range + 0.3 || self.tries == TRIES {
+            return Help::Nothing;
+        }
+        self.tries += 1;
+        self.walk = Some(Box::new(Walk::to(goal, range * 0.9)));
+        Help::Steers
+    }
+}
+
 /// The way on the ground from `b` to `a`.
 fn flat(a: Vec3, b: Vec3) -> Vec2 {
     (a - b).truncate()
@@ -262,7 +317,23 @@ fn look_for_way(target: Vec3, stop: f32, sight: Sight<'_>) -> Result<Vec<Vec3>, 
             return Ok(way);
         }
     }
-    direct
+    if matches!(obstacle, Obstacle::Object(id) if is_door(id)) {
+        return direct;
+    }
+    look_around(target, stop, sight).ok_or(obstacle)
+}
+
+/// The way to a target around everything, as the player sees it.
+fn look_around(target: Vec3, stop: f32, sight: Sight<'_>) -> Option<Vec<Vec3>> {
+    let Sight { world, content, .. } = sight;
+    let (leader, from) = (sight.leader(), sight.place());
+    let can_stand = |place| movement::can_stand(world, content, leader, place);
+    let stop = if can_stand(target) { stop } else { stop.max(2.3) };
+    // When somebody stands too near, the leader steps aside first.
+    let aside =
+        if can_stand(from) { None } else { movement::safe_place(world, content, leader, from, 1.0, Line::Free) };
+    let way = eyes::look_around(aside.unwrap_or(from), target, stop, &Footing::of(world, content, leader)?)?;
+    Some(aside.into_iter().chain(way).collect())
 }
 
 /// Why the player can't do anything now.
@@ -276,7 +347,7 @@ pub(super) fn hindrance(sight: Sight<'_>) -> Option<String> {
         Some("a container or a shop is open".to_owned())
     } else if world.clock.is_paused() {
         Some("the game is paused".to_owned())
-    } else if world.is_dead(sight.leader()) {
+    } else if combat::is_out(world, sight.leader()) {
         Some("the leader is down".to_owned())
     } else {
         None
@@ -306,10 +377,14 @@ pub(super) struct Goto {
     through: bool,
     timeout: f32,
     walk: Option<Walk>,
-    /// A fight that came in between, how long all of them took, and since when the leader has gone on.
+    /// Which enemies the leader can get at.
+    view: View,
+    /// A fight that came in between, when it began, and how long all of them took, in seconds.
     fight: Option<Fighting>,
+    turned: f32,
     fought: f32,
-    calm_since: f32,
+    /// Until when the leader doesn't look back.
+    peace_until: f32,
     /// Where the goal was at the beginning. Somebody who falls on the way soon vanishes.
     known: Option<Vec3>,
     /// The module object at the beginning. Another one means that the leader went through a door.
@@ -326,28 +401,43 @@ impl Goto {
         sight: Sight<'_>,
     ) -> Self {
         let module = sight.world.module.object;
-        let (fight, fought, calm_since) = (None, 0.0, f32::NEG_INFINITY);
         let known = match &place {
             Place::Tag(tag) => find(sight, tag).map(Object::position),
             Place::Point(_) => None,
         };
-        Self { place, stop, slowly, through, timeout, walk: None, fight, fought, calm_since, known, module }
+        Self {
+            place,
+            stop,
+            slowly,
+            through,
+            timeout,
+            walk: None,
+            view: View::default(),
+            fight: None,
+            turned: 0.0,
+            fought: 0.0,
+            peace_until: 0.0,
+            known,
+            module,
+        }
     }
 
     /// Lets the leader fight when somebody attacks the party. A person doesn't leave the others behind either.
     fn turns_back(&mut self, sight: Sight<'_>, hands: &mut Hands, elapsed: f32) -> bool {
-        /// How long the leader goes on after a fight, in seconds, even when it wasn't won.
+        /// How long the leader goes on after a fight that he couldn't win, in seconds.
         const PEACE: f32 = 10.0;
-        if self.fight.is_none() && elapsed - self.calm_since >= PEACE && fight::is_attacked(sight) {
+        if self.fight.is_none() && elapsed >= self.peace_until && self.view.is_attacked(sight, elapsed) {
             self.fight = Some(Fighting::on_the_way(sight, elapsed));
-            self.calm_since = elapsed;
+            self.turned = elapsed;
         }
         let Some(fight) = &mut self.fight else { return false };
-        if matches!(fight.go_on(sight, hands, elapsed), Progress::Going) {
-            return true;
+        match fight.go_on(sight, hands, elapsed) {
+            Progress::Going => return true,
+            Progress::Done(_) => {}
+            Progress::Failed(_) => self.peace_until = elapsed + PEACE,
         }
-        self.fought += elapsed - self.calm_since;
-        (self.fight, self.walk, self.calm_since) = (None, None, elapsed);
+        self.fought += elapsed - self.turned;
+        (self.fight, self.walk) = (None, None);
         false
     }
 

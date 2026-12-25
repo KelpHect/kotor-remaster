@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::collections::btree_map::{BTreeMap, Entry};
 
 use ke_frame::{Command, ObjectId, PlayerAction};
+use ke_game::combat;
 use ke_game::faction::{self, ENEMY};
 use ke_game::movement::{self, Obstacle};
 use ke_game::object::{Object, ObjectType};
@@ -84,43 +85,24 @@ pub(super) fn is_enemy(sight: Sight<'_>, creature: &Object) -> bool {
 /// How far somebody is from the nearest member of the party that stands.
 fn distance(sight: Sight<'_>, creature: &Object) -> f32 {
     let world = sight.world;
-    let members = world.party.members().iter().filter(|member| !world.is_dead(**member));
+    let members = world.party.members().iter().filter(|member| !combat::is_out(world, **member));
     let places = members.filter_map(|member| world.objects.get(*member)).map(Object::position);
     let distances = places.map(|place| (place - creature.position()).truncate().length());
     distances.fold(f32::INFINITY, f32::min)
-}
-
-/// The nearest enemy that lives, and isn't farther than `range` metres from a member of the party.
-fn nearest<'a>(sight: Sight<'a>, range: f32, is_wanted: impl Fn(&Object) -> bool) -> Option<&'a Object> {
-    let far = |enemy: &Object| (enemy.position() - sight.place()).length();
-    let enemies = creatures(sight).filter(|creature| {
-        !sight.world.is_dead(creature.id())
-            && is_wanted(creature)
-            && is_enemy(sight, creature)
-            && distance(sight, creature) <= range
-    });
-    enemies.min_by(|a, b| far(a).total_cmp(&far(b)))
 }
 
 /// Does what is usual with the nearest target, as the key for that does: the leader attacks an enemy.
 pub(super) fn attack(sight: Sight<'_>, hands: &mut Hands) -> Progress {
     /// How far away the game looks for a target, in metres.
     const REACH: f32 = 20.0;
-    let Some(enemy) = nearest(sight, REACH, |_| true) else { return Progress::Failed("no enemy is near".to_owned()) };
+    let far = |enemy: &Object| (enemy.position() - sight.place()).length();
+    let enemies = creatures(sight).filter(|creature| {
+        !sight.world.is_dead(creature.id()) && is_enemy(sight, creature) && distance(sight, creature) <= REACH
+    });
+    let nearest = enemies.min_by(|a, b| far(a).total_cmp(&far(b)));
+    let Some(enemy) = nearest else { return Progress::Failed("no enemy is near".to_owned()) };
     hands.give(Command::Act { action: PlayerAction::Attack, target: enemy.id() });
     Progress::Done(enemy.tag().to_string())
-}
-
-/// Whether an enemy near by attacks somebody of the party.
-pub(super) fn is_attacked(sight: Sight<'_>) -> bool {
-    /// How near an enemy has to be to the party, in metres.
-    const NEAR: f32 = 20.0;
-    let party = &sight.world.party;
-    let is_after_us = |enemy: &Object| {
-        let targets = enemy.creature().map(|creature| creature.combat.targets).unwrap_or_default();
-        party.contains(targets.attacked) || party.contains(targets.chosen)
-    };
-    nearest(sight, NEAR, is_after_us).is_some()
 }
 
 /// A line that lets the player fight.
@@ -137,6 +119,7 @@ pub(super) struct Fighting {
     /// When the player last ordered an attack.
     last_order: f32,
     healing: Option<Healing>,
+    view: View,
     /// The door between the leader and an enemy that the leader opens now, and how many there were.
     door: Option<Using>,
     doors: u32,
@@ -164,7 +147,18 @@ impl Fighting {
         let counts = |id: &ObjectId| sight.world.objects.get(*id).is_none_or(|fallen| is_wanted(&how, fallen));
         let fallen = std::mem::take(&mut before.new).into_iter().filter(counts).collect();
         let (module, healing) = (sight.world.module.object, how.heal.map(Healing::new));
-        Self { how, module, met: BTreeSet::new(), fallen, calm: None, last_order: -10.0, healing, door: None, doors: 0 }
+        Self {
+            how,
+            module,
+            met: BTreeSet::new(),
+            fallen,
+            calm: None,
+            last_order: -10.0,
+            healing,
+            view: View::default(),
+            door: None,
+            doors: 0,
+        }
     }
 
     /// How it went. Whoever is no enemy any more or is gone has given up, and counts like the fallen.
@@ -175,6 +169,51 @@ impl Fighting {
         let detail = format!("{fell} fell, {gave_up} gave up, {left} are left");
         let needed = self.how.kills.unwrap_or(u32::from(!self.how.optional)) as usize;
         if is_over && fell + gave_up >= needed { Progress::Done(detail) } else { Progress::Failed(detail) }
+    }
+}
+
+/// Which enemies the leader can get at. Nobody fights with those behind a wall.
+#[derive(Debug, Default)]
+pub(super) struct View {
+    /// What the player found out about each enemy, and when, in seconds since the line began.
+    known: BTreeMap<ObjectId, (f32, bool)>,
+}
+
+impl View {
+    /// Whether an enemy near by whom the leader can get at attacks somebody of the party.
+    pub(super) fn is_attacked(&mut self, sight: Sight<'_>, elapsed: f32) -> bool {
+        /// How near an enemy has to be to the leader, in metres.
+        const NEAR: f32 = 20.0;
+        let party = &sight.world.party;
+        let is_after_us = |enemy: &Object| {
+            let targets = enemy.creature().map(|creature| creature.combat.targets).unwrap_or_default();
+            party.contains(targets.attacked) || party.contains(targets.chosen)
+        };
+        creatures(sight).any(|enemy| {
+            !sight.world.is_dead(enemy.id())
+                && is_enemy(sight, enemy)
+                && is_after_us(enemy)
+                && (enemy.position() - sight.place()).length() <= NEAR
+                && self.is_within_reach(sight, enemy, false, elapsed)
+        })
+    }
+
+    /// Doors are only opened to look for enemies, not when they may stay where they are.
+    fn is_within_reach(&mut self, sight: Sight<'_>, enemy: &Object, opens_doors: bool, elapsed: f32) -> bool {
+        /// After which time the player looks again, in seconds.
+        const AGAIN: f32 = 2.0;
+        if let Some((_, answer)) = self.known.get(&enemy.id()).filter(|(when, _)| elapsed - when < AGAIN) {
+            return *answer;
+        }
+        let Sight { world, content, .. } = sight;
+        let (leader, eyes) = (sight.leader(), Vec3::Z * 1.5);
+        let is_seen =
+            movement::sees(world, content, sight.place() + eyes, enemy.position() + eyes, [leader, enemy.id()]);
+        let answer = is_seen
+            || opens_doors && door_before(sight, enemy).is_some()
+            || movement::way(world, content, leader, sight.place(), enemy.position()).is_ok();
+        self.known.insert(enemy.id(), (elapsed, answer));
+        answer
     }
 }
 
@@ -205,7 +244,7 @@ impl Work for Fighting {
             let has_met = !self.met.is_empty() || !self.fallen.is_empty();
             return if self.how.through && has_met { Progress::Done(detail) } else { Progress::Failed(detail) };
         }
-        if world.party.members().iter().all(|member| world.is_dead(*member)) {
+        if world.party.members().iter().all(|member| combat::is_out(world, *member)) {
             return Progress::Failed("the whole party is down".to_owned());
         }
         for id in self.met.clone() {
@@ -219,6 +258,7 @@ impl Work for Fighting {
                 && is_wanted(&self.how, creature)
                 && is_enemy(sight, creature)
                 && distance(sight, creature) <= self.how.range
+                && self.view.is_within_reach(sight, creature, !self.how.optional, elapsed)
         });
         let near: Vec<&Object> = near.collect();
         self.met.extend(near.iter().map(|enemy| enemy.id()));

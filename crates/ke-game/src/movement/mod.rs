@@ -23,7 +23,7 @@ mod walk;
 
 use ke_formats::objects::Utc;
 use ke_frame::{ObjectId, StepInput};
-use ke_math::Vec3;
+use ke_math::{Vec2, Vec3};
 use ke_reflect::Reflect;
 
 use crate::content::Content;
@@ -171,6 +171,31 @@ pub fn can_stand(world: &World, content: &Content, creature: ObjectId, place: Ve
 /// them (K1 0x0050c330).
 pub fn sees(world: &World, content: &Content, from: Vec3, to: Vec3, ignored: [ObjectId; 2]) -> bool {
     View::new(world, content).is_clear(from, to, ignored)
+}
+
+/// Where a creature can go straight ahead as the area stands now, for whoever asks more than once.
+#[derive(Clone, Debug)]
+pub struct Footing<'a> {
+    terrain: Terrain<'a>,
+    walker: Walker,
+}
+
+impl<'a> Footing<'a> {
+    /// The footing of a creature that can move.
+    pub fn of(world: &World, content: &'a Content, creature: ObjectId) -> Option<Self> {
+        let walker = Walker::new(world, content, creature, ObjectId::INVALID)?;
+        Some(Self { terrain: Terrain::new(world, content), walker })
+    }
+
+    /// Whether nothing stops the creature between two places.
+    pub fn leads(&self, from: Vec3, to: Vec3) -> bool {
+        self.terrain.is_clear(&self.walker, from.truncate(), to.truncate())
+    }
+
+    /// The place on the floor at a point.
+    pub fn on_floor(&self, point: Vec2) -> Vec3 {
+        self.terrain.on_floor(point)
+    }
 }
 
 /// Everything that can hide something at the moment, for whoever looks more than once.

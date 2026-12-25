@@ -2,7 +2,7 @@
 
 use ke_frame::{Command, ItemCommand, ObjectId, PlayerAction};
 use ke_game::object::Object;
-use ke_game::view;
+use ke_game::{combat, view};
 
 use super::{Hands, Progress, Sight, Work};
 
@@ -30,7 +30,9 @@ impl Healing {
     fn patients<'a>(&self, sight: Sight<'a>) -> impl Iterator<Item = &'a Object> {
         let world = sight.world;
         let members = world.party.members().iter().filter(|member| !self.hopeless.contains(member));
-        let members = members.filter(|member| !world.is_dead(**member)).filter_map(|member| world.objects.get(*member));
+        // Nothing helps those who lie on the ground.
+        let members = members.filter(|member| !combat::is_out(world, **member));
+        let members = members.filter_map(|member| world.objects.get(*member));
         members.filter(|member| member.all_hit_points() as f32 * 100.0 <= self.below * member.max_hit_points as f32)
     }
 

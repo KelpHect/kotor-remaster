@@ -6,7 +6,8 @@ expect dialogue tar03_cand031
 autodialogue hint tar03_cand031:11=1,tar03_cand031:36=1
 partyselect Cand Carth timeout=35
 module stunt_03a timeout=60
-module tar_m08aa timeout=60
+# Nobody can skip this scene.
+module tar_m08aa timeout=200
 expect dialogue tar08_davik081 timeout=30
 idle 14
 expect party Cand
@@ -47,6 +48,7 @@ expect dialogue tar08_aacompdlg
 dialogue index 0 1 1 3 2 2 timeout=25
 # Verify the hangar opens and board after the fight.
 goto 34.99,69.53 timeout=80
+heal below=95
 use tar08_hangardoor timeout=15
 expect dialogue tar08_davik082 timeout=20
 autodialogue first

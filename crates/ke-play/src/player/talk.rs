@@ -7,7 +7,7 @@ use ke_frame::{Command, ObjectId, PlayerAction};
 use ke_game::dialogue::Talk;
 use ke_game::object::Object;
 
-use super::walk::hindrance;
+use super::walk::{Approach, Help, hindrance};
 use super::{Hands, Progress, Sight, Work, fight, seconds};
 use crate::route::{Choice, Policy};
 
@@ -144,6 +144,7 @@ pub(super) struct Calling {
     asked: Option<f32>,
     /// Since when nobody has done anything.
     done: Option<f32>,
+    approach: Approach,
 }
 
 impl Calling {
@@ -155,7 +156,7 @@ impl Calling {
         let distance = |object: &Object| (object.position() - sight.place()).truncate().length();
         let nearest = creatures.min_by(|a, b| distance(a).total_cmp(&distance(b)));
         let who = nearest.ok_or_else(|| format!("nobody with the tag {tag} is here and lives"))?.id();
-        Ok(Self { who, attacks, timeout, asked: None, done: None })
+        Ok(Self { who, attacks, timeout, asked: None, done: None, approach: Approach::default() })
     }
 }
 
@@ -190,6 +191,16 @@ impl Work for Calling {
             hands.give(Command::Act { action, target: self.who });
             return Progress::Going;
         };
+        if !is_enemy {
+            match self.approach.go_on(self.who, sight, hands, elapsed) {
+                Help::Nothing => {}
+                Help::Steers => return Progress::Going,
+                Help::Done => {
+                    (self.asked, self.done) = (None, None);
+                    return Progress::Going;
+                }
+            }
+        }
         let is_busy = world.objects.get(sight.leader()).is_some_and(|leader| !leader.tasks.is_empty());
         if is_enemy || is_busy || elapsed - asked < 0.1 {
             self.done = None;

@@ -13,7 +13,8 @@ goto 34.8,107 timeout=100
 autodialogue off
 use tar08_terminala timeout=60
 expect dialogue tar08_aacompdlg
-dialogue index 0 1 1 3 2 2 timeout=25
+# Somebody has opened the doors of the estate before this save, so the computer offers only to open the hangar.
+dialogue index 0 1 0 2 2 timeout=25
 goto 34.99,69.53 timeout=80
 use tar08_hangardoor timeout=15
 expect dialogue tar08_davik082 timeout=20

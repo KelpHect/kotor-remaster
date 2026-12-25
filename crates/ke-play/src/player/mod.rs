@@ -4,6 +4,7 @@
 //! the inputs and commands that a person's hands and screens would give. It never changes anything itself.
 
 mod company;
+mod eyes;
 mod fight;
 mod habits;
 mod look;

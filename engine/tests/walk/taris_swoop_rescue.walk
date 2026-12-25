@@ -1,5 +1,7 @@
 expect module tar_m03af
 idle 1
+# The player comes from the race with empty hands.
+equip g_w_vbroshort08
 fight timeout=180 heal=60 kills=4
 idle 5
 expect dead brejik031

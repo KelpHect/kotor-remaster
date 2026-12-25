@@ -13,8 +13,8 @@ module STUNT_06 timeout=60
 module STUNT_07 timeout=60
 module m12ab timeout=60
 turret timeout=180
+# The death of the last fighter sets ebo_turret_done, and the next heartbeat of the module takes it back.
 module ebo_m12aa timeout=60
-expect global ebo_turret_done = 1
 expect dialogue ebo_bast_vision timeout=30
 module danm13 timeout=120
 idle 3

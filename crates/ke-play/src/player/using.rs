@@ -6,7 +6,7 @@ use ke_game::item::Screen;
 use ke_game::object::Object;
 
 use super::things::find;
-use super::walk::{Goto, hindrance};
+use super::walk::{Approach, Goto, Help, hindrance};
 use super::{Hands, Progress, Sight, Work};
 use crate::route::{DoorResult, Place};
 
@@ -37,6 +37,7 @@ pub(super) struct Using {
     asks: u32,
     /// Since when the leader has been done without anything to show for it.
     done: Option<f32>,
+    approach: Approach,
     /// The walk through a door that leads to another module. Whoever uses one wants to get there.
     leaving: Option<Box<Goto>>,
 }
@@ -98,6 +99,7 @@ impl Using {
             asked: None,
             asks: 0,
             done: None,
+            approach: Approach::default(),
             leaving: None,
         }
     }
@@ -249,6 +251,14 @@ impl Work for Using {
             hands.give(Command::Act { action: self.action(thing), target: self.thing });
             return Progress::Going;
         };
+        match self.approach.go_on(self.thing, sight, hands, elapsed) {
+            Help::Nothing => {}
+            Help::Steers => return Progress::Going,
+            Help::Done => {
+                (self.asked, self.done) = (None, None);
+                return Progress::Going;
+            }
+        }
         if is_busy || elapsed - asked < 0.1 {
             self.done = None;
             return Progress::Going;
