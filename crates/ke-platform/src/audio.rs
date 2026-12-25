@@ -297,31 +297,51 @@ mod tests {
 
     use super::*;
 
-    /// How many frames a target asks for in 600 ms. They stay silent.
-    fn frames_asked_for(target: SoundTarget) -> usize {
+    /// An output that plays silence, and how many frames it has asked for.
+    fn silent(target: SoundTarget) -> (SoundOutput, Arc<AtomicUsize>) {
         let count = Arc::new(AtomicUsize::new(0));
-        let output = {
-            let count = count.clone();
-            SoundOutput::start(target, move |frames| {
-                frames.fill([0.0; 2]);
-                count.fetch_add(frames.len(), Ordering::Relaxed);
-            })
-        };
-        let output = output.expect("a thread");
-        thread::sleep(Duration::from_millis(600));
-        drop(output);
-        let asked = count.load(Ordering::Relaxed);
-        thread::sleep(Duration::from_millis(50));
-        assert_eq!(count.load(Ordering::Relaxed), asked, "nothing is asked for after the end");
-        asked
+        let asked = count.clone();
+        let output = SoundOutput::start(target, move |frames| {
+            frames.fill([0.0; 2]);
+            asked.fetch_add(frames.len(), Ordering::Relaxed);
+        });
+        (output.expect("a thread"), count)
+    }
+
+    fn wait_until(is_so: impl Fn() -> bool, otherwise: &str) {
+        let start = Instant::now();
+        while !is_so() {
+            assert!(start.elapsed() < Duration::from_secs(30), "{otherwise}");
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]
-    fn asks_for_as_much_as_time_passes_with_and_without_a_device() {
+    fn asks_for_no_more_than_time_passes_with_and_without_a_device() {
         for target in [SoundTarget::Nowhere, SoundTarget::Default] {
-            let asked = frames_asked_for(target);
-            // Machines that build the engine have no device or are busy, so this only looks at the order of magnitude.
-            assert!((9_600..96_000).contains(&asked), "{target:?}: {asked} frames");
+            let start = Instant::now();
+            let (output, count) = silent(target);
+            // 600 ms, of which a device takes a little at once. A busy machine needs longer.
+            wait_until(|| count.load(Ordering::Relaxed) >= 28_800, "it stops asking");
+            assert!(start.elapsed() > Duration::from_millis(300), "{target:?} in {:?}", start.elapsed());
+            drop(output);
+            let asked = count.load(Ordering::Relaxed);
+            thread::sleep(Duration::from_millis(50));
+            assert_eq!(count.load(Ordering::Relaxed), asked, "nothing is asked for after the end");
         }
+    }
+
+    #[test]
+    fn goes_over_to_the_device_that_windows_uses_now() {
+        let (output, count) = silent(SoundTarget::Default);
+        wait_until(|| count.load(Ordering::Relaxed) > 0, "nothing is asked for");
+        // Machines that build the engine may have none. Then it goes on without.
+        let has_device = output.is_playing();
+        let old = Some("a device that was the default one before".to_owned());
+        *lock(&output.shared.device) = old.clone();
+        wait_until(|| *lock(&output.shared.device) != old, "it stays with the old device");
+        let asked = count.load(Ordering::Relaxed);
+        wait_until(|| count.load(Ordering::Relaxed) > asked + 4800, "it doesn't go on");
+        assert_eq!(output.is_playing(), has_device);
     }
 }
