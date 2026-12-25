@@ -318,7 +318,8 @@ impl<R: Read + Seek> Worker<R> {
 #[cfg(test)]
 mod tests {
     use std::io::{Cursor, SeekFrom};
-    use std::sync::mpsc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::{self, TryRecvError};
     use std::time::Instant;
 
     use super::*;
@@ -473,29 +474,32 @@ mod tests {
         wait_for(|| player.picture(SOON).filter(|shown| shown.frame == 46).map(|_| ()));
     }
 
-    /// A file that takes until the test lets go.
-    struct SlowFile {
+    /// A file that can be held: then whoever reads it says so, and waits until the test lets go.
+    struct HeldFile {
         file: Cursor<Vec<u8>>,
-        held: mpsc::Receiver<()>,
+        is_held: Arc<AtomicBool>,
+        reading: mpsc::Sender<()>,
+        release: mpsc::Receiver<()>,
         dropped: mpsc::Sender<()>,
     }
 
-    impl Read for SlowFile {
+    impl Read for HeldFile {
         fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-            if self.file.position() > 5000 {
-                let _ = self.held.recv();
+            if self.is_held.load(Ordering::SeqCst) {
+                self.reading.send(()).expect("the test listens");
+                self.release.recv().expect("the test lets go");
             }
             self.file.read(buffer)
         }
     }
 
-    impl Seek for SlowFile {
+    impl Seek for HeldFile {
         fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
             self.file.seek(to)
         }
     }
 
-    impl Drop for SlowFile {
+    impl Drop for HeldFile {
         fn drop(&mut self) {
             let _ = self.dropped.send(());
         }
@@ -503,13 +507,30 @@ mod tests {
 
     #[test]
     fn dropping_the_player_does_not_wait_for_the_work() {
-        let ((release, held), (dropped, told)) = (mpsc::channel(), mpsc::channel());
-        let file = SlowFile { file: Cursor::new(movie(100)), held, dropped };
-        let mut player = Player::new(Movie::new(file).expect("a whole movie")).expect("a thread starts");
-        wait_for(|| player.picture(SOON).map(|_| ()));
-        drop(player);
-        assert!(told.try_recv().is_err(), "the file is still being read");
-        release.send(()).expect("the worker reads");
-        told.recv_timeout(SOON).expect("the worker lets go of the file");
+        let ((tell_reading, reading), (let_go, release), (tell_dropped, dropped)) =
+            (mpsc::channel(), mpsc::channel(), mpsc::channel());
+        let is_held = Arc::new(AtomicBool::new(false));
+        let file = HeldFile {
+            file: Cursor::new(movie(3)),
+            is_held: is_held.clone(),
+            reading: tell_reading,
+            release,
+            dropped: tell_dropped,
+        };
+        let movie = Movie::new(file).expect("a whole movie");
+        is_held.store(true, Ordering::SeqCst);
+        let player = Player::new(movie).expect("a thread starts");
+        reading.recv().expect("the worker reads the first frame");
+
+        // From here on the worker is inside the file until the test lets go. Waiting for it would never end.
+        let (tell_done, done) = mpsc::channel();
+        thread::spawn(move || {
+            drop(player);
+            let _ = tell_done.send(());
+        });
+        done.recv_timeout(SOON).expect("dropping the player returns while the worker is busy");
+        assert_eq!(dropped.try_recv(), Err(TryRecvError::Empty), "the worker still has the file");
+        let_go.send(()).expect("the worker waits for this");
+        dropped.recv().expect("the worker ends without reading on");
     }
 }
