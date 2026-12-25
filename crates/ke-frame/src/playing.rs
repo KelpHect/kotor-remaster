@@ -103,6 +103,9 @@ pub struct NearbyView {
     pub is_hostile: bool,
     /// How far it is from the leader, in metres.
     pub distance: f32,
+    /// How far above its place a creature has its name and what can be done to it, in metres: 1.75, but 2 for those with the
+    /// tags `zaalbar` and `hk47` (K1 0x0060ff30). Of other things the screen knows it by itself.
+    pub height: f32,
 }
 
 /// What kind of thing can become the target.

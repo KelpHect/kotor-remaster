@@ -22,6 +22,16 @@ impl Screen for Buttons {
 }
 
 fn buttons() -> Interface {
+    open(buttons_of())
+}
+
+fn open(files: Memory) -> Interface {
+    let mut interface = Interface::new(files);
+    interface.open(Buttons);
+    interface
+}
+
+fn buttons_of() -> Memory {
     let one = control(6, 0, "ONE", [100, 100, 80, 20]);
     let two = control(6, 1, "TWO", [300, 100, 80, 20]);
     let corner = control(6, 3, "CORNER", [560, 460, 80, 20]);
@@ -30,9 +40,7 @@ fn buttons() -> Interface {
     let mut files = Memory::with_layout("buttons", [640, 480], vec![one, two, label, corner]);
     let text = with(with_text(control(4, 0, "tooltip", [0, 0, 146, 29]), ""), "BORDER", "DIMENSION", Value::I32(4));
     files.add_layout("tooltip8x6", [800, 600], vec![text]);
-    let mut interface = Interface::new(files);
-    interface.open(Buttons);
-    interface
+    files
 }
 
 /// Where the text on the display is. The buttons have none.
@@ -63,6 +71,18 @@ fn a_control_is_explained_when_the_pointer_rests_on_it() {
     assert_eq!(text(&mut interface, &view, &[at(170.0, 112.0)], 0.0), Some(place));
     assert_eq!(text(&mut interface, &view, &[at(400.0, 300.0)], 2.0), None);
     assert_eq!(text(&mut interface, &view, &[at(310.0, 110.0)], 2.0), None, "the other button has no explanation");
+}
+
+#[test]
+fn a_held_key_explains_at_once() {
+    // Row 25 is the action, and number 90 the key Pause.
+    let table: String = (0..26).map(|row| format!("{row} {} 0\n", if row == 25 { 90 } else { 9 })).collect();
+    let mut files = buttons_of();
+    files.tables.insert("keymap", Box::leak(format!("language0 disabled\n{table}").into_boxed_str()));
+    let (mut interface, view) = (open(files), ProgramView::default());
+    let key = Input::KeyDown { key: 0xC5, is_repeat: false };
+    assert_eq!(text(&mut interface, &view, &[at(150.0, 110.0)], 0.01), None);
+    assert!(text(&mut interface, &view, &[key], 0.01).is_some());
 }
 
 #[test]

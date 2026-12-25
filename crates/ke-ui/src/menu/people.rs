@@ -1,6 +1,5 @@
 use ke_frame::{Command, MenuView, ObjectId, PersonView};
 
-use super::bar::with_key;
 use crate::{Adjust, Sound, Ui, keys};
 
 /// Whose page is shown, and the portraits of others who could be shown instead.
@@ -125,7 +124,7 @@ impl People {
             ui.picture(tag, &person.portrait);
             let whose = ui.words(&person.name);
             ui.name(tag, format!("{name}: {whose}"));
-            let explanation = if number == 0 { with_key(ui, &name, keys::CHANGE_LEADER) } else { name.to_string() };
+            let explanation = if number == 0 { ui.with_key(&name, keys::CHANGE_LEADER) } else { name.to_string() };
             ui.tooltip(tag, explanation);
             if ui.pressed(tag) {
                 chosen = Some(number + 1);

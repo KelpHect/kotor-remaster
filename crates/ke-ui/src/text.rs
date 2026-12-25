@@ -39,6 +39,8 @@ pub enum Down {
 impl Alignment {
     /// In the middle of its box.
     pub const CENTER: Self = Self { across: Across::Center, down: Down::Center };
+    /// In the middle at the top.
+    pub const TOP: Self = Self { across: Across::Center, down: Down::Top };
 
     /// From the number in a layout.
     pub(crate) fn from_bits(bits: i32) -> Self {

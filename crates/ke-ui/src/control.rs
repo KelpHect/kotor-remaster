@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use ke_frame::Stage;
-use ke_math::Vec3;
+use ke_math::{Vec2, Vec3};
 
 use crate::canvas::{Canvas, Turn};
 use crate::face::{Face, FaceKind, FaceState, Frame};
@@ -61,6 +61,8 @@ pub(crate) struct Wish {
     /// For toggles.
     pub on: bool,
     pub place: Option<Extent>,
+    /// How much further it is drawn than its place, for what follows something in the world.
+    pub shift: Vec2,
     /// A higher one lies on top of all lower ones.
     pub level: i32,
     pub text: Option<Arc<str>>,

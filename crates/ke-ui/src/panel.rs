@@ -17,6 +17,9 @@ use crate::{Border, Extent, Look, PadButton, Placement, Pulse, Sound};
 /// A layout on the display, with everything the player can do to its controls.
 #[derive(Debug)]
 pub(crate) struct Panel {
+    /// Where the layout has it.
+    home: Extent,
+    /// Where it lies now.
     extent: Extent,
     color: Option<Vec3>,
     alpha: f32,
@@ -92,6 +95,8 @@ pub(crate) enum Event {
     Typed(char),
     /// Took its last letter away.
     Erased,
+    /// Turned the wheel over it by so many notches, where that doesn't scroll anything.
+    Turned(i32),
 }
 
 /// What came of one input.
@@ -101,8 +106,12 @@ pub(crate) struct Outcome {
     pub sounds: Vec<Sound>,
     /// The player wants to go back.
     pub goes_back: bool,
+    /// The player agrees, or wants to go on.
+    pub accepts: bool,
     /// The key that went down.
     pub key: Option<u8>,
+    /// The key that went down, or that repeats because it is held.
+    pub held_key: Option<u8>,
     /// The button of a controller that went down and has no meaning of its own.
     pub pad: Option<PadButton>,
     /// The player clicked beside all controls.
@@ -149,6 +158,7 @@ impl Panel {
         }
         let tags = layout.controls.iter().enumerate().map(|(index, control)| (control.tag.clone(), index)).collect();
         Some(Self {
+            home: layout.extent,
             extent: layout.extent,
             color: layout.color,
             alpha: layout.alpha,
@@ -169,6 +179,13 @@ impl Panel {
 
     pub(crate) fn extent(&self) -> Extent {
         self.extent
+    }
+
+    /// Forgets what the screen wanted in the frame before.
+    pub(crate) fn reset(&mut self) {
+        (self.extent, self.corner) = (self.home, None);
+        self.marks.clear();
+        self.controls.iter_mut().for_each(Control::reset);
     }
 
     /// Makes the panel larger or smaller.
@@ -470,6 +487,8 @@ impl Panel {
         if let Some(list) = self.controls[hovered].as_list_mut() {
             list.list.scroll(-notches);
             self.pointer_moved(point, outcome);
+        } else {
+            outcome.events.push((hovered, Event::Turned(notches)));
         }
     }
 
@@ -639,7 +658,7 @@ impl Panel {
             let controls = self.controls.iter_mut();
             for control in controls.filter(|control| !control.wish.hidden && control.wish.level == level) {
                 control.settle();
-                control.draw(&mut canvas, pulse);
+                control.draw(&mut canvas.moved(control.wish.shift), pulse);
             }
             for mark in self.marks.iter_mut().filter(|mark| mark.spot.level == level) {
                 mark.draw(&mut canvas, pulse);

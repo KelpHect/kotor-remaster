@@ -7,8 +7,20 @@ use crate::{Answer, Extent, Look, Row, Screen, Sound, Ui};
 /// A box with a text and one or two buttons that has to be answered first (K1 0x00626df0).
 #[derive(Debug)]
 pub(crate) struct MessageBox {
+    message: Message,
+    stops_game: bool,
+}
+
+/// What a box says, and where its parts go for that.
+#[derive(Debug)]
+pub(crate) struct Message {
     text: Arc<str>,
+    /// Whether it has the second button.
     can_decline: bool,
+    /// What the first button says, if not what the layout has.
+    pub accept: Option<Arc<str>>,
+    /// A picture over the text.
+    pub icon: Option<String>,
     places: Option<Places>,
 }
 
@@ -25,9 +37,25 @@ struct Places {
 const MOST: [i32; 2] = [440, 280];
 const BAR: i32 = 16;
 
+/// The side of the picture over the text, for which the box has to be taller, and how far it is from the upper edge.
+const ICON: i32 = 32;
+const ABOVE_ICON: i32 = 10;
+
 impl MessageBox {
     pub(crate) fn new(text: Arc<str>, can_decline: bool) -> Self {
-        Self { text, can_decline, places: None }
+        Self { message: Message { can_decline, ..Message::new(text) }, stops_game: false }
+    }
+
+    /// The same box, for which the game waits.
+    pub(crate) fn stopping_game(self) -> Self {
+        Self { stops_game: true, ..self }
+    }
+}
+
+impl Message {
+    /// Something that the player only has to accept.
+    pub(crate) fn new(text: Arc<str>) -> Self {
+        Self { text, can_decline: false, accept: None, icon: None, places: None }
     }
 
     /// Fills the list at a place. Says whether the text is too tall for it (K1 0x006252f0).
@@ -49,10 +77,14 @@ impl MessageBox {
         if !self.can_decline {
             height -= decline.height + 2;
         }
-        accept.width = button_width(ui, "BTN_OK")?;
+        if self.icon.is_some() {
+            text.top += ICON;
+            height += ICON;
+        }
+        accept.width = button_width(ui, "BTN_OK", self.accept.clone())?;
         width = width.max(accept.width - 2);
         if self.can_decline {
-            decline.width = button_width(ui, "BTN_CANCEL")?;
+            decline.width = button_width(ui, "BTN_CANCEL", None)?;
             width = width.max(decline.width - 2);
         }
         text.width += width - first_width;
@@ -82,29 +114,9 @@ impl MessageBox {
         decline.top = accept.top + accept.height + 2;
         Some(Places { size: [width, height], text, accept, decline })
     }
-}
 
-/// How wide a button is for its text in one line.
-fn button_width(ui: &mut Ui, tag: &str) -> Option<i32> {
-    let control = ui.panel.find(tag)?;
-    let control = &mut ui.panel.controls[control];
-    let Kind::Face(face) = &mut control.kind else { return None };
-    let mut text = face.text.clone();
-    text.set(&control.own_text);
-    let line = face.text.font.as_ref()?.line_height();
-    let mut place = Extent { width: 100, ..control.home };
-    while text.height(face.text_place(place).width) != line && place.width < MOST[0] {
-        place.width += 10;
-    }
-    Some(place.width + 2 * face.plain.inner_offset)
-}
-
-impl Screen for MessageBox {
-    fn look(&self) -> Look {
-        Look { layout: "confirm", first: "BTN_OK", ..Look::default() }
-    }
-
-    fn update(&mut self, ui: &mut Ui) {
+    /// Fills the box, and makes a sound when it is new.
+    pub(crate) fn show(&mut self, ui: &mut Ui) {
         if self.places.is_none() {
             self.places = self.arrange(ui);
             // K1 0x00627130, 0x006258f0.
@@ -116,14 +128,45 @@ impl Screen for MessageBox {
             ui.place("LB_MESSAGE", places.text);
             ui.place("BTN_OK", places.accept);
             ui.place("BTN_CANCEL", places.decline);
+            if let Some(icon) = &self.icon {
+                ui.draw(icon, Extent::new((places.size[0] - ICON) / 2, ABOVE_ICON, ICON, ICON).into());
+            }
+        }
+        if let Some(accept) = &self.accept {
+            ui.text("BTN_OK", accept.clone());
         }
         if !self.can_decline {
             ui.hide("BTN_CANCEL");
         }
+    }
+}
+
+/// How wide a button is for its text in one line.
+fn button_width(ui: &mut Ui, tag: &str, own_text: Option<Arc<str>>) -> Option<i32> {
+    let control = ui.panel.find(tag)?;
+    let control = &mut ui.panel.controls[control];
+    let Kind::Face(face) = &mut control.kind else { return None };
+    let mut text = face.text.clone();
+    text.set(own_text.as_ref().unwrap_or(&control.own_text));
+    let line = face.text.font.as_ref()?.line_height();
+    let mut place = Extent { width: 100, ..control.home };
+    while text.height(face.text_place(place).width) != line && place.width < MOST[0] {
+        place.width += 10;
+    }
+    Some(place.width + 2 * face.plain.inner_offset)
+}
+
+impl Screen for MessageBox {
+    fn look(&self) -> Look {
+        Look { layout: "confirm", first: "BTN_OK", stops_game: self.stops_game, ..Look::default() }
+    }
+
+    fn update(&mut self, ui: &mut Ui) {
+        self.message.show(ui);
         if ui.pressed("BTN_OK") {
             ui.close_with(Answer::Yes);
         } else if ui.goes_back("BTN_CANCEL") {
-            ui.close_with(if self.can_decline { Answer::No } else { Answer::Yes });
+            ui.close_with(if self.message.can_decline { Answer::No } else { Answer::Yes });
         }
     }
 }

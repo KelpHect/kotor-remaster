@@ -35,6 +35,9 @@ const ROWS: [u8; 103] = [
     0x0C, 0x0D, 0x0E, 0x1A, 0x1B, 0x27, 0x28, 0x29, 0x2B, 0x33, 0x34, 0x35, 0x37, 0xB3, 0xB5,
 ];
 
+/// How far the numbers of the original's events are from the rows of `keymap.2da` (K1 0x00621210).
+pub(crate) const FIRST_EVENT: usize = 200;
+
 /// How far the numbers of keys in `keymap.2da` are from the rows of `bindablekeys.2da` (K1 0x006eda80).
 const FIRST: usize = 6;
 

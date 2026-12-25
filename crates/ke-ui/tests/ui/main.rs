@@ -14,6 +14,7 @@ mod painter;
 mod party;
 mod pictures;
 mod placement;
+mod play;
 mod player;
 mod rows;
 mod scenery;

@@ -63,22 +63,24 @@ That is `front/movies.rs`, but for its first row and the look of the rows.
 | draw the eye to a control | `light`, `pulse` |
 | show a 3D picture | `stage` in the place of a label |
 | know what was pressed | `pressed`, `goes_back`, `toggle`, `check`, `choice`, `slider`, `edit`, `list`, `key`, `pad_pressed` |
-| know more of the mouse | `pressed_twice`, `right_pressed`, `is_held`; `dropped` for buttons that `Adjust::loosen` lets the player drag |
+| know more of the mouse | `pressed_twice`, `right_pressed`, `is_held`, `turned` for the wheel over a control that isn't a list; `dropped` for buttons that `Adjust::loosen` lets the player drag |
 | change where the arrow keys lead | `Adjust::connect`; `beyond` says that a key leads nowhere |
 | work with a list | `list` fills it and says which row was pressed; `chosen`, `choose`, `scroll_to`, `Adjust::choose_by_click`, `uneven`, `stay` |
 | show things, skills or abilities in it | `RowLook::Item`, `Skill`, `Chain`; `column` says which ability of a row is chosen |
 | know what was just lit | `entered`, for explanations that follow the pointer and the keys |
 | use texts and tables | `string`, `phrase` (with values in the places `<CUSTOM0>` and so on), `table` |
-| ask or tell the player | `ask` and later `answer`; `tell` |
+| name a key | `with_key` behind the name of a button; `with_keys` for texts that have `<Pause>` in them |
+| ask or tell the player | `ask` and later `answer`, `ask_meanwhile` when the game has to wait for it; `tell` |
+| explain something once | `teach` with its row in `tutorial.2da` |
 | go to other screens | `open`, `close`, `close_with`; `open_once` when the game says again and again that something is open |
 | lay a bar or a part over the page | `Look::parts`: `parts: &["top"]` joins `top.gui`; all tags work as if they were in one layout |
 | cover the display | `Placement::Spread` for layouts that exist per size (`layout: "mipc2"`) |
 | show without taking the input | `Look::is_passive`, for what somebody calls out, and `put` to move the whole panel |
 | leave the player with the screen below | `Look::is_beside` and `open_beside`, for a box with a button in the corner |
-| give the keys a meaning of their own | `Look::takes_keys`, `action` (by its row in `keymap.2da`), `holds`, `key_name` |
-| let the game wait | `Look::stops_game` |
+| give the keys a meaning of their own | `Look::takes_keys`, `action` (by its row in `keymap.2da`), `repeats`, `holds` |
+| let the game wait | `Look::stops_game`; `is_paused` is only true when the player paused it |
 | draw what has no control | `draw`, `write` and `fill` with a `Spot`; `raise` lays a control on top of them |
-| lay something over the world | `sight` says where things are, `see` where that is on the display |
+| lay something over the world | `sight` says where things are, `see` where that is on the display; `snap` and `shift` keep pictures and controls on whole pixels there |
 | hear what happened | `notices`: each comes once |
 
 Don't write numbers of pixels: the layout has them. Don't write texts: the table of all texts has them, in every language.

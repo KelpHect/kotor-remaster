@@ -295,6 +295,8 @@ pub struct Ui<'a> {
     pub display: [i32; 2],
     /// Whether the player holds the Shift key.
     pub is_shift_down: bool,
+    /// Whether the game is paused, and not only because an open screen stops it.
+    pub is_paused: bool,
     /// The place on the display of the panel's upper left corner, and how large a unit of the panel is there. Both are in the
     /// units of [`Ui::display`].
     pub(crate) place: (Vec2, f32),
@@ -304,6 +306,8 @@ pub struct Ui<'a> {
     pub pointer: Option<Vec2>,
     /// Whether the pointer works with this screen.
     pub has_pointer: bool,
+    /// Whether the player works with this screen, and not with one on top of it.
+    pub is_top: bool,
     pub(crate) keys: Option<&'a KeyMap>,
     pub(crate) down: &'a BTreeSet<u8>,
     pub(crate) panel: &'a mut Panel,
@@ -375,6 +379,11 @@ impl Ui<'_> {
         self.outcome.goes_back
     }
 
+    /// Whether the player pressed the key that accepts, whatever it acts on.
+    pub fn accepts(&self) -> bool {
+        self.outcome.accepts
+    }
+
     /// Whether the player pressed a button that leads back, or the key for it.
     pub fn goes_back(&mut self, tag: &str) -> bool {
         self.pressed(tag) || self.wants_back()
@@ -390,6 +399,11 @@ impl Ui<'_> {
         self.outcome.key.is_some() && self.keys.and_then(|keys| keys.key(action)) == self.outcome.key
     }
 
+    /// Whether the key for an action just went down, or repeats because it is held.
+    pub fn repeats(&self, action: usize) -> bool {
+        self.outcome.held_key.is_some() && self.keys.and_then(|keys| keys.key(action)) == self.outcome.held_key
+    }
+
     /// Whether the key for an action is down.
     pub fn holds(&self, action: usize) -> bool {
         self.keys.and_then(|keys| keys.key(action)).is_some_and(|key| self.down.contains(&key))
@@ -403,6 +417,36 @@ impl Ui<'_> {
         Some(self.string(name as u32))
     }
 
+    /// A text with the name of the key that does the same, as the explanations of buttons have it (K1 0x00418a90).
+    pub fn with_key(&mut self, text: &str, action: usize) -> String {
+        match self.key_name(action) {
+            Some(key) => format!("{text} : {key}"),
+            None => text.into(),
+        }
+    }
+
+    /// Puts the names of keys into a text that has actions in their places, such as `<Pause>` (K1 0x0041dd30, 0x00674b90). They
+    /// are the rows of `stringtokens.2da` that do 25.
+    pub fn with_keys(&mut self, text: &str) -> Arc<str> {
+        let Some(tokens) = text.contains('<').then(|| self.table("stringtokens")).flatten() else { return text.into() };
+        let mut parts = text.split('<');
+        let mut whole = String::from(parts.next().unwrap_or_default());
+        for part in parts {
+            let key = part.split_once('>').and_then(|(name, rest)| {
+                let number = |row, column| tokens.int(row, tokens.column(column));
+                let is_it = |row: &usize| tokens.text(*row, tokens.column("token")) == Some(name);
+                let row = (0..tokens.rows()).find(is_it).filter(|row| number(*row, "actioncode") == Some(25))?;
+                let action = usize::try_from(number(row, "default")?).ok()?.checked_sub(keys::FIRST_EVENT)?;
+                Some((self.key_name(action).unwrap_or_default(), rest))
+            });
+            match key {
+                Some((key, rest)) => whole.extend([&*key, rest]),
+                None => whole.extend(["<", part]),
+            }
+        }
+        whole.into()
+    }
+
     /// Whether a button of a controller just went down that has no meaning of its own: not the ones to accept, to go back
     /// and to move, unless the screen takes them all.
     pub fn pad_pressed(&self, button: PadButton) -> bool {
@@ -412,6 +456,16 @@ impl Ui<'_> {
     /// Whether the player just clicked beside all controls.
     pub fn clicked_beside(&self) -> bool {
         self.outcome.is_missed
+    }
+
+    /// By how many notches the player just turned the wheel over a control that isn't a list. Away from the player is positive.
+    pub fn turned(&mut self, tag: &str) -> i32 {
+        let Some(control) = self.control(tag) else { return 0 };
+        let notches = |(index, event): &(usize, Event)| match event {
+            Event::Turned(notches) if *index == control => Some(*notches),
+            _ => None,
+        };
+        self.outcome.events.iter().find_map(notches).unwrap_or(0)
     }
 
     /// The tag of the topmost control under the pointer.
@@ -447,6 +501,11 @@ impl Ui<'_> {
         self.control(tag).map_or_else(Extent::default, |control| self.panel.controls[control].home)
     }
 
+    /// The text that a control has in the layout.
+    pub fn own_text(&mut self, tag: &str) -> Arc<str> {
+        self.control(tag).map_or_else(Default::default, |control| self.panel.controls[control].own_text.clone())
+    }
+
     /// Lays a control on top of all that have a lower level. Without this it is 0.
     pub fn raise(&mut self, tag: &str, level: i32) {
         if let Some(wish) = self.wish(tag) {
@@ -462,6 +521,17 @@ impl Ui<'_> {
         let mut look = face.text.clone();
         look.set(text);
         look.height(face.text_place(control.extent()).width)
+    }
+
+    /// Whether a text fits into one line of a control of this width.
+    pub fn is_one_line(&mut self, tag: &str, text: &str, width: i32) -> bool {
+        let Some(control) = self.control(tag) else { return true };
+        let control = &self.panel.controls[control];
+        let Kind::Face(face) = &control.kind else { return true };
+        let mut look = face.text.clone();
+        look.set(text);
+        let place = face.text_place(Extent { width, ..control.extent() });
+        look.height(place.width) <= look.font.as_ref().map_or(0, |font| font.line_height())
     }
 
     /// Draws a picture that isn't one of the controls. One that doesn't exist is left out.
@@ -488,6 +558,12 @@ impl Ui<'_> {
         self.library.font(font).map_or(0, |font| font.line_height())
     }
 
+    /// The nearest place that begins with a whole pixel, for pictures and texts that follow something in the world.
+    pub fn snap(&self, place: Vec2) -> Vec2 {
+        let round = |way: f32| (way * self.scale).round() / self.scale;
+        Vec2::new(round(place.x), round(place.y))
+    }
+
     /// Hides a control.
     pub fn hide(&mut self, tag: &str) {
         if let Some(wish) = self.wish(tag) {
@@ -506,6 +582,13 @@ impl Ui<'_> {
     pub fn place(&mut self, tag: &str, place: Extent) {
         if let Some(wish) = self.wish(tag) {
             wish.place = Some(place);
+        }
+    }
+
+    /// Draws a control a part of a unit beside its place.
+    pub fn shift(&mut self, tag: &str, way: Vec2) {
+        if let Some(wish) = self.wish(tag) {
+            wish.shift = way;
         }
     }
 
@@ -848,6 +931,11 @@ impl Ui<'_> {
     /// Asks the player something in a box with two buttons. [`Ui::answer`] has the answer later.
     pub fn ask(&mut self, text: impl Into<Arc<str>>) {
         self.open(MessageBox::new(text.into(), true));
+    }
+
+    /// Asks the player something while the game waits.
+    pub fn ask_meanwhile(&mut self, text: impl Into<Arc<str>>) {
+        self.open(MessageBox::new(text.into(), true).stopping_game());
     }
 
     /// The answer that a screen opened by this one has just given.

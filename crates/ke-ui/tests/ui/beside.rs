@@ -155,6 +155,123 @@ fn the_game_waits_for_a_screen_and_goes_on_afterwards() {
     assert_eq!(paused(stage.act(&[key(O)]).1), [false; 0], "the player had paused it before");
 }
 
+/// Has a box beside it as long as the player has paused the game, and opens a page with a key.
+struct Pausing;
+
+impl Screen for Pausing {
+    fn look(&self) -> Look {
+        MAIN
+    }
+
+    fn update(&mut self, ui: &mut Ui) {
+        if ui.is_paused && ui.is_top {
+            ui.open_beside(PauseBox);
+        }
+        if ui.key() == Some(O) {
+            ui.open(Probe { look: PAGE, log: Log::default(), key: O, beside: None });
+        }
+    }
+}
+
+const PAGE: Look = Look { layout: "page", stops_game: true, ..NOTHING };
+
+struct PauseBox;
+
+impl Screen for PauseBox {
+    fn look(&self) -> Look {
+        Look { layout: "box", is_beside: true, ..NOTHING }
+    }
+
+    fn update(&mut self, ui: &mut Ui) {
+        if !ui.is_paused {
+            ui.close();
+        }
+    }
+}
+
+#[test]
+fn a_pause_for_a_screen_is_not_one_of_the_player() {
+    let mut files = Memory::with_layout("main", [640, 480], vec![control(6, 0, "BUTTON", [100, 100, 80, 20])]);
+    for name in ["box", "page"] {
+        files.add_layout(name, [100, 50], vec![control(6, 0, "BUTTON", [0, 0, 100, 50])]);
+    }
+    let mut interface = Interface::new(files);
+    interface.open(Pausing);
+    let mut frame = |paused, inputs: &[Input]| {
+        let (program, game) = (ProgramView::default(), InterfaceView { paused, ..InterfaceView::default() });
+        interface.frame(View::new(&program, &game), inputs, 0.0, [640, 480]);
+        interface.open_layouts().collect::<Vec<_>>().join(" ")
+    };
+    // The box comes and goes with the pause, however often the screen asks for it.
+    assert_eq!(
+        [frame(false, &[]), frame(true, &[]), frame(true, &[]), frame(false, &[])],
+        ["main", "main box", "main box", "main"]
+    );
+    // The page pauses the game, which takes a frame to do so, and another one to go on afterwards.
+    assert_eq!([frame(false, &[key(O)]), frame(false, &[]), frame(true, &[])], ["main page"; 3]);
+    assert_eq!([frame(true, &[key(O)]), frame(true, &[]), frame(false, &[])], ["main"; 3]);
+}
+
+/// Writes down what the player does with the wheel, the keys and a controller.
+struct Listener(Log);
+
+impl Screen for Listener {
+    fn look(&self) -> Look {
+        Look { layout: "main", ..NOTHING }
+    }
+
+    fn update(&mut self, ui: &mut Ui) {
+        let note = |what: String| self.0.borrow_mut().push(what);
+        if ui.turned("BUTTON") != 0 {
+            note(format!("turned {}", ui.turned("BUTTON")));
+        }
+        if ui.accepts() {
+            note("accepts".into());
+        }
+        if ui.repeats(1) {
+            note(format!("repeats {}", ui.action(1)));
+        }
+        let text = ui.with_keys("Press <Go>, < or <Nothing>.");
+        ui.text("LABEL", text);
+        ui.shift("PICTURE", Vec2::new(0.75, 1.0));
+    }
+}
+
+#[test]
+fn a_screen_hears_of_the_wheel_and_of_held_keys_and_writes_their_names() {
+    let button = control(6, 0, "BUTTON", [10, 10, 20, 20]);
+    let picture = with(control(4, 2, "PICTURE", [50, 10, 20, 20]), "BORDER", "FILL", Value::ResRef(b"fill".into()));
+    let mut files =
+        Memory::with_layout("main", [640, 480], vec![button, picture, control(4, 1, "LABEL", [100, 0, 300, 20])]);
+    files.images.insert("fill".into(), [20, 20]);
+    // Number 87 is the space bar, whose name is in row 81 of the other table. The action has the event 201.
+    let names: &str = Box::leak(
+        format!("keynamestrref\n{}", (0..82).map(|row| format!("{row} {row}\n")).collect::<String>()).into_boxed_str(),
+    );
+    files.tables.insert("keymap", "language0 disabled\n0 90 0\n1 87 0\n");
+    files.tables.insert("bindablekeys", names);
+    files.tables.insert("stringtokens", "token actioncode default\n0 Nothing 2 7\n1 Go 25 201\n");
+    files.texts.insert(81, "Space".into());
+    let log = Log::default();
+    let mut interface = Interface::new(files);
+    interface.open(Listener(log.clone()));
+    let space = |is_repeat| Input::KeyDown { key: 0x39, is_repeat };
+    let inputs = [
+        Input::PointerMoved(Vec2::new(20.0, 20.0)),
+        Input::Wheel(-1.0),
+        space(false),
+        space(true),
+        key(0x1C),
+        Input::PadDown { button: PadButton::A, is_repeat: false },
+    ];
+    let (list, _) = memory::frame(&mut interface, &inputs, 0.0, [640, 480]);
+    assert_eq!(*log.borrow(), ["turned -1", "repeats true", "repeats false", "accepts", "accepts"]);
+    let label = interface.describe().into_iter().find(|node| node.tag == "LABEL").map(|node| node.name);
+    assert_eq!(label.as_deref(), Some("Press Space, < or <Nothing>."));
+    let Some(DrawItem::Quad(quad)) = list.items.first() else { panic!("a picture") };
+    assert_eq!(quad.corners[0], Vec2::new(51.0, 11.0), "at a whole pixel");
+}
+
 /// Draws three areas on different levels.
 struct Painter;
 

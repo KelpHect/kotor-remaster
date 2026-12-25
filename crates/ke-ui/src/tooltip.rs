@@ -49,9 +49,10 @@ impl Tooltip {
         (self.is_quiet, self.shown_at) = (true, None);
     }
 
-    pub(crate) fn tick(&mut self, seconds: f32, pointer: Option<Vec2>) {
+    /// Time passes. The box comes at once while the player asks for it.
+    pub(crate) fn tick(&mut self, seconds: f32, pointer: Option<Vec2>, is_asked: bool) {
         self.rest += seconds;
-        if self.rest >= DELAY && !self.is_quiet && self.shown_at.is_none() {
+        if (self.rest >= DELAY || is_asked) && !self.is_quiet && self.shown_at.is_none() {
             self.shown_at = pointer;
         }
     }

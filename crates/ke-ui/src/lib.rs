@@ -37,6 +37,7 @@ mod mark;
 pub mod menu;
 mod message_box;
 mod panel;
+pub mod play;
 mod pulse;
 mod row;
 mod screen;

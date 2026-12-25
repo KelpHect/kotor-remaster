@@ -78,18 +78,12 @@ pub fn page_of_key(ui: &Ui) -> Option<Page> {
     TABS.iter().find(|tab| ui.action(keys::FIRST_PAGE + tab.page as usize)).map(|tab| tab.page)
 }
 
-/// A name with that of the key for it behind it, as the explanations of buttons have it (K1 0x00418a90).
-pub(super) fn with_key(ui: &mut Ui, name: &str, action: usize) -> String {
-    let key = ui.key_name(action);
-    key.map_or_else(|| name.to_owned(), |key| format!("{name} : {key}"))
-}
-
 /// Shows the bar over a page, and goes to another page or out of the menu when the player asks for it there or with a key.
 /// Says whether the page closes.
 pub(super) fn run(ui: &mut Ui, page: Page) -> bool {
     for tab in &TABS {
         let name = ui.string(tab.name);
-        let explanation = with_key(ui, &name, keys::FIRST_PAGE + tab.page as usize);
+        let explanation = ui.with_key(&name, keys::FIRST_PAGE + tab.page as usize);
         ui.name(tab.button, name);
         ui.tooltip(tab.button, explanation);
     }

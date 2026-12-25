@@ -36,6 +36,8 @@ pub struct Interface {
     keys: Option<(Vec<KeySetting>, KeyMap)>,
     /// Whether the game was paused before the open screens stopped it. Nothing while none of them does.
     was_paused: Option<bool>,
+    /// What the game was told last about its pause, as long as it doesn't show that yet.
+    told_pause: Option<bool>,
     /// Parts of a notch that the wheel has turned.
     wheel: f32,
     tooltip: Tooltip,
@@ -101,6 +103,18 @@ struct Deed {
 const DOUBLE_CLICK_SECONDS: f64 = 0.5;
 const DOUBLE_CLICK_WAY: f32 = 4.0;
 
+/// While its key is down, whatever is under the pointer is explained at once: the row of the action in `keymap.2da` (K1
+/// 0x005f4be0).
+const HELP: usize = 25;
+
+/// What the game is told about its pause.
+fn told_pause(output: &Output) -> Option<bool> {
+    output.commands.iter().rev().find_map(|command| match command {
+        Command::SetPaused(is_paused) => Some(*is_paused),
+        _ => None,
+    })
+}
+
 /// Loads the layouts of a screen for a display.
 fn load(library: &mut Library, fit: &Fit, screen: &dyn Screen) -> Option<Panel> {
     let look = screen.look();
@@ -129,6 +143,7 @@ impl Interface {
             down: BTreeSet::new(),
             keys: None,
             was_paused: None,
+            told_pause: None,
             wheel: 0.0,
             tooltip: Tooltip::default(),
             is_new: false,
@@ -177,6 +192,7 @@ impl Interface {
     pub fn frame(&mut self, view: View, inputs: &[Input], seconds: f32, size: [u32; 2]) -> (DrawList, Output) {
         self.resize(size);
         self.map_keys(view);
+        self.told_pause = self.told_pause.filter(|told| *told != view.game.paused);
         let mut output = Output::default();
         self.seconds += f64::from(seconds);
         // What happened is told once, not for every input.
@@ -193,7 +209,8 @@ impl Interface {
             let point = self.point(pointed);
             self.layers[pointed].panel.tick(seconds, point);
         }
-        self.tooltip.tick(seconds, self.pointer);
+        let help = self.keys.as_ref().and_then(|(_, keys)| keys.key(HELP));
+        self.tooltip.tick(seconds, self.pointer, help.is_some_and(|key| self.down.contains(&key)));
         self.update(view, &Deed::default(), seconds, &mut output);
         self.stop_game(view, &mut output);
         (self.draw(view), output)
@@ -215,8 +232,9 @@ impl Interface {
         let is_stopped = self.layers.iter().any(|layer| layer.look.stops_game);
         match self.was_paused {
             None if is_stopped => {
-                self.was_paused = Some(view.game.paused);
-                if !view.game.paused {
+                let is_paused = self.is_paused(view, output);
+                self.was_paused = Some(is_paused);
+                if !is_paused {
                     output.commands.push(Command::SetPaused(true));
                 }
             }
@@ -228,6 +246,13 @@ impl Interface {
             }
             _ => {}
         }
+        self.told_pause = told_pause(output).or(self.told_pause);
+    }
+
+    /// Whether the game is paused, or was before a screen stopped it. It takes until the next step before the game shows
+    /// what it was told.
+    fn is_paused(&self, view: View, output: &Output) -> bool {
+        self.was_paused.or(told_pause(output)).or(self.told_pause).unwrap_or(view.game.paused)
     }
 
     /// Lays out anew what depends on the size of the display.
@@ -354,7 +379,12 @@ impl Interface {
     }
 
     fn handle_keys(&mut self, input: Input) -> Deed {
-        let mut outcome = Outcome::default();
+        let accepts = matches!(
+            input,
+            Input::KeyDown { key: keys::ENTER | keys::PAD_ENTER, is_repeat: false }
+                | Input::PadDown { button: PadButton::A, is_repeat: false }
+        );
+        let mut outcome = Outcome { accepts, ..Outcome::default() };
         let is_shift_down = self.is_shift_down();
         let Some(top) = self.top() else { return Deed::default() };
         let layer = &mut self.layers[top];
@@ -362,6 +392,7 @@ impl Interface {
         match input {
             Input::KeyDown { key, is_repeat } => {
                 outcome.key = (!is_repeat).then_some(key);
+                outcome.held_key = Some(key);
                 match key {
                     keys::ESCAPE => outcome.goes_back = !is_repeat,
                     _ if layer.look.takes_keys => {}
@@ -401,16 +432,12 @@ impl Interface {
         output.cursor = Cursor::default();
         let nothing = Outcome::default();
         let (mut asked, mut changes) = (Vec::new(), Vec::new());
-        let (pointed, lowest) = (self.pointed(), self.lowest_seen());
-        let is_shift_down = self.is_shift_down();
+        let (top, pointed, lowest) = (self.top(), self.pointed(), self.lowest_seen());
+        let (is_shift_down, is_paused) = (self.is_shift_down(), self.is_paused(view, output));
         let keys = self.keys.as_ref().map(|(_, keys)| keys);
         for (number, layer) in self.layers.iter_mut().enumerate().skip(lowest) {
             let (origin, scale) = layer.place(&self.fit);
-            layer.panel.corner = None;
-            layer.panel.marks.clear();
-            for control in &mut layer.panel.controls {
-                control.reset();
-            }
+            layer.panel.reset();
             let mut ui = Ui {
                 program: view.program,
                 game: view.game,
@@ -420,9 +447,11 @@ impl Interface {
                 is_first: mem::take(&mut layer.is_first),
                 display: self.fit.units(),
                 is_shift_down,
+                is_paused,
                 place: (origin / self.fit.scale, scale / self.fit.scale),
                 scale: self.fit.scale,
                 pointer: self.pointer,
+                is_top: Some(number) == top,
                 has_pointer: Some(number) == pointed,
                 keys,
                 down: &self.down,
@@ -449,9 +478,7 @@ impl Interface {
                 output.pointer = self.pointer;
             }
         }
-        if changes.is_empty() {
-            return;
-        }
+        let before = (self.opened, self.layers.len());
         for (id, change) in changes {
             match change {
                 Change::Open(screen) => self.push(screen, self.layers.len()),
@@ -470,6 +497,10 @@ impl Interface {
                 }
                 Change::Close(answer) => self.close(id, answer, output),
             }
+        }
+        // A screen can ask again and again for one that is open already.
+        if before == (self.opened, self.layers.len()) {
+            return;
         }
         // The new screens need their contents before the pointer can find anything on them.
         self.update(View { notices: &[], ..view }, &Deed::default(), 0.0, output);
