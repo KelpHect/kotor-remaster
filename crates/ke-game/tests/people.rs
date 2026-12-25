@@ -5,6 +5,7 @@ mod common;
 use common::goods::SWORD;
 use common::{Code, Play, resref};
 use ke_formats::Game;
+use ke_formats::objects::Portrait;
 use ke_frame::{AbilityView, ClassView, MenuView, NumberView, ObjectId, PersonView, PowerView, SkillView, Words};
 use ke_game::view;
 use ke_rules::testing::sheet;
@@ -66,6 +67,27 @@ fn a_page_shows_what_somebody_is_and_what_changes_it() {
     assert_eq!(after.defence, number(before.defence.value, -2));
     assert_eq!(after.saves[2], number(before.saves[2].value + 1, 1));
     assert_eq!(after.hit_points, number(16, 6));
+}
+
+#[test]
+fn everybody_has_a_face_that_gets_darker() {
+    let mut play = Play::with_rules(Game::K1);
+    play.table("portraits", "2DA V2.0\n\nbaseresref baseresrefe\n0 **** ****\n1 po_hero po_hero1\n2 po_friend ****\n");
+    let (hero, friend) = (play.hero(), play.fighter("friend", 3.0));
+    play.printed(friend, Code::new().object(0).int(6).call(Action::AddAvailableNPCByObject));
+    play.world.party.companions[6].object = friend;
+    for (id, row, alignment) in [(hero, 1, 50), (friend, 2, 35)] {
+        let creature = play.object(id).creature_mut().expect("a creature");
+        (creature.portrait, creature.sheet.alignment) = (Portrait::Row(row), Alignment::new(alignment));
+    }
+    let faces = |play: &Play| {
+        let shown = view(&play.world, &play.content, &play.output);
+        let companion = shown.menu.companions[6].clone().expect("a friend");
+        [shown.party[0].portrait.to_string(), shown.menu.people[0].portrait.clone(), companion.portrait]
+    };
+    assert_eq!(faces(&play), ["po_hero", "po_hero", "po_friend"]);
+    play.object(hero).creature_mut().expect("a creature").sheet.alignment = Alignment::new(35);
+    assert_eq!(faces(&play), ["po_hero1", "po_hero1", "po_friend"], "there is only one picture of the friend");
 }
 
 #[test]

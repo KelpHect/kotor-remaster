@@ -6,6 +6,12 @@ use ke_formats::objects::Portrait;
 use ke_rules::{Alignment, ClassId};
 
 use crate::content::Content;
+use crate::object::Creature;
+
+/// The picture of a creature's face.
+pub(crate) fn of(content: &Content, creature: &Creature) -> ResRef {
+    picture(content, creature.portrait, creature.sheet.alignment)
+}
 
 /// The picture of a face. On the way to the dark side it gets worse in four steps, if there are pictures for them (K1
 /// 0x00647e80).

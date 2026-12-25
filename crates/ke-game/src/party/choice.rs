@@ -13,6 +13,7 @@ use crate::content::Content;
 use crate::module;
 use crate::movement;
 use crate::object::Object;
+use crate::portrait;
 use crate::script::{Ctx, Table};
 use crate::world::World;
 
@@ -206,7 +207,7 @@ pub(crate) fn companions(world: &World, content: &Content) -> Vec<Option<Compani
         let creature = object.creature()?;
         Some(CompanionView {
             name: Words::Own(content.code_page().decode(object.full_name(content, Gender::Male).as_bytes())),
-            portrait: String::new(),
+            portrait: portrait::of(content, creature).to_string(),
             class: creature.sheet.current_class().map_or(0, |levels| levels.class.0),
             level: creature.sheet.level(),
             alignment: creature.sheet.alignment.value() as u8,

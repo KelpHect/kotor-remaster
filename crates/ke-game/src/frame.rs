@@ -20,7 +20,7 @@ use crate::output::Output;
 use crate::party;
 use crate::trap;
 use crate::world::World;
-use crate::{combat, creation, effect, item, map, messages, trigger};
+use crate::{combat, creation, effect, item, map, messages, portrait, trigger};
 
 /// The picture of the world after the last step.
 pub fn snapshot(world: &World, content: &Content) -> Snapshot {
@@ -116,13 +116,13 @@ fn member(object: &Object, world: &World, content: &Content) -> MemberView {
     MemberView {
         object: object.id(),
         name: Words::Own(content.code_page().decode(object.full_name(content, Gender::Male).as_bytes())),
+        portrait: object.creature().map(|creature| portrait::of(content, creature)).unwrap_or_default(),
         hit_points: object.all_hit_points(),
         max_hit_points: object.max_hit_points,
         force_points: object.creature().map_or(0, Creature::all_force_points),
         max_force_points: max_force_points.unwrap_or(0),
         is_poisoned: effect::is_poisoned(object),
         mark: mark(object, world, content),
-        ..MemberView::default()
     }
 }
 

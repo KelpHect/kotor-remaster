@@ -10,6 +10,7 @@ use crate::content::Content;
 use crate::effect;
 use crate::item;
 use crate::object::by_rules;
+use crate::portrait;
 use crate::world::World;
 
 /// Whether the party is aboard its ship or in its hideout, where the pages show everybody who can come along (K1 0x0054eaa0,
@@ -44,6 +45,7 @@ fn person(world: &World, content: &Content, id: ObjectId) -> Option<PersonView> 
         companion: world.party.companion_of(id),
         tag: content.code_page().decode(object.tag().as_bytes()).to_lowercase(),
         name: Words::Own(content.code_page().decode(object.full_name(content, Gender::Male).as_bytes())),
+        portrait: portrait::of(content, creature).to_string(),
         is_droid: sheet.race == Race::DROID,
         classes: sheet.classes.iter().map(|it| ClassView { class: it.class.0, level: it.level }).collect(),
         experience: sheet.experience,
