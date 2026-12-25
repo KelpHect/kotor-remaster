@@ -10,6 +10,7 @@ use crate::event::Events;
 use crate::faction::Factions;
 use crate::globals::Globals;
 use crate::item::Supplies;
+use crate::minigame;
 use crate::module::Visits;
 use crate::movement::Control;
 use crate::object::{Ghosts, Object, ObjectType, Objects};
@@ -55,6 +56,8 @@ pub struct World {
     pub factions: Factions,
     /// What fights keep.
     pub combat: combat::Field,
+    /// Pazaak, races and turrets.
+    pub minigame: minigame::State,
     /// The variables of the campaign.
     pub globals: Globals,
     /// What belongs to the whole campaign and to no family.
@@ -85,6 +88,7 @@ impl World {
             control: Control::default(),
             factions: Factions::default(),
             combat: combat::Field::default(),
+            minigame: minigame::State::default(),
             globals: Globals::default(),
             campaign: Campaign::default(),
             run_script_variable: -1,

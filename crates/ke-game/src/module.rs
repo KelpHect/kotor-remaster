@@ -26,6 +26,7 @@ use crate::event::{Event, Events, Last, Signal, What};
 use crate::faction::Factions;
 use crate::globals::{Global, Globals};
 use crate::item::{Furnish, News};
+use crate::minigame::pazaak;
 use crate::object::{Ghosts, Hook, Hooks, Kind, Object, ObjectType, template};
 use crate::random::Random;
 use crate::save::Numbers;
@@ -129,6 +130,7 @@ impl Error for OpenError {}
 pub fn begin(world: &mut World, content: &Content) {
     world.globals = declared_globals(content);
     world.factions = first_factions(content);
+    world.supplies.cards = pazaak::first_cards(content.game());
     if let Some(information) = information(content) {
         world.clock = Clock::starting_at(information.start.hour, information.minutes_per_hour);
     }

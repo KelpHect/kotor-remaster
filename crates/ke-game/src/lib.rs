@@ -20,6 +20,7 @@ pub mod faction;
 mod frame;
 mod globals;
 pub mod item;
+pub mod minigame;
 pub mod module;
 pub mod movement;
 pub mod object;
@@ -63,6 +64,7 @@ fn register(table: &mut script::Table) {
     ai::handlers::register(table);
     event::register(table);
     globals::register(table);
+    minigame::register(table);
     item::register(table);
     campaign::register(table);
     area::register(table);

@@ -9,6 +9,7 @@ use crate::content::Content;
 use crate::door;
 use crate::globals::Global;
 use crate::item;
+use crate::minigame::pazaak;
 use crate::module;
 use crate::movement;
 use crate::output::Output;
@@ -33,6 +34,7 @@ pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mu
         obey(&mut ctx, command);
     }
     movement::steer(&mut ctx, input);
+    pazaak::step(&mut ctx);
     combat::recover(&mut ctx);
     turn::run(&mut ctx);
     turn::run_module(&mut ctx);
@@ -57,6 +59,7 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
         Command::RunScript { script, object } => {
             ctx.run(*script, *object);
         }
+        Command::Pazaak(play) => pazaak::obey(ctx, *play),
         Command::SetPaused(paused) => ctx.world.clock.set_paused(*paused),
         Command::SetDifficulty(difficulty) => ctx.world.combat.difficulty = *difficulty,
         Command::Party(command) => ke_log::warn!("the game can't obey {command:?} yet"),

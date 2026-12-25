@@ -57,6 +57,7 @@ pub fn view(world: &World, content: &Content, output: &Output) -> InterfaceView 
         ..MemberView::default()
     });
     InterfaceView {
+        pazaak: crate::minigame::pazaak::view(world),
         paused: world.clock.is_paused(),
         party: party.collect(),
         printed: output.printed.clone(),

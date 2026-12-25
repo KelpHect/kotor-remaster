@@ -1,7 +1,7 @@
 use ke_formats::ResRef;
 use ke_reflect::Reflect;
 
-use crate::{CreationCommand, ItemCommand, Lesson, ObjectId, PartyCommand, PlayerAction};
+use crate::{CreationCommand, ItemCommand, Lesson, ObjectId, PartyCommand, PazaakMove, PlayerAction};
 
 /// Something a screen, the console, a tool or a test route wants the game to do.
 ///
@@ -74,4 +74,6 @@ pub enum Command {
     NextLeader,
     /// Remember that the player has had a lesson, so that it doesn't come again.
     EndLesson(Lesson),
+    /// A move in the game of Pazaak that goes on.
+    Pazaak(PazaakMove),
 }
