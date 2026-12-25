@@ -12,6 +12,7 @@ use crate::cinema::{self, Fade};
 use crate::clock::Time;
 use crate::event::{Event, Signal, What};
 use crate::item;
+use crate::map::Explored;
 use crate::module::Stage;
 use crate::object::{Object, ObjectType, remains};
 use crate::script::{Ctx, Table};
@@ -91,6 +92,8 @@ pub struct Area {
     pub background: AreaAmbience,
     /// Its fog and weather.
     pub sky: Sky,
+    /// What the party has seen of it.
+    pub explored: Explored,
 }
 
 /// How an object comes into the area.

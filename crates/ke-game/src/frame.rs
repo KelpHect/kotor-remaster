@@ -19,9 +19,11 @@ use crate::animation::Play;
 use crate::appearance::{self, Guise};
 use crate::content::Content;
 use crate::item;
+use crate::map;
 use crate::object::{Creature, Object, by_rules};
 use crate::output::Output;
 use crate::party;
+use crate::trigger;
 use crate::world::World;
 use crate::{combat, effect};
 
@@ -72,8 +74,13 @@ pub fn view(world: &World, content: &Content, output: &Output) -> InterfaceView 
         ending: crate::cinema::ending_view(world),
         printed: output.printed.clone(),
         menu: Arc::new(menu(world, content)),
+        map: Some(map::view(world, content)),
         visit: item::view::visit(world, content).or_else(|| party::galaxy::view(world)).map(Arc::new),
-        playing: PlayingView { fight: combat::fight(world, content), ..PlayingView::default() },
+        playing: PlayingView {
+            fight: combat::fight(world, content),
+            way_out: trigger::way_out(world, content),
+            ..PlayingView::default()
+        },
         ..InterfaceView::default()
     }
 }

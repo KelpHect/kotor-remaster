@@ -184,6 +184,22 @@ fn whoever_is_called_has_the_conversation() {
 }
 
 #[test]
+fn nobody_stops_the_time_while_people_talk() {
+    let entry = DlgNode { links: vec![to(0)], ..line("One.") };
+    let mut scene = Scene::with(Game::K1, dlg(vec![to(0)], vec![entry], vec![line("Hm.")]));
+    scene.start();
+    scene.command(Command::SetPaused(true));
+    assert!(!scene.play.world.clock.is_paused(), "not the player");
+    scene.play.printed(scene.guard, Code::new().int(1).call(Action::PauseGame));
+    assert!(!scene.play.world.clock.is_paused(), "and no script");
+    scene.wait();
+    scene.choose(0);
+    scene.play.step();
+    scene.command(Command::SetPaused(true));
+    assert!(scene.play.world.clock.is_paused());
+}
+
+#[test]
 fn nobody_starts_a_second_conversation() {
     let mut scene = Scene::with(
         Game::K1,

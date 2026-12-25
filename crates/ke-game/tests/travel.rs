@@ -5,11 +5,14 @@ mod common;
 use common::place::{arrive, play_with_player};
 use common::{Code, Play, resref};
 use ke_formats::{Game, ResId, ResType, TwoDa};
-use ke_frame::{Command, ObjectId, StepInput};
+use ke_frame::{Command, ObjectId, StepInput, Words};
 use ke_game::animation::{self, Ambient, Animation};
 use ke_game::area::Destination;
-use ke_game::object::{Hook, Object, ObjectType};
-use ke_game::trigger::walk;
+use ke_game::door::Door;
+use ke_game::event::{Event, What};
+use ke_game::module::Passage;
+use ke_game::object::{Hook, Kind, Object, ObjectType};
+use ke_game::trigger::{jump, walk};
 use ke_game::{World, module, step, view};
 use ke_math::Vec3;
 use ke_script::Action;
@@ -137,6 +140,56 @@ fn walking_into_a_way_out_leads_to_the_next_module_half_a_second_later() {
     assert_eq!((destination.module, destination.waypoint), (resref("second"), "arrival".into()));
     play.step();
     assert_eq!(play.output.printed, Vec::<String>::new(), "only once");
+}
+
+/// What the player reads about the way out ahead, and whether the party can go.
+fn way_out(play: &Play) -> Option<(Words, bool)> {
+    let way = view(&play.world, &play.content, &play.output).playing.way_out?;
+    Some((way.name, way.is_open))
+}
+
+#[test]
+fn the_player_reads_where_the_way_out_ahead_leads() {
+    let (mut play, player) = first_module();
+    let way = play.world.objects.by_tag(b"way")[0];
+    let trigger = play.object(way).trigger_mut().expect("a trigger");
+    trigger.passage.as_mut().expect("it leads somewhere").name = Words::Number(5);
+    // It begins at x = 110.
+    for (x, ahead, found) in [
+        (101.0, Vec3::X, None),
+        (102.0, Vec3::X, Some((Words::Number(5), true))),
+        (109.0, Vec3::X, Some((Words::Number(5), true))),
+        (109.0, -Vec3::X, None),
+    ] {
+        jump(&mut play.world, player, Vec3::X * x);
+        play.object(player).orientation = ahead;
+        assert_eq!(way_out(&play), found, "from {x} to {ahead:?}");
+    }
+    play.object(player).orientation = Vec3::X;
+    let companion = play.creature("companion", 70.0);
+    play.world.party.join(companion);
+    assert_eq!(way_out(&play), Some((Words::Number(5), false)), "somebody is too far away");
+}
+
+#[test]
+fn a_door_is_a_way_out_ahead_while_it_is_open() {
+    let mut play = Play::new(Game::K1);
+    let player = play.player(0.0);
+    play.object(player).orientation = Vec3::X;
+    let mut way = |x: f32, name: u32| {
+        let passage = Passage { module: resref("second"), name: Words::Number(name), ..Passage::default() };
+        let mut door = Box::<Door>::default();
+        door.passage = Some(passage);
+        play.ground(Kind::Door(door), "door", &[(x, -1.0), (x + 1.0, -1.0), (x + 1.0, 1.0), (x, 1.0)])
+    };
+    let (far, near) = (way(6.0, 6), way(3.0, 3));
+    assert_eq!(way_out(&play), None);
+    for (door, name) in [(far, 6), (near, 3)] {
+        let due = play.world.clock.now();
+        play.world.events.post(Event { due, caller: player, target: door, what: What::Open });
+        play.step();
+        assert_eq!(way_out(&play), Some((Words::Number(name), true)), "the nearest one that is open");
+    }
 }
 
 #[test]

@@ -113,7 +113,7 @@ fn the_nearest_creature_is_found_by_its_nature_and_side() {
 fn doors_and_ground_have_sides_too_but_waypoints_do_not() {
     let mut play = Play::new(Game::K1);
     let creature = play.creature("creature", 0.0);
-    let waypoint = play.place(Kind::Waypoint, "waypoint", 0.0);
+    let waypoint = play.place(Kind::Waypoint(Box::default()), "waypoint", 0.0);
     play.world.objects.get_mut(creature).expect("it is there").faction = 3;
     // A compiled script can only name itself, so each object asks about itself.
     let own = || Code::new().object(0).call(Action::GetStandardFaction).call(Action::PrintInteger);

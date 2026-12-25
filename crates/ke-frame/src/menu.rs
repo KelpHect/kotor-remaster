@@ -311,7 +311,8 @@ pub struct NoticeView {
 
 /// The map of an area, as far as the party has seen it.
 ///
-/// Places on it are units from its top left corner. It is 440 of them wide and 256 tall.
+/// Places on it are units from its top left corner. It is 440 of them wide and 256 tall in K1 (0x00578c60), and 588 by 294 in
+/// K2 (0x005f6b90).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MapView {
     /// The name of the area.
@@ -332,6 +333,8 @@ pub struct MapView {
     pub heading: f32,
     /// How many degrees it is turned against the world: 0, 90, 180 or 270 (K1 0x00578ed0).
     pub turn: u16,
+    /// K2: something jams it. The page shows only noise, and there is no small map (K2 0x00894320, 0x00750790).
+    pub is_jammed: bool,
     /// Why the party can't be chosen here, as the number of a text (K1 0x00693650).
     pub choice_refusal: Option<u32>,
     /// What the button for the way home says, as the number of a text. Scripts set it.

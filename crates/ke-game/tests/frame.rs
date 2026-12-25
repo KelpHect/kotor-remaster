@@ -34,7 +34,7 @@ fn everything_that_has_a_model_is_in_the_picture() {
     let human = play.place(creature(1), "human", 1.0);
     let door = play.place(Kind::Door(Box::<Door>::default()), "door", 2.0);
     let thing = play.place(Kind::Placeable(Box::<Placeable>::default()), "box", 4.0);
-    play.place(Kind::Waypoint, "waypoint", 0.0);
+    play.place(Kind::Waypoint(Box::default()), "waypoint", 0.0);
     play.place(creature(9), "a creature without a row", 5.0);
     play.world.objects.get_mut(droid).expect("it is there").orientation = Vec3::Y;
 

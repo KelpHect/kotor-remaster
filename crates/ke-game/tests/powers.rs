@@ -226,7 +226,7 @@ fn an_item_works_on_the_level_of_whoever_uses_it() {
     let (mut play, jedi, foe) = play(Game::K1, 5.0);
     let by = Code::new().call(Action::GetSpellCastItem).call(Action::GetTag).call(Action::PrintString);
     play.script("sp_hea", by.with_call(print(Code::new().object(0).call(Action::GetCasterLevel))).end());
-    let item = play.place(object::Kind::Waypoint, "medpac", 0.0);
+    let item = play.place(object::Kind::Waypoint(Box::default()), "medpac", 0.0);
     let what = Cast { power: PowerId(HEAL as u16), target: foe, place: Vec3::ZERO, item };
     play.act(|ctx| power::release(ctx, jedi, &what));
     assert_eq!(until_told(&mut play), Some((1, vec!["medpac".into(), "5".into()])));

@@ -21,6 +21,7 @@ use crate::door::{Door, Leaf};
 use crate::effect::Condition;
 use crate::encounter::Encounter;
 use crate::item::{Contents, Goods, Item, Store};
+use crate::map::Waypoint;
 use crate::module::Passage;
 use crate::movement;
 use crate::party::Membership;
@@ -329,7 +330,8 @@ pub(crate) fn encounter(from: &Ute, content: &Content) -> Object {
 
 /// A waypoint, at its place.
 pub(crate) fn waypoint(from: &Utw, content: &Content) -> Object {
-    let mut object = Object::new(Kind::Waypoint, content.encode(&from.tag)).at(from.position);
+    let mut object =
+        Object::new(Kind::Waypoint(Box::new(Waypoint::read(from))), content.encode(&from.tag)).at(from.position);
     object.name = from.name.clone();
     object.orientation = from.orientation;
     object

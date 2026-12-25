@@ -27,6 +27,7 @@ pub mod growth;
 pub mod item;
 pub mod journal;
 mod lengths;
+pub mod map;
 pub mod messages;
 pub mod minigame;
 pub mod module;
@@ -88,6 +89,7 @@ fn register(table: &mut script::Table) {
     animation::handlers::register(table);
     encounter::register(table);
     ambience::register(table);
+    map::register(table);
     party::register(table);
     dialogue::register(table);
     journal::register(table);

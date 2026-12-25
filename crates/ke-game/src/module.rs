@@ -6,7 +6,7 @@ use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 
-use ke_formats::area::{Are, AreaProperties, EncounterPlace, Git, Placed};
+use ke_formats::area::{Are, EncounterPlace, Git, Placed};
 use ke_formats::gff::Gender;
 use ke_formats::ifo::{Ifo, ModuleScripts};
 use ke_formats::objects::{Link, Source};
@@ -29,6 +29,7 @@ use crate::event::{Event, Events, Last, Signal, What};
 use crate::faction::Factions;
 use crate::globals::{Global, Globals};
 use crate::item::{Furnish, News};
+use crate::map::Explored;
 use crate::minigame::pazaak;
 use crate::object::{Ghosts, Hook, Hooks, Kind, Object, ObjectType, look, template};
 use crate::output::Output;
@@ -221,7 +222,7 @@ pub fn open(world: &mut World, content: &Content, destination: &Destination) -> 
             let module = world.objects.add(module);
             // It hears of the items in the area while they are made.
             world.module.object = module;
-            make_area(world, content, area_name, header, &objects.properties, None);
+            make_area(world, content, area_name, header, objects, None);
             add_objects(world, content, objects, None);
             module
         }
@@ -270,7 +271,7 @@ impl Saved {
         world.objects.put_back(module);
         world.clock.set_minutes_per_hour(self.information.minutes_per_hour);
         let number = numbers.find(ObjectId::new(area.object));
-        make_area(world, content, area.name, &self.header, &self.objects.properties, Some(number));
+        make_area(world, content, area.name, &self.header, &self.objects, Some(number));
         add_objects(world, content, &self.objects, Some(numbers));
         Ok(())
     }
@@ -282,7 +283,7 @@ fn make_area(
     content: &Content,
     name: ResRef,
     header: &Are,
-    properties: &AreaProperties,
+    objects: &Git,
     number: Option<ObjectId>,
 ) {
     let mut area = Object::new(Kind::Area, content.encode(&header.tag));
@@ -299,8 +300,9 @@ fn make_area(
         }
         None => world.objects.add(area),
     };
-    let (music, background) = ambience::tracks(properties);
+    let (music, background) = ambience::tracks(&objects.properties);
     world.area = Area { name, object, unescapable: header.unescapable, music, background, ..Area::default() };
+    world.area.explored = Explored::new(world, content, objects.explored.as_ref());
 }
 
 fn module_hooks(scripts: &ModuleScripts) -> Hooks {
@@ -696,7 +698,7 @@ fn is_creature(world: &World, id: ObjectId) -> bool {
 }
 
 /// Whether nobody of the party is farther from its leader than 30 metres (K1 0x00635350).
-fn is_together(world: &World) -> bool {
+pub(crate) fn is_together(world: &World) -> bool {
     let place = |id: ObjectId| world.objects.get(id).map(Object::position);
     let Some(leader) = place(world.party.leader()) else { return false };
     world.party.members().iter().filter_map(|id| place(*id)).all(|other| other.distance_squared(leader) <= 900.0)

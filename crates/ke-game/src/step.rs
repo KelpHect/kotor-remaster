@@ -4,12 +4,14 @@ use ke_script::Machine;
 
 use crate::animation;
 use crate::area::Destination;
+use crate::clock;
 use crate::combat;
 use crate::content::Content;
 use crate::door;
 use crate::effect;
 use crate::globals::Global;
 use crate::item;
+use crate::map;
 use crate::minigame::pazaak;
 use crate::module;
 use crate::movement;
@@ -44,6 +46,7 @@ pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mu
     crate::dialogue::update(&mut ctx);
     pazaak::step(&mut ctx);
     combat::recover(&mut ctx);
+    map::explore(ctx.world, content);
     turn::run(&mut ctx);
     turn::run_module(&mut ctx);
     crate::cinema::advance(&mut ctx);
@@ -79,7 +82,7 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
             ctx.run(*script, *object);
         }
         Command::Pazaak(play) => pazaak::obey(ctx, *play),
-        Command::SetPaused(paused) => ctx.world.clock.set_paused(*paused),
+        Command::SetPaused(paused) => clock::pause(ctx.world, *paused),
         Command::SetDifficulty(difficulty) => ctx.world.combat.difficulty = *difficulty,
         Command::Party(command) => party::obey(ctx, command),
         Command::Planet(command) => party::galaxy::obey(ctx, command),

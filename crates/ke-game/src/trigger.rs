@@ -1,14 +1,16 @@
 //! Pieces of ground that notice who comes and goes: triggers, encounters, doors and effects on the ground.
 
 use ke_formats::objects::Utt;
-use ke_frame::ObjectId;
+use ke_frame::{ObjectId, WayOutView};
 use ke_math::{Vec2, Vec3};
 use ke_reflect::Reflect;
 
 use crate::area::Area;
 use crate::content::Content;
+use crate::door::Leaf;
 use crate::event::Signal;
 use crate::module::{self, Passage};
+use crate::movement;
 use crate::object::{Hook, Object};
 use crate::script::Ctx;
 use crate::world::World;
@@ -70,7 +72,12 @@ impl Region {
 
     /// Whether the way from one point to another meets its edge (K1 0x0058cd80).
     pub fn is_crossed(&self, from: Vec3, to: Vec3) -> bool {
-        self.sides().any(|(start, end)| do_meet(from.truncate(), to.truncate(), start, end))
+        self.meeting(from, to).is_some()
+    }
+
+    /// Where a way from one point to another meets its first side that it meets at all. That needn't be the nearest one.
+    fn meeting(&self, from: Vec3, to: Vec3) -> Option<Vec2> {
+        self.sides().find_map(|(start, end)| meeting(from.truncate(), to.truncate(), start, end))
     }
 
     /// Its sides, from corner to corner.
@@ -94,31 +101,34 @@ fn is_north(from: Vec2, to: Vec2, point: Vec2) -> bool {
     point.y < y && if is_flat { is_between(from.x, to.x, point.x) } else { is_between(from.y, to.y, y) }
 }
 
-/// Whether two lines meet, ends included. Lines in the same direction never do (K1 0x0058f840).
-fn do_meet(from: Vec2, to: Vec2, start: Vec2, end: Vec2) -> bool {
+/// Where two lines meet, ends included. Lines in the same direction never do (K1 0x0058f840).
+fn meeting(from: Vec2, to: Vec2, start: Vec2, end: Vec2) -> Option<Vec2> {
     fn is_between(value: f32, a: f32, b: f32) -> bool {
         a.min(b) <= value && value <= a.max(b)
     }
     let (way, side) = (to - from, end - start);
     if way.dot(side) / way.length() / side.length() == 1.0 {
-        return false;
+        return None;
     }
     // The original compares x and y only as far as it needs to, and so do we: rounding decides at the very ends.
     if from.x == to.x {
         let y = side.y / side.x * from.x + (start.y - start.x * (side.y / side.x));
-        return is_between(y, start.y, end.y) && is_between(from.x, start.x, end.x) && is_between(y, from.y, to.y);
+        let meets = is_between(y, start.y, end.y) && is_between(from.x, start.x, end.x) && is_between(y, from.y, to.y);
+        return meets.then_some(Vec2::new(from.x, y));
     }
     let slope = way.y / way.x;
     if start.x == end.x {
         let y = slope * start.x + (from.y - from.x * slope);
-        return is_between(y, from.y, to.y) && is_between(start.x, from.x, to.x) && is_between(y, start.y, end.y);
+        let meets = is_between(y, from.y, to.y) && is_between(start.x, from.x, to.x) && is_between(y, start.y, end.y);
+        return meets.then_some(Vec2::new(start.x, y));
     }
     let other = side.y / side.x;
     if other == slope {
-        return false;
+        return None;
     }
-    let x = (start.y - start.x * other - (from.y - slope * from.x)) / (slope - other);
-    is_between(x, start.x, end.x) && is_between(x, from.x, to.x)
+    let height = from.y - slope * from.x;
+    let x = (start.y - start.x * other - height) / (slope - other);
+    (is_between(x, start.x, end.x) && is_between(x, from.x, to.x)).then(|| Vec2::new(x, slope * x + height))
 }
 
 impl Area {
@@ -208,6 +218,33 @@ fn tell(world: &mut World, creature: ObjectId, before: &[ObjectId], now: Vec<Obj
     if let Some(creature) = world.objects.get_mut(creature).and_then(Object::creature_mut) {
         creature.inside = now;
     }
+}
+
+/// The way out of the area that the leader looks at, no farther than eight metres away and not behind a wall. When there are
+/// several, it is the nearest (K1 0x006920b0, 0x00684660).
+///
+/// The original looks from the height of the head. For a door it takes the diagonal of the box around the model, and not the
+/// ground of the doorway.
+pub(crate) fn way_out(world: &World, content: &Content) -> Option<WayOutView> {
+    const FAR: f32 = 8.0;
+    const EYES: Vec3 = Vec3::new(0.0, 0.0, 1.5);
+    let leader = world.objects.get(world.party.leader())?;
+    let (from, ahead) = (leader.position(), leader.orientation);
+    let ways = world.area.regions.iter().filter_map(|region| {
+        let object = world.objects.get(region.object)?;
+        let passage = object.passage()?;
+        if let Some(door) = object.door() {
+            let is_open = matches!(door.goal(), Leaf::OpenFromFront | Leaf::OpenFromBehind);
+            if !is_open || (object.position() - from).dot(ahead) <= 0.0 {
+                return None;
+            }
+        }
+        let place = region.meeting(from, from + ahead * FAR)?.extend(from.z);
+        let sees = movement::sees(world, content, from + EYES, place + EYES, [leader.id(), region.object]);
+        sees.then(|| (place.distance_squared(from), passage))
+    });
+    let (_, passage) = ways.min_by(|(first, _), (second, _)| first.total_cmp(second))?;
+    Some(WayOutView { name: passage.name.clone(), is_open: module::is_together(world) })
 }
 
 /// What a trigger does when it hears of something (K1 0x0058f140).

@@ -77,7 +77,7 @@ fn until_done(play: &mut Play, id: ObjectId, place: Vec3) -> (u32, f32) {
 #[test]
 fn a_creature_walks_to_a_place_and_goes_on_with_its_next_task() {
     let mut play = play();
-    let (creature, goal) = (play.creature("creature", 0.0), play.place(Kind::Waypoint, "goal", 0.0));
+    let (creature, goal) = (play.creature("creature", 0.0), play.place(Kind::Waypoint(Box::default()), "goal", 0.0));
     play.world.objects.set_position(goal, Vec3::new(3.0, 4.0, 0.0));
     let there = Code::new().string("there").call(Action::PrintString);
     let place = Code::new().int(0).int(0).string("goal").call(Action::GetObjectByTag).call(Action::GetLocation);

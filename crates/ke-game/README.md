@@ -26,7 +26,7 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 | order of a step | `step.rs`, `turn.rs`, `event.rs`, `task.rs`, `clock.rs` | all of it; new tasks and signals come with their families |
 | scripts | `script/` | the host and the table of handlers |
 | objects and world state | `object/`, `door.rs`, `placeable.rs`, `globals.rs`, `faction.rs`, `messages.rs` | objects and their lists, variables, how doors and boxes stand, lock, block the way and are used, how objects go and what stays of them, sides and who belongs to them, what the player is told |
-| areas and modules | `area.rs`, `module.rs`, `trigger.rs`, `encounter.rs`, `ambience/` | going from module to module, what is left behind there, who hears of whom, creatures that come when the party does, music, sounds, time of day, fog and weather |
+| areas and modules | `area.rs`, `module.rs`, `trigger.rs`, `encounter.rs`, `ambience/`, `map.rs` | going from module to module, what is left behind there, who hears of whom, creatures that come when the party does, music, sounds, time of day, fog and weather, the map and the notes on it |
 | encounters and AI | `ai/` | heartbeats, who notices whom |
 | party, companions, journal | `party/`, `journal.rs` | who can come along, who does, who leads or hides, what is kept of companions who are away, playing another character; alignment and the influence of K2; the galaxy map; the quests; the summary of gains and losses |
 | movement, pathfinding | `movement/` | walls, floors and the view through them, path finding, walks, ways around others, the player's steering; following, jumps and doors to other modules come next |
@@ -162,4 +162,3 @@ script, action and change of an object. `engine/scripts/compare_traces.py` compa
 - Companions arrive on the player's spot, not around it (K1 `0x00565b00`), and nobody looks for a safe place first.
 - The sound and the choice of visible rooms follow the leader, also in a conversation, where the original takes the place of
   the camera (K1 `0x005ee860`).
-- Nobody goes through a way out during a conversation (K1 `0x0058f140`); here a conversation doesn't matter yet.

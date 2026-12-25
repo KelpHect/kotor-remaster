@@ -4,6 +4,7 @@ use ke_reflect::Reflect;
 use ke_script::{Action, hours_to_seconds};
 
 use crate::script::{Ctx, Table};
+use crate::world::World;
 
 /// A moment of the game clock, in milliseconds since the campaign began.
 ///
@@ -166,8 +167,8 @@ impl Clock {
         self.paused
     }
 
-    /// Stops the time or lets it go on, for the player, a screen or a script. There is only one such switch, so whoever
-    /// turns it last decides: a script's pause ends when the player closes a container (K1 0x005f2e10).
+    /// Stops the time or lets it go on, for a screen. There is only one such switch, so whoever turns it last decides: a
+    /// script's pause ends when the player closes a container (K1 0x005f2e10).
     pub fn set_paused(&mut self, paused: bool) {
         self.paused = paused;
     }
@@ -195,12 +196,19 @@ impl Clock {
     }
 }
 
+/// The player or a script stops the time or lets it go on. Nobody can stop it while people talk (K1 0x005f2e10).
+pub(crate) fn pause(world: &mut World, paused: bool) {
+    if !paused || !world.dialogue.is_active() {
+        world.clock.set_paused(paused);
+    }
+}
+
 pub(crate) fn register(table: &mut Table) {
     table.add(Action::GetTimeHour, |ctx: &mut Ctx<'_>| ctx.world.clock.time_of_day().hour);
     table.add(Action::GetTimeMinute, |ctx: &mut Ctx<'_>| ctx.world.clock.time_of_day().minute);
     table.add(Action::GetTimeSecond, |ctx: &mut Ctx<'_>| ctx.world.clock.time_of_day().second);
     table.add(Action::GetTimeMillisecond, |ctx: &mut Ctx<'_>| ctx.world.clock.time_of_day().millisecond);
-    table.add(Action::PauseGame, |ctx: &mut Ctx<'_>, paused: bool| ctx.world.clock.set_paused(paused));
+    table.add(Action::PauseGame, |ctx: &mut Ctx<'_>, paused: bool| pause(ctx.world, paused));
     table.add(Action::HoursToSeconds, |ctx: &mut Ctx<'_>, hours: i32| {
         hours_to_seconds(hours, ctx.world.clock.minutes_per_hour)
     });

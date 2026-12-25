@@ -184,6 +184,7 @@ pub fn map() -> MapView {
         members: vec![Some([120, 100]), Some([130, 112]), Some([104, 110])],
         heading: 30.0,
         turn: 0,
+        is_jammed: false,
         choice_refusal: None,
         way_home: None,
         way_home_question: None,

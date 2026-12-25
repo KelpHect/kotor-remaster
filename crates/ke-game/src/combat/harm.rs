@@ -395,7 +395,7 @@ pub(crate) fn recover(ctx: &mut Ctx<'_>) {
 }
 
 /// Whether an enemy in the area sees somebody of the party.
-fn is_watched(world: &World, members: &[ObjectId]) -> bool {
+pub(crate) fn is_watched(world: &World, members: &[ObjectId]) -> bool {
     let leader = world.party.leader();
     let is_enemy = |id: ObjectId| reputation(&world.objects, &world.party, &world.factions, id, leader) <= ENEMY;
     world.objects.placed().iter().filter(|id| !members.contains(id)).any(|id| {

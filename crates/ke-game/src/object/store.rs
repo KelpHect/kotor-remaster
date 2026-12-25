@@ -242,7 +242,7 @@ mod tests {
     use crate::object::Kind;
 
     fn waypoint(tag: &str, x: f32) -> Object {
-        Object::new(Kind::Waypoint, tag).at(Vec3::new(x, 0.0, 0.0))
+        Object::new(Kind::Waypoint(Box::default()), tag).at(Vec3::new(x, 0.0, 0.0))
     }
 
     fn row(xs: &[f32]) -> (Objects, Vec<ObjectId>) {

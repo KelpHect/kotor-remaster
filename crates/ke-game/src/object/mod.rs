@@ -73,6 +73,7 @@ use crate::effect::Effects;
 use crate::encounter::Encounter;
 use crate::event::Last;
 use crate::item::{Item, Store};
+use crate::map::Waypoint;
 use crate::module::Passage;
 use crate::power;
 use crate::task::Tasks;
@@ -305,7 +306,7 @@ kinds! {
     /// An effect on a piece of ground.
     AreaOfEffect = 16;
     /// A marked place.
-    Waypoint = 32;
+    Waypoint(Waypoint, waypoint, waypoint_mut) = 32;
     /// A thing that can be used, opened or broken.
     Placeable(Placeable, placeable, placeable_mut) = 64;
     /// A merchant's stock.

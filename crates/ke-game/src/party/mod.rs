@@ -57,6 +57,8 @@ pub struct Party {
     pub auto_level_up: bool,
     /// The galaxy map.
     pub galaxy: Galaxy,
+    /// K2: whether the map of the area shows nothing but noise: `DisableMap`.
+    pub is_map_jammed: bool,
     /// What the player has to hear of next.
     pub summary: Summary,
     /// Which of the companions `GetNextPC` of K2 gives next.
