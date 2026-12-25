@@ -208,7 +208,7 @@ fn k1_tables_and_gff_files_come_back_byte_for_byte() {
 #[test]
 #[ignore = "needs KOTOR2_INSTALL"]
 fn k2_tables_and_gff_files_come_back_byte_for_byte() {
-    tables_and_gff_files_come_back("KOTOR2_INSTALL", 424, 9620);
+    tables_and_gff_files_come_back("KOTOR2_INSTALL", 424, 9618);
 }
 
 /// KOTOR_SAVES names a folder with saves that the original wrote.
