@@ -1,6 +1,7 @@
+use ke_formats::Game;
 use ke_frame::Command;
 
-use crate::{Extent, Look, Screen, Ui};
+use crate::{Both, Extent, Look, Screen, Ui};
 
 /// Why the game is paused.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -23,17 +24,17 @@ pub(super) enum PauseReason {
 }
 
 impl PauseReason {
-    /// The text for it, by its place in the table of all texts (K1 0x006c00c0). The original has another one for an action
-    /// that waits in the queue, which it never shows.
-    fn text(self) -> u32 {
+    /// The text for it, by its place in the table of all texts (K1 0x006c00c0, K2 0x008b9590). The originals have another one
+    /// for an action that waits in the queue, which they never show.
+    fn text(self) -> Both<u32> {
         match self {
-            Self::Player => 1508,
-            Self::Enemy => 48212,
-            Self::Mine => 49118,
-            Self::RoundOver => 42432,
-            Self::Menu => 42482,
-            Self::Target => 42481,
-            Self::MemberFallen => 42397,
+            Self::Player => 1508.into(),
+            Self::Enemy => Both(48212, 48732),
+            Self::Mine => Both(49118, 48735),
+            Self::RoundOver => 42432.into(),
+            Self::Menu => 42482.into(),
+            Self::Target => 42481.into(),
+            Self::MemberFallen => 42397.into(),
         }
     }
 
@@ -111,11 +112,14 @@ const REASON: &str = "LBL_PAUSEREASON";
 const HOW: &str = "LBL_PRESS";
 const BUTTON: &str = "BTN_UNPAUSE";
 
-/// How far its parts are from each other and from its lower edge (K1 0x006c00c0), and how far it is from the edges of the
-/// display (0x00688db0).
+/// How to go on in K2, by its place in the table of all texts.
+const NAMES_KEY: u32 = 136_311;
+
+/// How far its parts are from each other and from its lower edge (K1 0x006c00c0), and how far it is from the right edge of the
+/// display and from the row of buttons (K1 0x00688db0, K2 0x00752f50).
 const BETWEEN: i32 = 2;
 const BELOW: i32 = 5;
-const MARGIN: i32 = 3;
+const MARGINS: Both<[i32; 2]> = Both([3, 3], [6, 7]);
 
 impl Screen for Pause {
     fn look(&self) -> Look {
@@ -137,7 +141,11 @@ impl Screen for Pause {
             ui.hide(HOW);
         } else {
             let how = ui.home(HOW);
-            let text = ui.own_text(HOW);
+            // K2 names the key.
+            let own = ui.own_text(HOW);
+            let named = ui.string(NAMES_KEY);
+            let text = if ui.game() == Game::K2 { ui.with_keys(&named) } else { own };
+            ui.text(HOW, text.clone());
             let height = ui.text_height(HOW, &text);
             part = Extent { top: part.top + part.height + BETWEEN, height, ..how };
             ui.place(HOW, part);
@@ -147,7 +155,8 @@ impl Screen for Pause {
         ui.resize([width, height]);
         let button = ui.home(BUTTON);
         ui.place(BUTTON, Extent { height: height - button.top, ..button });
-        ui.put([ui.display[0] - width - MARGIN, MARGIN + self.top]);
+        let [beside, above] = ui.of_game(MARGINS);
+        ui.put([ui.display[0] - width - beside, above + self.top]);
         if ui.pressed(BUTTON) {
             ui.command(Command::SetPaused(false));
         }

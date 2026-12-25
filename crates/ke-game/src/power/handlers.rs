@@ -17,8 +17,20 @@ use crate::effect::{self, Kind, int};
 use crate::event::Signal;
 use crate::item;
 use crate::object::{Object, by_rules};
+use crate::party::summary::{self, News};
 use crate::script::{Ctx, Table};
 use crate::task::Task;
+
+/// K2: gives somebody another number of bonus Force points. The player hears of it when it is his (K2 0x0069a0c0, 0x0069a1f0).
+fn set_bonus_force_points(ctx: &mut Ctx<'_>, id: ObjectId, change: impl FnOnce(i32) -> i32) {
+    let Some(creature) = ctx.world.objects.get_mut(id).and_then(Object::creature_mut) else { return };
+    let before = creature.sheet.bonus_force_points;
+    creature.sheet.bonus_force_points = change(before);
+    let gain = creature.sheet.bonus_force_points.saturating_sub(before);
+    if creature.membership.made_by_player && gain != 0 {
+        summary::note(ctx.world, News::BonusForcePoints(gain));
+    }
+}
 
 pub(crate) fn register(table: &mut Table) {
     // No script of the games asks for another level of the power or wants it to work at once, so these arguments change
@@ -168,14 +180,10 @@ fn register_k2(table: &mut Table) {
         creature(ctx, id).map_or(0, |creature| creature.sheet.bonus_force_points)
     });
     table.k2(Action::SetBonusForcePoints, |ctx: &mut Ctx<'_>, id: ObjectId, points: i32| {
-        if let Some(creature) = ctx.world.objects.get_mut(id).and_then(Object::creature_mut) {
-            creature.sheet.bonus_force_points = points;
-        }
+        set_bonus_force_points(ctx, id, |_| points);
     });
     table.k2(Action::AddBonusForcePoints, |ctx: &mut Ctx<'_>, id: ObjectId, points: i32| {
-        if let Some(creature) = ctx.world.objects.get_mut(id).and_then(Object::creature_mut) {
-            creature.sheet.bonus_force_points = creature.sheet.bonus_force_points.wrapping_add(points);
-        }
+        set_bonus_force_points(ctx, id, |before| before.wrapping_add(points));
     });
     table.k2(Action::DisableHealthRegen, |ctx: &mut Ctx<'_>, is_off: bool| {
         ctx.world.effects.is_healing_off = is_off;

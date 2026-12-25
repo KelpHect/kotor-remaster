@@ -1,7 +1,7 @@
 use ke_frame::{Command, Lesson};
 
 use crate::message_box::Message;
-use crate::{Adjust, Alignment, Look, Screen, Ui};
+use crate::{Adjust, Alignment, Both, Look, Screen, Ui};
 
 /// What a lesson says, one page after the other (K1 0x006aa100, 0x006aa670).
 #[derive(Debug)]
@@ -11,8 +11,9 @@ struct LessonBox {
     message: Option<Message>,
 }
 
-/// The columns of `tutorial.2da` with the texts of the pages.
-const PAGES: [&str; 3] = ["message0", "message1", "message2"];
+/// The columns of `tutorial.2da` with the texts of the pages. K2 has others for the version with a controller.
+const PAGES: Both<[&str; 3]> =
+    Both(["message0", "message1", "message2"], ["message_pc0", "message_pc1", "message_pc2"]);
 
 /// What the button says when there is another page.
 const GO_ON: u32 = 38623;
@@ -20,7 +21,7 @@ const GO_ON: u32 = 38623;
 /// The text of a page, by its place in the table of all texts.
 fn page(ui: &mut Ui, lesson: Lesson, page: usize) -> Option<u32> {
     let table = ui.table("tutorial")?;
-    let text = table.int(lesson.0.into(), table.column(PAGES.get(page)?))?;
+    let text = table.int(lesson.0.into(), table.column(ui.of_game(PAGES).get(page)?))?;
     u32::try_from(text).ok()
 }
 
@@ -56,7 +57,9 @@ impl Screen for LessonBox {
             let mut message = Message::new(ui.with_keys(&text));
             message.accept = page(ui, self.lesson, self.page + 1).map(|_| ui.string(GO_ON));
             let table = ui.table("tutorial");
-            message.icon = table.and_then(|table| Some(table.text(self.lesson.0.into(), table.column("icon"))?.into()));
+            let icon = table.and_then(|table| Some(table.text(self.lesson.0.into(), table.column("icon"))?.into()));
+            // The buttons of a controller aren't shown here (K2 0x00899630).
+            message.icon = icon.filter(|icon: &String| !icon.starts_with("uibut_"));
             self.message = Some(message);
         }
         if let Some(message) = &mut self.message {

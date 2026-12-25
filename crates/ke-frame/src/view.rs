@@ -122,10 +122,14 @@ pub struct Gains {
     pub influence_gained: Vec<u8>,
     /// K2: those who like the player less.
     pub influence_lost: Vec<u8>,
-    /// An item came in.
-    pub item_received: bool,
+    /// The names of the items that came in. Only K2 tells them.
+    pub received: Vec<Words>,
     /// An item went.
     pub item_lost: bool,
+    /// K2: the character that the player made can have more Force points than before.
+    pub more_force: bool,
+    /// K2: it can have less.
+    pub less_force: bool,
     /// Somebody can take a level.
     pub level_up: bool,
     /// A quest goes on.

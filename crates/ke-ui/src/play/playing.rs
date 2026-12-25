@@ -2,9 +2,10 @@ use std::cell::Cell;
 use std::mem;
 use std::rc::Rc;
 
+use ke_formats::Game;
 use ke_frame::{
-    ActionView, Alert, Command, FightNews, FightView, Hindrance, MemberMark, NearbyKind, NearbyView, Notice, ObjectId,
-    PlayerAction, PlayingView, ProgramCommand, TargetView,
+    ActionView, Alert, Command, FightNews, FightView, Hindrance, MemberMark, MemberView, NearbyKind, NearbyView,
+    Notice, ObjectId, PlayerAction, PlayingView, ProgramCommand, TargetView,
 };
 use ke_math::Vec3;
 
@@ -13,6 +14,7 @@ use super::computer::{Computer, ComputerCamera};
 use super::conversation::Conversation;
 use super::ending::{Credits, DEFEAT, Defeat};
 use super::gains::Signs;
+use super::note::Note;
 use super::pause::{ByItself, Pause, PauseReason};
 use super::rising::Rising;
 use super::slot::{Controls, Handled, Reason, Slot, title};
@@ -22,23 +24,27 @@ use super::{actions, lessons, map, party, veil};
 use crate::creation::follow_levels;
 use crate::menu::{self, Page, PartySelection};
 use crate::{
-    Adjust, Answer, Color, Cursor, Extent, Look, PadButton, Placement, Screen, Sound, Ui, color, keys, places,
+    Adjust, Answer, Both, Color, Cursor, Extent, Look, PadButton, Placement, Screen, Sound, Ui, color, keys, places,
 };
 
 /// The heads-up display (K1 0x0068c100), which is there as long as a game runs. It opens everything else.
 #[derive(Debug, Default)]
 pub struct Playing {
-    /// The four slots at the lower right, for what the leader does without a target.
-    slots: [Slot; 4],
+    /// The slots at the lower end, for what the leader does without a target.
+    slots: [Slot; COUNT],
     /// Why nothing came of a press on one of them.
     reason: Reason,
+    /// The box over them that only K2 has.
+    note: Note,
+    /// How long the button for the other weapons does nothing.
+    switch_rest: f32,
     block: Block,
     rising: Rising,
     signs: Signs,
     news: News,
     /// Where somebody's words end on the display.
     bark_end: Rc<Cell<Option<i32>>>,
-    /// The slot that a controller has chosen: the three over the target, and then the leader's four.
+    /// The slot that a controller has chosen: the three over the target, and then the leader's own.
     chosen: Option<usize>,
     /// How long another click on an enemy says nothing new to the leader, which attacks already.
     attacks: f32,
@@ -53,60 +59,96 @@ pub struct Playing {
     is_over: bool,
 }
 
-/// The leader's slots, from the left: Force powers, medicine, other things, mines.
-static SLOTS: [Controls; 4] = [
+/// How many slots the leader has in K2. K1 has the first four of them.
+const COUNT: usize = 6;
+
+/// The leader's slots, from the left: Force powers, medicine, other things, mines, and in K2 how it fights by itself and its
+/// forms (K2 0x00741940).
+static SLOTS: [Controls; COUNT] = [
     Controls {
         frame: "BTN_ACTION0",
         icon: "LBL_ACTION0",
         up: "BTN_ACTIONUP0",
         down: "BTN_ACTIONDOWN0",
-        name: 48486,
-        key: 32,
+        name: Both(48486, 48803),
+        key: Some(32),
     },
     Controls {
         frame: "BTN_ACTION1",
         icon: "LBL_ACTION1",
         up: "BTN_ACTIONUP1",
         down: "BTN_ACTIONDOWN1",
-        name: 48291,
-        key: 34,
+        name: Both(48291, 48804),
+        key: Some(34),
     },
     Controls {
         frame: "BTN_ACTION2",
         icon: "LBL_ACTION2",
         up: "BTN_ACTIONUP2",
         down: "BTN_ACTIONDOWN2",
-        name: 48299,
-        key: 38,
+        name: Both(48299, 48805),
+        key: Some(38),
     },
     Controls {
         frame: "BTN_ACTION3",
         icon: "LBL_ACTION3",
         up: "BTN_ACTIONUP3",
         down: "BTN_ACTIONDOWN3",
-        name: 48295,
-        key: 36,
+        name: Both(48295, 48806),
+        key: Some(36),
+    },
+    Controls {
+        frame: "BTN_ACTION4",
+        icon: "LBL_ACTION4",
+        up: "BTN_ACTIONUP4",
+        down: "BTN_ACTIONDOWN4",
+        name: Both(125_001, 125_001),
+        key: None,
+    },
+    Controls {
+        frame: "BTN_ACTION5",
+        icon: "LBL_ACTION5",
+        up: "BTN_ACTIONUP5",
+        down: "BTN_ACTIONDOWN5",
+        name: Both(125_002, 125_002),
+        key: None,
     },
 ];
+
+/// The slots that mean something of their own. From the styles on, what is in them switches something on.
+const MEDICINE: usize = 1;
+const MINES: usize = 3;
+const STYLES: usize = 4;
+
+/// The slots that the game has.
+fn slots(game: Game) -> &'static [Controls] {
+    if game == Game::K2 { &SLOTS } else { &SLOTS[..STYLES] }
+}
 
 /// The line over the leader's slots, and what lies under it.
 const LINE: &str = "LBL_ACTIONDESC";
 const LINE_GROUND: &str = "LBL_ACTIONDESCBG";
 
 /// The row of buttons at the top, which open the pages of the menu, and what they are called.
-const ROW: [(Page, &str, u32); 8] = [
-    (Page::Equipment, "BTN_EQU", 48219),
-    (Page::Inventory, "BTN_INV", 48220),
-    (Page::Character, "BTN_CHAR", 48225),
-    (Page::Abilities, "BTN_ABI", 48224),
-    (Page::Messages, "BTN_MSG", 48223),
-    (Page::Journal, "BTN_JOU", 48218),
-    (Page::Map, "BTN_MAP", 48221),
-    (Page::Options, "BTN_OPT", 48222),
+const ROW: [(Page, &str, Both<u32>); 8] = [
+    (Page::Equipment, "BTN_EQU", Both(48219, 31387)),
+    (Page::Inventory, "BTN_INV", Both(48220, 48621)),
+    (Page::Character, "BTN_CHAR", Both(48225, 48782)),
+    (Page::Abilities, "BTN_ABI", Both(48224, 48623)),
+    (Page::Messages, "BTN_MSG", Both(48223, 124_289)),
+    (Page::Journal, "BTN_JOU", Both(48218, 48627)),
+    (Page::Map, "BTN_MAP", Both(48221, 32181)),
+    (Page::Options, "BTN_OPT", Both(48222, 1584)),
 ];
 const ROW_GROUND: &str = "LBL_MENUBG";
 
-/// What is there only in a fight (K1 0x006874c0).
+/// The button of K2 for the other pair of weapons, how long it rests after a press (K2 0x0077da50), and the key that does the
+/// same.
+const SWITCH: &str = "BTN_SWAPWEAPONS";
+const SWITCH_REST: f32 = 1.0;
+const SWITCH_KEY: usize = 65;
+
+/// What is there only in a fight (K1 0x006874c0). K2 hasn't all of it.
 const FIGHT: [&str; 4] = ["LBL_COMBATBG1", "LBL_COMBATBG2", "LBL_COMBATBG3", NEWS_GROUND];
 const NEWS: &str = "LBL_CMBTMODEMSG";
 const NEWS_GROUND: &str = "LBL_CMBTMSGBG";
@@ -128,7 +170,7 @@ enum Question {
     Follow,
 }
 
-/// The line at the top of a fight (K1 0x00687700, 0x00686ba0).
+/// The line at the top of a fight (K1 0x00687700, 0x00686ba0, K2 0x0074ec10).
 #[derive(Debug, Default)]
 struct News {
     /// What the game says.
@@ -138,10 +180,13 @@ struct News {
 }
 
 const NEWS_STAY: f32 = 2.5;
+const ENGAGED: Both<u32> = Both(48208, 111_303);
+/// How to find out about keys.
+const HELP: Both<u32> = Both(48458, 48972);
 
 impl News {
     /// The text by its place in the table of all texts, its color, and how strong it is.
-    fn line(&mut self, news: FightNews, seconds: f32) -> (u32, Color, f32) {
+    fn line(&mut self, news: FightNews, seconds: f32) -> (Both<u32>, Color, f32) {
         self.left = (self.left - seconds).max(0.0);
         // Nothing else is said until what goes away has gone.
         if self.left == 0.0 && self.heard != Some(news) {
@@ -150,12 +195,12 @@ impl News {
         }
         let alpha = if self.left > 0.0 { (2.0 * self.left / NEWS_STAY).min(1.0) } else { 1.0 };
         match self.heard.unwrap_or_default() {
-            FightNews::Closing => (42477, color::PLAIN, 1.0),
-            FightNews::Moving => (42476, color::OWNED, 1.0),
-            FightNews::Debilitated => (47915, color::WARNING, 1.0),
-            FightNews::Blocked if self.left > 0.0 => (47859, color::CHANGED, alpha),
-            FightNews::AlreadyEngaged if self.left > 0.0 => (42478, color::OWNED, alpha),
-            FightNews::Engaged | FightNews::Blocked | FightNews::AlreadyEngaged => (48208, color::REFUSED, 1.0),
+            FightNews::Closing => (42477.into(), color::PLAIN, 1.0),
+            FightNews::Moving => (42476.into(), color::OWNED, 1.0),
+            FightNews::Debilitated => (47915.into(), color::WARNING, 1.0),
+            FightNews::Blocked if self.left > 0.0 => (47859.into(), color::CHANGED, alpha),
+            FightNews::AlreadyEngaged if self.left > 0.0 => (42478.into(), color::OWNED, alpha),
+            FightNews::Engaged | FightNews::Blocked | FightNews::AlreadyEngaged => (ENGAGED, color::REFUSED, 1.0),
         }
     }
 }
@@ -185,7 +230,11 @@ impl Screen for Playing {
         for button in TAKE_BACK.into_iter().chain([DISENGAGE, "TB_PAUSE", "TB_SOLO", "TB_STEALTH"]) {
             layout.fleeting(button);
         }
-        for slot in SLOTS.iter().chain(&target::SLOTS) {
+        if layout.game() == Game::K2 {
+            layout.fleeting(SWITCH);
+            Note::adjust(layout);
+        }
+        for slot in slots(layout.game()).iter().chain(&target::SLOTS) {
             for tag in [slot.frame, slot.icon, slot.up, slot.down] {
                 layout.fleeting(tag);
             }
@@ -235,16 +284,20 @@ impl Screen for Playing {
         }
         self.show_row(ui);
         self.show_toggles(ui);
-        match party::show(ui) {
-            Some(party::Pressed::LevelUp) => Page::Character.open(ui),
-            Some(party::Pressed::Leader) => Page::Equipment.open(ui),
-            None => {}
+        if let Some(member) = party::show(ui) {
+            self.use_portrait(ui, member);
         }
         map::show(ui);
         self.show_fight(ui);
         self.show_news(ui);
         self.show_slots(ui);
+        if ui.game() == Game::K2 {
+            self.show_switch(ui);
+        }
         self.show_target(ui);
+        if ui.game() == Game::K2 {
+            self.note.show(ui);
+        }
         self.rising.show(ui);
         self.signs.show(ui);
         self.use_keys(ui);
@@ -259,7 +312,7 @@ fn below_row(ui: &mut Ui) -> i32 {
 }
 
 /// Gives a button its name, and an explanation with the key that does the same.
-fn explain(ui: &mut Ui, button: &str, name: u32, action: usize) {
+fn explain(ui: &mut Ui, button: &str, name: Both<u32>, action: usize) {
     let name = ui.string(name);
     let explanation = ui.with_key(&name, action);
     ui.name(button, name);
@@ -301,7 +354,7 @@ fn explain_action(ui: &mut Ui, slot: usize, action: PlayerAction) {
         PlayerAction::Power(_) if is_own => lessons::FRIENDLY_POWER,
         PlayerAction::Power(_) => lessons::HOSTILE_POWER,
         PlayerAction::Item(_) if !is_own => lessons::GRENADE,
-        PlayerAction::Item(_) if slot + 1 == target::SLOTS.len() + SLOTS.len() => lessons::MINE,
+        PlayerAction::Item(_) if slot == target::SLOTS.len() + MINES => lessons::MINE,
         PlayerAction::Bash => lessons::BASH,
         _ => return,
     };
@@ -314,9 +367,9 @@ fn cursor_for(usual: Option<PlayerAction>) -> Cursor {
         Some(PlayerAction::Talk) => Cursor::Talk,
         Some(PlayerAction::Attack | PlayerAction::Feat(_) | PlayerAction::Power(_)) => Cursor::Attack,
         Some(PlayerAction::Open) => Cursor::Open,
-        Some(PlayerAction::Use | PlayerAction::Unlock | PlayerAction::Item(_) | PlayerAction::Implant(_)) => {
-            Cursor::Use
-        }
+        Some(PlayerAction::Use | PlayerAction::Unlock | PlayerAction::Item(_)) => Cursor::Use,
+        // Nothing is switched on by a click on a target.
+        Some(PlayerAction::Implant(_) | PlayerAction::Style(_) | PlayerAction::SwitchWeapons) => Cursor::Use,
         Some(PlayerAction::Bash | PlayerAction::CutOpen) => Cursor::Bash,
         Some(PlayerAction::DisableMine) => Cursor::DisableMine,
         Some(PlayerAction::RecoverMine) => Cursor::RecoverMine,
@@ -408,7 +461,7 @@ impl Playing {
     /// Pauses the game when the player wants it, or lets it go on, and says so.
     fn show_pause(&mut self, ui: &mut Ui) {
         const BUTTON: &str = "TB_PAUSE";
-        explain(ui, BUTTON, 48019, actions::PAUSE[0]);
+        explain(ui, BUTTON, Both(48019, 48798), actions::PAUSE[0]);
         let is_paused = ui.is_paused;
         // In a race one of the usual keys shifts the gears, and the key that opens the options pauses (K1 0x00621210).
         let (keys, button) = match ui.game.minigame {
@@ -479,8 +532,8 @@ impl Playing {
             }
         }
         let playing = &ui.game.playing;
-        explain(ui, SOLO, 48035, actions::SOLO);
-        explain(ui, HIDE, 247, actions::HIDE);
+        explain(ui, SOLO, Both(48035, 48799), actions::SOLO);
+        explain(ui, HIDE, 247.into(), actions::HIDE);
         let is_solo = playing.is_solo.unwrap_or(false);
         if playing.is_solo.is_none() {
             ui.hide(SOLO);
@@ -516,7 +569,7 @@ impl Playing {
     /// The line at the top: what is said about a fight, or how to find out about keys (K1 0x006856e0).
     fn show_news(&mut self, ui: &mut Ui) {
         let (text, color, alpha) = match &ui.game.playing.fight {
-            _ if ui.holds(keys::HELP) => (48458, color::PLAIN, 1.0),
+            _ if ui.holds(keys::HELP) => (HELP, color::PLAIN, 1.0),
             Some(fight) => self.news.line(fight.news, ui.seconds),
             None => {
                 self.news = News::default();
@@ -525,7 +578,8 @@ impl Playing {
         };
         let text = ui.string(text);
         ui.text(NEWS, text);
-        ui.color(NEWS, color);
+        // K2 writes everything in one color.
+        ui.color(NEWS, Both(color.0, color::LIT.1));
         ui.alpha(NEWS, alpha);
     }
 
@@ -533,7 +587,9 @@ impl Playing {
     fn show_fight(&mut self, ui: &mut Ui) {
         let Some(FightView { queue, is_acting, .. }) = &ui.game.playing.fight else {
             for tag in FIGHT.iter().chain(&QUEUE).chain(&TAKE_BACK).chain([&DISENGAGE]) {
-                ui.hide(tag);
+                if ui.has(tag) {
+                    ui.hide(tag);
+                }
             }
             self.block.forget_fight();
             return;
@@ -548,9 +604,9 @@ impl Playing {
             ui.alpha(QUEUE[0], WAITING);
         }
         for button in TAKE_BACK {
-            explain(ui, button, 48456, actions::TAKE_BACK);
+            explain(ui, button, Both(48456, 48800), actions::TAKE_BACK);
         }
-        explain(ui, DISENGAGE, 48518, actions::DISENGAGE);
+        explain(ui, DISENGAGE, Both(48518, 109_864), actions::DISENGAGE);
         if TAKE_BACK.into_iter().any(|button| ui.pressed(button)) {
             ui.command(Command::TakeBackAction);
             ui.teach(lessons::TAKE_BACK);
@@ -567,8 +623,12 @@ impl Playing {
         let playing = &ui.game.playing;
         let is_able = is_able(ui);
         let mut described = None;
-        for (number, controls) in SLOTS.iter().enumerate() {
+        for (number, controls) in slots(ui.game()).iter().enumerate() {
             let actions = &playing.actions[number];
+            if ui.hovered().is_none_or(|tag| !controls.has(tag)) {
+                let is_switch = |action| number >= STYLES || matches!(action, PlayerAction::Implant(_));
+                self.slots[number].settle(actions, &playing.switched_on, is_switch);
+            }
             match self.slots[number].show(ui, controls, actions, is_able) {
                 Handled::Not => {}
                 Handled::Turned => self.use_menu(ui),
@@ -600,24 +660,72 @@ impl Playing {
 
     /// The player went to another action in a slot with the mouse (K1 0x0068af70).
     fn use_menu(&mut self, ui: &mut Ui) {
+        self.note.forget();
         if ui.program.settings.auto_pause.action_menu {
             self.pause(ui, PauseReason::Menu);
         }
         ui.teach(lessons::ARROWS);
     }
 
+    /// The button that takes the weapons of the other pair into the leader's hands (K2 0x00754db0).
+    fn show_switch(&mut self, ui: &mut Ui) {
+        explain(ui, SWITCH, 49127.into(), SWITCH_KEY);
+        self.switch_rest = (self.switch_rest - ui.seconds).max(0.0);
+        let is_wanted = ui.pressed(SWITCH) || ui.action(SWITCH_KEY);
+        if is_wanted
+            && self.switch_rest == 0.0
+            && let Some(leader) = ui.game.party.first()
+        {
+            self.switch_rest = SWITCH_REST;
+            ui.command(Command::Act { action: PlayerAction::SwitchWeapons, target: leader.object });
+        }
+    }
+
+    /// The player pressed a portrait: he gives somebody medicine, looks at the pages about the leader, or lets somebody else
+    /// lead (K1 0x00688690, K2 0x00752050).
+    fn use_portrait(&mut self, ui: &mut Ui, member: &MemberView) {
+        let target = member.object;
+        if let Some(medicine) = self.note.choose(ui, member) {
+            if let Some(item) = medicine {
+                ui.command(Command::Act { action: PlayerAction::Item(item), target });
+            }
+            return;
+        }
+        let is_leader = ui.game.party.first().is_some_and(|leader| leader.object == target);
+        match member.mark {
+            MemberMark::LevelUp if is_leader => Page::Character.open(ui),
+            _ if is_leader => Page::Equipment.open(ui),
+            MemberMark::Fallen => {}
+            _ => ui.command(Command::Lead { member: target }),
+        }
+    }
+
     /// Lets the leader do what a slot shows: one of the three over the target, and then of its own (K1 0x00689610,
     /// 0x0068ad60).
     fn use_slot(&mut self, ui: &mut Ui, number: usize) {
+        self.note.forget();
         let playing = &ui.game.playing;
         let leader = ui.game.party.first().map(|leader| leader.object).unwrap_or(ObjectId::INVALID);
         if let Some(own) = number.checked_sub(target::SLOTS.len()) {
             let Some(action) = self.slots[own].shown(&playing.actions[own]) else { return };
+            // Somebody else may need the medicine (K2 0x0077c780).
+            if ui.game() == Game::K2
+                && own == MEDICINE
+                && let PlayerAction::Item(item) = action.action
+                && is_able(ui)
+                && self.note.ask(ui, item)
+            {
+                ui.play(Sound::ACTION);
+                return self.slots[own].flash();
+            }
             match act(ui, action, leader) {
                 Ok(()) => {
                     self.slots[own].flash();
                     self.reason.forget();
                     explain_action(ui, number, action.action);
+                    if let Some(lesson) = self.note.tell(action) {
+                        ui.teach(lesson);
+                    }
                 }
                 Err(hindrance) => self.reason.say(hindrance),
             }

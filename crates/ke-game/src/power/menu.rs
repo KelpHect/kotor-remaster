@@ -223,6 +223,16 @@ fn worn(world: &World, content: &Content, id: ObjectId, against: Option<Excluded
     offers.collect()
 }
 
+/// K2: the number of what the leader's implant does now.
+const IMPLANT_NOW: &str = "CANDEROUS_CUR_IMPLANT";
+
+/// K2: what the leader's implant does now, for Mandalore (0x0074da40).
+pub(crate) fn implant(world: &World) -> Option<PlayerAction> {
+    let Some(Global::Number(now @ 1..=4)) = world.globals.get(IMPLANT_NOW) else { return None };
+    let is_his = !implants(world, world.party.leader()).is_empty();
+    is_his.then_some(PlayerAction::Implant(now.unsigned_abs()))
+}
+
 /// K2: the four things that Mandalore's implant can do. The names of the two pictures are swapped in the original as well
 /// (0x00779850).
 fn implants(world: &World, id: ObjectId) -> Vec<ActionView> {
@@ -246,12 +256,11 @@ fn implants(world: &World, id: ObjectId) -> Vec<ActionView> {
 
 /// K2: Mandalore lets his implant do something else. A script gives him the effects (0x0077a280).
 pub(crate) fn switch_implant(ctx: &mut Ctx<'_>, number: u8) {
-    const NOW: &str = "CANDEROUS_CUR_IMPLANT";
     let globals = &mut ctx.world.globals;
-    if let Some(before) = globals.get(NOW).cloned() {
+    if let Some(before) = globals.get(IMPLANT_NOW).cloned() {
         globals.set("CANDEROUS_P_IMPLANT", before);
     }
-    globals.set(NOW, Global::Number(number as i8));
+    globals.set(IMPLANT_NOW, Global::Number(number as i8));
     let script = ResRef::new("a_swapimplant").unwrap_or_default();
     ctx.run(script, ctx.world.party.leader());
 }
@@ -294,9 +303,9 @@ pub(crate) fn command(ctx: &mut Ctx<'_>, power: PowerId, target: ObjectId) {
     order(ctx, id, Casting { what, means, path: None, is_fake: false });
 }
 
-/// Whether the leader drops what it is busy with for a power: when it doesn't fight, unless that is a deed of the same sort
+/// Whether the leader drops what it is busy with for a power or for other weapons: when it doesn't fight, unless that is a deed of the same sort
 /// (K1 0x004f8770, 0x004ebb70).
-fn is_free(world: &World, id: ObjectId) -> bool {
+pub(crate) fn is_free(world: &World, id: ObjectId) -> bool {
     let is_deed = |task: &Task| matches!(task, Task::Power(_) | Task::Item(_) | Task::Combat(_));
     let is_involved = combat::state(&world.objects, id).and_then(|state| state.alert).is_some_and(|it| it.is_involved);
     !is_involved && !world.objects.get(id).is_some_and(|object| object.tasks.waiting().any(is_deed))

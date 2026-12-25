@@ -30,6 +30,8 @@ pub enum Placement {
     Fill,
     /// All over the display. There is a layout for each of the original's sizes, with the size at the end of its name, such
     /// as `mipc210x7`. On other displays the controls stay at the edges they are near.
+    ///
+    /// K2 has several layouts, too, but always stretches the smallest one to its own sizes (K2 0x00747210).
     Spread,
 }
 
@@ -72,8 +74,8 @@ impl Fit {
     pub(crate) fn stretch(&self, placement: Placement) -> Option<Stretch> {
         let is_stretched = match placement {
             Placement::Middle => true,
-            Placement::Picture => self.scale == 1.0,
-            Placement::Fill | Placement::Spread => false,
+            Placement::Picture | Placement::Spread => self.scale == 1.0,
+            Placement::Fill => false,
         };
         if self.game == Game::K1 || !is_stretched {
             return None;
@@ -183,9 +185,11 @@ const MADE_FOR: [(&str, [i32; 2]); 5] = [
 ];
 
 /// The end of the names of the layouts that suit a display of so many units best, the best one first.
-pub(crate) fn made_for([width, height]: [i32; 2]) -> impl Iterator<Item = &'static str> {
+pub(crate) fn made_for(game: Game, [width, height]: [i32; 2]) -> impl Iterator<Item = &'static str> {
     let mut sizes = MADE_FOR;
-    sizes.sort_by_key(|(_, size)| ((size[1] - height).abs(), (size[0] - width).abs()));
+    if game == Game::K1 {
+        sizes.sort_by_key(|(_, size)| ((size[1] - height).abs(), (size[0] - width).abs()));
+    }
     sizes.into_iter().map(|(name, _)| name)
 }
 

@@ -5,8 +5,9 @@ use ke_formats::gff::Value;
 use ke_formats::{Game, TwoDa};
 use ke_frame::{Command, Gains, Notice, ObjectId, PartyCommand, RisingText};
 use ke_game::faction::Factions;
-use ke_game::object::{Hook, Object};
-use ke_game::{Global, combat, growth, view};
+use ke_game::object::{Creature, Hook, Kind, Object};
+use ke_game::{Global, combat, growth, module, view};
+use ke_rules::testing::sheet;
 use ke_rules::{Alignment, ClassId};
 use ke_script::Action;
 
@@ -248,6 +249,17 @@ fn companions_of_the_second_game_follow_the_player() {
     assert_eq!((influence(&mut play), alignment(&play, atton)), (0, 18), "it hates the player, who counts as 70");
     let gains = gains(&mut play);
     assert_eq!((gains.influence_gained, gains.influence_lost, gains.light), (vec![0], vec![0], 20));
+}
+
+#[test]
+fn scripts_of_k2_know_the_player_from_the_start() {
+    let mut play = Play::new(Game::K2);
+    let names = ["G_PC_LEVEL", "G_PC_Align_Val"];
+    names.iter().for_each(|name| play.world.globals.declare(name, Global::Number(0)));
+    let mut hero = Creature { sheet: sheet(0, 4), ..Creature::default() };
+    hero.sheet.alignment = Alignment::new(30);
+    module::add_player(&mut play.world, Object::new(Kind::Creature(Box::new(hero)), "player"));
+    assert_eq!(names.map(|name| play.world.globals.get(name)), [&Global::Number(4), &Global::Number(30)].map(Some));
 }
 
 #[test]

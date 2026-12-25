@@ -1,11 +1,12 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use ke_formats::Game;
 use ke_math::Vec3;
 
-use crate::{Both, Color, Frame, Look, Screen, Ui, color};
+use crate::{Both, Color, Extent, Frame, Look, Screen, Ui, color};
 
-/// Where the door or trigger leads that the leader stands at (K1 0x006c7d50).
+/// Where the door or trigger leads that the leader stands at (K1 0x006c7d50, K2 0x008b82e0).
 #[derive(Debug)]
 pub(super) struct WayOut {
     /// Where somebody's words end on the display. The way out comes below them.
@@ -13,13 +14,17 @@ pub(super) struct WayOut {
 }
 
 const TEXT: &str = "LBL_DESCRIPTION";
+const ICON: &str = "LBL_ICON";
+const GROUND: &str = "LBL_TEXTBG";
 
-/// The look while somebody of the party is too far away to come along (K1 0x006c8050).
+/// Where everything lies in K2, which doesn't stretch it like its other layouts.
+const SIZE: [i32; 2] = [400, 82];
+const PLACES: [(&str, Extent); 3] =
+    [(ICON, Extent::new(175, 27, 50, 50)), (GROUND, Extent::new(0, 0, 400, 32)), (TEXT, Extent::new(26, 6, 348, 20))];
+
+/// The look while somebody of the party is too far away to come along (K1 0x006c8050, K2 0x008b8ae0).
 const DARK: Color = Both(Vec3::splat(0.35), Vec3::splat(0.35));
 const CLOSED: Frame = Frame { plain: DARK, strength: 1.0, lit: DARK };
-
-/// The width that the layout was made for.
-const MADE_FOR: i32 = 640;
 
 impl WayOut {
     pub(super) fn new(bark_end: Rc<Cell<Option<i32>>>) -> Self {
@@ -39,13 +44,19 @@ impl Screen for WayOut {
         let name = ui.words(&way_out.name);
         let place = name.split_once('-').map_or(&*name, |(_, place)| place.trim_start());
         ui.text(TEXT, place);
-        ui.color(TEXT, if way_out.is_open { color::PLAIN } else { color::DISABLED });
+        // K2 leaves the color of its layout.
+        let plain = Both(color::PLAIN.0, color::LIT.1);
+        ui.color(TEXT, if way_out.is_open { plain } else { color::DISABLED });
         if !way_out.is_open {
-            for tag in ["LBL_ICON", "LBL_TEXTBG"] {
+            for tag in [ICON, GROUND] {
                 ui.frame(tag, CLOSED);
             }
         }
-        let [left, top] = ui.corner();
-        ui.put([left + (ui.display[0] - MADE_FOR) / 2, self.bark_end.get().unwrap_or(top)]);
+        if ui.game() == Game::K2 {
+            ui.resize(SIZE);
+            PLACES.iter().for_each(|(tag, place)| ui.place(tag, *place));
+        }
+        let ([_, top], [width, _]) = (ui.corner(), ui.size());
+        ui.put([(ui.display[0] - width) / 2, self.bark_end.get().unwrap_or(top)]);
     }
 }

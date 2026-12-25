@@ -8,7 +8,7 @@ use ke_formats::gff::Value;
 use ke_frame::{ActionView, Command, Hindrance, ObjectId, PlayerAction, PlayingView, Words};
 use ke_game::{Global, view};
 use ke_rules::testing::sheet;
-use ke_rules::{FeatId, PowerId, Race};
+use ke_rules::{ClassId, FeatId, PowerId, Race};
 use ke_script::Action;
 
 /// Rows of the made-up `spells.2da`. The first two are one line of powers for oneself, the others harm.
@@ -197,4 +197,20 @@ fn the_second_game_has_forms_implants_and_powers_that_come_with_feats() {
 
     cast(&mut fight, form, hero);
     assert_eq!(fight.play.object(hero).powers.form, Some(form), "at once");
+
+    // How it fights by itself. The way that K1 has besides isn't offered, and whoever has it goes on as the first one says.
+    let ways = "label name_strref aistate\n0 A 1 9\n1 B 2 10\n2 C 3 11\n3 D 4 12\n4 E 5 13";
+    fight.play.rows("aiscripts", ways);
+    let actions = |offers: &[ActionView]| offers.iter().map(|offer| offer.action).collect::<Vec<_>>();
+    fight.play.object(hero).creature_mut().expect("a creature").membership.style = 10;
+    let on = |style| [PlayerAction::Implant(3), PlayerAction::Style(style), PlayerAction::Power(form.0)];
+    let now = playing(&fight);
+    assert_eq!(actions(&now.actions[4]), [9, 11, 12, 13].map(PlayerAction::Style));
+    assert_eq!(now.switched_on, on(9));
+    let support = |fight: &Fight| playing(fight).actions[4][3].clone();
+    assert_eq!((support(&fight).icon.as_str(), support(&fight).name), ("ib_jedisupport", Words::Number(5)));
+    fight.command(Command::Act { action: PlayerAction::Style(12), target: hero });
+    assert_eq!(playing(&fight).switched_on, on(12));
+    fight.play.object(hero).creature_mut().expect("a creature").sheet.classes[0].class = ClassId(0);
+    assert_eq!((support(&fight).icon.as_str(), support(&fight).name), ("ib_grenadier", Words::Number(126_053)));
 }

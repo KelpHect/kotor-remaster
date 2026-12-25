@@ -765,6 +765,11 @@ pub fn add_player(world: &mut World, mut character: Object) -> ObjectId {
     for (hook, script) in PLAYER_HOOKS {
         character.hooks.set(hook, ResRef::new(script).unwrap_or_default());
     }
+    // Scripts of K2 know its level and its alignment by two numbers of the campaign (K2 0x006305e0, 0x008faca0).
+    if let Some(sheet) = character.creature().map(|creature| &creature.sheet) {
+        world.globals.set("G_PC_LEVEL", Global::Number(sheet.level() as i8));
+        world.globals.set("G_PC_Align_Val", Global::Number(sheet.alignment.value() as i8));
+    }
     let id = world.add(character);
     world.party.player = id;
     world.party.join(id);

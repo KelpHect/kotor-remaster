@@ -4,7 +4,7 @@ use crate::common::goods::{ARMOR, BLADE, GLOVES, PISTOL, ROBE, STAFF, SWORD, hel
 use crate::common::{Code, Play};
 use ke_formats::gff::Value;
 use ke_formats::{Game, ResType};
-use ke_frame::{ChoiceView, Fit, ItemCommand, ObjectId};
+use ke_frame::{ChoiceView, Command, Fit, ItemCommand, ObjectId, PlayerAction};
 use ke_game::ai::Senses;
 use ke_game::faction::Factions;
 use ke_game::object::{Hook, Object, by_rules};
@@ -333,6 +333,23 @@ fn the_second_game_has_two_pairs_of_weapons() {
     play.put_on(hero, pistol, 18);
     play.command(ItemCommand::SwitchWeapons(hero));
     assert_eq!([RIGHT, 18].map(|slot| play.worn(hero, slot)), ["pistol", "sword"]);
+
+    // So has he on the display. In a fight that waits until he has done what he does.
+    let press = |play: &mut Play| {
+        play.step_with(vec![Command::Act { action: PlayerAction::SwitchWeapons, target: hero }]);
+        [RIGHT, 18].map(|slot| play.worn(hero, slot))
+    };
+    assert_eq!(press(&mut play), ["sword", "pistol"]);
+    let foe = play.fighter("foe", 1.5);
+    let attack = Code::new().int(0).with_call(play.the(foe)).call(Action::ActionAttack);
+    play.printed(hero, attack);
+    play.step();
+    assert_eq!(press(&mut play), ["sword", "pistol"], "after the first blow");
+    let switched = (0..600).any(|_| {
+        play.step();
+        play.worn(hero, RIGHT) == "pistol"
+    });
+    assert!(switched);
 
     // The page shows the second pair, too, and what goes with it.
     let pistol = play.give(hero, "pistol", 1);

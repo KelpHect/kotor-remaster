@@ -4,7 +4,7 @@ use ke_formats::Game;
 use ke_frame::ObjectId;
 use ke_math::Vec3;
 use ke_reflect::Reflect;
-use ke_rules::{PowerId, Skill, Slot};
+use ke_rules::{PowerId, Race, Skill, Slot};
 
 use super::inventory::{item, item_mut};
 use super::task::Order;
@@ -97,11 +97,21 @@ pub(crate) fn is_usable(world: &World, content: &Content, who: ObjectId, id: Obj
     if world.area.restricted && !object.plot {
         return false;
     }
+    let is_k2 = content.game() == Game::K2;
     let is_remedy = match kind {
         kind::MEDPAC | kind::SQUAD_MEDPAC | kind::REPAIR_KIT => for_.includes(Use::Medicine),
-        kind::STIMULANT => for_.includes(Use::Other),
+        kind::STIMULANT => for_.includes(if is_k2 { Use::Medicine } else { Use::Other }),
         _ => false,
     };
+    // The slot of K2 has them when anybody of the party could need them (K2 0x0077b670, 0x007e8830).
+    if is_k2 && is_remedy && for_ == Use::Medicine {
+        let race = if kind == kind::REPAIR_KIT { Race::DROID } else { Race::HUMAN };
+        let is_for = |id: &ObjectId| {
+            let member = world.objects.get(*id).and_then(Object::creature);
+            member.is_some_and(|member| member.sheet.race == race)
+        };
+        return !object.plot && is_ready(power) && world.party.members().iter().any(is_for);
+    }
     let fits = if is_remedy && !object.plot {
         is_ready(power)
     } else if kind == kind::MINE && for_.includes(Use::Mine) {
@@ -219,7 +229,11 @@ pub fn order_use(ctx: &mut Ctx<'_>, who: ObjectId, id: ObjectId, number: u32, ta
     let property = part.properties.get(number as usize).filter(|property| property.is_used()).copied();
     let is_built_in = |property: &Property| property.upgrade.is_none_or(|row| part.has_upgrade(row.into()));
     let Some(property) = property.filter(is_built_in) else { return false };
-    if by_rules(world, content, who, |it| it.can_use(&part.rule(id, rules))) != Some(true) {
+    // In K2 anybody can use medicine and kits on those whom they are for (K2 0x005d3650).
+    let kind = base(content, part).map(|base| base.item_type);
+    let is_for_others = matches!(kind, Some(kind::STIMULANT | kind::MEDPAC | kind::REPAIR_KIT));
+    let user = if content.game() == Game::K2 && is_for_others { target } else { who };
+    if by_rules(world, content, user, |it| it.can_use(&part.rule(id, rules))) != Some(true) {
         return false;
     }
     match property.what.name {

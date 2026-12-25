@@ -193,10 +193,11 @@ fn create_item_on_object(
     if kind == Some(ObjectType::Store) {
         return store::acquire(world, content, owner, id);
     }
+    let name = super::name(world, content, id);
     let made = hand_over(world, content, id, ObjectId::INVALID, owner, true);
     // Scripts of K2 can hide it from the player.
     if world.party.contains(owner) && hides.is_none_or(|hides| hides == 0) {
-        note(world, Gain::ItemReceived);
+        note(world, Gain::ItemReceived(name));
     }
     made
 }
@@ -294,7 +295,8 @@ fn set_item_stack_size(ctx: &mut Ctx<'_>, id: ObjectId, count: i32) {
     let (before, holder) = (std::mem::replace(&mut item.count, count.min(most).max(1)), item.holder);
     let now = item.count;
     if now != before && (ctx.content.game() == Game::K1 || ctx.world.party.contains(holder)) {
-        note(ctx.world, if now > before { Gain::ItemReceived } else { Gain::ItemLost });
+        let name = super::name(ctx.world, ctx.content, id);
+        note(ctx.world, if now > before { Gain::ItemReceived(name) } else { Gain::ItemLost });
     }
 }
 

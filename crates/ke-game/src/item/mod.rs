@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ke_formats::ResRef;
-use ke_formats::gff::LocString;
+use ke_formats::gff::{Gender, LocString};
 use ke_formats::objects::{ItemProperty, Source, Uti};
 use ke_frame::ObjectId;
 use ke_reflect::Reflect;
@@ -36,8 +36,8 @@ pub(crate) use handlers::{ACTIVATED, activated, register};
 pub use inventory::{Inventory, hand_over};
 pub use loot::Contents;
 pub(crate) use loot::let_go;
-pub(crate) use screen::obey;
 pub use screen::{Screen, Workbench, close, open};
+pub(crate) use screen::{obey, switch_weapons};
 pub(crate) use signal::hear;
 pub use signal::{Disturbance, News, Signal};
 pub use store::Store;
@@ -501,6 +501,11 @@ pub fn cost(world: &World, item: &Object) -> i32 {
     let Some(part) = item.item() else { return 0 };
     let factor = world.supplies.price_factors.get(&part.base).copied().unwrap_or(1.0);
     item_price(part.cost, factor, item.plot) as i32
+}
+
+/// What an item is called, for the player to read.
+fn name(world: &World, content: &Content, id: ObjectId) -> ke_frame::Words {
+    world.objects.get(id).map(|item| content.phrase(&item.name, Gender::Male)).unwrap_or_default()
 }
 
 /// The kind of an item.

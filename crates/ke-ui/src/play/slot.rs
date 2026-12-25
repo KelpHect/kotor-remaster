@@ -1,6 +1,6 @@
 use ke_frame::{ActionView, Hindrance, PlayerAction};
 
-use crate::{Sound, Ui};
+use crate::{Both, Sound, Ui};
 
 /// A place on the display that several actions share. One of them is shown, and the arrows and the wheel lead to the others.
 #[derive(Debug, Default)]
@@ -23,9 +23,9 @@ pub(super) struct Controls {
     /// The arrow to the next one.
     pub down: &'static str,
     /// What the slot is for, by its place in the table of all texts.
-    pub name: u32,
-    /// The key that uses it, by its row in `keymap.2da`.
-    pub key: usize,
+    pub name: Both<u32>,
+    /// The key that uses it, by its row in `keymap.2da`. Those that only K2 has have none.
+    pub key: Option<usize>,
 }
 
 /// What the player did with a slot.
@@ -40,8 +40,8 @@ pub(super) enum Handled {
 }
 
 /// What the arrows are called.
-const UP: u32 = 48465;
-const DOWN: u32 = 48466;
+const UP: Both<u32> = Both(48465, 48784);
+const DOWN: Both<u32> = Both(48466, 48802);
 
 /// How long the picture of an action that was used takes to go out, and to come back (K1 0x006858e0).
 const FLASH: f32 = 0.1;
@@ -76,6 +76,20 @@ impl Slot {
         ui.play(Sound::ACTION_TURN);
     }
 
+    /// Goes back to what the leader has switched on, when the player has only looked at something else (K2 0x00751b00). `is_switch`
+    /// says which actions switch something.
+    pub(super) fn settle(
+        &mut self,
+        actions: &[ActionView],
+        switched_on: &[PlayerAction],
+        is_switch: impl Fn(PlayerAction) -> bool,
+    ) {
+        let on = actions.iter().map(|action| action.action).find(|action| switched_on.contains(action));
+        if on.is_some() && self.shown(actions).is_some_and(|shown| is_switch(shown.action)) {
+            self.chosen = on;
+        }
+    }
+
     /// Lets the picture go out and come back, because its action was used.
     pub(super) fn flash(&mut self) {
         self.used = Some(0.0);
@@ -105,7 +119,7 @@ impl Slot {
             }
         }
         // With the Shift key its key goes on to the next action.
-        if ui.action(controls.key) {
+        if controls.key.is_some_and(|key| ui.action(key)) {
             if ui.is_shift_down {
                 self.turn(ui, actions, 1);
             } else {
@@ -117,7 +131,7 @@ impl Slot {
         }
 
         let name = ui.string(controls.name);
-        let tip = ui.with_key(&name, controls.key);
+        let tip = controls.key.map_or_else(|| name.to_string(), |key| ui.with_key(&name, key));
         ui.tooltip(controls.icon, tip);
         ui.name(controls.frame, name.clone());
         let Some(action) = self.shown(actions) else {

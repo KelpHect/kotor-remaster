@@ -11,6 +11,7 @@ pub(crate) mod puppets;
 mod roster;
 mod sheet;
 pub mod stealth;
+pub(crate) mod style;
 pub mod summary;
 mod switch;
 mod travel;

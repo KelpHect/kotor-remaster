@@ -403,7 +403,7 @@ fn play_from_the_main_menu(game: Game, first: &str, second: &str) {
     click_through(&mut host);
     // What the player hears here is nothing new in the game that was saved before.
     const NEWS: &str = "statussummary";
-    note(&mut host.program.session.world, News::ItemReceived);
+    note(&mut host.program.session.world, News::ItemLost);
     assert_eq!(after(&mut host, 60), showing(&["mipc2", NEWS], None));
     host.load_game("000002 - Game1".into(), soon()).expect("it goes on");
     assert_eq!(module(&host), first);

@@ -9,7 +9,7 @@ use crate::party;
 use crate::player::Player;
 use crate::scenery::Scenery;
 use crate::shipped::Shipped;
-use crate::{k2_menu, pazaak, places};
+use crate::{k2_menu, k2_play, pazaak, places};
 
 const SIZE: [u32; 2] = [1024, 768];
 
@@ -267,6 +267,17 @@ fn pages_of_k2() {
         player.view.loading = Some(LoadingView { picture, hint: Some(1591), percent: 40 });
         player.interface.open(Loading);
         player.show("k2-loading");
+    }
+}
+
+/// Everything that can be on the display in K2.
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn display_of_k2() {
+    for size in [[800, 600], [1024, 768], [2560, 1440]] {
+        for (name, mut player) in k2_play::every_display(size) {
+            player.show(&format!("k2-play-{name}"));
+        }
     }
 }
 

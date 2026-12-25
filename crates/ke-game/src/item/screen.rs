@@ -16,7 +16,9 @@ use crate::event::Signal;
 use crate::object::{Noise, Object, Touch};
 use crate::party;
 use crate::placeable::Pose;
+use crate::power;
 use crate::script::Ctx;
+use crate::task::Task;
 use crate::world::World;
 
 /// What the player has before him.
@@ -56,6 +58,22 @@ impl Screen {
             Self::Lab(craft) => Some((Station::Lab, craft)),
             Self::Container(_) | Self::Store(_) | Self::DataPad(_) | Self::SwoopWorkshop => None,
         }
+    }
+}
+
+/// K2: the leader takes the weapons of its other pair into its hands, in a fight after what it has to do already (0x00547bb0).
+pub(crate) fn switch_weapons(ctx: &mut Ctx<'_>) {
+    let leader = ctx.world.party.leader();
+    if ctx.content.game() == Game::K1 || ctx.world.area.restricted {
+        return;
+    }
+    if power::is_free(ctx.world, leader) {
+        crate::task::clear(ctx.world, leader);
+    }
+    if ctx.world.objects.get(leader).is_some_and(|object| object.tasks.waiting().next().is_some()) {
+        combat::enlist(ctx, leader, Task::Item(Order::SwitchWeapons));
+    } else {
+        task::add(ctx.world, leader, Order::SwitchWeapons);
     }
 }
 

@@ -8,7 +8,7 @@ use ke_formats::gff::Gender;
 use ke_formats::{Game, Lyt, ResId, ResRef, ResType};
 use ke_frame::{
     Attachment, FigureView, Follow, Instance, InterfaceView, Look, MemberMark, MemberView, MenuView, Motion, Place,
-    PlayingView, Room, Snapshot, Speech, Words,
+    PlayerAction, PlayingView, Room, Snapshot, Speech, Words,
 };
 
 use crate::ambience;
@@ -65,6 +65,7 @@ pub fn view(world: &World, content: &Content, output: &Output) -> InterfaceView 
     let members = world.party.members().iter().filter_map(|id| world.objects.get(*id));
     let party = members.map(|object| member(object, world, content));
     let (nearby, target) = target::view(world, content);
+    let is_k2 = content.game() == Game::K2;
     InterfaceView {
         pazaak: crate::minigame::pazaak::view(world, content),
         minigame: world.minigame.ride.as_ref().and_then(|ride| ride.view(content)),
@@ -91,12 +92,22 @@ pub fn view(world: &World, content: &Content, output: &Output) -> InterfaceView 
                 item::view::uses(world, content, item::Use::Medicine),
                 item::view::uses(world, content, item::Use::Other),
                 item::view::uses(world, content, item::Use::Mine),
+                if is_k2 { party::style::offers(world, content) } else { Vec::new() },
+                if is_k2 { power::forms(world, content) } else { Vec::new() },
             ],
-            forms: if content.game() == Game::K2 { power::forms(world, content) } else { Vec::new() },
+            switched_on: if is_k2 { switched_on(world) } else { Vec::new() },
             ..party::playing(world, content)
         },
         creation: creation::view(world, content).map(Arc::new),
     }
+}
+
+/// What the leader has switched on in K2: its implant, how it fights by itself, and its form (K2 0x0074da40).
+fn switched_on(world: &World) -> Vec<PlayerAction> {
+    let Some(leader) = world.objects.get(world.party.leader()) else { return Vec::new() };
+    let style = leader.creature().map(|creature| PlayerAction::Style(party::style::now(creature)));
+    let form = leader.powers.form.map(|form| PlayerAction::Power(form.0));
+    [power::implant(world), style, form].into_iter().flatten().collect()
 }
 
 fn menu(world: &World, content: &Content) -> MenuView {

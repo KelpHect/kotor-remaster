@@ -279,9 +279,10 @@ fn give(ctx: &mut Ctx<'_>, who: ObjectId, id: ObjectId, to: ObjectId, count: Opt
     }
     let part = count.and_then(|count| split(world, id, count)).unwrap_or(id);
     let holder = item(world, part).map(|item| item.holder).unwrap_or_default();
+    let name = super::name(world, content, part);
     inventory::hand_over(world, content, part, holder, to, kind != Some(kind::CREDITS));
     if world.party.contains(to) {
-        summary::note(world, summary::News::ItemReceived);
+        summary::note(world, summary::News::ItemReceived(name));
     }
 }
 

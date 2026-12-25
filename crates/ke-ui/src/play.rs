@@ -9,6 +9,7 @@ mod ending;
 mod gains;
 mod lesson;
 mod map;
+mod note;
 mod party;
 mod pause;
 mod playing;

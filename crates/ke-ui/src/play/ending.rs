@@ -1,12 +1,13 @@
 use std::sync::Arc;
 
-use ke_frame::Command;
+use ke_frame::{Command, ProgramCommand};
 
+use crate::front::Saves;
 use crate::front::credits::{self, LIST};
 use crate::message_box::Message;
 use crate::{Adjust, Look, Screen, Ui};
 
-/// The box that says that the whole party has fallen (K1 0x005f7200).
+/// The box that says that the whole party has fallen (K1 0x005f7200). K2 has [`WayOn`] instead.
 #[derive(Debug)]
 pub(super) struct Defeat {
     message: Message,
@@ -34,6 +35,55 @@ impl Screen for Defeat {
         if ui.goes_back("BTN_OK") {
             ui.command(Command::SkipMovie);
             ui.close();
+        }
+    }
+
+    fn in_k2(self) -> Box<dyn Screen> {
+        Box::new(WayOn { wait: 0.5 })
+    }
+}
+
+/// How K2 lets the player go on after a defeat: with the last save, another one, or the main menu (K2 0x00760210).
+#[derive(Debug)]
+struct WayOn {
+    /// How many seconds the buttons do nothing, so that nobody presses one by chance.
+    wait: f32,
+}
+
+const LAST_SAVE: &str = "BTN_LASTSAVE";
+const SAVES: &str = "BTN_LOADGAME";
+const QUIT: &str = "BTN_QUIT";
+
+/// The text that says that there are no saves.
+const NO_SAVES: u32 = 42491;
+
+impl Screen for WayOn {
+    fn look(&self) -> Look {
+        Look { layout: "gameover", first: LAST_SAVE, ..Look::default() }
+    }
+
+    fn update(&mut self, ui: &mut Ui) {
+        if ui.game.ending.is_none() {
+            return ui.close();
+        }
+        self.wait -= ui.seconds;
+        if self.wait > 0.0 {
+            return [LAST_SAVE, SAVES, QUIT].iter().for_each(|button| ui.dim(button));
+        }
+        let saves = &ui.program.saves;
+        if ui.pressed(LAST_SAVE) {
+            // K2 0x00760aa0.
+            match saves.iter().max_by_key(|save| save.saved) {
+                Some(save) => ui.send(ProgramCommand::Load { folder: save.folder.clone() }),
+                None => {
+                    let text = ui.string(NO_SAVES);
+                    ui.tell(text);
+                }
+            }
+        } else if ui.pressed(SAVES) && !saves.is_empty() {
+            ui.open(Saves::to_load());
+        } else if ui.goes_back(QUIT) {
+            ui.send(ProgramCommand::ToMainMenu);
         }
     }
 }

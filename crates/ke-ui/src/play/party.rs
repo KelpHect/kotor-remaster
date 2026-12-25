@@ -1,7 +1,7 @@
 use ke_formats::Game;
-use ke_frame::{Command, MemberMark, MemberView};
+use ke_frame::{MemberMark, MemberView};
 
-use crate::{Extent, Spot, Ui, color};
+use crate::{Both, Extent, Spot, Ui, color};
 
 /// The controls of a portrait.
 struct Portrait {
@@ -43,42 +43,40 @@ const AT_THE_FOOT: Portrait = portrait!("top/", 1);
 const HEALTH: u32 = 1061;
 const FORCE: u32 = 1060;
 
-/// What the player wants of the party.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Pressed {
-    /// The pages about the leader, who can choose what it learns on its next level.
-    LevelUp,
-    /// The pages about the leader.
-    Leader,
+/// What else the explanation of a portrait says: the level, and how much experience is missing for the next one.
+const LEVEL: u32 = 32154;
+const MISSING: Both<u32> = Both(48459, 109_865);
+
+/// The members that have the portraits. Of two the second one has the place of the third.
+fn members<'v>(ui: &Ui<'v>) -> [Option<&'v MemberView>; 3] {
+    match &ui.game.party[..] {
+        [leader, other] => [Some(leader), None, Some(other)],
+        party => [party.first(), party.get(1), party.get(2)],
+    }
+}
+
+/// Whose portrait is under the pointer.
+pub(super) fn pointed<'v>(ui: &Ui<'v>) -> Option<&'v MemberView> {
+    let place = PORTRAITS.iter().position(|portrait| ui.hovered() == Some(portrait.button))?;
+    members(ui)[place]
 }
 
 /// Shows the party with its bars and marks (K1 0x00687860, 0x006867f0).
 ///
 /// A member that has fallen has no mark: the originals have a picture for it, but look for its control under another name than
 /// the layouts give it.
-pub(super) fn show(ui: &mut Ui) -> Option<Pressed> {
-    let party = &ui.game.party;
+///
+/// Gives back whose portrait the player has pressed.
+pub(super) fn show<'v>(ui: &mut Ui<'v>) -> Option<&'v MemberView> {
     let mut pressed = None;
-    for (place, portrait) in PORTRAITS.iter().enumerate() {
-        // Of two members the second one has the place of the third.
-        let number = match (party.len(), place) {
-            (2, 1) => None,
-            (2, 2) => Some(1),
-            _ => Some(place),
-        };
-        let Some(member) = number.and_then(|number| party.get(number)) else {
+    for (place, (portrait, member)) in PORTRAITS.iter().zip(members(ui)).enumerate() {
+        let Some(member) = member else {
             hide(ui, portrait);
             continue;
         };
         show_member(ui, portrait, member, place == 0);
         if ui.pressed(portrait.button) {
-            // K1 0x00688690.
-            match member.mark {
-                MemberMark::LevelUp if place == 0 => pressed = Some(Pressed::LevelUp),
-                _ if place == 0 => pressed = Some(Pressed::Leader),
-                MemberMark::Fallen => {}
-                _ => ui.command(Command::Lead { member: member.object }),
-            }
+            pressed = Some(member);
         }
     }
     pressed
@@ -108,8 +106,30 @@ pub(crate) fn show_leader(ui: &mut Ui, member: &MemberView) {
 
 fn show_member(ui: &mut Ui, portrait: &Portrait, member: &MemberView, is_leader: bool) {
     let name = ui.words(&member.name);
+    let explanation = explain(ui, &name, member);
+    ui.tooltip(portrait.button, explanation);
     ui.name(portrait.button, name);
     show_face(ui, portrait, member, is_leader);
+}
+
+/// What there is to know about somebody in numbers (K1 0x00684f50, K2 0x00744c20).
+fn explain(ui: &mut Ui, name: &str, member: &MemberView) -> String {
+    let mut lines = vec![name.to_owned()];
+    let mut points = |ui: &mut Ui, name: u32, now: i32, most: i32| {
+        lines.push(format!("{}: {now}/{most}", ui.string(name)));
+    };
+    points(ui, HEALTH, member.hit_points, member.max_hit_points);
+    if member.max_force_points != 0 {
+        points(ui, FORCE, member.force_points, member.max_force_points);
+    }
+    let person = ui.game.menu.people.iter().find(|person| person.object == member.object);
+    if let Some(person) = person {
+        let level: u8 = person.classes.iter().map(|class| class.level).sum();
+        let missing = person.next_level.map_or(0, |next| next.saturating_sub(person.experience));
+        lines.push(format!("{}: {level}", ui.string(LEVEL)));
+        lines.push(format!("{}: {missing}", ui.string(MISSING)));
+    }
+    lines.join("\n")
 }
 
 fn show_face(ui: &mut Ui, portrait: &Portrait, member: &MemberView, is_leader: bool) {

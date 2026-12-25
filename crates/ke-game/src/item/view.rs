@@ -116,7 +116,9 @@ pub(crate) fn uses(world: &World, content: &Content, for_: Use) -> Vec<ActionVie
         }
         let item = item(world, id)?;
         let is_ready = item.properties.iter().find(|it| it.what.name == Property::POWER).is_none_or(|it| it.ready);
-        let hindrance = if usage::refusal(world, content, leader, id, true).is_some() {
+        // In K2 it may be for somebody else.
+        let is_for_leader = content.game() == Game::K1 || for_ != Use::Medicine;
+        let hindrance = if is_for_leader && usage::refusal(world, content, leader, id, true).is_some() {
             Some(Hindrance::FullHealth)
         } else {
             (!is_ready).then_some(Hindrance::Unnamed)

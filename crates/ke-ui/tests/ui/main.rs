@@ -10,6 +10,7 @@ mod front;
 mod games;
 mod k2;
 mod k2_menu;
+mod k2_play;
 mod lists;
 mod memory;
 mod menu;

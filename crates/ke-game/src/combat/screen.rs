@@ -68,6 +68,7 @@ fn task_icon(world: &World, content: &Content, task: &Task) -> Option<ResRef> {
         }
         Task::Item(item::Order::PutOn { .. }) => ResRef::new("i_equip"),
         Task::Item(item::Order::TakeOff { .. }) => ResRef::new("i_unequip"),
+        Task::Item(item::Order::SwitchWeapons) => ResRef::new("i_swtchwpn"),
         Task::Item(item::Order::Use(usage)) => item::icon(content, world.objects.get(usage.item)?.item()?),
         _ => None,
     }

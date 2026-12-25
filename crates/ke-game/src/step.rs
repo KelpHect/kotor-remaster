@@ -1,4 +1,4 @@
-use ke_frame::{Command, ObjectId, PlayerAction, StepInput};
+use ke_frame::{Command, ObjectId, PartyCommand, PlayerAction, StepInput};
 use ke_rules::{FeatId, PowerId};
 use ke_script::Machine;
 
@@ -64,6 +64,7 @@ pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mu
     animation::advance(&mut ctx);
     effect::sound(&mut ctx);
     party::summary::tell(ctx.world);
+    party::summary::follow(&mut ctx);
     module::leave(&mut ctx);
     crate::cinema::hand_over(ctx.world);
 }
@@ -126,5 +127,9 @@ fn act(ctx: &mut Ctx<'_>, action: PlayerAction, target: ObjectId) {
         PlayerAction::CutOpen => target::act(ctx, action, target),
         PlayerAction::Power(id) => power::command(ctx, PowerId(id), target),
         PlayerAction::Implant(number) => power::switch_implant(ctx, number),
+        PlayerAction::SwitchWeapons => item::switch_weapons(ctx),
+        PlayerAction::Style(style) => {
+            party::obey(ctx, &PartyCommand::SetStyle { creature: ctx.world.party.leader(), style });
+        }
     }
 }

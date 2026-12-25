@@ -19,11 +19,11 @@ use crate::player::Player;
 use crate::scenery::Scenery;
 use crate::shipped::Shipped;
 
-const LEADER: ObjectId = ObjectId::new(1);
-const SECOND: ObjectId = ObjectId::new(2);
-const THIRD: ObjectId = ObjectId::new(3);
+pub const LEADER: ObjectId = ObjectId::new(1);
+pub const SECOND: ObjectId = ObjectId::new(2);
+pub const THIRD: ObjectId = ObjectId::new(3);
 const ENEMY: ObjectId = ObjectId::new(10);
-const FRIEND: ObjectId = ObjectId::new(11);
+pub const FRIEND: ObjectId = ObjectId::new(11);
 const CRATE: ObjectId = ObjectId::new(12);
 
 fn action(action: PlayerAction, name: u32, icon: &str, count: u32) -> ActionView {
@@ -65,7 +65,7 @@ pub fn fight() -> InterfaceView {
             member(THIRD, "Third", "po_pcarth", MemberMark::Debilitated),
         ],
         playing: PlayingView {
-            actions: [vec![valor, heal], vec![kit], Vec::new(), vec![mine]],
+            actions: [vec![valor, heal], vec![kit], Vec::new(), vec![mine], Vec::new(), Vec::new()],
             nearby: vec![
                 nearby(ENEMY, NearbyKind::Creature, true, 6.0),
                 nearby(FRIEND, NearbyKind::Creature, false, 9.0),
@@ -639,7 +639,7 @@ fn what_the_party_got_is_summed_up_once() {
 
     // Without the box there are only the signs.
     player.view.settings.feedback.status_summary = false;
-    tell(&mut player, Gains { item_received: true, ..Gains::default() });
+    tell(&mut player, Gains { received: vec![Words::default()], ..Gains::default() });
     assert_eq!((player.screen(), player.find("LBL_ITEMRCVD").is_some()), ("mipc2".into(), true));
 }
 

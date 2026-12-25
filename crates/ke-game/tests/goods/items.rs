@@ -345,7 +345,7 @@ fn the_player_hears_of_what_he_gets_and_loses() {
     let told = |play: &mut Play| {
         (0..20).for_each(|_| drop(play.step()));
         let gains = play.world.party.summary.view().gains;
-        (gains.item_received, gains.item_lost, gains.credits)
+        (!gains.received.is_empty(), gains.item_lost, gains.credits)
     };
     let medpac = play.give(hero, "medpac", 2);
     assert_eq!(told(&mut play), (true, false, 0));

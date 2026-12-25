@@ -30,7 +30,7 @@ pub use cast::{Casting, Order, Stage, approach, order};
 
 pub(crate) use cast::work;
 pub(crate) use handlers::{CAST_AT, register, signal};
-pub(crate) use menu::{command, forms, hostile, own, switch_implant};
+pub(crate) use menu::{command, forms, hostile, implant, is_free, own, switch_implant};
 
 use crate::combat;
 use crate::content::Content;

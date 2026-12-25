@@ -1,3 +1,4 @@
+use ke_formats::Game;
 use ke_frame::{Command, ComputerView, ConversationView};
 use ke_math::Vec3;
 
@@ -5,7 +6,7 @@ use super::conversation::{ask, skip};
 use super::veil;
 use crate::{Adjust, Both, Color, Cursor, Extent, Hum, Learned, Look, Screen, Ui};
 
-/// A computer, which talks like a person but has a display of its own (K1 0x006a8eb0).
+/// A computer, which talks like a person but has a display of its own (K1 0x006a8eb0, K2 0x008bc620).
 #[derive(Debug)]
 pub(super) struct Computer {
     look: u8,
@@ -17,7 +18,7 @@ const REPLIES: &str = "LB_REPLIES";
 /// The color of its texts, which the program gives them, too.
 const COLOR: Color = Both(Vec3::new(0.67, 0.56, 0.87), Vec3::new(0.7, 0.7, 0.6));
 
-/// What flickers over its glass, and how much of it is seen.
+/// What flickers over its glass in K1, and how much of it is seen.
 const STATIC: [&str; 4] = ["LBL_STATIC1", "LBL_STATIC2", "LBL_STATIC3", "LBL_STATIC4"];
 const STATIC_ALPHA: f32 = 0.4;
 
@@ -51,15 +52,17 @@ impl Screen for Computer {
     fn update(&mut self, ui: &mut Ui) {
         let Some((talk, computer)) = talk(ui, false) else { return ui.close() };
         ui.hum(HUM);
-        // K1 0x006a8400.
-        if let Some(looks) = ui.table("comptypes") {
+        // K1 0x006a8400. K2 has the same table, but only one look (0x008bd7a0).
+        if ui.game() == Game::K1
+            && let Some(looks) = ui.table("comptypes")
+        {
             let row = if usize::from(self.look) < looks.rows() { self.look.into() } else { 0 };
             if let Some(background) = looks.text(row, looks.column("computerbackground")) {
                 ui.background(background);
             }
         }
-        for label in STATIC {
-            ui.alpha(label, STATIC_ALPHA);
+        if ui.game() == Game::K1 {
+            STATIC.iter().for_each(|label| ui.alpha(label, STATIC_ALPHA));
         }
         // The rows of the skills say what they are called and what they look like.
         for (skill, name, icon) in
@@ -67,7 +70,9 @@ impl Screen for Computer {
         {
             let about = ui.about(Learned::Skill(skill));
             ui.text(name, about.name);
-            ui.picture(icon, &about.icon);
+            if ui.has(icon) {
+                ui.picture(icon, &about.icon);
+            }
         }
         for (label, value) in [
             ("LBL_COMP_SKILL_VAL", computer.computer_skill),
@@ -110,7 +115,10 @@ impl Screen for ComputerCamera {
         ui.resize(ui.display);
         let [width, height] = ui.display;
         let place = ui.home(RETURN);
-        let place = Extent { top: height - BOTTOM, width: place.width.min(width), ..place };
+        // The height is rounded up in K2.
+        let tallest = BOTTOM - 1;
+        let place =
+            Extent { top: height - BOTTOM, width: place.width.min(width), height: place.height.min(tallest), ..place };
         ui.place(RETURN, Extent { left: (width - place.width) / 2, ..place });
         ui.cursor(Cursor::Hidden);
         // Its only reply leads back to the texts.

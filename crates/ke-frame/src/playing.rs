@@ -9,11 +9,11 @@ use crate::{ObjectId, Words};
 /// part of it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PlayingView {
-    /// What the leader can do without a target, in four slots: Force powers for itself, medicine, other things to use, mines
-    /// (K1 0x00619db0).
-    pub actions: [Vec<ActionView>; 4],
-    /// K2: the forms of fighting and of the Force that the leader can take on, for a slot of their own (K2 0x0077aeb0).
-    pub forms: Vec<ActionView>,
+    /// What the leader can do without a target, in slots: Force powers for itself, medicine, other things to use, mines (K1
+    /// 0x00619db0), and in K2 how it fights by itself, and the forms that it can take on (K2 0x0077e650).
+    pub actions: [Vec<ActionView>; 6],
+    /// K2: which of these are on now: the leader's implant, how it fights by itself, and its form (0x0074da40).
+    pub switched_on: Vec<PlayerAction>,
     /// Everything near the leader that can become its target and that it sees, in the order in which the keys go through it
     /// (K1 0x005fa5a0).
     pub nearby: Vec<NearbyView>,
@@ -59,6 +59,10 @@ pub enum PlayerAction {
     Power(u16),
     /// K2: let Mandalore's implant do something else, by its number from 1 to 4 (0x0077a280).
     Implant(u8),
+    /// K2: fight in another way when nobody says what to do, by `AISTATE` in `aiscripts.2da` (0x0077d890).
+    Style(u16),
+    /// K2: take the weapons of the other pair into the hands (0x0077da50).
+    SwitchWeapons,
     /// Use a thing that the party has.
     Item(ObjectId),
     /// Open or close a door.

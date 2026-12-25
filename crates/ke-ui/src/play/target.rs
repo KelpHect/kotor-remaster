@@ -2,7 +2,7 @@ use ke_frame::{NearbyKind, NearbyView, ObjectId, TargetView};
 use ke_math::{Vec2, Vec3};
 
 use super::slot::{Controls, Handled, Reason, Slot, title};
-use crate::{Extent, Seen, Spot, Ui};
+use crate::{Both, Extent, Seen, Spot, Ui};
 
 /// The slots over the target, from the left: attacks, Force powers, grenades.
 pub(super) static SLOTS: [Controls; 3] = [
@@ -11,24 +11,24 @@ pub(super) static SLOTS: [Controls; 3] = [
         icon: "LBL_TARGET0",
         up: "BTN_TARGETUP0",
         down: "BTN_TARGETDOWN0",
-        name: 48303,
-        key: 26,
+        name: Both(48303, 48792),
+        key: Some(26),
     },
     Controls {
         frame: "BTN_TARGET1",
         icon: "LBL_TARGET1",
         up: "BTN_TARGETUP1",
         down: "BTN_TARGETDOWN1",
-        name: 48307,
-        key: 28,
+        name: Both(48307, 48807),
+        key: Some(28),
     },
     Controls {
         frame: "BTN_TARGET2",
         icon: "LBL_TARGET2",
         up: "BTN_TARGETUP2",
         down: "BTN_TARGETDOWN2",
-        name: 48311,
-        key: 30,
+        name: Both(48311, 48808),
+        key: Some(30),
     },
 ];
 
@@ -194,7 +194,7 @@ impl Block {
     /// Marks the target (K1 0x0068a310). While it isn't in sight, an arrow at the edge of the display points to it.
     pub(super) fn mark(&mut self, ui: &mut Ui, nearby: &NearbyView) {
         let is_fighting = ui.game.playing.fight.is_some() && nearby.is_hostile && nearby.kind == NearbyKind::Creature;
-        let mut size = size_of_mark(nearby);
+        let mut size = size_of_mark(ui, nearby);
         if is_fighting {
             // It comes in from twice its size when the fight begins.
             let left = self.shrinks.map_or(SHRINK, |left| (left - ui.seconds).max(0.0));
@@ -220,13 +220,16 @@ const LARGEST: f32 = 64.0;
 const SHRINK: f32 = 0.5;
 const ARROW: f32 = 32.0;
 
-/// How large the mark on something is.
-fn size_of_mark(nearby: &NearbyView) -> f32 {
-    let smallest = if nearby.kind == NearbyKind::Creature { 16.0 } else { 32.0 };
+/// How large the mark on something is. It gets smaller up to 30 metres away, but on things in K2 only up to 10 (K1 0x0068a310,
+/// K2 0x0074fb20).
+fn size_of_mark(ui: &Ui, nearby: &NearbyView) -> f32 {
+    let is_creature = nearby.kind == NearbyKind::Creature;
+    let smallest = if is_creature { 16.0 } else { 32.0 };
+    let far = if is_creature { 30.0 } else { ui.of_game(Both(30.0, 10.0)) };
     match nearby.distance {
         ..=5.0 => LARGEST,
-        30.0.. => smallest,
-        distance => LARGEST - ((distance - 5.0) / 25.0 * (LARGEST - smallest)).trunc(),
+        distance if distance >= far => smallest,
+        distance => LARGEST - ((distance - 5.0) / (far - 5.0) * (LARGEST - smallest)).trunc(),
     }
 }
 
@@ -240,7 +243,8 @@ pub(super) fn mark_pointed(ui: &mut Ui, nearby: &NearbyView) {
     let Some(seen) = point(ui, nearby).and_then(|point| ui.see(point)) else { return };
     if let Around::Inside(place) = around(ui, seen) {
         let picture = if nearby.is_hostile { "hostilereticle" } else { "friendlyreticle" };
-        draw_mark(ui, picture, place, size_of_mark(nearby), 0.0, 0.5);
+        let size = size_of_mark(ui, nearby);
+        draw_mark(ui, picture, place, size, 0.0, 0.5);
     }
 }
 

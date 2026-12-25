@@ -5,7 +5,9 @@ use crate::common::goods::{MEDPAC, SWORD, VEIL};
 use crate::common::{Code, Play, resref};
 use ke_formats::gff::{Gff, Struct, Value};
 use ke_formats::{Game, ResId, ResType, TwoDa};
-use ke_frame::{ChoiceOfParty, Command, Gains, Lesson, ObjectId, PartyCommand, PlanetCommand, StepInput, VisitView};
+use ke_frame::{
+    ChoiceOfParty, Command, Gains, Lesson, ObjectId, PartyCommand, PlanetCommand, StepInput, VisitView, Words,
+};
 use ke_game::ai::Senses;
 use ke_game::module::Stage;
 use ke_game::movement::Order;
@@ -351,6 +353,22 @@ fn news_wait_until_the_player_is_free() {
     assert_eq!(shown(&play).gains, gains, "the first two are left out");
     (0..60).for_each(|_| drop(play.step()));
     assert_eq!(shown(&play).number, 1);
+}
+
+#[test]
+fn scripts_of_k2_follow_the_news_once_the_player_has_seen_them() {
+    let (mut play, _) = play_with(Game::K2, &[]);
+    for script in ["k_align_movie", "k_level_dlg"] {
+        play.script(script, common::nothing());
+    }
+    summary::note(&mut play.world, News::ItemReceived(Words::Own("belt".into())));
+    summary::note(&mut play.world, News::BonusForcePoints(-3));
+    let step = (1..60).find(|_| !play.step().is_empty()).expect("a script");
+    let shown = view(&play.world, &play.content, &play.output).summary;
+    assert_eq!((shown.gains.received, shown.gains.less_force), (vec![Words::Own("belt".into())], true));
+    assert_eq!(play.runs(), [common::ran("k_align_movie", ObjectId::INVALID)], "nobody can take a level");
+    assert!(step > 16, "after he was told");
+    assert!((0..60).all(|_| play.step().is_empty()), "once is enough");
 }
 
 #[test]

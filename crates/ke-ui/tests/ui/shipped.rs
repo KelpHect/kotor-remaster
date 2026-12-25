@@ -268,8 +268,19 @@ fn the_heads_up_display_of_k1_can_be_spread() {
     hud_sizes_agree(&Shipped::k1(), [[1024, 768], [1600, 1200]]);
 }
 
+/// K2 has only one, which it stretches (K2 0x00747210).
 #[test]
 #[ignore = "needs KOTOR2_INSTALL"]
-fn the_heads_up_display_of_k2_can_be_spread() {
-    hud_sizes_agree(&Shipped::k2(), [[1024, 768], [1600, 1200]]);
+fn the_heads_up_display_of_k2_is_stretched() {
+    let places = |size| {
+        let mut interface = Interface::new(Shipped::k2());
+        interface.open(Hud);
+        frame(&mut interface, &[], 0.0, size);
+        interface.describe().into_iter().map(|node| (node.tag, node.place)).collect::<Vec<_>>()
+    };
+    let (small, large) = (places([800, 600]), places([1600, 1200]));
+    assert!(small.iter().any(|(tag, _)| tag == "BTN_ACTION5"));
+    for ((tag, small), (_, large)) in small.iter().zip(&large) {
+        assert_eq!((large.min, large.max), (small.min * 2.0, small.max * 2.0), "{tag}");
+    }
 }

@@ -10,6 +10,7 @@ use ke_game::faction::Factions;
 use ke_game::object::Object;
 use ke_game::{combat, item, view};
 use ke_math::Vec3;
+use ke_rules::Race;
 use ke_rules::testing::table;
 use ke_script::Action;
 
@@ -197,6 +198,30 @@ fn a_shield_works_when_it_is_worn_and_once_a_day() {
     assert_eq!((property.ready, property.left_today), (false, Some(0)));
     act(&mut play, shield, hero);
     assert!(play.object(hero).tasks.is_empty(), "nothing comes of it");
+}
+
+#[test]
+fn the_leader_of_k2_has_medicine_for_everybody() {
+    for (game, hindrance) in [(Game::K1, Some(Hindrance::FullHealth)), (Game::K2, None)] {
+        let (mut play, hero) = play_in(game);
+        let medpac = play.give(hero, "medpac", 1);
+        play.object(hero).hit_points = HEALTHY;
+        assert_eq!(offers(&play, 1)[0].hindrance, hindrance, "{game:?}");
+        if game == Game::K1 {
+            continue;
+        }
+        // Medicine is for people, so a droid that is alone has no use for it. For a friend it has.
+        play.object(hero).creature_mut().expect("a creature").sheet.race = Race::DROID;
+        assert_eq!(offers(&play, 1), []);
+        let friend = play.fighter("friend", 1.0);
+        for action in [Action::AddAvailableNPCByObject, Action::AddPartyMember] {
+            play.printed(friend, Code::new().object(0).int(6).call(action));
+        }
+        assert_eq!(offers(&play, 1)[0].action, PlayerAction::Item(medpac));
+        act(&mut play, medpac, friend);
+        assert_eq!(until_it_works(&mut play).1[..2], ["medpac", "friend"]);
+        assert_eq!(offers(&play, 1), []);
+    }
 }
 
 #[test]

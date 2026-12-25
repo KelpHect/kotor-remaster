@@ -112,6 +112,14 @@ impl Adjust<'_> {
         if let Kind::Face(face) = &mut self.control(tag)?.kind { Some(face) } else { None }
     }
 
+    /// Adds a control that looks like another one of the layout, over all others. The programs of the originals make a few
+    /// themselves.
+    pub fn copy(&mut self, tag: &str, new: &str) {
+        if let Some(control) = self.control(tag).map(|control| control.clone()) {
+            self.panel.add(Control { tag: new.into(), id: -1, links: [-1; 4], ..control });
+        }
+    }
+
     /// Lights a button only while the pointer is over it, like those in [`Look::fleeting`].
     pub fn fleeting(&mut self, tag: &str) {
         if let Some(control) = self.control(tag) {

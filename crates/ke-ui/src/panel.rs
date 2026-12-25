@@ -145,7 +145,7 @@ impl Panel {
         let (display, stretch) = (fit.units(), fit.stretch(look.placement));
         let mut load = |name: &str| {
             let layout = if look.placement == Placement::Spread && name == look.layout {
-                made_for(display).find_map(|size| Layout::load(library, &format!("{name}{size}")))
+                made_for(fit.game, display).find_map(|size| Layout::load(library, &format!("{name}{size}")))
             } else {
                 Layout::load(library, name)
             };
@@ -159,7 +159,7 @@ impl Panel {
             Some(layout)
         };
         let mut layout = load(look.layout)?;
-        if look.placement == Placement::Spread {
+        if look.placement == Placement::Spread && stretch.is_none() {
             layout.spread(display);
         }
         if look.placement == Placement::Picture && fit.game == Game::K2 && stretch.is_none() {
@@ -249,6 +249,12 @@ impl Panel {
         }
         self.controls[index].lit = true;
         self.entered = Some(index);
+    }
+
+    /// Adds a control over all others.
+    pub(crate) fn add(&mut self, control: Control) {
+        self.tags.insert(control.tag.clone(), self.controls.len());
+        self.controls.push(control);
     }
 
     pub(crate) fn find(&self, tag: &str) -> Option<usize> {
