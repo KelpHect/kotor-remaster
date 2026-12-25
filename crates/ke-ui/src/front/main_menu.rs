@@ -47,7 +47,11 @@ impl Screen for MainMenu {
 fn stage(seconds: f32) -> Stage {
     let clip = StageClip { name: "default".into(), seconds, looping: true };
     Stage {
-        models: vec![StageModel { model: "mainmenu".into(), clips: vec![clip] }],
-        camera: StageCamera { model: 0, node: "camerahook".into(), field_of_view: f32::from_bits(0x41b5_ced9) },
+        models: vec![StageModel { model: "mainmenu".into(), clips: vec![clip], ..StageModel::default() }],
+        camera: StageCamera {
+            node: "camerahook".into(),
+            field_of_view: f32::from_bits(0x41b5_ced9),
+            ..StageCamera::default()
+        },
     }
 }

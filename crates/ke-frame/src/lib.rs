@@ -20,7 +20,8 @@ mod words;
 
 pub use command::Command;
 pub use draw::{
-    Blend, DrawItem, DrawList, Filter, ImageId, Quad, Rect, Stage, StageCamera, StageClip, StageModel, StageView,
+    Blend, DrawItem, DrawList, Filter, ImageId, Quad, RaiseAxis, Rect, Stage, StageCamera, StageClip, StageModel,
+    StageRaise, StageView,
 };
 pub use input::StepInput;
 pub use menu::{

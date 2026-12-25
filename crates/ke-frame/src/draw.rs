@@ -1,4 +1,7 @@
+use ke_formats::ResRef;
 use ke_math::Vec2;
+
+use crate::Attachment;
 
 /// What the interface wants drawn over the picture, in this order.
 ///
@@ -102,6 +105,13 @@ pub struct Stage {
 pub struct StageModel {
     /// The name of the model.
     pub model: String,
+    /// The texture that takes the place of the model's own.
+    pub texture: Option<ResRef>,
+    /// Models that hang on it: the head of a character, a mask.
+    pub attachments: Vec<Attachment>,
+    /// How far it is turned about the vertical axis from how it was made, in degrees against the clock. Characters are made
+    /// looking along +Y; the original lets them look along +X on its stages, which is -90.
+    pub turn: f32,
     /// The clips it plays and for how many seconds each has been playing. A later one wins over an earlier one.
     pub clips: Vec<StageClip>,
 }
@@ -126,6 +136,29 @@ pub struct StageCamera {
     pub node: String,
     /// The vertical opening angle in degrees.
     pub field_of_view: f32,
+    /// What lifts it above the node.
+    pub raise: Option<StageRaise>,
+}
+
+/// Lifts a camera by the height of a character, so that it looks at the face of tall and small ones alike.
+///
+/// That height is the one of the node `camerahook` in the resting pose of the character's model, or of `head_g` in a model
+/// without it (K1 0x006974d0, 0x006973b0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StageRaise {
+    /// The position of the character in [`Stage::models`].
+    pub by: usize,
+    /// Which way is up.
+    pub along: RaiseAxis,
+}
+
+/// Which way a camera is lifted (K1 0x0049f4f0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RaiseAxis {
+    /// Up on the stage.
+    Stage,
+    /// Up in the picture.
+    Picture,
 }
 
 impl Rect {
