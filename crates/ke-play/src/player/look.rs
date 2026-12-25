@@ -1,14 +1,16 @@
 //! What the player can tell by looking: the checks of a route, and lists for whoever writes one.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use ke_formats::ResRef;
+use ke_frame::ObjectId;
 use ke_game::object::{Object, ObjectType};
 use ke_game::{Global, World, item};
 use ke_math::Vec3;
 
 use super::Sight;
 use super::fight::Fallen;
+use super::things::{describe, is_item};
 use crate::route::{Creatures, Expectation};
 use crate::troubles::Troubles;
 
@@ -70,14 +72,12 @@ pub(super) fn check(
             verdict(wanted.holds(state as f32), format!("the quest is at {state}"))
         }
         Expectation::Item(template, wanted) => {
-            let name = ResRef::new(template).ok_or_else(|| format!("{template} is no name of a file"))?;
-            // What nobody wears belongs to all of them, so it is counted with the first one only.
-            let leader = item::count_of(world, sight.leader(), name);
-            let others = world.party.members().iter().skip(1).filter_map(|id| world.objects.get(*id)?.creature());
-            let worn = others.flat_map(|member| member.goods.worn.iter());
-            let worn = worn.filter(|(_, id)| world.objects.get(*id).is_some_and(|item| item.template == name)).count();
-            let count = leader as f32 + worn as f32;
-            verdict(wanted.holds(count), format!("the party has {count}"))
+            // What nobody wears belongs to all of them, so it is found with every member.
+            let all: BTreeSet<ObjectId> =
+                world.party.members().iter().flat_map(|member| item::belongings(world, *member)).collect();
+            let items = all.iter().filter_map(|id| world.objects.get(*id)).filter(|item| is_item(item, template));
+            let count: i32 = items.map(|item| item.item().map_or(0, |item| item.count)).sum();
+            verdict(wanted.holds(count as f32), format!("the party has {count}"))
         }
         Expectation::Party(tag) => {
             let is_in = world.party.members().iter().filter_map(|id| world.objects.get(*id)).any(|o| has_tag(o, tag));
@@ -177,9 +177,7 @@ pub(super) fn sheet(sight: Sight<'_>) -> String {
     let world = sight.world;
     let Some(leader) = world.objects.get(sight.leader()) else { return String::new() };
     let Some(creature) = leader.creature() else { return String::new() };
-    let items = item::belongings(world, leader.id()).filter_map(|id| world.objects.get(id));
-    let items = items.map(|item| format!("{} x{}", item.template, item.item().map_or(0, |item| item.count)));
-    let items = items.collect::<Vec<_>>().join(", ");
+    let items = describe(sight, leader.id());
     let (level, points, credits) = (creature.sheet.level(), leader.all_hit_points(), world.supplies.purse.credits);
     let force = creature.all_force_points();
     format!(

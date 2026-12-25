@@ -1,11 +1,11 @@
 //! Doors, boxes and other things: the player points at one, and the leader walks up to it and does what is usual with it.
 
-use ke_formats::ResRef;
 use ke_frame::{Command, ObjectId, PlayerAction};
 use ke_game::door::Leaf;
-use ke_game::item::{self, Screen};
+use ke_game::item::Screen;
 use ke_game::object::Object;
 
+use super::things::find;
 use super::walk::{Goto, hindrance};
 use super::{Hands, Progress, Sight, Work};
 use crate::route::{DoorResult, Place};
@@ -53,11 +53,7 @@ impl Using {
         timeout: f32,
         sight: Sight<'_>,
     ) -> Result<Self, String> {
-        let world = sight.world;
-        let holds = |object: &Object| {
-            let name = holding.and_then(ResRef::new);
-            holding.is_none() || name.is_some_and(|name| item::find_template(world, object.id(), name).is_some())
-        };
+        let holds = |object: &Object| holding.is_none_or(|item| find(sight, object.id(), item).is_some());
         let mut things: Vec<&Object> = things(sight, tag).filter(|object| holds(object)).collect();
         let order = |object: &Object| {
             let is_scenery = object.placeable().is_some_and(|placeable| !placeable.usable);
@@ -119,6 +115,8 @@ impl Using {
     fn success(&self, thing: &Object, sight: Sight<'_>) -> Option<String> {
         let is_locked = thing.lock().is_some_and(|lock| lock.locked);
         match &self.goal {
+            // The map of the galaxy or something else that the player has to answer.
+            Goal::Use if self.asked.is_some() && sight.world.clock.is_paused() => Some("a screen is open".to_owned()),
             // What a computer or a door has to say comes before anything else that it does.
             Goal::Use if sight.world.dialogue.talk().is_some_and(|talk| talk.owner() == self.thing) => {
                 Some("it talks".to_owned())
@@ -153,6 +151,8 @@ impl Using {
 /// The doors and placeables with a tag that are in the area, and the mines that somebody has noticed.
 fn things<'a>(sight: Sight<'a>, tag: &str) -> impl Iterator<Item = &'a Object> {
     let world = sight.world;
+    // Routes write the tag of what the dead leave behind as one word.
+    let tag = if tag.eq_ignore_ascii_case("BodyBag") { "Body Bag" } else { tag };
     let all = world.objects.by_tag(tag.as_bytes()).iter().filter_map(|id| world.objects.get(*id));
     let things = all.filter(|object| object.door().is_some() || object.placeable().is_some());
     things.filter(|object| world.objects.placed().contains(&object.id()))
@@ -187,7 +187,9 @@ impl Work for Using {
             return Progress::Done(format!("into {}", world.module.name));
         }
         let Some(thing) = world.objects.get(self.thing) else {
-            return Progress::Failed("it is gone".to_owned());
+            // Many things are taken away by their own script when somebody has used them.
+            let gone = "it is gone".to_owned();
+            return if self.asked.is_some() { Progress::Done(gone) } else { Progress::Failed(gone) };
         };
         if let Some(leaving) = &mut self.leaving {
             return leaving.go_on(sight, hands, elapsed);

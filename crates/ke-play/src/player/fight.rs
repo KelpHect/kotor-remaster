@@ -4,10 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ke_frame::{Command, ObjectId, PlayerAction};
 use ke_game::faction::{self, ENEMY};
+use ke_game::movement::{self, Obstacle};
 use ke_game::object::{Object, ObjectType};
 use ke_math::Vec3;
 
 use super::remedy::Healing;
+use super::using::Using;
 use super::walk::hindrance;
 use super::{Hands, Progress, Sight, Work};
 use crate::route::Fight;
@@ -110,15 +112,17 @@ pub(super) struct Fighting {
     /// When the player last ordered an attack.
     last_order: f32,
     healing: Option<Healing>,
+    /// The door between the leader and an enemy that the leader opens now, and how many there were.
+    door: Option<Using>,
+    doors: u32,
 }
 
 impl Fighting {
     pub(super) fn new(how: Fight, sight: Sight<'_>, before: &mut Fallen) -> Self {
         let counts = |id: &ObjectId| sight.world.objects.get(*id).is_none_or(|fallen| is_wanted(&how, fallen));
         let fallen = std::mem::take(&mut before.new).into_iter().filter(counts).collect();
-        let module = sight.world.module.object;
-        let healing = how.heal.map(Healing::new);
-        Self { how, module, met: BTreeSet::new(), fallen, calm: None, last_order: -10.0, healing }
+        let (module, healing) = (sight.world.module.object, how.heal.map(Healing::new));
+        Self { how, module, met: BTreeSet::new(), fallen, calm: None, last_order: -10.0, healing, door: None, doors: 0 }
     }
 
     fn result(&self, is_over: bool) -> Progress {
@@ -126,6 +130,15 @@ impl Fighting {
         let needed = self.how.kills.unwrap_or(u32::from(!self.how.optional)) as usize;
         if is_over && self.fallen.len() >= needed { Progress::Done(detail) } else { Progress::Failed(detail) }
     }
+}
+
+/// The closed door that keeps the leader from somebody, if it can be opened.
+fn door_before<'a>(sight: Sight<'a>, enemy: &Object) -> Option<&'a Object> {
+    let Sight { world, content, .. } = sight;
+    let way = movement::way(world, content, sight.leader(), sight.place(), enemy.position());
+    let Err(Obstacle::Object(id)) = way else { return None };
+    let door = world.objects.get(id).filter(|object| object.door().is_some())?;
+    (!door.lock().is_some_and(|lock| lock.locked)).then_some(door)
 }
 
 /// Whether the line is about this enemy.
@@ -139,6 +152,7 @@ impl Work for Fighting {
         /// How long nobody may be there before the fight is over, and how long the player waits before the next order.
         const CALM: f32 = 1.5;
         const PAUSE: f32 = 0.75;
+        const DOORS: u32 = 8;
         let world = sight.world;
         if self.module != world.module.object {
             let detail = format!("the party left for {}", world.module.name);
@@ -162,10 +176,11 @@ impl Work for Fighting {
         });
         let near: Vec<&Object> = near.collect();
         self.met.extend(near.iter().map(|enemy| enemy.id()));
+        let hindrance = hindrance(sight);
         if elapsed >= self.how.timeout {
-            return self.result(false);
+            return hindrance.map_or_else(|| self.result(false), Progress::Failed);
         }
-        let is_busy = hindrance(sight).is_some();
+        let is_busy = hindrance.is_some();
         if let Some(healing) = self.healing.as_mut().filter(|_| !is_busy)
             && healing.tend(sight, hands)
         {
@@ -185,11 +200,20 @@ impl Work for Fighting {
             return Progress::Going;
         };
         self.calm = None;
+        if let Some(door) = self.door.as_mut().filter(|_| !is_busy) {
+            if matches!(door.go_on(sight, hands, elapsed), Progress::Going) {
+                return Progress::Going;
+            }
+            self.door = None;
+        }
         let leader = world.objects.get(sight.leader()).and_then(Object::creature);
         let has_orders = leader.is_some_and(|leader| leader.combat.list().len() > 0);
         if !is_busy && !has_orders && elapsed - self.last_order >= PAUSE {
             self.last_order = elapsed;
-            hands.give(Command::Act { action: PlayerAction::Attack, target: nearest.id() });
+            match door_before(sight, nearest).filter(|_| self.doors < DOORS) {
+                Some(door) => (self.door, self.doors) = (Some(Using::door(door, sight)), self.doors + 1),
+                None => hands.give(Command::Act { action: PlayerAction::Attack, target: nearest.id() }),
+            }
         }
         Progress::Going
     }

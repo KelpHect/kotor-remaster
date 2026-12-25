@@ -5,7 +5,8 @@ idle 1
 use lev_stddoor timeout=60
 use plev_elevctrl timeout=60
 expect dialogue plev_elev_dlg
-dialogue first timeout=60
+# Replies: the cell block, where the party is, the bridge, the hangar, and leaving the lift.
+dialogue index 1 timeout=60
 autodialogue first
 module lev_m40ab timeout=60
 expect global LEV_LEVEL = 2

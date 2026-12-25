@@ -286,7 +286,7 @@ fn the_player_uses_doors_and_boxes() {
     let lines: Vec<(bool, &str)> = player.lines().iter().map(|line| (line.passed, line.detail.as_str())).collect();
     let expected = [
         (true, "opened"),
-        (true, "it is open"),
+        (true, "a screen is open"),
         (true, ""),
         (true, "closed"),
         (true, "it needs its key"),

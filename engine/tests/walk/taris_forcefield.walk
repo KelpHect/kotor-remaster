@@ -2,7 +2,8 @@ expect module tar_m05aa
 expect party Mission
 idle 2
 use tar05_ffcontrol timeout=100
-expect dialogue tar05_ff_dlg
+# With Mission in the party she opens the field with her codes. Without her it would be the terminal's own conversation.
+expect dialogue tar05_ff_dlg2
 dialogue first timeout=100
 autodialogue first
 idle 5

@@ -163,6 +163,9 @@ impl Player {
             let _ = answers.go_on(sight.world.dialogue.talk(), &mut hands);
         }
         self.habits.go_on(sight, &mut hands);
+        if matches!(line, Some(Step::Goto { .. } | Step::Use { .. } | Step::Talk { .. } | Step::Fight(_))) {
+            self.habits.keep_company(sight, &mut hands);
+        }
         Some(hands.input)
     }
 
@@ -191,6 +194,7 @@ impl Player {
             self.begun = self.steps;
             if !hands.input.commands.is_empty() {
                 // What was asked for needs a step before the next line can see what came of it.
+                self.begun += 1;
                 return Some(());
             }
         }
@@ -234,6 +238,9 @@ impl Player {
 
     /// Works on a line.
     fn work(&mut self, line: &Line, sight: Sight<'_>, hands: &mut Hands) -> Progress {
+        /// How long the player waits for somebody or something to appear, in seconds. A scene can play first, and the dead
+        /// leave their bag after a while.
+        const PATIENCE: f32 = 60.0;
         let elapsed = seconds(self.steps - self.begun);
         if let Some(work) = &mut self.work {
             return work.go_on(sight, hands, elapsed);
@@ -260,7 +267,7 @@ impl Player {
             }
             Step::Talk { tag, attack, timeout } => match talk::Calling::new(tag, *attack, *timeout, sight) {
                 Ok(work) => Box::new(work),
-                Err(problem) => return Progress::Failed(problem),
+                Err(problem) => return wait(Err(problem), elapsed, timeout.min(PATIENCE)),
             },
             Step::List { kinds, range } => return Progress::Done(look::list(sight, kinds, *range)),
             Step::Sheet => return Progress::Done(look::sheet(sight)),
@@ -278,7 +285,7 @@ impl Player {
             Step::Use { tag, holding, nth, timeout } => {
                 match using::Using::new(tag, holding.as_deref(), *nth, *timeout, sight) {
                     Ok(work) => Box::new(work),
-                    Err(problem) => return Progress::Failed(problem),
+                    Err(problem) => return wait(Err(problem), elapsed, timeout.min(PATIENCE)),
                 }
             }
             Step::OpenDoor { tag, result } => match using::Using::open(tag, result.clone(), sight) {
