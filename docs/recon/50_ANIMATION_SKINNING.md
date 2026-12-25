@@ -30,7 +30,8 @@ Each controller is 16 bytes:
 
 | offset | field |
 |---:|---|
-| +0 | type u32 |
+| +0 | type u32, which is also the place of the value in the node's object in memory |
+| +4 | i16: the place in the node's header of a value added to every key, 16 for the positions of clips, else -1 |
 | +6 | row count u16 |
 | +8 | key-array index u16 (float index) |
 | +10 | data-array index u16 (float index) |
@@ -38,21 +39,32 @@ Each controller is 16 bytes:
 
 Arrays are located at `node.controllerData + index * 4`. Controller types:
 
-- **8 position**: columns 3 linear, or 19 (`0x13`) = 3 values with in/out
-  tangents; position is additive to the bind local translation.
+- **8 position**: columns 3 linear, or 19 (`0x13`) = three vectors per key: the value, the step from it to the
+  control point before it, and the step to the one after it (`00482d20`). In clips it is a step from the
+  position at rest.
 - **20 orientation**: columns 4 float WXYZ, or columns 2 = one packed u32 per
   row. Packed layout is 11/11/10 bits for x/y/z in `[-1,1]`, with
-  `w = sqrt(1 - x^2 - y^2 - z^2)`; q and -q are equivalent.
-- **36 scale**: one or three components; multiplies the local translation.
+  `w = sqrt(1 - x^2 - y^2 - z^2)`; q and -q are equivalent. Where rounding made x, y and z longer than 1,
+  they are brought back to 1 (`00483050`).
+- **36 scale**: one number. It stretches what lies below the node, the positions of its children included, but
+  not the node's own position (`0043e4a0`).
 
 Key times are floats and clamp to the first/last key. Linear components use
-lerp; orientation uses shortest-arc slerp. Position Bezier uses the stored
-value/out-tangent/in-tangent quadruple.
+lerp; orientation uses shortest-arc slerp (K1 `004a9e00`, K2 `00515390`). It doesn't turn at all when the
+product of both rounds to 1, which leaves up to 0.0003 radians.
 
-Animation nodes bind to runtime nodes by **supernode** (`u16` at `+2`), not by
-array index. A missing animation node leaves the bind local transform. Local
-clips take precedence; `Mdl::mergeAnimations` appends supermodel clips whose
-names are not already present (recursive, cycle-limited).
+A clip's tree joins the model's from the root down: root to root, then every child to the child of its parent's
+partner that has the same number (`u16` at `+2`); siblings with one number go by their order. Where a node
+has no partner, the walk ends (K1 `00483d80`, K2 `004dfed0`). So a number alone doesn't bind a node: in 14
+clips of K1 and 15 of K2 (doors, cutscene actors) numbers match that the hierarchy doesn't. Only the head root of
+the model header (`+168`) and what is below it is changed; heads name their neck there.
+
+A clip is searched by name, without regard to case, in the model and then in its supermodels. When none has it, the
+clip `default` of the last one plays (K1 `004822a0`, K2 `004dcf50`). The positions of an inherited clip are
+multiplied by the animation scales (`+132`) of all models from the playing one down to the one before the clip's
+(K1 `00484ce0`, K2 `004e3230`). 161 models of K1 and 134 of K2 have another one than 1: male bodies on the female
+skeleton have 1.06. An object can have the clips of a second model, which are searched first (`00440890`): that is
+how cutscenes bring the clips of their actors.
 
 ## 3. Skinning
 
@@ -83,7 +95,7 @@ animated node transform.
 
 ## 4. Clips and blending
 
-Clips advance by the target clip's `transition` time when changed. Sampled shipped pose clips are root-in-place and
+How the original plays and blends clips is in section 8. Sampled shipped pose clips are root-in-place and
 use only controller types 8, 20, 36 and 132, so there is no IK controller data. `animations.2da` supplies the
 id-to-name map and the `stationary` and `looping` flags. `PlayAnimation` and `ActionPlayAnimation` (ids 300 and 40)
 play on `OBJECT_SELF`; retail `0x540550` maps `ANIMATION_LOOPING_PAUSE` (0) to row 6, `pause1`. A creature idles on
@@ -215,3 +227,58 @@ Light nodes (`type & 0x02`) and emitter nodes (`type & 0x04`) animate these cont
   end and start.
 
 Each controller keeps its native column count and is interpolated linearly, clamped to the first and last key.
+
+## 8. The list of running clips
+
+Both games work the same way (start: K1 `00485bd0`, K2 `004e3270`; every frame: K1 `00486670`, K2 `004e1d40`). An
+object has a list of running clips and a pose. **Every frame each clip, the oldest first, moves the pose a part of the
+way towards its own**: `value = value * (1 - weight) + clip * weight` for everything it has keys for, by slerp for
+turns (K1 `00483330`, K2 `004dea20`). Nothing sets the pose back. So a value that no running clip moves stays as the
+last one left it, and how far a blend has come depends on the frame rate: 0.067 s into a blend of 0.25 s, 47% of the old
+pose is left at 60 frames per second and 64% at 30.
+
+A run holds the clip, speed, flags, previous time, time, weight, blend time, scale of positions, and whether it is done:
+
+| flag | meaning |
+|---:|---|
+| 1 | plays once |
+| 2 | full weight at once, no blend |
+| 4 | tells its owner about every round |
+| 8 | overlay |
+| 0x10 | takes over the time of the clip below it |
+| 0x20 | waits until the one before it ends |
+| 0x40 | may run twice |
+| 0x80 | ends the clip now |
+| 0x200 | follows a LIP track |
+| 0x400 | fades the clip out; it no longer repeats |
+
+- **Start.** A clip that already runs keeps its time and weight, gets the new speed and flags and goes to the top of its
+  layer. A new one starts at weight 0 with the clip's `transition` as its blend time. A clip that isn't an overlay
+  removes all others of its layer at once, so it blends against the pose they left. Overlays lie above it.
+- **Time** grows by `frame time * speed`. A loop past its end goes back by one length. A single clip stops at its end.
+- **Weight** grows by `frame time / blend time` up to 1. At its end, or when it fades out, a clip loses twice that per
+  frame, is done when nothing is left, and else gains one part back. A done run leaves the list one frame later.
+- **Events** fire when their time lies after the last frame's and up to this one's (K1 `004826b0`, K2 `004dd380`).
+- Far from the camera, only the upper 12 or 8 levels of a creature's tree move (`00483d80`).
+- K2 can hold a pose while time goes on (object `+0x1f8`).
+
+Who starts them: `0069e420` plays talking and similar rows of `animations.2da` as overlays (flag 8, or 0x400 to end
+them) and `0069e8d0` the others as base clips; `006993b0` starts every clip on the body and the head. Animations that
+take over the place in the world (rows 1200 to 1327, 1600 to 1727) start without a blend.
+
+**Following a target** (`00487020`, `00486140`, `00481dc0`) is a clip made on the fly, with one node, `hturn_g`, and two
+keys 0.25 s apart that change every frame: the turn it has and the one it wants, within the limits for both angles.
+
+`ke-anim` gives the same poses from a list of what plays since which step, without keeping a pose. It counts in steps of
+1/60 s. Checked by running the functions of both executables in an emulator, on their own files, with random starts,
+overlays, fades and spoken lines: 21,286 poses of 600 models of K1 and 21,375 of K2. All but 36 agree within 2 mm per
+metre and 0.002 radians. The 36 are 22 poses with a finger tip or a tongue up to 2.8 mm off (the turns that the original
+leaves out), 7 of a door lock exactly half a turn from its goal, where rounding picks the direction, and 7 after a clip
+that was started again in the very frame in which it had ended, which the original wakes up instead.
+
+### Where the C++ engine differs
+
+It is not a reference for these: it ignores the animation scale; binds nodes by number alone; lets a scale move the
+node itself and not its children; leaves packed turns longer than 1; knows no `default` clip; and blends two running
+clips in world space instead of the pose against one. Its poses of single clips are the same otherwise: 34,731 of 35,060
+compared poses of 566 models are equal within 0.2 mm, and the others are these cases.

@@ -225,9 +225,9 @@ impl Texture {
 
 /// The settings after the pixels, as the original finds them. `before` are the bytes in front of them that it reads too.
 ///
-/// The original halves the sides of a level down to 0 instead of 1 when it counts the bytes of all levels (K1 0x00712ff0).
-/// So in a texture that isn't square it takes the last levels for text, and the first line, which begins with them, says
-/// nothing to it. In both games that is why grenades and stun batons don't shine.
+/// The original halves the sides of a level down to 0 instead of 1 when it counts the bytes of all levels (K1
+/// 0x00712ff0, K2 0x00945f20). So in a texture that isn't square it takes the last levels for text, and the first line,
+/// which begins with them, says nothing to it. In both games that is why grenades and stun batons don't shine.
 fn settings(text: &[u8], before: &[u8]) -> Txi {
     let lost = !before.is_empty() && !before.ends_with(b"\n");
     let first_line = text.iter().position(|byte| *byte == b'\n').map_or(text.len(), |end| end + 1);

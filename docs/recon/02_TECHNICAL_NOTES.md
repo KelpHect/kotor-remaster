@@ -37,7 +37,13 @@ KEY, BIFF, RIM and ERF layouts are in `01_ARTIFACTS.md` §3.
 - **TPC**: 128-byte header; data size (0 = raw), alpha-test float, width/height at 0x08/0x0A,
   encoding at 0x0C (1 gray, 2 RGB/DXT1, 4 RGBA/DXT5, 0xC BGRA), mip count at 0x0D; TXI text is
   appended after mip data (compute the offset, do not scan). RGB vs DXT is told apart by data
-  size.
+  size, which counts 16 bytes even for a level of one DXT1 block of 8. The first row is at V = 0. A height of six
+  times the width is a cube map, its sides one after the other, each with its levels. When the size is larger than one
+  level, it is that of a whole animation: `numx` by `numy` pictures one after the other, each with all levels.
+  The original counts the bytes of all levels with sides that shrink to 0 instead of 1 (K1 `00712ff0`, K2
+  `00945f20`). In a texture that has all levels and isn't square, the text then starts too early and its first
+  line is lost: 15 textures of K1 and 26 of K2, among them grenades and stun batons, which lose their
+  `envmaptexture`.
 - **MDL/MDX**: no magic; the first u32 must be 0. K1 is detected from geometry-header function
   pointers. 12-byte file header, offsets exclude it. 30 FPS animations, 4-weight skinning, hooks,
   lights, emitters, supermodels. MDX layout in `15_MDX_LAYOUT.md`.

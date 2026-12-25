@@ -27,8 +27,9 @@ Heads carry no per-shape clips: the mouth shapes are moments of one clip, `talk`
   clip time.
 - `00486670` finds the two keys around the channel's progress and has `00483d80` blend the clip's
   pose at those two times. So a shape is a pose at one moment of `talk`, and between keys the mouth
-  blends two poses rather than sweeping through the clip. After the last key the pose fades over
-  half a second.
+  blends two poses rather than sweeping through the clip. It replaces what other clips do to the mouth
+  completely. After the last key the pose fades over half a second. The clip's positions are not multiplied
+  by the animation scale, unlike those of every other clip (`004818c0`).
 - `006993b0` plays a clip on the body and on the head under the same name.
 
 ## Engine
@@ -41,8 +42,7 @@ own clip and the track, on the body's hook as the body is posed this frame, blen
 
 ## Inferred or chosen here
 
-- Keeping a head's clips to its head root and below is inferred from the header field; the routine
-  that would state it was not traced to that detail.
+- Keeping a head's clips to its head root and below was inferred from the header field. `00483d80` confirms it.
 - The track clock uses the real frame time rather than the simulation's capped one, so a long frame
   cannot put the mouth behind the voice. Retail's channel clock is game time; this is a choice.
 - Whether a body talk clip (`tlknorm` and its neighbours, ids 0x2736..0x273a) plays by default for
