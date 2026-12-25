@@ -25,8 +25,7 @@ impl Install {
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, ReadError> {
         let root = root.into();
         let game = game_in(&root)?.ok_or_else(|| ReadError::NoGame(root.clone()))?;
-        let language = if game == Game::K2 { language_folder(&root)? } else { None };
-        Ok(Self { resources: Resources::at_start(&root, game, language)?, game, root })
+        Ok(Self { resources: Resources::at_start(&root, game, folders(&root, game)?)?, game, root })
     }
 
     /// The folder.
@@ -69,13 +68,13 @@ impl Install {
     ///
     /// Fails when `dialog.tlk` is missing or damaged.
     pub fn talk_table(&self) -> Result<TalkTable, ReadError> {
-        Self::read_talk_table(&self.root, Some(self.game))
+        Self::read_talk_table(&self.root, self.game)
     }
 
-    pub(crate) fn read_talk_table(root: &Path, game: Option<Game>) -> Result<TalkTable, ReadError> {
-        let localized = if game == Some(Game::K2) { language_folder(root)? } else { None };
-        let folder = localized.map(|folder| root.join(folder)).filter(|folder| folder.join("dialog.tlk").exists());
-        let folder = folder.as_deref().unwrap_or(root);
+    pub(crate) fn read_talk_table(root: &Path, game: Game) -> Result<TalkTable, ReadError> {
+        let folders = folders(root, game)?.into_iter().rev().map(|folder| root.join(folder));
+        let folder =
+            folders.into_iter().find(|folder| folder.join("dialog.tlk").exists()).unwrap_or_else(|| root.into());
         let read = |name| {
             let path = folder.join(name);
             let bytes = fs::read(&path).map_err(|cause| ReadError::File { path: path.clone(), cause })?;
@@ -96,12 +95,14 @@ impl Install {
     /// Fails when an archive is damaged.
     pub fn every_resource(&self) -> Result<Vec<Resource>, ReadError> {
         let mut tables = vec![Table::new("chitin.key".into(), Content::Base(BaseGame::open(&self.root)?))];
-        for name in archives(&self.root)? {
+        for name in archives(&self.root, self.game)? {
             let archive = Archive::open(self.root.join(&name))?;
             tables.push(Table::new(name, Content::Archive(archive)));
         }
-        for folder in ["Override", "movies", "streammusic", "streamsounds", "streamwaves", "streamvoice"] {
-            self.add_folders(folder, &mut tables)?;
+        for outer in folders(&self.root, self.game)? {
+            for folder in ["Override", "movies", "streammusic", "streamsounds", "streamwaves", "streamvoice"] {
+                self.add_folders(&format!("{outer}{folder}"), &mut tables)?;
+            }
         }
         Ok(tables.into_iter().map(Arc::new).flat_map(|table| Resource::all(&table)).collect())
     }
@@ -113,7 +114,7 @@ impl Install {
             tables.push(Table::new(name.into(), Content::Folder(folder)));
             for inner in list(&path)? {
                 if inner.is_dir() {
-                    self.add_folders(&join(name, &inner.file_name().unwrap_or_default().to_string_lossy()), tables)?;
+                    self.add_folders(&format!("{name}/{}", file_name(&inner)), tables)?;
                 }
             }
         }
@@ -135,30 +136,37 @@ pub(crate) fn game_in(root: &Path) -> Result<Option<Game>, ReadError> {
 }
 
 /// The archives of an install besides the BIF files, as paths in the install.
-pub(crate) fn archives(root: &Path) -> Result<Vec<String>, ReadError> {
+pub(crate) fn archives(root: &Path, game: Game) -> Result<Vec<String>, ReadError> {
     let mut archives = Vec::new();
-    for folder in ["", "Override", "rims", "modules", "lips", "TexturePacks"] {
-        for file in list(&root.join(folder))? {
-            let extension = file.extension().unwrap_or_default().to_ascii_lowercase();
-            if ["erf", "mod", "rim", "hak"].iter().any(|kind| extension == *kind) {
-                archives.push(join(folder, &file.file_name().unwrap_or_default().to_string_lossy()));
+    for outer in folders(root, game)? {
+        for folder in ["", "Override/", "rims/", "modules/", "lips/", "TexturePacks/"] {
+            for file in list(&root.join(&outer).join(folder))? {
+                let extension = file.extension().unwrap_or_default().to_ascii_lowercase();
+                if ["erf", "mod", "rim", "hak"].iter().any(|kind| extension == *kind) {
+                    archives.push(format!("{outer}{folder}{}", file_name(&file)));
+                }
             }
         }
     }
     Ok(archives)
 }
 
-/// The folder with the files of another language than English in K2, such as `localized/french`.
+/// Where the files of a game lie: in the folder of the install, whose name is empty here, and in K2 also in the folder of
+/// a language, such as `localized/french/`. The last one is searched first.
 ///
-/// The game asks Steam for the language (K2 0x00407260). Steam installs the folder of that language only, so it is the
-/// one that is there.
-fn language_folder(root: &Path) -> Result<Option<String>, ReadError> {
-    let folder = list(&root.join("localized"))?.into_iter().find(|path| path.is_dir());
-    Ok(folder.map(|path| format!("localized/{}", path.file_name().unwrap_or_default().to_string_lossy())))
+/// K2 asks Steam for the language (K2 0x00407260). Steam installs the folder of that language only, so it is the one that
+/// is there.
+fn folders(root: &Path, game: Game) -> Result<Vec<String>, ReadError> {
+    let mut folders = vec![String::new()];
+    if game == Game::K2 {
+        let language = list(&root.join("localized"))?.into_iter().find(|path| path.is_dir());
+        folders.extend(language.map(|path| format!("localized/{}/", file_name(&path))));
+    }
+    Ok(folders)
 }
 
-fn join(folder: &str, name: &str) -> String {
-    if folder.is_empty() { name.into() } else { format!("{folder}/{name}") }
+pub(crate) fn file_name(path: &Path) -> String {
+    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 
 /// What lies in a folder. Nothing when it doesn't exist.

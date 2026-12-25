@@ -53,6 +53,15 @@ fn talk_table_digest(install: &Install) -> (usize, String) {
     (lines.len(), Sha256::of(lines.concat().as_bytes()).to_string())
 }
 
+/// The resources of an archive, ready to be written again.
+fn taken_apart(archive: &Archive) -> ArchiveWriter {
+    let mut writer = ArchiveWriter::new();
+    for entry in archive.entries() {
+        writer.add(entry.name, entry.id.kind, &archive.read(entry).expect("readable"));
+    }
+    writer
+}
+
 /// Every archive below `folders`, taken apart and put together again, is the same file.
 fn write_back(install: &Install, folders: &[&str]) -> usize {
     let mut written = 0;
@@ -64,10 +73,7 @@ fn write_back(install: &Install, folders: &[&str]) -> usize {
                 continue;
             }
             let archive = Archive::open(&path).expect("undamaged");
-            let mut writer = ArchiveWriter::new();
-            for entry in archive.entries() {
-                writer.add(entry.name, entry.id.kind, &archive.read(entry).expect("readable"));
-            }
+            let writer = taken_apart(&archive);
             let original = fs::read(&path).expect("readable");
             let same = if archive.kind() == ArchiveKind::Rim {
                 let layouts = [RimLayout::Spaced, RimLayout::Aligned, RimLayout::Packed];
@@ -132,6 +138,31 @@ fn k2_passes_a_checkup() {
     assert!(checkup.is_whole() && checkup.findings.is_empty(), "{checkup}");
     assert_eq!((checkup.game, checkup.version), (Some(Game::K2), Some("1.0.2")));
     assert_eq!(checkup.language, Some(Language::ENGLISH));
+}
+
+/// KOTOR_SAVES names a folder with saves that the original wrote.
+#[test]
+#[ignore = "needs KOTOR_SAVES"]
+fn saves_of_the_original_are_written_back_byte_for_byte() {
+    let Some(saves) = env::var_os("KOTOR_SAVES") else {
+        eprintln!("KOTOR_SAVES isn't set, no saves were read");
+        return;
+    };
+    let mut modules = 0;
+    for save in fs::read_dir(saves).expect("the folder is there") {
+        let path = save.expect("readable").path().join("SAVEGAME.sav");
+        let save = Archive::open(&path).expect("undamaged");
+        let written = taken_apart(&save).into_erf(save.kind(), save.stamp());
+        assert!(written == fs::read(&path).expect("readable"), "{} is written differently", path.display());
+        // The state of every module the player has seen is an archive in the archive.
+        for entry in save.entries().iter().filter(|entry| entry.id.kind == ResType::SAV) {
+            let module = save.open_inner(entry).expect("undamaged");
+            let written = taken_apart(&module).into_erf(module.kind(), module.stamp());
+            assert!(written == save.read(entry).expect("readable"), "{} in {}", entry.name, path.display());
+            modules += 1;
+        }
+    }
+    assert!(modules > 0, "the saves hold no module");
 }
 
 /// The places were observed in the running game (docs/recon/10_SAVE_VFS.md, 22_DYNAMIC_P1.md).

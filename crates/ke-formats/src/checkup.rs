@@ -1,8 +1,8 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::{fmt, fs, io};
 
 use crate::base_game::{BaseGame, Key, KeyBif, bif_places};
-use crate::install::{archives, game_in, list};
+use crate::install::{archives, file_name, game_in, list};
 use crate::storage::Storage;
 use crate::{Archive, Game, Install, Language, ReadError, Sha256};
 
@@ -75,7 +75,7 @@ impl Checkup {
         if let Some(game) = this.game {
             this.check_build(&Build::of(game));
             this.check_base_game();
-            this.check_texts();
+            this.check_texts(game);
             this.check_archives(game);
             this.check_added_files(game);
         }
@@ -138,8 +138,8 @@ impl Checkup {
         }
     }
 
-    fn check_texts(&mut self) {
-        match Install::read_talk_table(&self.root, self.game) {
+    fn check_texts(&mut self, game: Game) {
+        match Install::read_talk_table(&self.root, game) {
             Ok(table) => self.language = Some(table.language()),
             Err(error) => self.fault(error),
         }
@@ -151,7 +151,7 @@ impl Checkup {
                 self.findings.push(Finding::Missing(file));
             }
         }
-        match archives(&self.root) {
+        match archives(&self.root, game) {
             Ok(archives) => {
                 for archive in archives {
                     if let Err(error) = Archive::open(self.root.join(archive)) {
@@ -177,8 +177,7 @@ impl Checkup {
                 Ok(files) => files,
                 Err(error) => return self.fault(error),
             };
-            let name = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-            let mut added: Vec<String> = files.iter().map(|path| name(path)).collect();
+            let mut added: Vec<String> = files.iter().map(|path| file_name(path).to_lowercase()).collect();
             added.retain(|name| {
                 !of_the_game.split(' ').any(|file| file == name) && !known.contains(&format!("{folder}/{name}"))
             });

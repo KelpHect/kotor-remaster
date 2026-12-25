@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::{fmt, fs, io, mem};
 
 use crate::folder::Folder;
-use crate::install::list;
+use crate::install::{file_name, list};
 use crate::resources::{Content, Table};
 use crate::{Game, ReadError, ResId, ResRef, ResType, Resource, Resources, TwoDa};
 
@@ -166,7 +166,7 @@ impl Mods {
         folders.sort_unstable();
         let mut mods = Vec::new();
         for path in folders {
-            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let name = file_name(&path);
             // Such a name parks a mod without deleting it.
             if !path.is_dir() || name.starts_with(['.', '_']) {
                 continue;
@@ -201,13 +201,15 @@ impl Mods {
         let shown = |error: ReadError| error.to_string();
         let files = path.join("override");
         for inner in list(&files).map_err(shown)?.iter().filter(|path| path.is_dir()) {
-            let inner = inner.file_name().unwrap_or_default().to_string_lossy();
-            self.warn(folder, format!("override/{inner} is a folder; only files directly in override count"));
+            self.warn(
+                folder,
+                format!("override/{} is a folder; only files directly in override count", file_name(inner)),
+            );
         }
         let files = Folder::open(&files).map_err(shown)?;
         one.files = files.map(|files| Arc::new(Table::new(format!("mods/{folder}/override"), Content::Folder(files))));
         for file in list(&path.join("2da")).map_err(shown)? {
-            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            let name = file_name(&file);
             let table = name.to_lowercase().strip_suffix(".2da").and_then(ResRef::new);
             let Some(table) = table else {
                 self.warn(folder, format!("2da/{name} is not a table"));

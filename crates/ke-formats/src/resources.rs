@@ -60,9 +60,9 @@ pub enum Screen {
 /// Which of the three texture packs is mounted: the setting `Texture Quality`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TextureQuality {
-    /// `swpc_tex_tpc.erf`, a quarter of the width and height.
+    /// `swpc_tex_tpc.erf`, in which most textures have a quarter of the width and height.
     Low,
-    /// `swpc_tex_tpb.erf`, half the width and height.
+    /// `swpc_tex_tpb.erf`, in which most have half of both.
     Medium,
     /// `swpc_tex_tpa.erf`.
     #[default]
@@ -70,10 +70,9 @@ pub enum TextureQuality {
 }
 
 impl Resources {
-    /// What the game mounts when it starts. `language` is the folder of a language in the install.
-    pub(crate) fn at_start(root: &Path, game: Game, language: Option<String>) -> Result<Self, ReadError> {
-        let folders = [String::new()].into_iter().chain(language.map(|folder| folder + "/")).collect();
-        let mut this = Self { root: root.into(), game, folders, groups: Default::default() };
+    /// What the game mounts when it starts. The names of all files start with one of `folders`.
+    pub(crate) fn at_start(root: &Path, game: Game, folders: Vec<String>) -> Result<Self, ReadError> {
+        let mut this = Self { root: root.into(), game, folders: folders.into(), groups: Default::default() };
         this.mount(Group::Base, Owner::Game, "chitin.key", Content::Base(BaseGame::open(root)?));
         match game {
             // K1 0x005f8550
@@ -163,8 +162,7 @@ impl Resources {
     ///
     /// Fails when there is no such module or one of its files is damaged. Then nothing changes.
     pub fn mount_module(&mut self, module: ResRef, saved: Option<Archive>) -> Result<(), ReadError> {
-        let mut next = self.clone();
-        next.unmount(Owner::Module);
+        let mut next = self.without(Owner::Module);
         let mut mount = |group, name: String| next.mount_archive(group, Owner::Module, &name);
         // K1 0x004c4150 and 0x004094a0, K2 0x0055fa90 and 0x00715c00.
         if self.game == Game::K1 {
@@ -214,14 +212,16 @@ impl Resources {
     ///
     /// # Errors
     ///
-    /// Fails when the archive is damaged.
+    /// Fails when the archive is damaged. Then nothing changes.
     pub fn mount_screen(&mut self, screen: Screen) -> Result<(), ReadError> {
-        self.unmount(Owner::Screen);
+        let mut next = self.without(Owner::Screen);
         let name = match screen {
             Screen::MainMenu => "rims/mainmenu.rim",
             Screen::CharacterCreation => "rims/chargen.rim",
         };
-        self.mount_archive(Group::Rims, Owner::Screen, name).map(|_| ())
+        next.mount_archive(Group::Rims, Owner::Screen, name)?;
+        *self = next;
+        Ok(())
     }
 
     /// Unmounts the archive of the screen.
@@ -233,17 +233,19 @@ impl Resources {
     ///
     /// # Errors
     ///
-    /// Fails when a pack is damaged.
+    /// Fails when a pack is damaged. Then nothing changes.
     pub fn set_texture_quality(&mut self, quality: TextureQuality) -> Result<(), ReadError> {
-        self.unmount(Owner::Textures);
+        let mut next = self.without(Owner::Textures);
         // The game takes both names from texpacks.2da, which says the same in K1 and K2 (K1 0x005f14a0).
         let pack = match quality {
             TextureQuality::Low => "TexturePacks/swpc_tex_tpc.erf",
             TextureQuality::Medium => "TexturePacks/swpc_tex_tpb.erf",
             TextureQuality::High => "TexturePacks/swpc_tex_tpa.erf",
         };
-        self.mount_archive(Group::Erfs, Owner::Textures, pack)?;
-        self.mount_archive(Group::Erfs, Owner::Textures, "TexturePacks/swpc_tex_gui.erf").map(|_| ())
+        next.mount_archive(Group::Erfs, Owner::Textures, pack)?;
+        next.mount_archive(Group::Erfs, Owner::Textures, "TexturePacks/swpc_tex_gui.erf")?;
+        *self = next;
+        Ok(())
     }
 
     /// Mounts folders over everything else, the last one on top, in place of those mounted like this before.
@@ -271,6 +273,13 @@ impl Resources {
         for group in &mut self.groups {
             group.retain(|mounted| mounted.owner != owner);
         }
+    }
+
+    /// A copy without the archives of `owner`, to mount others and then take its place.
+    fn without(&self, owner: Owner) -> Self {
+        let mut copy = self.clone();
+        copy.unmount(owner);
+        copy
     }
 
     fn mount_folder(

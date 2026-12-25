@@ -128,31 +128,31 @@ impl Key {
 
 /// Offset and size of every resource in a BIF file.
 pub(crate) fn bif_places(bif: &Storage) -> Result<Vec<(u32, u32)>, ReadError> {
-    let parse_head = |bytes: &[u8]| -> Result<(u32, u32)> {
-        let mut head = Reader::new("BIF", bytes);
-        if head.array()? != *b"BIFFV1  " {
-            return Err(Reader::new("BIF", bytes).error("this is not a BIF file of version 1"));
+    let (count, start) = bif_head(&bif.read(0, 20)?).map_err(|error| bif.damaged(error))?;
+    let bytes = bif.read(start, count as u64 * 16)?;
+    let mut list = Reader::part("BIF", &bytes, start as usize);
+    let place = |number: usize| {
+        let start = list.clone();
+        let (_number, offset, size, _kind) = (list.u32()?, list.u32()?, list.u32()?, list.u32()?);
+        if u64::from(offset) + u64::from(size) > bif.length() {
+            return Err(start.error(format!("resource {number} goes past the end of the file")));
         }
-        // The games read only the first of two kinds of resources, and the files have no others.
-        let (count, _fixed, list) = (head.u32()?, head.u32()?, head.u32()?);
-        if u64::from(list) + u64::from(count) * 16 > bif.length() {
-            return Err(head.error(format!("the list of {count} resources goes past the end of the file")));
-        }
-        Ok((count, list))
+        Ok((offset, size))
     };
-    let parse_list = |bytes: &[u8], (count, start): (u32, u32)| -> Result<Vec<(u32, u32)>> {
-        let mut list = Reader::part("BIF", bytes, start as usize);
-        let mut places = Vec::with_capacity(count as usize);
-        for number in 0..count {
-            let start = list.clone();
-            let (_number, offset, size, _kind) = (list.u32()?, list.u32()?, list.u32()?, list.u32()?);
-            if u64::from(offset) + u64::from(size) > bif.length() {
-                return Err(start.error(format!("resource {number} goes past the end of the file")));
-            }
-            places.push((offset, size));
-        }
-        Ok(places)
-    };
-    let head = parse_head(&bif.read(0, 20)?).map_err(|error| bif.damaged(error))?;
-    parse_list(&bif.read(head.1, u64::from(head.0) * 16)?, head).map_err(|error| bif.damaged(error))
+    (0..count).map(place).collect::<Result<_>>().map_err(|error| bif.damaged(error))
+}
+
+/// How many resources a BIF file has and where their list starts.
+fn bif_head(bytes: &[u8]) -> Result<(usize, u32)> {
+    let file = Reader::new("BIF", bytes);
+    let mut head = file.clone();
+    if head.array()? != *b"BIFFV1  " {
+        return Err(file.error("this is not a BIF file of version 1"));
+    }
+    // The games read only the first of two kinds of resources, and the files have no others.
+    let (count, _fixed, list) = (head.u32()? as usize, head.u32()?, head.u32()?);
+    if count > MAX_RESOURCES {
+        return Err(file.error(format!("lists {count} resources; the games can address {MAX_RESOURCES}")));
+    }
+    Ok((count, list))
 }

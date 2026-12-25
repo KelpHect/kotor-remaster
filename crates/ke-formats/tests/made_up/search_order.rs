@@ -231,6 +231,10 @@ fn k2_adds_conversations_and_the_folder_of_a_language() {
         ]
     );
 
+    let every = install.open().every_resource().expect("undamaged");
+    let of_the_language = every.iter().filter(|resource| resource.place().starts_with("localized/french/")).count();
+    assert_eq!(of_the_language, 4, "its archives and folders belong to the install");
+
     install.write("modules/001ebo.mod", &archive("modules/001ebo.mod", X));
     resources.mount_module(resref("001EBO"), None).expect("undamaged");
     let modules: Vec<_> = places(&resources, "x.tga").into_iter().filter(|place| place.contains("modules")).collect();
@@ -314,6 +318,22 @@ fn a_module_that_cannot_be_mounted_changes_nothing() {
     let error = resources.mount_module(resref("m03aa"), None).expect_err("the file is cut off");
     assert!(matches!(error, ReadError::Format { .. }), "{error}");
     assert_eq!(places(&resources, "x.tga")[0], "modules/m01aa.rim");
+}
+
+#[test]
+fn a_damaged_screen_or_texture_pack_changes_nothing() {
+    let files = [("rims/mainmenu.rim", X), ("TexturePacks/swpc_tex_tpa.erf", X), ("TexturePacks/swpc_tex_gui.erf", X)];
+    let install = TestInstall::new("half", X, &files);
+    let mut resources = install.open().resources().clone();
+    resources.mount_screen(Screen::MainMenu).expect("undamaged");
+    let before = places(&resources, "x.tga");
+    assert_eq!(before.len(), 4);
+    install.write("rims/chargen.rim", b"RIM V1.0");
+    assert!(resources.mount_screen(Screen::CharacterCreation).is_err());
+    install.write("TexturePacks/swpc_tex_tpb.erf", b"ERF V2.0");
+    let error = resources.set_texture_quality(TextureQuality::Medium).expect_err("another version").to_string();
+    assert!(error.ends_with("swpc_tex_tpb.erf: ERF, byte 4: unknown version"), "{error}");
+    assert_eq!(places(&resources, "x.tga"), before);
 }
 
 #[test]

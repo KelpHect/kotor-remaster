@@ -186,8 +186,9 @@ impl Header {
             return Err(Reader::new("archive", head).error("this is neither an ERF nor a RIM file"));
         };
         let mut reader = Reader::new(kind.format(), head).at(4)?;
+        let version = reader.clone();
         if reader.array()? != *b"V1.0" {
-            return Err(reader.error("unknown version"));
+            return Err(version.error("unknown version"));
         }
         let header = if kind == ArchiveKind::Rim {
             let _reserved = reader.u32()?;
