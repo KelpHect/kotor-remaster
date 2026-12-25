@@ -2,6 +2,8 @@ use std::fmt;
 use std::iter::Sum;
 use std::ops::{Add, AddAssign, Div, DivAssign, Index, IndexMut, Mul, MulAssign, Neg, Sub, SubAssign};
 
+use crate::{acos, atan2, sin_cos};
+
 macro_rules! vector {
     ($(#[$doc:meta])* $name:ident, $length:literal: $($field:ident $index:literal $axis:ident $neg_axis:ident),+) => {
         $(#[$doc])*
@@ -262,13 +264,13 @@ impl Vec2 {
 
     /// The unit vector at `angle` radians, counted from X towards Y.
     pub fn from_angle(angle: f32) -> Self {
-        let (sin, cos) = angle.sin_cos();
-        Self::new(cos, sin)
+        let (sin, cos) = sin_cos(angle.into());
+        Self::new(cos as f32, sin as f32)
     }
 
     /// The angle from X towards Y in radians, from -π to π.
     pub fn to_angle(self) -> f32 {
-        self.y.atan2(self.x)
+        atan2(self.y.into(), self.x.into()) as f32
     }
 }
 
@@ -295,7 +297,7 @@ impl Vec3 {
     /// The angle between two directions in radians, from 0 to π.
     pub fn angle_between(self, other: Self) -> f32 {
         let cosine = self.dot(other) / (self.length_squared() * other.length_squared()).sqrt();
-        cosine.clamp(-1.0, 1.0).acos()
+        acos(cosine.clamp(-1.0, 1.0).into()) as f32
     }
 
     /// Some unit vector perpendicular to this unit vector.

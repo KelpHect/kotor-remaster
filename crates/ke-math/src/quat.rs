@@ -1,7 +1,7 @@
 use std::fmt;
 use std::ops::{Mul, MulAssign, Neg};
 
-use crate::{Mat3, Vec3};
+use crate::{Mat3, Vec3, acos, atan2, sin_cos};
 
 /// A rotation. Only quaternions of length 1 are rotations; keep them so with [`normalize`](Self::normalize).
 #[derive(Clone, Copy, PartialEq)]
@@ -28,9 +28,9 @@ impl Quat {
 
     /// Turns by `angle` radians about the unit vector `axis`, counter-clockwise when the axis points at the viewer.
     pub fn from_axis_angle(axis: Vec3, angle: f32) -> Self {
-        let (sin, cos) = (angle * 0.5).sin_cos();
-        let v = axis * sin;
-        Self::from_xyzw(v.x, v.y, v.z, cos)
+        let (sin, cos) = sin_cos(f64::from(angle) * 0.5);
+        let v = axis * sin as f32;
+        Self::from_xyzw(v.x, v.y, v.z, cos as f32)
     }
 
     /// Turns by `angle` radians about X.
@@ -113,16 +113,17 @@ impl Quat {
         if cosine > 0.9995 {
             return self.lerp(end, t);
         }
-        let angle = cosine.acos();
-        let (a, b) = (((1.0 - t) * angle).sin(), (t * angle).sin());
-        self.scale(a).plus(end.scale(b)).scale(1.0 / angle.sin())
+        let (angle, t) = (acos(cosine.into()), f64::from(t));
+        let sin = |angle| sin_cos(angle).0;
+        let share = |t: f64| (sin(t * angle) / sin(angle)) as f32;
+        self.scale(share(1.0 - t)).plus(end.scale(share(t)))
     }
 
     /// The unit axis and the angle in radians, from 0 to 2π. No rotation gives the X axis.
     pub fn to_axis_angle(self) -> (Vec3, f32) {
         let v = self.xyz();
         match v.try_normalize() {
-            Some(axis) => (axis, 2.0 * v.length().atan2(self.w)),
+            Some(axis) => (axis, 2.0 * atan2(v.length().into(), self.w.into()) as f32),
             None => (Vec3::X, 0.0),
         }
     }
