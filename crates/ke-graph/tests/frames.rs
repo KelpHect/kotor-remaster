@@ -582,3 +582,42 @@ fn a_buffer_lasts_from_one_frame_to_the_next() {
     assert_eq!(floats(&bytes.wait().expect("the bytes arrive"))[0], first);
     assert_clean(&device);
 }
+
+/// The same as in `scramble.rs`.
+const NONSENSE: u32 = 0x7fc0_dead;
+
+#[test]
+fn data_goes_into_parts_of_a_lasting_buffer() {
+    let device = open();
+    let desc = ke_gpu::BufferDesc { name: "table", size: 40, memory: MemoryKind::Gpu, shader_writes: false };
+    let table = device.create_buffer(&desc).expect("buffer");
+    let mut graph = graph(&device);
+    graph.scramble_leftovers(true).expect("a pipeline");
+    let mut send = |contents, parts: &[(u64, &[u32])]| {
+        let mut frame = graph.begin(SIZE).expect("a frame starts");
+        let target = frame.import_buffer("table", &table);
+        let upload = |words: &[u32]| {
+            let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+            frame.upload(&bytes).expect("there is room")
+        };
+        let parts: Vec<_> = parts.iter().map(|&(offset, words)| (offset, upload(words))).collect();
+        let mut pass = frame.pass("send");
+        pass.copy_to(target, contents);
+        pass.record(move |commands| {
+            parts.iter().for_each(|(offset, data)| commands.copy_upload(data, target, *offset))
+        });
+        let copy = frame.capture_buffer(target).expect("memory for the bytes");
+        frame.run(&workers(0)).expect("the frame runs");
+        let bytes = copy.wait().expect("the bytes arrive");
+        bytes.as_chunks().0.iter().map(|word| u32::from_le_bytes(*word)).collect::<Vec<_>>()
+    };
+    let started = send(Contents::Replace, &[(0, &[1, 2, 3, 4]), (32, &[5])]);
+    assert_eq!(
+        started,
+        [1, 2, 3, 4, NONSENSE, NONSENSE, NONSENSE, NONSENSE, 5, NONSENSE],
+        "the rest was never written"
+    );
+    let changed = send(Contents::Keep, &[(4, &[6, 7]), (36, &[8])]);
+    assert_eq!(changed, [1, 6, 7, 4, NONSENSE, NONSENSE, NONSENSE, NONSENSE, 5, 8]);
+    assert_clean(&device);
+}

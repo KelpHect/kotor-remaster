@@ -3,7 +3,7 @@ use ke_gpu::{ComputeDesc, Format, LoadOp, Pipeline, Uses, ViewIndex, shader_data
 use crate::declare::{PassDecl, UseDecl};
 use crate::frame::{PassWork, Source, Work};
 use crate::graph::ViewKind;
-use crate::{Extent, Graph, GraphError, Pass, shaders};
+use crate::{BufferId, Extent, Graph, GraphError, Pass, shaders};
 
 shader_data! {
     /// The constants of `scramble.cs.hlsl`.
@@ -21,6 +21,9 @@ shader_data! {
 /// Words in a row when a buffer is treated like a texture.
 const ROW: u32 = 4096;
 
+/// What a buffer is filled with, as in `scramble.cs.hlsl`.
+const NONSENSE: u32 = 0x7fc0_dead;
+
 /// What a target is filled with that the pass promises to cover.
 const LOUD: [f32; 4] = [0.9, 0.1, 0.7, 0.3];
 
@@ -29,7 +32,7 @@ impl Graph {
     ///
     /// What memory holds before it is written differs from one machine and run to the next. A pass that reads it by mistake
     /// works most of the time. With this it goes wrong every time, so a test can compare pictures with and without. Covers
-    /// what shaders write, and colour targets of one frame that a pass says it replaces.
+    /// what shaders write, buffers that a pass copies into, and colour targets of one frame that a pass says it replaces.
     ///
     /// # Errors
     ///
@@ -57,6 +60,8 @@ impl<'f> Pass<'_, 'f> {
                 None
             } else if uses.intersects(Uses::SHADER_WRITE) {
                 self.fill(resource, &pipeline).map(|work| (work, Uses::COMPUTE_WRITE))
+            } else if uses.intersects(Uses::COPY_DEST) {
+                self.flood(resource).map(|work| (work, Uses::COPY_DEST))
             } else {
                 self.paint(resource).map(|work| (work, Uses::RENDER_TARGET))
             };
@@ -114,6 +119,17 @@ impl<'f> Pass<'_, 'f> {
                 commands.dispatch(groups);
             }
         }));
+        Some(PassWork { work, ..PassWork::default() })
+    }
+
+    /// Commands that copy nonsense into a whole buffer. Shaders may not be allowed to write it. Textures are only ever
+    /// copied as a whole, so nothing can be left of what was in them.
+    fn flood(&mut self, resource: usize) -> Option<PassWork<'f>> {
+        if self.frame.graph.declared.resources[resource].is_texture {
+            return None;
+        }
+        let nonsense = self.frame.upload(&NONSENSE.to_le_bytes().repeat(1024)).ok()?;
+        let work = Work::Record(Box::new(move |commands| commands.repeat_upload(&nonsense, BufferId::new(resource))));
         Some(PassWork { work, ..PassWork::default() })
     }
 

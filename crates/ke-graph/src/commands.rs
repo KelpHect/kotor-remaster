@@ -1,4 +1,4 @@
-use ke_gpu::{Buffer, CommandList, Pipeline, PipelineKind, ShaderData, Uses};
+use ke_gpu::{Buffer, CommandList, Pipeline, PipelineKind, ShaderData, UploadSlice, Uses};
 
 use crate::frame::Push;
 use crate::pool::Object;
@@ -57,6 +57,26 @@ impl<'a> Commands<'a> {
         let (from, to) = (self.object(from, Uses::COPY_SOURCE), self.object(to, Uses::COPY_DEST));
         if let (Some(Object::Buffer(from)), Some(Object::Buffer(to))) = (from, to) {
             self.list.copy_buffer(from, from_offset, to, to_offset, size);
+        }
+    }
+
+    /// Copies data that [`Frame::upload`](crate::Frame::upload) took into a buffer.
+    ///
+    /// The pass declares the buffer with [`Pass::copy_to`](crate::Pass::copy_to), and nothing for the data: only the
+    /// processor writes the memory it lies in.
+    pub fn copy_upload(&mut self, data: &UploadSlice, to: BufferId<'_>, to_offset: u64) {
+        if let Some(Object::Buffer(to)) = self.object(to, Uses::COPY_DEST) {
+            self.list.copy_buffer(data.buffer(), data.offset(), to, to_offset, data.size());
+        }
+    }
+
+    /// Fills a whole buffer with the same data again and again.
+    pub(crate) fn repeat_upload(&mut self, data: &UploadSlice, to: BufferId<'_>) {
+        if let Some(Object::Buffer(to)) = self.object(to, Uses::COPY_DEST) {
+            for offset in (0..to.size()).step_by(data.size() as usize) {
+                let size = data.size().min(to.size() - offset);
+                self.list.copy_buffer(data.buffer(), data.offset(), to, offset, size);
+            }
         }
     }
 
