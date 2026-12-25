@@ -1,5 +1,7 @@
 //! Script actions that look at objects: tags, places, distances, lists and variables.
 
+use std::sync::Arc;
+
 use ke_formats::gff::Gender;
 use ke_frame::ObjectId;
 use ke_math::{Vec3, real};
@@ -21,6 +23,9 @@ pub(crate) fn register(table: &mut Table) {
     table.add(Action::GetNextObjectInArea, get_next_object_in_area);
     table.add(Action::GetNearestObject, get_nearest_object);
     table.add(Action::GetNearestObjectByTag, get_nearest_object_by_tag);
+    table.add(Action::GetNearestObjectToLocation, |ctx: &mut Ctx<'_>, filter: i32, place: Arc<Location>, nth: i32| {
+        nearest(ctx, filter, Origin::Point(place.position), nth)
+    });
     table.add(Action::PrintObject, |ctx: &mut Ctx<'_>, object: ObjectId| {
         ctx.output.printed.push(format!("{:x}", object.raw()));
     });
@@ -162,8 +167,12 @@ fn find_from_cursor(ctx: &mut Ctx<'_>, area: ObjectId, filter: i32) -> ObjectId 
 
 /// K1 0x0054b550. Counts from 1.
 fn get_nearest_object(ctx: &mut Ctx<'_>, filter: i32, target: ObjectId, nth: i32) -> ObjectId {
+    nearest(ctx, filter, Origin::Object(target), nth)
+}
+
+fn nearest(ctx: &Ctx<'_>, filter: i32, from: Origin, nth: i32) -> ObjectId {
     let matches = |object: &Object| object.object_type().bit() & filter != 0;
-    ctx.world.objects.nearest(Origin::Object(target), nth, matches).unwrap_or_default()
+    ctx.world.objects.nearest(from, nth, matches).unwrap_or_default()
 }
 
 fn get_nearest_object_by_tag(ctx: &mut Ctx<'_>, tag: Text, target: ObjectId, nth: i32) -> ObjectId {

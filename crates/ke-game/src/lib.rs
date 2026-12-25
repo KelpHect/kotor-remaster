@@ -66,9 +66,11 @@ fn register(table: &mut script::Table) {
     clock::register(table);
     cinema::register(table);
     object::handlers::register(table);
+    object::creation::register(table);
     object::creature::register(table);
     object::handling::register(table);
     object::lock::register(table);
+    object::look::register(table);
     object::touch::register(table);
     door::register(table);
     placeable::register(table);

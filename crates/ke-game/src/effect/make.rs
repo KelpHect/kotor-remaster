@@ -86,7 +86,7 @@ fn register_plain(table: &mut Table) {
     }
     table.k2(Action::EffectCrush, |ctx: &mut Ctx<'_>| nobodys(ctx, Kind::State, &[State::Crushed as i32]));
 
-    let with_number: [(Action, Origin, Kind); 14] = [
+    let with_number: [(Action, Origin, Kind); 15] = [
         (Action::EffectMovementSpeedIncrease, magical, Kind::SpeedIncrease),
         (Action::EffectMovementSpeedDecrease, magical, Kind::SpeedDecrease),
         (Action::EffectForceResistanceIncrease, magical, Kind::ForceResistanceIncrease),
@@ -101,6 +101,7 @@ fn register_plain(table: &mut Table) {
         (Action::EffectForceBody, plain, Kind::ForceBody),
         (Action::EffectFPRegenModifier, plain, Kind::ForceRecovery),
         (Action::EffectVPRegenModifier, plain, Kind::HitPointRecovery),
+        (Action::EffectDisguise, magical, Kind::Disguise),
     ];
     for (action, origin, kind) in with_number {
         table.add(action, move |ctx: &mut Ctx<'_>, number: i32| origin(ctx, kind, &[number]));

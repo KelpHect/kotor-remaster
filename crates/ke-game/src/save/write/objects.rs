@@ -322,7 +322,13 @@ impl<'a> Scribe<'a> {
         draft.int("IsPC", 0);
         draft.int("Gender", creature.gender);
         draft.int("Appearance_Type", creature.appearance);
-        draft.int("CreatureSize", creature.size);
+        draft.int("CreatureSize", self.content.bodies().body(creature.appearance).size);
+        draft.int("PM_IsDisguised", creature.own_appearance.is_some());
+        if let Some(own) = creature.own_appearance {
+            draft.int("PM_Appearance", own);
+        }
+        draft.int("DuplicatingHead", creature.face.head.unwrap_or(0xff));
+        draft.int("UseBackupHead", creature.face.is_second);
         draft.float("ChallengeRating", creature.challenge_rating);
         draft.int("FactionID", object.faction);
         draft.int("Plot", object.plot);

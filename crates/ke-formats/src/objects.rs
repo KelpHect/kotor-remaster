@@ -175,8 +175,8 @@ view! {
         animation: i32 = field_or("Animation", 10000),
         /// Its script `on_spawn` has run.
         spawned: bool = field("CreatnScrptFird"),
-        /// The row of `appearance.2da` it is disguised as.
-        disguise: Option<u16> = |from: &Struct, _| {
+        /// Its own row of `appearance.2da`, when the other one is that of a disguise.
+        own_appearance: Option<u16> = |from: &Struct, _| {
             (from.u8("PM_IsDisguised").unwrap_or(0) != 0).then(|| from.u16("PM_Appearance").unwrap_or(0))
         },
         /// It listens for these texts.

@@ -44,7 +44,7 @@ fn play(ctx: &mut Ctx<'_>, id: ObjectId, entry: u8) {
     } else {
         Role::Other
     };
-    let maker = Maker { role, size: u8::try_from(creature.size).unwrap_or(3) };
+    let maker = Maker { role, size: ctx.content.bodies().body(creature.appearance).size };
     ctx.output.sounds.push(SoundEvent::Voice(Voice {
         speaker: id,
         place: Object::position(object),

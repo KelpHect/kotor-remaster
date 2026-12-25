@@ -7,7 +7,6 @@ use super::Animation;
 use super::body::Body;
 use crate::object::Object;
 use crate::script::Ctx;
-use crate::world::World;
 
 /// Something that is heard when a clip comes to it.
 #[derive(Clone, Copy, Debug)]
@@ -69,13 +68,13 @@ fn surface(ctx: &Ctx<'_>, place: Vec3) -> u32 {
     floor.map_or(0, |floor| floor.surface)
 }
 
-fn maker(world: &World, object: &Object) -> Maker {
+fn maker(ctx: &Ctx<'_>, object: &Object) -> Maker {
     let role = match object.id() {
-        id if id == world.party.leader() => Role::Controlled,
-        id if world.party.contains(id) => Role::Companion,
+        id if id == ctx.world.party.leader() => Role::Controlled,
+        id if ctx.world.party.contains(id) => Role::Companion,
         _ => Role::Other,
     };
-    let size = object.creature().map_or(0, |creature| creature.size.clamp(0, 255) as u8);
+    let size = object.creature().map_or(0, |creature| ctx.content.bodies().body(creature.appearance).size);
     Maker { role, size }
 }
 
@@ -87,7 +86,7 @@ fn set_foot(ctx: &mut Ctx<'_>, id: ObjectId) {
     let Some(creature) = object.creature() else { return };
     let look = ctx.content.looks().creature(creature.appearance);
     let Some(look) = look.filter(|look| look.wheels.is_none()) else { return };
-    let (place, maker) = (object.position(), maker(ctx.world, object));
+    let (place, maker) = (object.position(), maker(ctx, object));
     let surface = surface(ctx, place);
     let stealthy = creature.manner.sneaks;
     let step = Footstep { place, feet: look.feet, surface: surface as u16, maker, stealthy };
@@ -152,7 +151,7 @@ fn roll(ctx: &mut Ctx<'_>, id: ObjectId) {
         Animation::RUN | Animation::RUN_INJURED => Some(true),
         _ => None,
     };
-    let (place, before, maker) = (object.position(), creature.manner.stand.rolls, maker(ctx.world, object));
+    let (place, before, maker) = (object.position(), creature.manner.stand.rolls, maker(ctx, object));
     let wheels = SoundId { owner: id, slot: WHEELS };
     if is_fast.is_some() && before.is_none() {
         let group = match maker {

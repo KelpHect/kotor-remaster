@@ -139,6 +139,9 @@ pub(crate) fn register(table: &mut Table) {
     table.add(Action::GetInventoryDisturbItem, |ctx: &mut Ctx<'_>| {
         ctx.world.objects.get(ctx.caller())?.last.disturbance.map(|change| change.item)
     });
+    table.add(Action::GetLastDisturbed, |ctx: &mut Ctx<'_>| {
+        ctx.world.objects.get(ctx.caller())?.last.disturbance.map(|change| change.by)
+    });
     // 0 added, 1 removed.
     table.add(Action::GetInventoryDisturbType, |ctx: &mut Ctx<'_>| {
         let last = ctx.world.objects.get(ctx.caller()).and_then(|object| object.last.disturbance);

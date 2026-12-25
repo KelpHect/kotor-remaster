@@ -22,14 +22,14 @@ use crate::world::World;
 pub struct Creature {
     /// The row in `appearance.2da`.
     pub appearance: i32,
+    /// That row when it isn't in a disguise. Only somebody in a disguise has one.
+    pub own_appearance: Option<i32>,
     /// Its head, when it isn't the usual one.
     pub face: Face,
     /// What the player reads behind its first name.
     pub last_name: LocString,
     /// 0 male, 1 female, 2 both, 3 other, 4 none.
     pub gender: i32,
-    /// How large it is: a row of `creaturesize.2da`. A human has 3.
-    pub size: i32,
     /// How hard it is to beat.
     pub challenge_rating: f32,
     /// The voice with which it calls out: a row of `soundset.2da`.
@@ -62,10 +62,10 @@ impl Default for Creature {
     fn default() -> Self {
         Self {
             appearance: 0,
+            own_appearance: None,
             face: Face::default(),
             last_name: LocString::default(),
             gender: 0,
-            size: 3,
             challenge_rating: 0.0,
             sound_set: None,
             sheet: Sheet::default(),
@@ -115,15 +115,16 @@ pub fn by_rules_wearing<T>(
     ask: impl FnOnce(&ke_rules::Creature<'_>) -> T,
 ) -> Option<T> {
     let object = world.objects.get(id)?;
-    let (rules, sheet) = (content.rules()?, &object.creature()?.sheet);
+    let (rules, creature) = (content.rules()?, object.creature()?);
     // `effect::wear` counts on this order.
     let mut effects = wear::effects(rules, equipment);
     effects.extend(object.effects.for_rules(&world.objects, rules));
     let creature = ke_rules::Creature {
+        size: content.bodies().body(creature.appearance).size,
         is_in_party: world.party.contains(id),
         is_helpless: effect::is_debilitated(world, id),
         is_blind: object.effects.has(effect::Kind::Blindness),
-        ..ke_rules::Creature::new(rules, sheet, equipment, &effects)
+        ..ke_rules::Creature::new(rules, &creature.sheet, equipment, &effects)
     };
     Some(ask(&creature))
 }
@@ -141,7 +142,7 @@ pub(crate) fn register(table: &mut Table) {
         of(ctx, id).map_or(0, |creature| creature.appearance)
     });
     table.add(Action::GetCreatureSize, |ctx: &mut Ctx<'_>, id: ObjectId| {
-        of(ctx, id).map_or(0, |creature| creature.size)
+        of(ctx, id).map_or(0, |creature| ctx.content.bodies().body(creature.appearance).size.into())
     });
     table.add(Action::GetChallengeRating, |ctx: &mut Ctx<'_>, id: ObjectId| {
         of(ctx, id).map_or(0.0, |creature| creature.challenge_rating)

@@ -12,7 +12,7 @@ use crate::object::{Creature, Door, Object, Placeable};
 /// The head of a creature, when it isn't the usual one of its appearance.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 pub struct Face {
-    /// The row in `heads.2da` that its template gives it.
+    /// The row in `heads.2da` of the head that a script gave it.
     pub head: Option<u8>,
     /// Whether it has the second head of its appearance.
     pub is_second: bool,
@@ -121,6 +121,13 @@ impl Kind {
     /// Whether it has the clips of a person. All others have those of a creature (K1 0x00698b10).
     pub fn is_person(self) -> bool {
         matches!(self, Self::Person | Self::PersonWithHead)
+    }
+}
+
+impl Look {
+    /// The row in `heads.2da` of the usual head or of the second one.
+    pub fn head(&self, is_second: bool) -> Option<i32> {
+        self.heads[usize::from(is_second)]
     }
 }
 
@@ -306,8 +313,7 @@ pub fn figure(content: &Content, guise: &Guise) -> Option<FigureView> {
 
 /// The head, with what is before its face (K1 0x006964c0, 0x00698150, K2 0x0085a9e0, 0x0085d430).
 fn head(content: &Content, look: &Look, guise: &Guise) -> Option<Attachment> {
-    let [usual, second] = look.heads;
-    let row = guise.face.head.map(i32::from).or(if guise.face.is_second { second } else { usual });
+    let row = guise.face.head.map(i32::from).or_else(|| look.head(guise.face.is_second));
     let head = content.looks().head(row?)?;
     let dark = match guise.alignment.value() {
         0..=10 => head.dark[0],

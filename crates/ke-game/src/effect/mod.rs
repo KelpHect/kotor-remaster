@@ -49,7 +49,7 @@ pub(crate) use state::{is_debilitated, is_poisoned, run_state_script};
 use crate::combat;
 use crate::content::Content;
 use crate::event::{Event, What};
-use crate::object::{Object, Objects, by_rules};
+use crate::object::{Object, Objects, by_rules, look};
 use crate::script::{Ctx, Table};
 use crate::world::World;
 
@@ -326,6 +326,7 @@ fn begin(ctx: &mut Ctx<'_>, target: ObjectId, kind: Kind, effect: &mut Effect, a
         Kind::Link => link(ctx, target, effect, arrival),
         Kind::State => state::enter(ctx, target, effect, arrival),
         Kind::RulingState => state::rule(ctx, target, effect, arrival),
+        Kind::Disguise => disguise(ctx, target, effect, arrival),
         Kind::LostFaculties => state::lose_faculties(ctx.world, target, effect),
         Kind::Entangled => state::entangle(ctx, target, effect, arrival),
         Kind::Knockdown => state::knock_down(ctx, target, effect, arrival),
@@ -381,6 +382,7 @@ fn end(ctx: &mut Ctx<'_>, target: ObjectId, kind: Kind, effect: &Effect) {
     match kind {
         Kind::State => state::leave(ctx, target, effect),
         Kind::RulingState => state::stop_ruling(ctx, target, effect),
+        Kind::Disguise => undisguise(ctx, target),
         Kind::LostFaculties => state::regain_faculties(ctx.world, target, effect),
         Kind::Entangled => state::look_again(ctx, target),
         Kind::Knockdown => state::get_up(ctx, target),
@@ -412,6 +414,27 @@ fn link(ctx: &mut Ctx<'_>, target: ObjectId, link: &Effect, arrival: Arrival) ->
         add(ctx, target, part, arrival);
     }
     Fate::Gone
+}
+
+/// A disguise takes the place of the one before. The dead don't put one on (K1 0x004e31d0).
+fn disguise(ctx: &mut Ctx<'_>, target: ObjectId, effect: &Effect, arrival: Arrival) -> Fate {
+    let is_new = arrival == Arrival::New;
+    let object = ctx.world.objects.get(target).filter(|object| object.creature().is_some());
+    let Some(object) = object.filter(|_| !is_new || !ctx.world.is_dead(target)) else { return Fate::Gone };
+    let other = object.effects.of(Kind::Disguise).map(|other| other.id).find(|other| *other != effect.id);
+    if let Some(other) = other {
+        remove(ctx, target, other);
+    }
+    look::disguise(ctx.world, ctx.content, target, int(effect, 0), is_new);
+    Fate::Stays
+}
+
+/// A body that will vanish keeps its disguise until then (K1 0x004dcac0).
+fn undisguise(ctx: &mut Ctx<'_>, target: ObjectId) {
+    let vanishes = ctx.world.objects.get(target).is_some_and(|object| object.remains.destroyable);
+    if !(vanishes && ctx.world.is_dead(target)) {
+        look::undisguise(ctx.world, ctx.content, target);
+    }
 }
 
 /// An effect that changes a number stays unless it changes nothing or the target is protected.

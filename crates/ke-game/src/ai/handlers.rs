@@ -1,7 +1,9 @@
 //! Script actions about what creatures notice and listen for.
 
+use std::sync::Arc;
+
 use ke_frame::ObjectId;
-use ke_script::{Action, Text};
+use ke_script::{Action, Location, Text};
 
 use super::Noticed;
 use crate::faction::{self, ENEMY, FRIEND};
@@ -30,6 +32,7 @@ pub(crate) fn register(table: &mut Table) {
         noticed(ctx.world, source, target).is_some_and(|noticed| noticed.heard)
     });
     table.add(Action::GetNearestCreature, get_nearest_creature);
+    table.add(Action::GetNearestCreatureToLocation, get_nearest_creature_to_location);
     table.k2(Action::ForceHeartbeat, super::force_heartbeat);
 }
 
@@ -131,11 +134,32 @@ fn get_nearest_creature(
     third_value: i32,
 ) -> ObjectId {
     let conditions = Condition::list([(kind, value), (second_kind, second_value), (third_kind, third_value)]);
+    nearest(ctx, &conditions, Origin::Object(target), target, nth)
+}
+
+/// The same from a place. Conditions about what somebody thinks or notices ask nobody then.
+#[expect(clippy::too_many_arguments, reason = "the action has that many")]
+fn get_nearest_creature_to_location(
+    ctx: &mut Ctx<'_>,
+    kind: i32,
+    value: i32,
+    place: Arc<Location>,
+    nth: i32,
+    second_kind: i32,
+    second_value: i32,
+    third_kind: i32,
+    third_value: i32,
+) -> ObjectId {
+    let conditions = Condition::list([(kind, value), (second_kind, second_value), (third_kind, third_value)]);
+    nearest(ctx, &conditions, Origin::Point(place.position), ObjectId::INVALID, nth)
+}
+
+fn nearest(ctx: &Ctx<'_>, conditions: &[Condition], from: Origin, target: ObjectId, nth: i32) -> ObjectId {
     let world = &*ctx.world;
     let fits = |creature: &Object| {
         creature.creature().is_some()
             && conditions.iter().all(|condition| condition.holds(world, creature, target))
             && creature.hit_points > 0
     };
-    world.objects.nearest(Origin::Object(target), nth, fits).unwrap_or_default()
+    world.objects.nearest(from, nth, fits).unwrap_or_default()
 }

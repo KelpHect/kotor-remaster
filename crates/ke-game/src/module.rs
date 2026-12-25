@@ -30,7 +30,7 @@ use crate::faction::Factions;
 use crate::globals::{Global, Globals};
 use crate::item::{Furnish, News};
 use crate::minigame::pazaak;
-use crate::object::{Ghosts, Hook, Hooks, Kind, Object, ObjectType, template};
+use crate::object::{Ghosts, Hook, Hooks, Kind, Object, ObjectType, look, template};
 use crate::output::Output;
 use crate::party;
 use crate::random::Random;
@@ -619,6 +619,7 @@ pub(crate) fn finish_opening(world: &mut World, content: &Content, output: &mut 
     let player = world.party.player;
     if world.objects.contains(player) {
         world.events.signal(world.clock.now(), player, world.module.object, Signal::PlayerEnter(player));
+        look::tell_apart(world, content, player);
     }
     // Triggers around the entry hear of it before the area does (K1 0x004b3d10).
     if world.campaign.is_loaded {

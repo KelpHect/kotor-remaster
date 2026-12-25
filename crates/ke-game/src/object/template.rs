@@ -53,10 +53,10 @@ pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Op
     routine.senses = senses(from, content);
     let part = Creature {
         appearance: from.appearance.into(),
+        own_appearance: from.state.own_appearance.map(i32::from),
         face: Face { head: from.duplicating_head, is_second: from.use_backup_head },
         last_name: from.last_name.clone(),
         gender: from.gender.into(),
-        size: from.state.size,
         challenge_rating: from.challenge_rating,
         sound_set: from.sound_set,
         sheet,

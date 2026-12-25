@@ -21,10 +21,12 @@ pub struct Body {
     pub reach: f32,
     /// How much room it needs above the ground.
     pub height: f32,
+    /// How large it counts in fights: from 1, tiny, to 5, huge. A human is 3.
+    pub size: u8,
     /// How it moves when a player steers it.
     pub drive: Drive,
     /// The row of its speeds.
-    speed: u16,
+    pub speed: u16,
 }
 
 /// How a creature moves that a player steers.
@@ -52,6 +54,9 @@ pub struct SpeedFactor(f32);
 /// The number in a template that leaves the speed to the appearance.
 const BY_APPEARANCE: i32 = 7;
 
+/// The size of a human.
+const HUMAN: u8 = 3;
+
 impl Bodies {
     /// Reads the tables that `find` gives by their names, which are in lower case and have no extension.
     ///
@@ -69,6 +74,7 @@ impl Bodies {
         let (radius, space, reach, height) = (radius?, space?, reach?, height?);
         let (acceleration, top_speed, sneaking_speed) = (acceleration?, top_speed?, sneaking_speed?);
         let rate = appearances.column("moverate")?;
+        let size = appearances.column("sizecategory").ok();
         let body = |row: usize| {
             // An empty cell of the space takes the radius (K1 0x004ed6e0).
             let radius = radius.find_float(row).unwrap_or(Body::default().radius);
@@ -77,6 +83,7 @@ impl Bodies {
                 space: space.find_float(row).unwrap_or(radius),
                 reach: reach.float(row),
                 height: height.find_float(row).unwrap_or(1.0),
+                size: size.and_then(|size| u8::try_from(size.find(row)?).ok()).unwrap_or(HUMAN),
                 drive: Drive {
                     acceleration: acceleration.float(row),
                     top_speed: top_speed.float(row),
@@ -150,7 +157,7 @@ impl Default for Body {
     /// The numbers of a creature whose appearance says nothing (K1 0x004ed6e0, 0x00679510, 0x00679870).
     fn default() -> Self {
         let drive = Drive { acceleration: 25.0, top_speed: 6.0, sneaking_speed: 0.0 };
-        Self { radius: 0.6, space: 0.6, reach: 0.0, height: 1.0, drive, speed: 0 }
+        Self { radius: 0.6, space: 0.6, reach: 0.0, height: 1.0, size: HUMAN, drive, speed: 0 }
     }
 }
 
@@ -165,10 +172,10 @@ mod tests {
                 "creaturespeed" => "2daname walkrate runrate\n0 PLAYER 3.2 5.4\n1 NOMOVE 0 0\n2 Wee_Folk 0.7 1.4",
                 "appearance" => {
                     "
-moverate perspace creperspace hitradius height driveaccl drivemaxspeed driveanimwalk
-0 WEE_FOLK 0.35 0.4 0.25 1.6 50 5.4 1.7
-1 sidewise 0.7 **** 1 **** 5 1.5 0.75
-2 NOMOVE **** **** **** 1 0 0 0"
+moverate perspace creperspace hitradius height driveaccl drivemaxspeed driveanimwalk sizecategory
+0 WEE_FOLK 0.35 0.4 0.25 1.6 50 5.4 1.7 2
+1 sidewise 0.7 **** 1 **** 5 1.5 0.75 5
+2 NOMOVE **** **** **** 1 0 0 0 ****"
                 }
                 _ => return None,
             }))
@@ -187,6 +194,7 @@ moverate perspace creperspace hitradius height driveaccl drivemaxspeed driveanim
         assert_eq!(size(1), (0.7, 0.7, 1.0), "the space is the radius when nothing else is said");
         assert_eq!(size(2), (0.6, 0.6, 1.0));
         assert_eq!([0, 1, 2].map(|row| bodies.body(row).reach), [0.25, 1.0, 0.0]);
+        assert_eq!([0, 1, 2].map(|row| bodies.body(row).size), [2, 5, 3]);
         assert_eq!((bodies.body(3), bodies.body(-1)), (Body::default(), Body::default()), "there are no such rows");
         let drive = Drive { acceleration: 5.0, top_speed: 1.5, sneaking_speed: 0.75 };
         assert_eq!(bodies.body(1).drive, drive);
