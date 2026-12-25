@@ -43,9 +43,12 @@ impl Studio {
             &ke_assets::Options { store: None, budget: 1 << 30 },
         );
         let device = open_device();
+        let mut graph = Graph::new(&device, Renderer::UPLOAD_BYTES).expect("a graph");
+        // Whoever reads something that nobody has written gets nonsense, and not by chance the right thing.
+        graph.scramble_leftovers(true).expect("the pipeline for that");
         Self {
             renderer: Renderer::new(&device, assets.clone(), Format::Rgba8Unorm).expect("the driver takes the shaders"),
-            graph: Graph::new(&device, Renderer::UPLOAD_BYTES).expect("a graph"),
+            graph,
             workers: Workers::new(3).expect("threads start"),
             target: device
                 .create_texture(&TextureDesc {

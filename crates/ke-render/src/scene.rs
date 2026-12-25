@@ -165,6 +165,8 @@ impl Scene {
         self.enter(shot.after);
         self.cast(shot.after);
         let is_changed = self.take_in_assets()?;
+        let Stock { materials, assets, textures, step, .. } = &mut self.stock;
+        materials.animate(*step, assets, textures);
         if is_changed || self.stock.figures != figures {
             self.area.update(&mut self.stock);
             self.objects.values_mut().for_each(|object| object.figure.update(&mut self.stock));
@@ -195,6 +197,7 @@ impl Scene {
         let dress = |instance: &Instance| Dress {
             model: instance.model,
             texture: instance.texture,
+            environment: instance.environment,
             clips_of: instance.clips_of,
         };
         let wanted: BTreeMap<ObjectId, Dress> =

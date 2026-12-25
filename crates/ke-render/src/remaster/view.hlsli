@@ -12,6 +12,8 @@ struct View {
     float3 forward;
     float fog_density;
     float3 fog_color;
+    float3 right;
+    float3 up;
 
     // How many metres a pixel covers at a distance of one metre.
     float pixel;

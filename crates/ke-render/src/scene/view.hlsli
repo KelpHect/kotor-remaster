@@ -12,6 +12,9 @@ struct View {
     // 1 divided by how thick the fog is until nothing else is visible. 0 without fog.
     float fog_density;
     float3 fog_color;
+    // What is on the right and up in the picture. With `forward` they are at right angles to each other.
+    float3 right;
+    float3 up;
 };
 ConstantBuffer<View> view : register(b2);
 

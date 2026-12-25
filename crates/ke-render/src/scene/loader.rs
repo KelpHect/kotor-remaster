@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use ke_assets::{Arrangement, TextureFormat};
 use ke_gpu::{
     Buffer, BufferDesc, CommandList, Device, Format, GpuError, Layout, MemoryKind, QueueKind, Reach, Resource, Texture,
@@ -29,9 +31,36 @@ impl Loader {
         Ok(buffer)
     }
 
-    /// Makes a texture from an asset and its data.
-    pub(crate) fn texture(&mut self, name: &str, asset: &ke_assets::Texture, data: &[u8]) -> Result<Texture, GpuError> {
+    /// Makes the textures of an asset from its data: one, or for an animation one for each picture.
+    pub(crate) fn textures(
+        &mut self,
+        name: &str,
+        asset: &ke_assets::Texture,
+        data: &[u8],
+    ) -> Result<Vec<Texture>, GpuError> {
         let layers = asset.arrangement.count();
+        // Gray has to become four bytes, because shaders would read a single one as red.
+        let wider = if asset.format == TextureFormat::Gray8 { 4 } else { 1 };
+        let staging = if wider == 1 { self.stage(data)? } else { self.stage(&spread(data))? };
+        match asset.arrangement {
+            Arrangement::Single | Arrangement::Cube => {
+                Ok(vec![self.texture(name, asset, &staging, wider, 0..layers)?])
+            }
+            Arrangement::Frames { .. } => {
+                (0..layers).map(|layer| self.texture(name, asset, &staging, wider, layer..layer + 1)).collect()
+            }
+        }
+    }
+
+    /// Makes a texture from some layers of an asset. Its bytes in `staging` are `wider` times as many as in the asset.
+    fn texture(
+        &mut self,
+        name: &str,
+        asset: &ke_assets::Texture,
+        staging: &Buffer,
+        wider: u64,
+        layers: Range<u32>,
+    ) -> Result<Texture, GpuError> {
         let texture = self.device.create_texture(&TextureDesc {
             name,
             format: match asset.format {
@@ -41,21 +70,18 @@ impl Loader {
             },
             width: asset.width,
             height: asset.height,
-            layers: layers as u16,
+            layers: layers.len() as u16,
             mips: asset.levels.len() as u16,
             cube: asset.arrangement == Arrangement::Cube,
             usage: TextureUsage::SAMPLED,
             ..Default::default()
         })?;
-        // Gray has to become four bytes, because shaders would read a single one as red.
-        let wider = if asset.format == TextureFormat::Gray8 { 4 } else { 1 };
-        let staging = if wider == 1 { self.stage(data)? } else { self.stage(&spread(data))? };
         let list = self.list()?;
-        for layer in 0..layers {
+        for (place, layer) in (0..).zip(layers) {
             for (mip, level) in asset.levels.iter().enumerate() {
                 let start = asset.place(layer, mip).start as u64 * wider;
                 let pitch = level.row_pitch * wider as u32;
-                list.copy_to_texture(&staging, start, pitch, &texture, mip as u16, layer as u16);
+                list.copy_to_texture(staging, start, pitch, &texture, mip as u16, place);
             }
         }
         self.arriving.push(texture.clone());

@@ -20,6 +20,8 @@ ke_gpu::shader_data! {
         forward: Vec3,
         fog_density: f32,
         fog_color: Vec3,
+        right: Vec3,
+        up: Vec3,
     }
 }
 
@@ -36,15 +38,19 @@ impl View {
 
     /// The constants for a matrix that differs a little from the camera's own.
     pub(crate) fn constants_with(&self, matrix: Mat4) -> ViewConstants {
+        let forward = self.camera.forward.normalize();
+        let right = forward.cross(self.camera.up).normalize();
         let fog = self.fog.unwrap_or(Fog { color: Vec3::ZERO, near: 0.0, far: f32::INFINITY });
         ViewConstants {
             clip_from_world: matrix,
             planes: planes(&matrix),
             eye: self.camera.eye,
             fog_near: fog.near,
-            forward: self.camera.forward.normalize(),
+            forward,
             fog_density: 1.0 / (fog.far - fog.near),
             fog_color: fog.color,
+            right,
+            up: right.cross(forward),
         }
     }
 }

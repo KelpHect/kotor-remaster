@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use ke_gpu::{Buffer, BufferDesc, Device, MemoryKind, Rest, UploadSlice, ViewIndex};
+use ke_gpu::{Buffer, BufferDesc, Device, MemoryKind, UploadSlice, ViewIndex};
 use ke_graph::{BufferId, Contents, Frame};
 
 use crate::RenderError;
@@ -186,19 +186,16 @@ struct Transfer<'f> {
 impl<'f> Copies<'f> {
     /// Adds the pass that copies, if there is anything to copy.
     pub(crate) fn add_pass(self, frame: &mut Frame<'f>) {
-        let Some(first) = self.0.first() else { return };
-        // The graph doesn't see how the processor fills it.
-        let buffer = first.from.buffer();
-        buffer.set_rest(Rest { filled: true, ..buffer.rest() });
-        let uploads = frame.import_buffer("uploads", buffer);
+        if self.0.is_empty() {
+            return;
+        }
         let mut pass = frame.pass("send scene");
-        pass.copy_from(uploads);
         for copy in &self.0 {
             pass.copy_to(copy.to, copy.contents);
         }
         pass.record(move |commands| {
             for Transfer { from, to, offset, .. } in &self.0 {
-                commands.copy_buffer(uploads, from.offset(), *to, *offset, from.size());
+                commands.copy_upload(from, *to, *offset);
             }
         });
     }

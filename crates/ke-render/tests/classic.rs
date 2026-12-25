@@ -245,3 +245,119 @@ fn things_hang_on_the_nodes_of_others() {
     assert_eq!(colors("elsewhere", None), [[100; 3], [100; 3]], "without the node it isn't there");
     studio.assert_clean();
 }
+
+/// A cube map with six plain sides, in the order +X, -X, +Y, -Y, +Z, -Z, as a TPC file.
+fn cube(sides: [[u8; 4]; 6]) -> Vec<u8> {
+    let mut file = vec![0; 128];
+    // Four pixels wide and six times as high, red, green, blue and alpha, with one level.
+    file[8..14].copy_from_slice(&[4, 0, 24, 0, 4, 1]);
+    file.extend(sides.iter().flat_map(|color| color.repeat(16)));
+    file.extend(b"cube 1");
+    file
+}
+
+const SIDES: [[u8; 4]; 6] =
+    [[200, 0, 0, 255], [0, 200, 0, 255], [0, 0, 200, 255], [200, 200, 0, 255], [0, 200, 200, 255], [200, 0, 200, 255]];
+
+#[test]
+fn surfaces_reflect_their_surroundings_where_alpha_is_low() {
+    let bright = |texture, position| Sheet { glow: Vec3::splat(0.5), ..Sheet::floor(texture, position) };
+    let baked = Sheet { lightmap: "light", ..bright("shiny", Vec3::new(2.0, 0.0, 0.0)) };
+    let pictures = [
+        ("shiny.tga", tga(4, 4, |x, _| if x < 2 { [100, 100, 100, 0] } else { [100, 100, 100, 153] })),
+        ("shiny.txi", b"envmaptexture default".to_vec()),
+        ("light.tga", plain([51, 51, 51, 255])),
+        ("sky.tpc", cube(SIDES)),
+    ];
+    let mut studio = studio("shiny", &[bright("shiny", Vec3::ZERO), baked], &pictures);
+    let mut snapshot = in_room();
+    snapshot.area.surroundings = name("sky");
+    let above = camera(Vec3::new(11.0, 20.0, 4.0), Vec3::new(11.0, 20.0, 0.0));
+    let picture = studio.picture(&snapshot, &snapshot, 1.0, above);
+    // Seen from above a floor reflects the top. A metre is 16 pixels wide.
+    let at = |metres: f32| color(&picture, (64.0 + metres * 16.0) as u32, MIDDLE);
+    assert_eq!(at(-1.5), [0, 100, 100], "the reflection alone, under the light");
+    assert_eq!(
+        at(-0.5),
+        [30, 70, 70],
+        "the texture lies over it: 0.6 of it, 0.4 of the reflection, under half the light"
+    );
+    assert_eq!(at(0.5), [20, 220, 220], "a lightmap only darkens the texture");
+    assert_eq!(at(1.5), [20, 100, 100]);
+    studio.assert_clean();
+}
+
+#[test]
+fn the_sides_of_a_reflected_cube_are_where_they_belong() {
+    // A mirror that leans by 45 degrees reflects what comes from the side straight up.
+    let turn = |way: Vec3| {
+        let across = way.cross(Vec3::Z);
+        let corner = |x: f32, y: f32| across * x + (way - Vec3::Z) * y * std::f32::consts::FRAC_1_SQRT_2;
+        [corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)]
+    };
+    let ways = [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y];
+    let mirror = |(number, way): (usize, Vec3)| Sheet {
+        corners: turn(way),
+        glow: Vec3::ONE,
+        ..Sheet::floor("mirror", Vec3::new(number as f32 * 2.5 - 3.75, 0.0, 0.0))
+    };
+    let mirrors: Vec<Sheet> = ways.into_iter().enumerate().map(mirror).collect();
+    let pictures =
+        [("mirror.tga", plain([0; 4])), ("mirror.txi", b"envmaptexture sky".to_vec()), ("sky.tpc", cube(SIDES))];
+    let mut studio = studio("cube", &mirrors, &pictures);
+    let seen = std::array::from_fn(|number| {
+        let at = Vec3::new(10.0 + number as f32 * 2.5 - 3.75, 20.0, 0.0);
+        let picture = studio.picture(&in_room(), &in_room(), 1.0, camera(at + Vec3::Z * 3.0, at));
+        color(&picture, MIDDLE, MIDDLE)
+    });
+    let expected: [[u8; 3]; 4] = std::array::from_fn(|side| [SIDES[side][0], SIDES[side][1], SIDES[side][2]]);
+    assert_eq!(seen, expected);
+    studio.assert_clean();
+}
+
+#[test]
+fn objects_reflect_what_the_game_says_on_all_of_their_surface() {
+    let [mdl, mdx] = model(&[Sheet { glow: Vec3::ONE, ..Sheet::floor("armor", Vec3::ZERO) }]);
+    let files = [
+        ("thing.mdl", mdl),
+        ("thing.mdx", mdx),
+        ("armor.tga", plain([100, 100, 100, 51])),
+        ("ball.tga", tga(8, 8, |x, y| [x * 30, y * 30, 0, 255])),
+        ("sky.tpc", cube(SIDES)),
+    ];
+    let mut studio = Studio::new("armor", &files);
+    let mut middle = |environment: Option<&str>, opacity| {
+        let thing = Instance {
+            object: ObjectId::new(7),
+            model: name("thing"),
+            environment: environment.map(name),
+            opacity,
+            ..Instance::default()
+        };
+        let snapshot = Snapshot { instances: vec![thing], ..Snapshot::default() };
+        let above = camera(Vec3::new(0.0, 0.0, 4.0), Vec3::ZERO);
+        color(&studio.picture(&snapshot, &snapshot, 1.0, above), MIDDLE, MIDDLE)
+    };
+    assert_eq!(middle(None, 1.0), [20; 3], "its alpha lets the background through");
+    assert_eq!(middle(Some("sky"), 1.0), [20, 180, 180], "its alpha shows the reflection");
+    assert_eq!(middle(Some("sky"), 0.5), [10, 100, 100], "a fading one hides less");
+    let [red, green, blue] = middle(Some("ball"), 1.0);
+    assert!((100..=112).contains(&red) && (100..=112).contains(&green) && blue == 20, "{red} {green} {blue}");
+    studio.assert_clean();
+}
+
+#[test]
+fn animations_show_one_picture_after_the_other() {
+    let floor = Sheet { glow: Vec3::ONE, ..Sheet::floor("film", Vec3::ZERO) };
+    let film = tga(4, 2, |x, _| if x < 2 { [250, 0, 0, 255] } else { [0, 0, 250, 255] });
+    let settings = b"proceduretype cycle\nnumx 2\nnumy 1\nfps 15\ndefaultwidth 2\ndefaultheight 2".to_vec();
+    let mut studio = studio("film", &[floor], &[("film.tga", film), ("film.txi", settings)]);
+    let above = camera(Vec3::new(10.0, 20.0, 2.0), Vec3::new(10.0, 20.0, 0.0));
+    let shown = [0, 3, 4, 7, 8].map(|step| {
+        let snapshot = Snapshot { step, ..in_room() };
+        color(&studio.picture(&snapshot, &snapshot, 1.0, above), MIDDLE, MIDDLE)
+    });
+    let [red, blue] = [[250, 0, 0], [0, 0, 250]];
+    assert_eq!(shown, [red, red, blue, blue, red], "four steps for each");
+    studio.assert_clean();
+}

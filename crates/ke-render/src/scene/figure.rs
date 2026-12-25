@@ -10,6 +10,7 @@ use ke_math::{Affine3, Vec3, Vec4};
 
 use super::Stock;
 use super::lamps::{Lamp, LampId, LightsRow, Shine, Target};
+use super::materials::Paint;
 use super::models::Loaded;
 use super::plays::Plays;
 use crate::rows::rows;
@@ -21,8 +22,9 @@ pub(crate) struct Figure {
     dress: Dress,
     model: Hold<Model>,
     rig: Handle<Rig>,
-    /// The texture that takes the place of the model's own.
-    texture: Option<Hold<Texture>>,
+    /// What takes the place of the model's own look, and what keeps it loaded.
+    paint: Paint,
+    _paints: [Option<Hold<Texture>>; 2],
     /// The model whose clips are searched before its own.
     clips_of: Option<Hold<Rig>>,
     /// What there is of it on the graphics card, once it is loaded.
@@ -47,6 +49,8 @@ pub(crate) struct Dress {
     pub(crate) model: ResRef,
     /// The texture that takes the place of the model's own.
     pub(crate) texture: Option<ResRef>,
+    /// What all of it reflects, whatever its textures say.
+    pub(crate) environment: Option<ResRef>,
     /// The model whose clips are searched before its own.
     pub(crate) clips_of: Option<ResRef>,
 }
@@ -111,7 +115,7 @@ struct Body {
     /// The row of its first mesh in the table of materials.
     first_material: u32,
     /// Whether it has materials of its own.
-    is_repainted: bool,
+    is_painted: bool,
     /// Where its nodes are, in the space of the model.
     nodes: Vec<Affine3>,
     /// The nodes that move.
@@ -209,12 +213,15 @@ impl Figure {
         stock.figures += 1;
         let assets = &stock.assets;
         let model = dress.model.as_str();
+        let texture = |name: Option<ResRef>| name.map(|name| assets.handle(name.as_str()));
+        let paint = Paint { texture: texture(dress.texture), environment: texture(dress.environment) };
         Self {
             id: FigureId(stock.figures),
             dress,
             model: assets.hold(assets.handle(model), Priority::Now),
             rig: assets.handle(model),
-            texture: dress.texture.map(|name| assets.hold(assets.handle(name.as_str()), Priority::Now)),
+            paint,
+            _paints: [paint.texture, paint.environment].map(|it| it.map(|it| assets.hold(it, Priority::Now))),
             clips_of: dress.clips_of.map(|name| assets.hold(assets.handle(name.as_str()), Priority::Now)),
             body: None,
             moving,
@@ -243,7 +250,7 @@ impl Figure {
             match self.children.iter_mut().find(|child| child.is(attachment)) {
                 Some(child) => child.from = Origin::Game(attachment.clone()),
                 None => {
-                    let dress = Dress { model: attachment.model, texture: attachment.texture, clips_of: None };
+                    let dress = Dress { model: attachment.model, texture: attachment.texture, ..Dress::default() };
                     let node = self.body.as_ref().and_then(|body| body.skeleton.find_node(attachment.node));
                     let figure = Self::new(dress, stock);
                     self.children.push(Child { from: Origin::Game(attachment.clone()), node, figure });
@@ -350,7 +357,7 @@ impl Figure {
         if let Some(body) = self.body.take() {
             let count = body.model.asset.meshes.len() as u32;
             stock.parts.give_back(body.first_part, count);
-            if body.is_repainted {
+            if body.is_painted {
                 stock.materials.remove(body.first_material, count);
             }
         }
@@ -472,10 +479,11 @@ impl Body {
                 first..(first + 1..nodes.len()).find(|node| !below(&nodes[*node])).unwrap_or(nodes.len())
             }
         };
-        let texture = figure.texture.as_ref().map(Hold::handle);
-        let first_material = match texture {
-            Some(_) => stock.materials.add(&model.asset, texture, &stock.assets, &stock.textures),
-            None => model.first_material,
+        let is_painted = figure.paint != Paint::default();
+        let first_material = if is_painted {
+            stock.materials.add(&model.asset, &figure.paint, &stock.assets, &stock.textures)
+        } else {
+            model.first_material
         };
         let no_fog = if skeleton.model().fog { 0 } else { PartRow::NO_FOG };
         let rows: Vec<PartRow> = model
@@ -508,7 +516,7 @@ impl Body {
             plays: Plays::default(),
             first_part: stock.parts.take(rows.into_iter()),
             first_material,
-            is_repainted: texture.is_some(),
+            is_painted,
             nodes: vec![Affine3::IDENTITY; nodes.len()],
             moving,
             lights,

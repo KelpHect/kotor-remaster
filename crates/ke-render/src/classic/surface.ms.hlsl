@@ -1,24 +1,18 @@
-// The triangles of one meshlet, lit at the vertices as the fixed functions of OpenGL do it.
+// The triangles of one meshlet, lit at the vertices.
 #include "classic/surface.hlsli"
+#include "classic/light.hlsli"
 #include "scene/vertex.hlsli"
 
-// The light that comes from a vertex: what the surface gives off, the light from everywhere, and at most three lamps, which
-// fade with the square of the distance (K1 0x004a2a00, 0x00473900). Nothing gets brighter than 1.
-float3 light_vertex(float3 at, float3 normal, Part part, Material material)
+// Where a vertex reflects the light from, as OpenGL's reflection and sphere maps have it (K1 0x0046ff70, 0x0046f780).
+float3 reflection_at(PartVertex vertex, Material material)
 {
-    const Lights lights = load_lights(part.lights);
-    const bool is_decal = (material.flags & MATERIAL_DECAL) != 0;
-    const float3 ambient = (part.flags & PART_PLAIN) != 0 && !is_decal ? 1.0 : material.ambient;
-    const float3 diffuse = material.diffuse * part.tint;
-    float3 light = (is_decal ? 1.0 : part.glow) + lights.ambient * ambient;
-    for (uint i = 0; i < lights.count; ++i) {
-        const Lamp lamp = lights.lamps[i];
-        const float3 way = lamp.position - at;
-        const float square = dot(way, way);
-        const float angle = max(dot(normal, way) * rsqrt(max(square, 1e-12)), 0);
-        light += lamp.color * (lamp.is_ambient != 0 ? ambient : diffuse * angle) / (1 + lamp.quadratic * square);
+    const float3 way = normalize(vertex.world - view.eye);
+    const float3 mirrored = way - 2 * dot(vertex.normal, way) * vertex.normal;
+    if ((material.flags & MATERIAL_BALL) == 0) {
+        return mirrored;
     }
-    return saturate(light);
+    const float3 seen = float3(dot(mirrored, view.right), dot(mirrored, view.up), 1 - dot(mirrored, view.forward));
+    return float3(seen.xy / (2 * length(seen)) + 0.5, 0);
 }
 
 [outputtopology("triangle")]
@@ -44,10 +38,13 @@ void main(
         const PartVertex vertex = load_vertex(part, mesh, meshlet.first_vertex + thread);
         const Material material = load_material(part.material);
         vertices[thread].position = mul(view.clip_from_world, float4(vertex.world, 1));
-        vertices[thread].light = light_vertex(vertex.world, vertex.normal, part, material);
+        vertices[thread].light = light_surface(vertex.world, vertex.normal, view.eye, part, material).color;
         vertices[thread].uv = vertex.uv + frac(material.scroll * frame.seconds);
         vertices[thread].lightmap_uv = vertex.lightmap_uv;
         vertices[thread].world = vertex.world;
+        vertices[thread].reflection = reflection_at(vertex, material);
+        vertices[thread].along_v = vertex.along_v;
+        vertices[thread].against_u = vertex.against_u;
         vertices[thread].normal = vertex.normal;
         vertices[thread].part = payload.part;
     }

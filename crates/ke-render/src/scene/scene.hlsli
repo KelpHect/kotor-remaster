@@ -75,6 +75,10 @@ struct Material {
     float3 ambient;
     uint flags;
     float2 scroll;
+    // The colour of the highlights of a bump map.
+    float3 specular;
+    // How much of the background water hides. Water shows nothing but what it reflects; 1 is for everything else.
+    float water;
 };
 
 // Shines at its full colour, whatever the light.
@@ -85,6 +89,8 @@ static const uint MATERIAL_ADDS = 2;
 static const uint MATERIAL_SOLID = 4;
 // Both sides are drawn.
 static const uint MATERIAL_TWO_SIDED = 8;
+// Its environment is a picture of a ball in which everything is reflected, not a cube.
+static const uint MATERIAL_BALL = 16;
 
 // The lamps that shine on one object. `LightsRow` in lamps.rs.
 struct Lamp {

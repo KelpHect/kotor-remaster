@@ -18,6 +18,11 @@ struct Vertex {
     float2 uv : UV;
     float2 lightmap_uv : LIGHTMAP_UV;
     float3 world : WORLD;
+    // Where the reflection comes from: a direction in the world, or the place on the picture of a ball.
+    float3 reflection : REFLECTION;
+    // The directions a bump map refers to.
+    float3 along_v : ALONG_V;
+    float3 against_u : AGAINST_U;
     float3 normal : NORMAL;
     nointerpolation uint part : PART;
 };

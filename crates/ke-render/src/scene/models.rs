@@ -6,7 +6,7 @@ use ke_gpu::{Buffer, ViewIndex};
 use ke_math::Vec4;
 
 use super::loader::Loader;
-use super::materials::Materials;
+use super::materials::{Materials, Paint};
 use super::textures::Textures;
 use crate::RenderError;
 use crate::rows::{Table, rows};
@@ -89,7 +89,7 @@ impl Models {
             sphere: mesh.bounds.center().extend(mesh.bounds.radius),
         });
         let first_mesh = self.meshes.take(rows);
-        let first_material = materials.add(&asset, None, assets, textures);
+        let first_material = materials.add(&asset, &Paint::default(), assets, textures);
         self.loaded.insert(handle, Arc::new(Loaded { asset, first_mesh, first_material, _geometry: geometry }));
         Ok(())
     }
