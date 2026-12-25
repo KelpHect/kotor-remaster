@@ -2,12 +2,19 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ke_gpu::{
     AdapterChoice, BufferDesc, Device, DeviceDesc, MemoryKind, MemoryUse, TextureDesc, TextureUsage, Validation,
 };
 
 const MB: u64 = 1 << 20;
+
+/// Windows counts the memory of the whole process, so only one test at a time may have a device.
+fn alone() -> MutexGuard<'static, ()> {
+    static ALONE: Mutex<()> = Mutex::new(());
+    ALONE.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 fn open(video_budget: Option<u64>) -> Device {
     let sdk = PathBuf::from(env!("KE_DIRECTX_SDK"));
@@ -32,6 +39,7 @@ fn texture(side: u32, usage: TextureUsage) -> TextureDesc<'static> {
 
 #[test]
 fn every_byte_is_counted_until_it_is_back() {
+    let _alone = alone();
     let device = open(None);
     let start = device.memory();
     assert!(start.video.budget > 0, "{start}");
@@ -66,6 +74,7 @@ fn every_byte_is_counted_until_it_is_back() {
 
 #[test]
 fn empty_heaps_go_when_memory_is_short() {
+    let _alone = alone();
     let device = open(Some(10 * MB));
     let small = device.create_texture(&texture(256, TextureUsage::SAMPLED)).expect("a texture");
     let status = device.memory();
@@ -86,6 +95,7 @@ fn empty_heaps_go_when_memory_is_short() {
 #[test]
 fn an_owner_that_asks_stays_within_a_small_budget() {
     const BUDGET: u64 = 200 * MB;
+    let _alone = alone();
     let device = open(Some(BUDGET));
     let mut loaded = VecDeque::new();
     let (mut next, mut frames, mut most) = (0, 0, 0);

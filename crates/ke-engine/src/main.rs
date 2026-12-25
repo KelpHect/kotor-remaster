@@ -156,6 +156,7 @@ mod tests {
         wait_until(|| sizes_drawn().len() > before);
     }
 
+    /// Windows makes no window much larger than the display, and the one of the checks on GitHub has 1024 by 768 pixels.
     fn drag_to(window: WindowHandle, size: [u32; 2]) {
         window.drag_to(size);
         let expected = format!("{} by {} pixels", size[0], size[1]);
@@ -172,8 +173,8 @@ mod tests {
         let player = thread::spawn(move || {
             let _leaves = Leaves(window);
             redrawn_after(|| ());
-            drag_to(window, [900, 700]);
-            drag_to(window, [333, 777]);
+            drag_to(window, [900, 500]);
+            drag_to(window, [333, 600]);
             redrawn_after(|| {
                 window.minimise();
                 window.restore();
