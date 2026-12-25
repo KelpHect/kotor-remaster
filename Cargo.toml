@@ -47,8 +47,21 @@ allow_attributes_without_reason = "warn"
 dbg_macro = "warn"
 todo = "warn"
 
+# Development builds are for the speed of building: no optimisation of what changes often. Crates that rarely change and do
+# heavy work are optimised, or tests would wait for them.
 [profile.dev]
-opt-level = 1
+opt-level = 0
 
-[profile.dev.package."*"]
-opt-level = 3
+[profile.dev.package]
+ke-anim = { opt-level = 2 }
+ke-audio = { opt-level = 2 }
+ke-formats = { opt-level = 2 }
+ke-math = { opt-level = 2 }
+ke-movie = { opt-level = 2 }
+ke-reflect = { opt-level = 2 }
+ke-script = { opt-level = 2 }
+windows = { opt-level = 2 }
+
+# For measurements and for players. Nothing here slows a build down for the last few per cent; that comes with a release.
+[profile.release]
+debug = "line-tables-only"
