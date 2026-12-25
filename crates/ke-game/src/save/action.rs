@@ -74,7 +74,8 @@ mod number {
     pub(super) const BARK: u32 = 62;
     /// Looks whether a companion has come back to the trail of the leader.
     pub(super) const CHECK_RETURN: u32 = 64;
-    /// Only in K2.
+    /// Only in K2, like the next one.
+    pub(super) const FOLLOW_OWNER: u32 = 70;
     pub(super) const SWITCH_WEAPONS: u32 = 71;
 }
 
@@ -175,8 +176,9 @@ impl Entry {
                 movement::Order::Wander { around } => (number::WANDER, floats(around).chain([Object(area)]).collect()),
                 movement::Order::FacePlace(place) => (number::FACE_PLACE, floats(place).collect()),
                 movement::Order::FollowLeader => (number::FOLLOW_LEADER, vec![]),
-                // The heartbeat of whom follows its owner in K2 asks for it again.
+                // No script of the games asks for it.
                 movement::Order::Follow { .. } => return None,
+                movement::Order::FollowOwner { range } => (number::FOLLOW_OWNER, vec![Float(range)]),
                 movement::Order::BeThere { place, range } => {
                     let how = [Object(area), Object(ObjectId::INVALID), Int(RUNS), Float(range)];
                     (number::CHECK_RETURN, floats(place).chain(how).collect())
@@ -306,6 +308,7 @@ impl Entry {
             number::WANDER => Task::Move(movement::Order::Wander { around: place(0)? }),
             number::FACE_PLACE => Task::Move(movement::Order::FacePlace(place(0)?)),
             number::FOLLOW_LEADER => Task::Move(movement::Order::FollowLeader),
+            number::FOLLOW_OWNER => Task::Move(movement::Order::FollowOwner { range: float(0)? }),
             number::CHECK_RETURN => Task::Move(movement::Order::BeThere { place: place(0)?, range: float(6)? }),
             number::PICK_UP => Task::Item(Order::PickUp { item: object(0)?, has_stooped: false }),
             number::PUT_ON => Task::Item(Order::PutOn { item: object(0)?, slot: Slot::from_mask(int(1)? as u32)? }),
@@ -480,6 +483,7 @@ mod tests {
             Task::Move(movement::Order::Wander { around: place }),
             Task::Move(movement::Order::FacePlace(place)),
             Task::Move(movement::Order::FollowLeader),
+            Task::Move(movement::Order::FollowOwner { range: 2.5 }),
             Task::Move(movement::Order::BeThere { place, range: 0.5 }),
             Task::Item(Order::PickUp { item: thing, has_stooped: false }),
             Task::Item(Order::PutOn { item: thing, slot: Slot::Head }),

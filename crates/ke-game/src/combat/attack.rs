@@ -114,7 +114,8 @@ pub(super) fn take_entry(ctx: &mut Ctx<'_>, id: ObjectId) -> Progress {
         _ => true,
     };
     if goes && let Some(object) = ctx.world.objects.get_mut(id) {
-        object.tasks.push_front(task);
+        // Scripts hear of the attack then, and no longer of the fight.
+        object.tasks.interrupt_with(task);
     }
     Progress::Later
 }

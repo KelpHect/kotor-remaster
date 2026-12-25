@@ -54,6 +54,13 @@ pub(crate) fn register(table: &mut Table) {
     table.add(Action::ActionForceFollowObject, |ctx: &mut Ctx<'_>, object: ObjectId, range: f32| {
         add(ctx, Order::Follow { object, range });
     });
+    // Only for puppets (K2 0x0069b660).
+    table.k2(Action::ActionFollowOwner, |ctx: &mut Ctx<'_>, range: f32| {
+        let creature = ctx.world.objects.get(ctx.caller()).and_then(Object::creature);
+        if creature.is_some_and(|creature| creature.membership.is_puppet) {
+            add(ctx, Order::FollowOwner { range });
+        }
+    });
     // Only for somebody of the party (K1 0x0052cbe0).
     table.add(Action::ActionFollowLeader, |ctx: &mut Ctx<'_>| {
         if ctx.world.party.contains(ctx.caller()) {

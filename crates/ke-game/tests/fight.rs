@@ -259,6 +259,8 @@ fn whoever_attacks_from_afar_runs_there_first() {
     fight.settle();
     fight.attack(foe);
     let place = |fight: &Fight, id| fight.play.world.objects.get(id).expect("it is there").position().x;
+    let action = Code::new().object(0).call(Action::GetCurrentAction).call(Action::PrintInteger);
+    assert_eq!(fight.play.printed(hero, action), ["3"], "scripts hear that he attacks");
     // 7.9 metres at 5.4 metres a second, a little slower at both ends, and then half a second for the blow.
     let blows = fight.times(3 * SECOND, "attacked", foe);
     assert_eq!(blows.len(), 1);

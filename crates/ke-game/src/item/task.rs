@@ -78,6 +78,7 @@ impl Order {
         match self {
             Self::PickUp { .. } => Some(1),
             Self::PutDown { .. } => Some(2),
+            Self::SwitchWeapons => Some(44),
             _ => None,
         }
     }

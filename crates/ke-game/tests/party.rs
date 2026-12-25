@@ -491,6 +491,13 @@ fn a_puppet_comes_and_goes_with_its_companion() {
     assert_eq!(ask_it(&mut play, Action::IsObjectPartyMember), "0");
     assert_eq!(play.world.turns.level(remote), Some(Level::Party));
 
+    play.printed(remote, Code::new().float(2.5).call(Action::ActionFollowOwner));
+    play.world.objects.set_position(friends[0], Vec3::X * 20.0);
+    (0..60 * 10).for_each(|_| drop(play.step()));
+    let distance = object(&play, remote).position().distance(Vec3::X * 20.0);
+    assert!(distance < 3.0, "it has come after its companion up to {distance} m");
+    assert_eq!(ask_it(&mut play, Action::GetCurrentAction), "43");
+
     play.object(remote).hit_points = 3;
     assert_eq!([0; 2].map(|_| ask(&mut play, Action::RemoveNPCFromPartyToBase, &[1])), [1, 0]);
     assert!([friends[0], remote].iter().all(|gone| !play.world.objects.contains(*gone)));

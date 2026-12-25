@@ -14,6 +14,7 @@ use crate::content::Content;
 use crate::door::Leaf;
 use crate::object::reach::{self, Reach};
 use crate::object::{Object, ObjectType, Solid};
+use crate::party::puppets;
 use crate::script::Ctx;
 use crate::task::{self, Progress, Task};
 use crate::trigger;
@@ -67,6 +68,11 @@ pub enum Order {
         /// How far.
         range: f32,
     },
+    /// K2: a puppet does the same with the one it belongs to.
+    FollowOwner {
+        /// How far.
+        range: f32,
+    },
     /// Look whether a companion has come to a place on its way back to the leader.
     BeThere {
         /// The place.
@@ -91,6 +97,7 @@ impl Order {
         match self {
             Self::FollowLeader => Some(38),
             Self::Follow { .. } => Some(35),
+            Self::FollowOwner { .. } => Some(43),
             _ => None,
         }
     }
@@ -117,7 +124,12 @@ pub(crate) fn obey(ctx: &mut Ctx<'_>, id: ObjectId, order: &mut Order) -> Progre
         // It moves on with those who walk (K1 0x00511130).
         Order::FollowLeader if world.party.contains(id) && world.party.leader() != id => return Progress::Going,
         Order::FollowLeader => {}
-        Order::Follow { object, range } => return go_after(world, id, object, range),
+        Order::Follow { object, range } => return go_after(world, id, object, range, order),
+        Order::FollowOwner { range } => {
+            let owner = puppets::owner(world, id);
+            // Without one it waits.
+            return if owner.is_valid() { go_after(world, id, owner, range, order) } else { Progress::Going };
+        }
         Order::BeThere { place, range } => follow::check_place(world, id, place, range),
     }
     Progress::Over
@@ -146,9 +158,9 @@ fn approach(world: &mut World, content: &Content, id: ObjectId, (object, gait, r
     walk_first(world, id, Order::Approach { object, gait, range }, walk);
 }
 
-/// Follows an object (K2 0x005bf940). In K1 it is the leader of the party whom a creature follows then, whomever the script
-/// names (K1 0x005132e0). No script of the game does that.
-fn go_after(world: &mut World, id: ObjectId, object: ObjectId, range: f32) -> Progress {
+/// Follows an object, and has `order` as its next task again after each walk (K2 0x005bf940). `ActionForceFollowObject` lets
+/// a creature follow the party in both games, whomever the script names (K1 0x005132e0). No script of the games uses that.
+fn go_after(world: &mut World, id: ObjectId, object: ObjectId, range: f32, order: &Order) -> Progress {
     let place = |id: ObjectId| world.objects.get(id).map(Object::position);
     let (Some(from), Some(to)) = (place(id), place(object)) else { return Progress::Over };
     if from.truncate().distance(to.truncate()) < range {
@@ -156,7 +168,7 @@ fn go_after(world: &mut World, id: ObjectId, object: ObjectId, range: f32) -> Pr
     }
     if let Some(follower) = world.objects.get_mut(id) {
         follower.tasks.push(Task::Walk(Walk::to(to).toward(object).at(Gait::Run).within(range)));
-        follower.tasks.push_along(Task::Move(Order::Follow { object, range }));
+        follower.tasks.push_along(Task::Move(order.clone()));
     }
     Progress::Last
 }
