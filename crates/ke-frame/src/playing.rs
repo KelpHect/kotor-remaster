@@ -25,8 +25,6 @@ pub struct PlayingView {
     pub is_hiding: Option<bool>,
     /// The door or trigger to another module that the leader stands at (K1 0x0062b020).
     pub way_out: Option<WayOutView>,
-    /// The whole party has fallen.
-    pub is_lost: bool,
     /// The lessons that the player has had, one bit for each [`Lesson`].
     pub lessons: u64,
 }

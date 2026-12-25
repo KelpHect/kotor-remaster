@@ -73,11 +73,7 @@ pub fn view(world: &World, content: &Content, output: &Output) -> InterfaceView 
         printed: output.printed.clone(),
         menu: Arc::new(menu(world, content)),
         visit: item::view::visit(world, content).or_else(|| party::galaxy::view(world)).map(Arc::new),
-        playing: PlayingView {
-            fight: combat::fight(world, content),
-            is_lost: world.combat.is_lost,
-            ..PlayingView::default()
-        },
+        playing: PlayingView { fight: combat::fight(world, content), ..PlayingView::default() },
         ..InterfaceView::default()
     }
 }

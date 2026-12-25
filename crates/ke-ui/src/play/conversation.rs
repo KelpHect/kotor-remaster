@@ -119,10 +119,10 @@ impl Screen for Conversation {
             ui.fill(Spot { color: Vec3::ZERO.into(), level: super::BELOW, ..band.into() });
         }
         if let Some(fade) = &talk.fade {
-            veil(ui, fade, super::BELOW - 1);
+            veil(ui, fade.color, fade.opacity, super::BELOW - 1);
         }
         if let Some(fade) = &ui.game.fade {
-            veil(ui, fade, super::OVER_ALL);
+            veil(ui, fade.color, fade.opacity, super::OVER_ALL);
         }
     }
 }

@@ -4,6 +4,7 @@ use ke_frame::{Gains, SummaryView};
 use ke_reflect::Reflect;
 use ke_script::Action;
 
+use crate::cinema;
 use crate::clock::Time;
 use crate::module::Stage;
 use crate::script::{Ctx, Table};
@@ -105,15 +106,16 @@ pub(crate) fn note_after_step(world: &mut World, news: News) {
     world.party.summary.late.push(news);
 }
 
-/// Tells the player what came together, once it has been free for a quarter of a second and isn't talking (K1 0x0062ef90,
-/// 0x00602eb0).
+/// Tells the player what came together, once it has been free for a quarter of a second: nobody talks, and no color covers
+/// the picture (K1 0x0062ef90, 0x00602eb0).
 pub(crate) fn tell(world: &mut World) {
     const PATIENCE: u64 = 250;
     for news in std::mem::take(&mut world.party.summary.late) {
         note(world, news);
     }
     let now = world.clock.now();
-    let is_free = world.module.stage == Stage::Open && !world.dialogue.is_active();
+    let is_busy = world.dialogue.is_active() || cinema::fade_view(world).is_some();
+    let is_free = world.module.stage == Stage::Open && !is_busy;
     let summary = &mut world.party.summary;
     if !is_free || summary.gathered == Gains::default() {
         summary.free_since = None;

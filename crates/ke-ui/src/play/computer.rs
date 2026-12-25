@@ -86,7 +86,7 @@ impl Screen for Computer {
             ask(ui, talk, REPLIES, COLOR);
         }
         if let Some(fade) = &ui.game.fade {
-            veil(ui, fade, super::OVER_ALL);
+            veil(ui, fade.color, fade.opacity, super::OVER_ALL);
         }
     }
 }
@@ -120,7 +120,7 @@ impl Screen for ComputerCamera {
             ui.command(Command::ChooseReply { index: 0 });
         }
         if let Some(fade) = &ui.game.fade {
-            veil(ui, fade, super::OVER_ALL);
+            veil(ui, fade.color, fade.opacity, super::OVER_ALL);
         }
     }
 }

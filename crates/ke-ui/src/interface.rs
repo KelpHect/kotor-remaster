@@ -103,10 +103,6 @@ struct Deed {
 const DOUBLE_CLICK_SECONDS: f64 = 0.5;
 const DOUBLE_CLICK_WAY: f32 = 4.0;
 
-/// While its key is down, whatever is under the pointer is explained at once: the row of the action in `keymap.2da` (K1
-/// 0x005f4be0).
-const HELP: usize = 25;
-
 /// What the game is told about its pause.
 fn told_pause(output: &Output) -> Option<bool> {
     output.commands.iter().rev().find_map(|command| match command {
@@ -220,7 +216,7 @@ impl Interface {
             let point = self.point(pointed);
             self.layers[pointed].panel.tick(seconds, point);
         }
-        let help = self.keys.as_ref().and_then(|(_, keys)| keys.key(HELP));
+        let help = self.keys.as_ref().and_then(|(_, keys)| keys.key(keys::HELP));
         self.tooltip.tick(seconds, self.pointer, help.is_some_and(|key| self.down.contains(&key)));
         self.update(view, &Deed::default(), seconds, &mut output);
         self.stop_game(view, &mut output);

@@ -1,14 +1,17 @@
 use std::cell::Cell;
+use std::mem;
 use std::rc::Rc;
 
 use ke_frame::{
     ActionView, Alert, Command, FightNews, FightView, Hindrance, MemberMark, NearbyView, Notice, ObjectId,
     PlayerAction, PlayingView, ProgramCommand, TargetView,
 };
+use ke_math::Vec3;
 
 use super::bark::Bark;
 use super::computer::{Computer, ComputerCamera};
 use super::conversation::Conversation;
+use super::ending::{Credits, DEFEAT, Defeat};
 use super::gains::Signs;
 use super::pause::{Pause, PauseReason};
 use super::rising::Rising;
@@ -43,6 +46,9 @@ pub struct Playing {
     /// Why the game is paused, or will be with the next step.
     reason_to_pause: PauseReason,
     was_paused: bool,
+    /// The player has been told of the defeat, and the program of the end. Both happen once.
+    is_defeated: bool,
+    is_over: bool,
 }
 
 /// The leader's slots, from the left: Force powers, medicine, other things, mines.
@@ -99,7 +105,7 @@ const ROW: [(Page, &str, u32); 8] = [
 const ROW_GROUND: &str = "LBL_MENUBG";
 
 /// What is there only in a fight (K1 0x006874c0).
-const FIGHT: [&str; 5] = ["LBL_COMBATBG1", "LBL_COMBATBG2", "LBL_COMBATBG3", NEWS_GROUND, NEWS];
+const FIGHT: [&str; 4] = ["LBL_COMBATBG1", "LBL_COMBATBG2", "LBL_COMBATBG3", NEWS_GROUND];
 const NEWS: &str = "LBL_CMBTMODEMSG";
 const NEWS_GROUND: &str = "LBL_CMBTMSGBG";
 const QUEUE: [&str; 4] = ["LBL_QUEUE0", "LBL_QUEUE1", "LBL_QUEUE2", "LBL_QUEUE3"];
@@ -203,12 +209,10 @@ impl Screen for Playing {
                 Notice::Rising { .. } => {}
             }
         }
-        if let Some(talk) = &ui.game.conversation {
-            match talk.computer {
-                None => ui.open_once(Conversation::default()),
-                Some(computer) if computer.shows_camera => ui.open_once(ComputerCamera),
-                Some(computer) => ui.open_once(Computer::new(computer.look)),
-            }
+        if let Some(fade) = &ui.game.fade {
+            veil(ui, fade.color, fade.opacity, super::OVER_ALL);
+        }
+        if self.show_instead(ui) {
             self.rising = Rising::default();
             return ui.hide_all();
         }
@@ -222,9 +226,6 @@ impl Screen for Playing {
         if ui.game.bark.is_some() {
             ui.open_beside(Bark::new(self.bark_end.clone()));
         }
-        if let Some(fade) = &ui.game.fade {
-            veil(ui, fade, super::OVER_ALL);
-        }
         self.attacks = (self.attacks - ui.seconds).max(0.0);
         self.show_pause(ui);
         self.show_row(ui);
@@ -236,6 +237,7 @@ impl Screen for Playing {
         }
         map::show(ui);
         self.show_fight(ui);
+        self.show_news(ui);
         self.show_slots(ui);
         self.show_target(ui);
         self.rising.show(ui);
@@ -343,6 +345,35 @@ const NEAR_POINTER: f32 = 0.1;
 const NEAR_LEADER: f32 = 30.0;
 
 impl Playing {
+    /// Shows what comes in the place of everything else: a defeat, the credits or a conversation. Says whether there is
+    /// any.
+    fn show_instead(&mut self, ui: &mut Ui) -> bool {
+        let ending = ui.game.ending;
+        if ending.is_some_and(|ending| ending.is_over) && !mem::replace(&mut self.is_over, true) {
+            ui.send(ProgramCommand::ToMainMenu);
+        }
+        if ending.is_some_and(|ending| ending.is_defeat) {
+            if !mem::replace(&mut self.is_defeated, true) {
+                let text = ui.string(DEFEAT);
+                ui.open(Defeat::new(text));
+            }
+        } else if let Some(credits) = &ui.game.credits {
+            if !credits.is_transparent {
+                veil(ui, Vec3::ZERO, 1.0, super::OVER_ALL);
+            }
+            ui.open_once(Credits);
+        } else if let Some(talk) = &ui.game.conversation {
+            match talk.computer {
+                None => ui.open_once(Conversation::default()),
+                Some(computer) if computer.shows_camera => ui.open_once(ComputerCamera),
+                Some(computer) => ui.open_once(Computer::new(computer.look)),
+            }
+        } else {
+            return false;
+        }
+        true
+    }
+
     /// Pauses the game, if the player wants that when such a thing happens (K1 0x005f3f10).
     fn hear(&mut self, ui: &mut Ui, alert: Alert) {
         let wishes = &ui.program.settings.auto_pause;
@@ -470,13 +501,28 @@ impl Playing {
         self.question = Some(question);
     }
 
-    /// The queue with its buttons, and what is said about the fight (K1 0x006874c0, 0x0068a010).
+    /// The line at the top: what is said about a fight, or how to find out about keys (K1 0x006856e0).
+    fn show_news(&mut self, ui: &mut Ui) {
+        let (text, color, alpha) = match &ui.game.playing.fight {
+            _ if ui.holds(keys::HELP) => (48458, color::PLAIN, 1.0),
+            Some(fight) => self.news.line(fight.news, ui.seconds),
+            None => {
+                self.news = News::default();
+                return ui.hide(NEWS);
+            }
+        };
+        let text = ui.string(text);
+        ui.text(NEWS, text);
+        ui.color(NEWS, color);
+        ui.alpha(NEWS, alpha);
+    }
+
+    /// The queue with its buttons (K1 0x006874c0, 0x0068a010).
     fn show_fight(&mut self, ui: &mut Ui) {
-        let Some(FightView { queue, is_acting, news }) = &ui.game.playing.fight else {
+        let Some(FightView { queue, is_acting, .. }) = &ui.game.playing.fight else {
             for tag in FIGHT.iter().chain(&QUEUE).chain(&TAKE_BACK).chain([&DISENGAGE]) {
                 ui.hide(tag);
             }
-            self.news = News::default();
             self.block.forget_fight();
             return;
         };
@@ -502,11 +548,6 @@ impl Playing {
         if ui.pressed(DISENGAGE) || ui.action(actions::DISENGAGE) {
             ui.command(Command::Disengage);
         }
-        let (text, color, alpha) = self.news.line(*news, ui.seconds);
-        let text = ui.string(text);
-        ui.text(NEWS, text);
-        ui.color(NEWS, color);
-        ui.alpha(NEWS, alpha);
     }
 
     /// The leader's slots, and the line over them, which grows upwards (K1 0x00686e20, 0x00685560).

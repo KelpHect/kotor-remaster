@@ -5,6 +5,7 @@
 mod bark;
 mod computer;
 mod conversation;
+mod ending;
 mod gains;
 mod lesson;
 mod map;
@@ -16,7 +17,7 @@ mod slot;
 mod target;
 mod way_out;
 
-use ke_frame::FadeView;
+use ke_math::Vec3;
 
 pub use playing::Playing;
 
@@ -67,7 +68,7 @@ const ABOVE: i32 = 1;
 const OVER_ALL: i32 = 2;
 
 /// Lays a color over the whole display.
-fn veil(ui: &mut Ui, fade: &FadeView, level: i32) {
+fn veil(ui: &mut Ui, color: Vec3, opacity: f32, level: i32) {
     let display = Extent::new(0, 0, ui.display[0], ui.display[1]);
-    ui.fill(Spot { color: fade.color.into(), alpha: fade.opacity, level, ..display.into() });
+    ui.fill(Spot { color: color.into(), alpha: opacity, level, ..display.into() });
 }

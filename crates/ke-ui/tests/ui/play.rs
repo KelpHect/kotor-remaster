@@ -4,9 +4,10 @@ use std::mem;
 
 use ke_formats::ResRef;
 use ke_frame::{
-    ActionView, Alert, BarkView, Command, ComputerView, ConversationView, DrawItem, FadeView, FightNews, FightView,
-    Gains, Hindrance, InterfaceView, Lesson, MapView, MemberMark, MemberView, NearbyKind, NearbyView, Notice, ObjectId,
-    PlayerAction, PlayingView, ReplyView, RisingText, SummaryView, TargetView, WayOutView, Words,
+    ActionView, Alert, BarkView, Command, ComputerView, ConversationView, CreditsView, DrawItem, EndingView, FadeView,
+    FightNews, FightView, Gains, Hindrance, InterfaceView, Lesson, MapView, MemberMark, MemberView, NearbyKind,
+    NearbyView, Notice, ObjectId, PlayerAction, PlayingView, ProgramCommand, ReplyView, RisingText, SummaryView,
+    TargetView, WayOutView, Words,
 };
 use ke_math::{Vec2, Vec3};
 use ke_ui::play::Playing;
@@ -744,6 +745,72 @@ fn a_computer_shows_who_uses_it_and_what_the_party_has() {
     player.game.conversation = None;
     player.wait(0.0);
     assert_eq!((player.screen(), player.find("BTN_CHAR1").is_some()), ("mipc2".into(), true));
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn a_defeat_is_told_once_and_leads_to_the_main_menu() {
+    let mut player = fighter();
+    let ending = |is_defeat, is_over| Some(EndingView { is_defeat, speed: 0.2, is_over });
+    player.game.ending = ending(true, false);
+    player.wait(0.0);
+    let text = player.string(42351);
+    assert_eq!((player.text("LB_MESSAGE"), player.find("BTN_CHAR1")), (text, None));
+    player.press("BTN_OK");
+    player.wait(0.0);
+    assert_eq!((orders(&mut player), player.screen()), (vec![Command::SkipMovie], "mipc2".into()));
+    player.game.ending = ending(true, true);
+    player.wait(0.0);
+    player.wait(0.0);
+    assert_eq!(player.commands(), [ProgramCommand::ToMainMenu]);
+
+    // A script can end the game, too.
+    let mut player = fighter();
+    player.game.ending = ending(false, false);
+    player.wait(0.0);
+    assert_eq!((player.screen(), player.find("BTN_CHAR1").is_some()), ("mipc2".into(), true));
+    player.game.ending = ending(false, true);
+    player.wait(0.0);
+    assert_eq!(player.commands(), [ProgramCommand::ToMainMenu]);
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn credits_of_the_game_come_as_the_game_says() {
+    let mut player = fighter();
+    let credits = |rolled| CreditsView { text: Words::Own("A\nB".into()), opacity: 0.5, rolled, is_transparent: false };
+    player.game.credits = Some(credits(None));
+    player.wait(0.0);
+    assert_eq!((player.screen(), player.text("LB_CREDITS")), ("credits".into(), "A\nB".into()));
+    let top = |player: &mut Player, rolled| {
+        player.game.credits = Some(credits(Some(rolled)));
+        player.wait(0.0);
+        player.wait(0.0);
+        player.rows("LB_CREDITS")[0].place.min.y
+    };
+    // From 40 to the height of all its lines above that: 22 before, two, and 22 behind, less the 400 that are shown.
+    let [first, half, last] = [0.0, 0.5, 1.0].map(|rolled| top(&mut player, rolled));
+    assert!(first > half && half > last && ((first + last) / 2.0 - half).abs() < 2.0, "{first} {half} {last}");
+    player.key(ENTER);
+    assert_eq!(orders(&mut player), [Command::SkipMovie]);
+    player.game.credits = None;
+    player.wait(0.0);
+    assert_eq!(player.screen(), "mipc2");
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn a_held_key_says_how_to_find_out_about_keys() {
+    let mut player = fighter();
+    player.game.playing.fight = None;
+    player.wait(0.0);
+    assert_eq!(player.find("LBL_CMBTMODEMSG"), None);
+    // The key of row 25 in the table is T.
+    player.act(&[Input::KeyDown { key: 0x14, is_repeat: false }]);
+    let help = player.string(48458);
+    assert_eq!(player.text("LBL_CMBTMODEMSG"), help);
+    player.act(&[Input::KeyUp(0x14)]);
+    assert_eq!(player.find("LBL_CMBTMODEMSG"), None);
 }
 
 #[test]

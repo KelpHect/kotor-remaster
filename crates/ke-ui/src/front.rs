@@ -1,6 +1,6 @@
 //! The front end of K1: everything outside of a running game.
 
-mod credits;
+pub(crate) mod credits;
 mod key_mapping;
 mod loading;
 mod main_menu;
