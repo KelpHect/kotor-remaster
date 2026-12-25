@@ -1,7 +1,15 @@
+use std::fmt;
+
 /// A decoded picture: brightness for every pixel, and two colours for every 2 x 2 pixels (YCbCr 4:2:0).
 ///
-/// The samples are those of BT.601 with black at 16 and white at 235. The original shows them like
-/// [`to_rgba`](Self::to_rgba) does.
+/// The samples are those of BT.601 with black at 16 and white at 235. For a shader, with samples and colours from 0 to 255:
+///
+/// ```text
+/// light = 1.1644 * (clamp(y, 16, 235) - 16)
+/// red   = light + 1.5960 * (cr - 128)
+/// green = light - 0.8130 * (cr - 128) - 0.3918 * (cb - 128)
+/// blue  = light + 2.0172 * (cb - 128)
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picture {
     /// Brightness.
@@ -13,7 +21,7 @@ pub struct Picture {
 }
 
 /// The samples of one kind in a picture, row after row.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Plane {
     width: usize,
     height: usize,
@@ -30,7 +38,8 @@ impl Picture {
 
     /// Red, green, blue and an opaque alpha for each pixel, as the original turns pictures into 32-bit colours: each part
     /// is rounded towards zero, and 2 x 2 pixels share a colour without a transition (tables 0x30019ff0, rows 0x30029180).
-    /// The game itself leaves this to a shader; the conversion is here for tests and tools.
+    /// Every value is the same as from `BinkCopyToBuffer`. The engine leaves this to a shader; the conversion is here for
+    /// tests and tools.
     pub fn to_rgba(&self) -> Vec<u8> {
         /// The factors are in units of 1/32768.
         fn part(sample: i32, factor: i32) -> i32 {
@@ -97,5 +106,38 @@ impl Plane {
     /// See [`samples`](Self::samples).
     pub(crate) fn samples_mut(&mut self) -> &mut [u8] {
         &mut self.samples
+    }
+}
+
+impl fmt::Debug for Plane {
+    /// Leaves out the samples, which are up to millions.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Plane").field("width", &self.width).field("height", &self.height).finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Worked out by hand from the rule of the original's tables, which round every part towards zero. The last green, for
+    /// example, is 190 for the light, 91 less for red and 26 more for blue.
+    #[test]
+    fn colours_are_those_of_the_original() {
+        let mut picture = Picture::new(4, 2);
+        for (at, [y, cb, cr]) in [(0, [16, 128, 128]), (2, [235, 128, 128])] {
+            picture.y.samples_mut()[at..at + 2].fill(y);
+            (picture.cb.samples_mut()[at / 2], picture.cr.samples_mut()[at / 2]) = (cb, cr);
+        }
+        // Below: brighter than white, and a strong colour that leaves the range.
+        let below = picture.y.stride();
+        picture.y.samples_mut()[below..below + 4].copy_from_slice(&[0, 255, 100, 180]);
+        let row = |picture: &Picture, row: usize| {
+            Vec::from_iter(picture.to_rgba()[16 * row..][..16].chunks(4).map(|rgba| [rgba[0], rgba[1], rgba[2]]))
+        };
+        assert_eq!(row(&picture, 0), [[0; 3], [0; 3], [254; 3], [254; 3]]);
+        assert_eq!(row(&picture, 1), [[0; 3], [254; 3], [97; 3], [190; 3]]);
+        (picture.cb.samples_mut()[1], picture.cr.samples_mut()[1]) = (60, 240);
+        assert_eq!(row(&picture, 1)[2..], [[255, 32, 0], [255, 125, 53]]);
     }
 }

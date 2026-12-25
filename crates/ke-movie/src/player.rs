@@ -203,7 +203,7 @@ impl<R: Read + Seek> Worker<R> {
     fn new(movie: Movie<R>, shared: Arc<Shared>) -> Self {
         let info = movie.info();
         let track = played_track(info);
-        // Beside those that wait there are the picture on screen, the one before the next, and the next.
+        // While one is decoded, fewer than `AHEAD` wait, one is on screen, and one is the picture before.
         let picture = || Arc::new(Picture::new(info.width, info.height));
         let pictures = Vec::from_iter(std::iter::repeat_with(picture).take(AHEAD + 2));
         // A packet has up to a second of sound.
