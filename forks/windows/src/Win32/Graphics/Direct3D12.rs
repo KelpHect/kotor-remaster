@@ -397,13 +397,13 @@ pub const D3D12_DEVICE_FLAG_DRED_AUTO_BREADCRUMBS_ENABLED: D3D12_DEVICE_FLAGS = 
 pub const D3D12_DEVICE_FLAG_DRED_BREADCRUMB_CONTEXT_ENABLED: D3D12_DEVICE_FLAGS = D3D12_DEVICE_FLAGS(64);
 pub const D3D12_DEVICE_FLAG_DRED_PAGE_FAULT_REPORTING_ENABLED: D3D12_DEVICE_FLAGS = D3D12_DEVICE_FLAGS(16);
 #[repr(C)]
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct D3D12_DRED_ALLOCATION_NODE1 {
     pub ObjectNameA: *const u8,
     pub ObjectNameW: windows_core::PCWSTR,
     pub AllocationType: D3D12_DRED_ALLOCATION_TYPE,
     pub pNext: *const D3D12_DRED_ALLOCATION_NODE1,
-    pub pObject: core::mem::ManuallyDrop<Option<windows_core::IUnknown>>,
+    pub pObject: *const core::ffi::c_void,
 }
 windows_core::zeroed!(D3D12_DRED_ALLOCATION_NODE1);
 #[repr(transparent)]
@@ -1143,6 +1143,7 @@ pub union D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
     pub Texture2DMS: D3D12_TEX2DMS_UAV,
     pub Texture2DMSArray: D3D12_TEX2DMS_ARRAY_UAV,
     pub Texture3D: D3D12_TEX3D_UAV,
+    pub BufferByteOffset: D3D12_BUFFER_UAV_BYTE_OFFSET,
 }
 windows_core::zeroed!(D3D12_UNORDERED_ACCESS_VIEW_DESC_0);
 #[repr(transparent)]
@@ -2270,4 +2271,13 @@ pub struct ID3D12SDKConfiguration1_Vtbl {
     pub base__: ID3D12SDKConfiguration_Vtbl,
     pub CreateDeviceFactory: unsafe extern "system" fn(*mut core::ffi::c_void, u32, windows_core::PCSTR, *const windows_core::GUID, *mut *mut core::ffi::c_void) -> windows_core::HRESULT,
     pub FreeUnusedSDKs: usize,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct D3D12_BUFFER_UAV_BYTE_OFFSET {
+    pub Offset: u64,
+    pub Size: u64,
+    pub StructureByteStride: u32,
+    pub CounterOffsetInBytes: u64,
+    pub Flags: D3D12_BUFFER_UAV_FLAGS,
 }
