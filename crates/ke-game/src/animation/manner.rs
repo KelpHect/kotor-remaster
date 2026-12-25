@@ -23,6 +23,8 @@ pub struct Manner {
     pub(crate) hands: Hands,
     /// Where its picture is and which way it looks.
     pub(crate) stand: Stand,
+    /// When it whirled its weapon last.
+    pub(super) whirled: Option<Time>,
     /// When it began to stand about.
     idle_since: Time,
     /// For how many milliseconds it stands about before it does something with its head or its arms. 0 before it stood

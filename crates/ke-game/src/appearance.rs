@@ -70,6 +70,12 @@ pub(crate) struct Look {
     pub arcs: Option<[f32; 2]>,
     /// Whether it doesn't show that it is wounded.
     pub hides_wounds: bool,
+    /// How its feet sound: a row of `footstepsounds.2da`.
+    pub feet: u16,
+    /// The sound of its wheels, if it has them, and how much higher it gets when it is fast.
+    pub wheels: Option<(ResRef, f32)>,
+    /// How its body sounds: a row of `appearancesndset.2da`.
+    pub sounds: Option<i32>,
 }
 
 /// A body of a creature with a separate head. The names of textures go on with a number of two digits.
@@ -127,14 +133,22 @@ impl Looks {
             (0..table.rows()).map(|row| table.text(row, column).and_then(ResRef::new)).collect()
         };
         Self {
-            creatures: find("appearance").map(Self::creatures).unwrap_or_default(),
+            creatures: find("appearance")
+                .map(|table| Self::creatures(table, find("footstepsounds")))
+                .unwrap_or_default(),
             heads: find("heads").map(Self::heads).unwrap_or_default(),
             doors: models("genericdoors", "modelname"),
             placeables: models("placeables", "modelname"),
         }
     }
 
-    fn creatures(table: &TwoDa) -> Vec<Look> {
+    fn creatures(table: &TwoDa, footsteps: Option<&TwoDa>) -> Vec<Look> {
+        let wheels = |feet: usize| {
+            let footsteps = footsteps?;
+            let name = ResRef::new(footsteps.text(feet, footsteps.column("rolling"))?)?;
+            Some((name, footsteps.float(feet, footsteps.column("pitchoffset")).unwrap_or(0.0)))
+        };
+        let [feet, sounds] = ["footsteptype", "soundapptype"].map(|column| table.column(column));
         let kind = table.column("modeltype");
         let model = table.column("race");
         let texture = table.column("racetex");
@@ -175,6 +189,9 @@ impl Looks {
                     let [sideways, upwards] = arcs.map(|column| table.float(row, column));
                     [sideways.unwrap_or(40.0).to_radians(), upwards.unwrap_or(30.0).to_radians()]
                 }),
+                feet: table.int(row, feet).and_then(|feet| u16::try_from(feet).ok()).unwrap_or(0),
+                wheels: table.int(row, feet).and_then(|feet| wheels(usize::try_from(feet).ok()?)),
+                sounds: table.int(row, sounds),
                 hides_wounds: table.int(row, hides_wounds).is_some_and(|value| value != 0),
             }
         };

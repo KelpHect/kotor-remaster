@@ -61,6 +61,7 @@ fn endless(clip: ResRef, since: u64) -> Play {
         fade: None,
         cut: None,
         length: 0.0,
+        has_events: false,
     }
 }
 

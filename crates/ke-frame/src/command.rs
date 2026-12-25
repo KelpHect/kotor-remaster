@@ -91,6 +91,8 @@ pub enum Command {
     TakeBackAction,
     /// End the leader's fight, and let it forget everything it was told to do.
     Disengage,
+    /// Let the leader light its blades and whirl its weapon.
+    Flourish,
     /// Let the leader hide, or show itself.
     SetHiding(bool),
     /// Make the next member that still stands the leader.

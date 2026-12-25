@@ -183,6 +183,6 @@ fn turn(direction: Vec3) -> Quat {
 }
 
 fn motion(play: &Play) -> Motion {
-    let Play { clip, since, from, speed, looping, overlay, blend, weight, fade, cut, length: _ } = *play;
+    let Play { clip, since, from, speed, looping, overlay, blend, weight, fade, cut, .. } = *play;
     Motion { clip, since, from, speed, looping, overlay, blend, weight, fade, cut }
 }

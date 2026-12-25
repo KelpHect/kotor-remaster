@@ -7,6 +7,7 @@
 //! | You want | Use |
 //! |---|---|
 //! | an object to do something from now on, or once | [`set`] |
+//! | an object to twitch or the like while it goes on | [`on_top`] |
 //! | a creature to stand ready for a fight, or at ease | [`set_ready`] |
 //! | a creature to lie, sleep or sway instead of standing about | [`set_ambient`] |
 //! | somebody to act in a conversation | [`act`], [`stop_acting`], [`is_acting`] |
@@ -17,6 +18,7 @@
 
 mod body;
 mod clips;
+mod events;
 mod gait;
 pub(crate) mod handlers;
 pub(crate) mod hands;
@@ -27,6 +29,7 @@ pub(crate) mod scenery;
 mod state;
 mod things;
 
+use ke_formats::Game;
 use ke_frame::ObjectId;
 use ke_math::{Vec2, Vec3};
 
@@ -46,6 +49,7 @@ use hands::{Scene, Switching};
 use state::Moment;
 
 use crate::ambience;
+use crate::combat;
 use crate::content::Content;
 use crate::object::{Creature, Object};
 use crate::random::Random;
@@ -109,6 +113,16 @@ pub fn look_at(world: &mut World, id: ObjectId, target: Option<ObjectId>, reach:
     }
 }
 
+/// Lets an object do something once on top of what it does, such as twitching from a hit while it walks on. Nobody asks what
+/// it does then: it is still the same.
+pub fn on_top(world: &mut World, content: &Content, id: ObjectId, animation: Animation) {
+    let now = Moment { time: world.clock.now(), step: world.clock.step() };
+    let Some(object) = world.objects.get_mut(id) else { return };
+    if let Some(body) = Body::of(object, content) {
+        object.animation.on_top(animation, now, &body);
+    }
+}
+
 /// Changes what a creature does instead of standing about (K1 0x004f28d0).
 pub fn set_ambient(world: &mut World, content: &Content, id: ObjectId, ambient: Ambient) {
     if let Some(creature) = world.objects.get_mut(id).and_then(Object::creature_mut) {
@@ -159,6 +173,45 @@ pub(crate) fn begin_anew(object: &mut Object) {
     }
 }
 
+/// Lets somebody light its blades and whirl its weapon. It counts as ready for a fight for a while after that. The player
+/// can do so in both games, and scripts of K2 can ask for it (K1 0x005f4460, K2 0x0066b8a0).
+pub(crate) fn flourish(ctx: &mut Ctx<'_>, id: ObjectId) {
+    /// How long it takes somebody who stands, in milliseconds.
+    const LENGTH: u32 = 1500;
+    /// For so long nobody does it again, in milliseconds. Only K2.
+    const REST: u64 = 1000;
+    let now = Moment { time: ctx.world.clock.now(), step: ctx.world.clock.step() };
+    let is_k2 = ctx.content.game() == Game::K2;
+    if is_down(ctx.world, id) {
+        return;
+    }
+    let Some(object) = ctx.world.objects.get_mut(id) else { return };
+    let place = object.position();
+    let Some(manner) = object.creature_mut().map(|creature| &mut creature.manner) else { return };
+    let can_whirl = match manner.stance(ctx.content).wield {
+        Wield::Blade | Wield::TwoHanded | Wield::TwoBlades => true,
+        Wield::Baton | Wield::Unarmed => false,
+        _ => is_k2,
+    };
+    if !can_whirl || is_k2 && manner.whirled.is_some_and(|last| now.time.since(last) < REST) {
+        return;
+    }
+    manner.whirled = Some(now.time);
+    if !manner.hands.is_overridden {
+        let mut scene = Scene { now, content: ctx.content, place, sounds: &mut ctx.output.sounds };
+        manner.hands.switch(true, Switching::Slowly, &mut scene);
+    }
+    combat::alarm(ctx, id, false);
+    let Some(object) = ctx.world.objects.get_mut(id) else { return };
+    let Some(body) = Body::of(object, ctx.content) else { return };
+    let traits = body.traits(object.animation.now());
+    if traits.walking || traits.running {
+        object.animation.on_top(Animation::FLOURISH, now, &body);
+    } else {
+        object.animation.once_now(Animation::FLOURISH_STANDING, LENGTH, now, &body);
+    }
+}
+
 /// Lets a script decide about the blades in somebody's hands, or gives that back to the fights (K1 0x0060fb80).
 fn override_blades(ctx: &mut Ctx<'_>, id: ObjectId, overrides: bool, is_on: bool, switching: Switching) {
     let now = Moment { time: ctx.world.clock.now(), step: ctx.world.clock.step() };
@@ -186,6 +239,7 @@ pub(crate) fn advance(ctx: &mut Ctx<'_>) {
             turn(object, opponent, is_steered, now, ctx.content);
         }
         go_on(object, is_down, now, ctx.content, &mut random.motions);
+        events::hear(ctx, id, now.step);
     }
     if let Some(leader) = ctx.world.objects.get(ctx.world.party.leader())
         && ctx.world.area.scenery.see_from(leader.position(), ctx.world.area.name, ctx.content)

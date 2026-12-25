@@ -31,6 +31,8 @@ pub struct Play {
     pub cut: Option<u64>,
     /// The length of the clip in seconds.
     pub length: f32,
+    /// Whether anything happens in the clip, such as a foot that touches the ground.
+    pub has_events: bool,
 }
 
 /// What rounding may add to a time, in seconds. It must not decide in which step a clip ends.
@@ -76,6 +78,30 @@ impl Play {
         let fall = (self.weight(falls.saturating_sub(1)) * self.rise() - 2.001).ceil().max(1.0);
         let over = falls.saturating_add(fall as u64);
         over.min(self.cut.map_or(u64::MAX, |step| step + 1))
+    }
+
+    /// Whether it passes a moment of the clip in this step: after the time of the step before, up to that of this one
+    /// (K1 0x004826b0, K2 0x004dd380).
+    pub fn passes(&self, moment: f32, step: u64) -> bool {
+        if step <= self.since || !self.is_running(step) {
+            return false;
+        }
+        let is_first = step == self.since + 1;
+        let is_backwards = self.speed < 0.0;
+        // The end where it starts belongs to the first step.
+        let before = match is_backwards {
+            false if is_first && self.from <= 0.0 => -1.0,
+            true if is_first && self.from >= self.length => f32::INFINITY,
+            _ => self.time(step - 1),
+        };
+        let now = self.time(step);
+        if is_backwards {
+            let is_new_round = now > before;
+            if is_new_round { moment < before || moment >= now } else { now <= moment && moment < before }
+        } else {
+            let is_new_round = now < before;
+            if is_new_round { moment > before || moment <= now } else { before < moment && moment <= now }
+        }
     }
 
     fn is_running(&self, step: u64) -> bool {
@@ -188,6 +214,7 @@ mod tests {
             fade: None,
             cut: None,
             length: 2.0,
+            has_events: false,
         }
     }
 

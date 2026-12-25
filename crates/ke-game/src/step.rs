@@ -87,6 +87,7 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
         Command::Act { action, target } => act(ctx, *action, *target),
         Command::TakeBackAction => combat::take_back(ctx.world),
         Command::Disengage => combat::disengage(ctx),
+        Command::Flourish => animation::flourish(ctx, ctx.world.party.leader()),
         // These wait for the families that can do them.
         Command::NewCharacter
         | Command::LevelUp(_)

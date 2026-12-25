@@ -63,6 +63,8 @@ pub struct BaseItem {
     pub is_shiny: bool,
     /// The sounds of an item that is switched on and off, such as a lightsaber.
     pub switch: Option<SwitchSounds>,
+    /// How it sounds as a weapon: a row of `weaponsounds.2da`.
+    pub sounds: u8,
 }
 
 /// What is heard of an item that is switched on and off.
@@ -166,6 +168,7 @@ pub(crate) fn read_base_items(table: &Table) -> Result<Vec<BaseItem>, TableError
     let denied = table.column("denysubrace")?;
     let charges = table.column("chargesstarting")?;
     let shiny = table.column("partenvmap")?;
+    let material = table.column("weaponmattype")?;
     let switched = table.column("powereditem")?;
     let sounds = [table.column("powerupsnd")?, table.column("powerdownsnd")?, table.column("poweredsnd")?];
     let read = |row| {
@@ -229,6 +232,7 @@ pub(crate) fn read_base_items(table: &Table) -> Result<Vec<BaseItem>, TableError
             denied_subraces: denied.number(row)?,
             charges: charges.number(row)?,
             is_shiny: shiny.int(row) == 1,
+            sounds: material.number(row)?,
             switch: (switched.int(row) == 1).then(|| {
                 let [on, off, hum] = sounds.map(|column| column.text(row).and_then(ResRef::new));
                 SwitchSounds { on, off, hum }

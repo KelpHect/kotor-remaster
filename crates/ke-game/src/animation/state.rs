@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 
+use ke_formats::Game;
 use ke_reflect::Reflect;
 
 use super::Animation;
@@ -189,6 +190,11 @@ impl State {
         self.until = now.time + millis;
     }
 
+    /// Does something once on top of what it does.
+    pub(super) fn on_top(&mut self, animation: Animation, now: Moment, body: &Body<'_>) {
+        self.play(animation, 1.0, now, body, Mode::OnTop);
+    }
+
     /// Does something once, as soon as nothing else is done once, for as long as its clip takes (K1 0x006183d0).
     pub(super) fn once(&mut self, animation: Animation, now: Moment, body: &Body<'_>) {
         let length = body.millis(animation);
@@ -201,6 +207,12 @@ impl State {
         self.queue.push_back(Once { animation, due: now.time, millis, speed });
     }
 
+    /// Does something once and begins with it now, if nothing else is done once.
+    pub(super) fn once_now(&mut self, animation: Animation, millis: u32, now: Moment, body: &Body<'_>) {
+        self.once_for(animation, millis, 1.0, now);
+        self.go_on(now, body);
+    }
+
     /// Turns to another animation, with what belongs between it and the one before (K1 0x0063e930, K2 0x007ed9a0).
     pub(super) fn turn_to(&mut self, next: Animation, now: Moment, body: &Body<'_>) {
         if is_spoken(self.base) {
@@ -209,7 +221,7 @@ impl State {
         if body.traits(next).looping {
             if next != self.base {
                 self.queue.clear();
-                let [first, second] = between(self.base, self.now, next, body.kind);
+                let [first, second] = between(self.base, self.now, next, body.kind, body.game());
                 if first.is_some_and(is_final) {
                     self.until = Time::default();
                 }
@@ -243,11 +255,11 @@ impl State {
         // How fast the feet go follows from the ground.
         let is_walk = matches!(body.traits(animation), Traits { walking: true, .. } | Traits { running: true, .. });
         let speed = if speed == 0.0 || is_walk { 1.0 } else { speed };
-        let overlay = body.is_on_top(animation);
+        let overlay = mode == Mode::OnTop || body.is_on_top(animation);
         let from = match mode {
             _ if overlay => 0.0,
             Mode::Once if body.is_backwards(animation) => clip.length,
-            Mode::Once => 0.0,
+            Mode::Once | Mode::OnTop => 0.0,
             Mode::Loop => self.plays.phase(now.step) * clip.length,
         };
         self.plays.start(Play {
@@ -267,6 +279,7 @@ impl State {
             fade: None,
             cut: None,
             length: clip.length,
+            has_events: !clip.events.is_empty(),
         });
     }
 
@@ -303,6 +316,7 @@ impl State {
                 fade: None,
                 cut: None,
                 length: clip.length,
+                has_events: !clip.events.is_empty(),
             });
         }
     }
@@ -325,11 +339,14 @@ impl State {
     }
 }
 
-/// Whether a clip starts again at its end.
+/// How a clip plays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
+    /// Again and again.
     Loop,
     Once,
+    /// Once, and whatever else plays goes on under it.
+    OnTop,
 }
 
 /// What the rules of a fight say in another way, with the blow it belongs to, so that the object doesn't take it up from here
@@ -353,9 +370,9 @@ fn is_final(animation: Animation) -> bool {
     matches!(animation.0, 10221 | 10222 | 85 | 272)
 }
 
-/// What an object does once, or twice, on the way from one loop to another (K1 0x0063e930). `doing` is what it does now, which
+/// What an object does once, or twice, on the way from one loop to another (K1 0x0063e930, K2 0x007ed9a0). `doing` is what it does now, which
 /// can be something else than the loop it would go back to. Numbers below 1000 are rows of `animations.2da`.
-fn between(from: Animation, doing: Animation, to: Animation, kind: Kind) -> [Option<Animation>; 2] {
+fn between(from: Animation, doing: Animation, to: Animation, kind: Kind, game: Game) -> [Option<Animation>; 2] {
     let (from, to) = (from.0, to.0);
     let is_person = matches!(kind, Kind::Creature(stance) if stance.person);
     let mut first = match to {
@@ -390,6 +407,15 @@ fn between(from: Animation, doing: Animation, to: Animation, kind: Kind) -> [Opt
     if from == 10139 {
         first = Some(86);
     }
+    if game == Game::K2 {
+        // Meditating, sitting on something, and lying where one collapsed.
+        first = match to {
+            10418 => Some(456),
+            10424..=10428 => Some(20),
+            10501 => Some(559),
+            _ => first,
+        };
+    }
     if to == 10072 {
         first = match kind {
             Kind::Placeable => Some(306),
@@ -398,11 +424,12 @@ fn between(from: Animation, doing: Animation, to: Animation, kind: Kind) -> [Opt
         };
     }
     first = match (from, to) {
+        // It lies there already.
+        (10402, _) => None,
         (_, 10006) => Some(10221),
         (_, 10008) => Some(10222),
         (10006, _) => Some(10223),
         (10008, _) => Some(10224),
-        (10402, _) => None,
         _ => first,
     };
     let mut second = None;
@@ -427,4 +454,65 @@ fn between(from: Animation, doing: Animation, to: Animation, kind: Kind) -> [Opt
         first = Some(if to == 10006 { 80 } else { 10271 });
     }
     [first, second].map(|animation| animation.map(Animation))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::number::Stance;
+    use super::*;
+
+    /// The original's own functions (K1 0x0063e930, K2 0x007ed9a0) gave what these checksums stand for, run for every pair of
+    /// loops that a kind of body has.
+    #[test]
+    fn every_way_from_one_loop_to_another_is_that_of_the_original() {
+        const PEOPLE: [u16; 44] = [
+            10000, 10001, 10006, 10008, 10017, 10018, 10019, 10023, 10030, 10032, 10033, 10038, 10039, 10040, 10041,
+            10042, 10052, 10057, 10058, 10061, 10092, 10117, 10118, 10120, 10121, 10122, 10123, 10124, 10137, 10138,
+            10139, 10148, 10149, 10150, 10151, 10152, 10154, 10155, 10156, 10160, 10163, 10164, 10400, 10402,
+        ];
+        const BEASTS: [u16; 32] = [
+            10000, 10001, 10006, 10008, 10023, 10030, 10038, 10039, 10040, 10041, 10042, 10052, 10055, 10056, 10057,
+            10058, 10074, 10092, 10117, 10118, 10124, 10137, 10138, 10148, 10149, 10150, 10152, 10154, 10155, 10156,
+            10400, 10402,
+        ];
+        const PEOPLE_OF_K2: [u16; 58] = [
+            10000, 10001, 10006, 10008, 10017, 10018, 10019, 10021, 10022, 10023, 10030, 10032, 10033, 10038, 10039,
+            10040, 10041, 10042, 10052, 10057, 10058, 10061, 10092, 10117, 10118, 10120, 10121, 10122, 10123, 10124,
+            10133, 10137, 10138, 10139, 10148, 10149, 10150, 10151, 10152, 10154, 10155, 10156, 10160, 10163, 10164,
+            10400, 10402, 10406, 10410, 10418, 10419, 10424, 10425, 10426, 10427, 10428, 10501, 10510,
+        ];
+        const BEASTS_OF_K2: [u16; 34] = [
+            10000, 10001, 10006, 10008, 10021, 10022, 10023, 10030, 10038, 10039, 10040, 10041, 10042, 10052, 10055,
+            10056, 10057, 10058, 10074, 10092, 10117, 10118, 10124, 10137, 10138, 10148, 10149, 10150, 10152, 10154,
+            10155, 10156, 10400, 10402,
+        ];
+        const DOORS: [u16; 6] = [10022, 10050, 10051, 10072, 10153, 10269];
+        const PLACEABLES: [u16; 16] = [
+            10000, 10072, 10073, 10074, 10075, 10076, 10106, 10107, 10108, 10110, 10111, 10112, 10113, 10114, 10115,
+            10116,
+        ];
+        let person = Kind::Creature(Stance { person: true, ..Stance::default() });
+        let beast = Kind::Creature(Stance::default());
+        let ways: [(Game, Kind, &[u16], u64); 8] = [
+            (Game::K1, person, &PEOPLE, 0x85f271ffb91e3113),
+            (Game::K1, beast, &BEASTS, 0x4cb80c61f93373d1),
+            (Game::K1, Kind::Door, &DOORS, 0x6676eecb1ed3557d),
+            (Game::K1, Kind::Placeable, &PLACEABLES, 0xe8c0d323b7bab1b),
+            (Game::K2, person, &PEOPLE_OF_K2, 0xf61f_4505_1824_df47),
+            (Game::K2, beast, &BEASTS_OF_K2, 0xd0e935f840afe529),
+            (Game::K2, Kind::Door, &DOORS, 0x6676eecb1ed3557d),
+            (Game::K2, Kind::Placeable, &PLACEABLES, 0xe8c0d323b7bab1b),
+        ];
+        for (game, kind, loops, expected) in ways {
+            let pairs = loops.iter().flat_map(|from| loops.iter().map(move |to| (*from, *to)));
+            let mut sum = 0xcbf2_9ce4_8422_2325_u64;
+            for (from, to) in pairs.filter(|(from, to)| from != to) {
+                let steps = between(Animation(from), Animation(from), Animation(to), kind, game);
+                for byte in steps.map(|step| step.map_or(0, |step| step.0).to_le_bytes()).concat() {
+                    sum = (sum ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
+                }
+            }
+            assert_eq!(sum, expected, "{game:?}, {kind:?}");
+        }
+    }
 }

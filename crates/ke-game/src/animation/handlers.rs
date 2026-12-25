@@ -7,7 +7,7 @@ use ke_script::Action;
 
 use super::body::Body;
 use super::hands::Switching;
-use super::{Animation, is_down, override_blades, set};
+use super::{Animation, flourish, is_down, on_top, override_blades, set};
 use crate::clock::Time;
 use crate::script::{Ctx, Table};
 use crate::task::{self, Progress};
@@ -104,6 +104,13 @@ pub(crate) fn register(table: &mut Table) {
             override_blades(ctx, id, overrides, is_on, switching);
         },
     );
+    table.k2(Action::CreatureFlourishWeapon, flourish);
+    table.k2(Action::PlayOverlayAnimation, |ctx: &mut Ctx<'_>, id: ObjectId, constant: i32| {
+        // The scripts have a constant for this one only (K2 0x0068f440).
+        if constant == 123 && ctx.world.objects.get(id).is_some_and(|object| object.creature().is_some()) {
+            on_top(ctx.world, ctx.content, id, Animation::DIVE_ROLL);
+        }
+    });
     table.add(Action::ActionPlayAnimation, |ctx: &mut Ctx<'_>, constant: i32, speed: f32, seconds: f32| {
         play(ctx, constant, speed, seconds, Place::Behind);
     });

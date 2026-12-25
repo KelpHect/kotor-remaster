@@ -19,6 +19,8 @@ pub struct Stand {
     facing: Vec3,
     /// Whom the head follows, and up to how many metres away.
     pub(super) follows: Option<(ObjectId, f32)>,
+    /// Whether its wheels are heard, and if so, whether it rolls fast.
+    pub(super) rolls: Option<bool>,
 }
 
 impl Stand {

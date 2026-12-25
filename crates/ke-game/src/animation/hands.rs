@@ -256,6 +256,7 @@ impl Held {
             fade: None,
             cut: None,
             length: clip.length,
+            has_events: false,
         });
     }
 }

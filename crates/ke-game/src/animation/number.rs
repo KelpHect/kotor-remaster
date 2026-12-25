@@ -258,6 +258,8 @@ animations! {
     CAST_WIDE = 11000;
     /// Cutting a door open with a lightsaber. Only K2.
     CUT_DOOR = 10429;
+    /// Rolling over the shoulder on the way. Only K2.
+    DIVE_ROLL = 10509;
     /// A droid that uses its utility.
     DROID_CAST = 11001;
     /// See [`DROID_CAST`](Self::DROID_CAST).
@@ -635,7 +637,7 @@ mod tests {
                 for bits in (0..16).step_by(if game == Game::K1 { 4 } else { 1 }) {
                     let [drawn, slow, sabers, echani] = [8, 4, 2, 1].map(|bit| bits & bit != 0);
                     let stance = Stance { person, wield, drawn, slow, sabers, echani };
-                    for number in (10000..10500).chain(11000..=11002) {
+                    for number in (10000..10600).chain(11000..=11002) {
                         for byte in Animation(number).row(game, stance).to_le_bytes() {
                             sum = (sum ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
                         }
@@ -644,6 +646,6 @@ mod tests {
             }
             sum
         };
-        assert_eq!([Game::K1, Game::K2].map(checksum), [0x090c_868d_f806_2b1e, 0x1812_f9ae_8a31_3741]);
+        assert_eq!([Game::K1, Game::K2].map(checksum), [0x2c07_b811_8f27_c11e, 0xd5bd_64c3_e164_8319]);
     }
 }

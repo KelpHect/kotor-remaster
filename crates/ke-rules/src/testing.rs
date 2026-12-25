@@ -189,7 +189,7 @@ label name spelldesc iconresref forcepoints goodevil usertype prerequisites mast
         }
         "baseitems" => {
             "
-label equipableslots weaponwield weapontype rangedweapon damageflags weaponsize numdice dietoroll critthreat crithitmult maxattackrange stacking modeltype baseac dexbonus ac_enchant itemtype reqfeat0 reqfeat1 reqfeat2 reqfeat3 reqfeat4 focfeat specfeat droidorhuman denysubrace chargesstarting name itemclass genderspecific bodyvar storepanelsort partenvmap powereditem powerupsnd powerdownsnd poweredsnd
+label equipableslots weaponwield weapontype rangedweapon damageflags weaponsize numdice dietoroll critthreat crithitmult maxattackrange stacking modeltype baseac dexbonus ac_enchant itemtype reqfeat0 reqfeat1 reqfeat2 reqfeat3 reqfeat4 focfeat specfeat droidorhuman denysubrace chargesstarting name itemclass genderspecific bodyvar storepanelsort partenvmap powereditem powerupsnd powerdownsnd poweredsnd weaponmattype
 0 Sword    0x00030 2    1    **** 4    3    1    8    2    2    **** 1     0 0 -1 0 2  1    **** **** **** **** 2    3    1 0x0 0 700 w_Sword  0 **** 20 1
 1 Armor    0x00002 **** **** **** **** **** **** **** **** **** **** 1     1 5 3  0 32 1    **** **** **** **** **** **** 1 0x2 0 701 a_Armor  0 D    10
 2 Plating  0x00002 **** **** **** **** **** **** **** **** **** **** 1     0 4 3  0 15 **** **** **** **** **** **** **** 2 0x0 0 702 I_Plate  0 **** 90

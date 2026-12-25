@@ -32,7 +32,7 @@ pub struct Alert {
 }
 
 /// The creature counts as fighting from now on, or for longer (K1 0x004f2610).
-fn alarm(ctx: &mut Ctx<'_>, id: ObjectId, is_involved: bool) {
+pub(crate) fn alarm(ctx: &mut Ctx<'_>, id: ObjectId, is_involved: bool) {
     let world = &mut *ctx.world;
     let Some(object) = world.objects.get(id).filter(|object| object.creature().is_some()) else { return };
     if side(world, object) == NEUTRAL {

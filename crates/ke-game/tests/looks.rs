@@ -2,11 +2,11 @@
 
 mod common;
 
-use common::goods::{ARMOR, ROBE, SWORD};
+use common::goods::{ARMOR, PISTOL, ROBE, SWORD};
 use common::{Code, Play, resref};
 use ke_formats::model::{Clip, ClipList};
 use ke_formats::{Game, ResRef};
-use ke_frame::{Attachment, FigureView, Instance, ObjectId, SoundEvent};
+use ke_frame::{Attachment, Command, FigureView, Instance, ObjectId, SoundEvent};
 use ke_game::animation;
 use ke_game::appearance::{Clothes, Face, Guise, figure};
 use ke_game::{Content, snapshot};
@@ -32,13 +32,17 @@ fn world(game: Game) -> Play {
     let heads = "head alttexture headtexvvve headtexvve headtexve headtexe\n0 h_nobody **** **** **** **** ****\n\
                  1 h_usual **** t_dark3 t_dark2 t_dark1 t_dark0\n2 h_second t_other **** **** **** ****\n";
     play.table("heads", &format!("2DA V2.0\n\n{heads}"));
-    let rows = (0..=356).map(|row| match row {
+    let rows = (0..=567).map(|row| match row {
         6 => format!("{row} pause1 1 1 1 0\n"),
         47 => format!("{row} unlock 1 0 0 1 1\n"),
         296 => format!("{row} powerup 1 0 0 1\n"),
         297 => format!("{row} powered 1 0 1 0\n"),
         298 => format!("{row} powerdown 1 0 0 1\n"),
+        132 => format!("{row} whirl 1 0 0 1\n"),
+        133 => format!("{row} ready 1 0 1 0\n"),
         356 => format!("{row} off 1 0 1 0\n"),
+        377 => format!("{row} whirl_on_top 1 0 0 0\n"),
+        567 => format!("{row} roll 1 0 0 1\n"),
         _ => format!("{row} **** 0 0 0 0\n"),
     });
     let rows: String = rows.collect();
@@ -230,4 +234,70 @@ fn whoever_was_there_before_holds_a_blade_that_is_out() {
     ke_game::area::enter(&mut play.world, jedi, ke_game::area::Arrival::Quiet);
     play.step();
     assert_eq!((play.blade(jedi), play.sounds()), (vec!["off".to_owned()], vec![]));
+}
+
+/// The clips of the body, each with whether it plays on top.
+fn clips(play: &Play, id: ObjectId) -> Vec<(String, bool)> {
+    let motions = play.picture(id).motions;
+    motions
+        .iter()
+        .filter(|motion| motion.cut.is_none())
+        .map(|motion| (motion.clip.to_string(), motion.overlay))
+        .collect()
+}
+
+/// K2 0x0066b8a0.
+#[test]
+fn a_script_of_k2_lets_somebody_whirl_the_weapon() {
+    let mut play = world(Game::K2);
+    play.uti("saber", SABER, &[("ModelVariation", ke_formats::gff::Value::U8(1))]);
+    let jedi = play.fighter("jedi", 0.0);
+    play.step();
+    let whirl = || Code::new().object(0).call(Action::CreatureFlourishWeapon);
+    play.printed(jedi, whirl());
+    assert_eq!(clips(&play, jedi), [("pause1".to_owned(), false)], "there is nothing to whirl");
+
+    let saber = play.give(jedi, "saber", 1);
+    play.put_on(jedi, saber, RIGHT);
+    let dark = Code::new().int(0).int(0).int(1).object(0).call(Action::SetLightsaberPowered);
+    play.printed(jedi, dark);
+    play.printed(jedi, Code::new().int(0).int(0).int(0).object(0).call(Action::SetLightsaberPowered));
+    assert_eq!(play.blade(jedi), ["off"]);
+    play.printed(jedi, whirl());
+    assert_eq!((clips(&play, jedi), play.blade(jedi)), (vec![("whirl".to_owned(), false)], vec!["powerup".to_owned()]));
+    let is_ready = |play: &Play| {
+        play.world
+            .objects
+            .get(jedi)
+            .and_then(|object| object.creature())
+            .is_some_and(|creature| creature.manner.is_ready())
+    };
+    assert!(is_ready(&play));
+    (0..92).for_each(|_| drop(play.step()));
+    assert_eq!(clips(&play, jedi), [("ready".to_owned(), false)], "it takes a second and a half");
+
+    // A roll goes on top of whatever the body does.
+    play.printed(jedi, Code::new().int(123).object(0).call(Action::PlayOverlayAnimation));
+    assert!(clips(&play, jedi).contains(&("roll".to_owned(), true)), "{:?}", clips(&play, jedi));
+    let before = clips(&play, jedi);
+    play.printed(jedi, Code::new().int(124).object(0).call(Action::PlayOverlayAnimation));
+    assert_eq!(clips(&play, jedi), before, "the scripts have only one of them");
+}
+
+/// K1 0x005f4460.
+#[test]
+fn the_player_whirls_blades_and_nothing_else() {
+    let mut play = world(Game::K1);
+    play.uti("sword", SWORD, &[]);
+    play.uti("pistol", PISTOL, &[]);
+    let hero = play.hero();
+    play.step();
+    let mut whirl_with = |template: &str| {
+        let weapon = play.give(hero, template, 1);
+        play.put_on(hero, weapon, RIGHT);
+        play.step_with(vec![Command::Flourish]);
+        clips(&play, hero).remove(0).0
+    };
+    assert_eq!(whirl_with("pistol"), "pause1");
+    assert_eq!(whirl_with("sword"), "whirl");
 }

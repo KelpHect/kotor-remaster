@@ -1,4 +1,5 @@
-use ke_formats::ResRef;
+use ke_formats::model::Event;
+use ke_formats::{Game, ResRef};
 
 use super::clips::{Clip, Traits};
 use super::number::{Animation, Stance};
@@ -108,6 +109,15 @@ impl<'a> Body<'a> {
         } else {
             Some((name, Clip::default()))
         }
+    }
+
+    pub fn game(&self) -> Game {
+        self.content.game()
+    }
+
+    /// What happens in one of the clips.
+    pub fn events(&self, clip: ResRef) -> &'a [Event] {
+        self.content.models().find(self.model, clip).map(|clip| clip.events.as_slice()).unwrap_or_default()
     }
 
     /// How long the clip for an animation takes at its own speed, in milliseconds (K1 0x0069d250).

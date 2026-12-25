@@ -28,6 +28,7 @@ use ke_math::Vec3;
 use ke_reflect::Reflect;
 use ke_rules::{FeatId, PowerId};
 
+pub(crate) use alert::alarm;
 pub use alert::{Alert, stand_down};
 pub use attack::{Assault, Scripted, begin_deed, order_attack, use_feat};
 pub use blow::{Blow, Outcome, Swing};

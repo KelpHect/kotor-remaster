@@ -2,10 +2,13 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use common::{Code, Play, resref};
+use ke_formats::gff::{Gff, Struct, Value};
 use ke_formats::model::{Clip, ClipList, Event};
-use ke_formats::{Game, ResId, ResType, TwoDa};
-use ke_frame::{Look, Motion, ObjectId, Place};
+use ke_formats::{Game, Lyt, LytModel, ResId, ResRef, ResType, TwoDa, WalkBox, WalkBoxContent, WalkFace, Walkmesh};
+use ke_frame::{Footstep, Look, Motion, ObjectId, Place, SoundChange, SoundEvent};
 use ke_game::animation::{self, Ambient, Animation};
 use ke_game::combat::kill;
 use ke_game::event::{Event as Happening, What};
@@ -86,9 +89,13 @@ fn world(game: Game) -> Play {
     }
     table(&mut play, "animations", &text);
     let looks = "modeltype race modela normalhead driveanimwalk driveanimrun disableinjuredanim destroyobjectdelay \
-                 moverate perspace creperspace height driveaccl drivemaxspeed headtrack head_arc_h head_arc_v hitradius";
-    let rows = "0 F p_man **** **** 1.6 5.4 0 0.5 FAST 0.35 0.4 1.6 50 5.4 1 30 15 0.25\n\
-                1 S c_beast **** **** 2 6 1 0.5 SLOW 0.35 0.4 1.6 50 5.4 0 30 15 0.25\n";
+                 moverate perspace creperspace height driveaccl drivemaxspeed headtrack head_arc_h head_arc_v hitradius footsteptype soundapptype";
+    let rows = "0 F p_man **** **** 1.6 5.4 0 0.5 FAST 0.35 0.4 1.6 50 5.4 1 30 15 0.25 1 1\n\
+                1 S c_beast **** **** 2 6 1 0.5 SLOW 0.35 0.4 1.6 50 5.4 0 30 15 0.25 2 0\n";
+    table(&mut play, "footstepsounds", "2DA V2.0\n\nrolling pitchoffset\n0 **** 0\n1 **** 0\n2 wheels 0.25\n");
+    table(&mut play, "appearancesndset", "2DA V2.0\n\nfalldirt fallhard\n0 **** ****\n1 fall_dirt fall_hard\n");
+    let swings = "2DA V2.0\n\nswingshort0 swingshort1 swingshort2 pitchoffset\n0 swing swing swing 0.1\n";
+    table(&mut play, "weaponsounds", swings);
     table(&mut play, "creaturespeed", "2DA V2.0\n\n2daname walkrate runrate\n0 FAST 1.6 5.4\n1 SLOW 1 1.5\n");
     table(&mut play, "appearance", &format!("2DA V2.0\n\n{looks}\n{rows}"));
     table(&mut play, "genericdoors", "2DA V2.0\n\nmodelname\n0 door_a\n");
@@ -102,7 +109,13 @@ fn world(game: Game) -> Play {
             name: (*name).into(),
             length: *length,
             transition: 0.25,
-            events: if *name == "opening1" { vec![Event { time: 0.75, name: "Door".into() }] } else { Vec::new() },
+            events: match *name {
+                "opening1" => vec![Event { time: 0.75, name: "Door".into() }],
+                "walk" => [0.25, 0.75].map(|time| Event { time, name: "snd_Footstep".into() }).to_vec(),
+                "die" => vec![Event { time: 1.0, name: "snd_hitground".into() }],
+                "greeting" => vec![Event { time: 0.5, name: "SwingShort".into() }],
+                _ => Vec::new(),
+            },
         };
         let list = ClipList { supermodel: supermodel.map(resref), clips: clips.iter().map(clip).collect() };
         play.content.insert_clips(resref(model), list);
@@ -553,4 +566,121 @@ fn a_head_follows_who_is_near_until_the_fight() {
     animation::set_ready(&mut play.world, &play.content, man, false);
     animation::look_at(&mut play.world, man, Some(other), 10.0);
     assert_eq!(look(&play), None, "a beast doesn't do that");
+}
+
+/// The sounds of the last step.
+fn sounds(play: &Play) -> Vec<String> {
+    let sounds = play.output.sounds.iter().filter_map(|event| match event {
+        SoundEvent::Footstep(Footstep { feet, surface, maker, .. }) => {
+            Some(format!("foot {feet} on {surface} of {:?}", maker.role))
+        }
+        SoundEvent::Play(sound) => Some(sound.name.to_string()),
+        SoundEvent::Start(_, sound) => Some(format!("start {}", sound.name)),
+        SoundEvent::Change(_, SoundChange::Rate(rate)) => Some(format!("rate {rate}")),
+        SoundEvent::Change(_, SoundChange::Place(_)) => None,
+        SoundEvent::Stop(_) => Some("stop".to_owned()),
+        other => Some(format!("{other:?}")),
+    });
+    sounds.collect()
+}
+
+/// Makes steps, and lists what is heard with the step.
+fn heard(play: &mut Play, count: u32) -> Vec<(u32, String)> {
+    let mut heard = Vec::new();
+    for step in 1..=count {
+        play.step();
+        heard.extend(sounds(play).into_iter().map(|sound| (step, sound)));
+    }
+    heard
+}
+
+#[test]
+fn steps_and_falls_are_heard_when_the_clip_comes_to_them() {
+    let mut play = world(Game::K1);
+    add_floor(&mut play, 5);
+    let man = play.man();
+    play.step();
+    let walk_on = |play: &mut Play| {
+        animation::set(&mut play.world, &play.content, man, Animation::WALK, 1.0);
+        let place = play.object(man).position() + Vec3::X * 1.6 / 60.0;
+        walk(&mut play.world, man, place);
+        play.step();
+        sounds(play)
+    };
+    let steps: Vec<(i32, String)> =
+        (1..=120).flat_map(|step| walk_on(&mut play).into_iter().map(move |sound| (step, sound))).collect();
+    let foot = "foot 1 on 5 of Other".to_owned();
+    // The pause had come a sixtieth of a third of its way. The walk goes on from there.
+    let expected = [16, 46, 76, 106].map(|step| (step, foot.clone()));
+    assert_eq!(steps, expected);
+    play.set(man, Animation::PAUSE);
+    assert_eq!(heard(&mut play, 120), []);
+
+    animation::act(&mut play.world, &play.content, man, Animation::GREETING);
+    assert_eq!(heard(&mut play, 120), [(31, "swing".to_owned())], "whatever the hand holds");
+    animation::set_ambient(&mut play.world, &play.content, man, Ambient::Dead);
+    assert_eq!(heard(&mut play, 200), [(61, "fall_hard".to_owned())]);
+}
+
+/// Gives the area one room with a floor of this surface, from x = 0 to 100.
+fn add_floor(play: &mut Play, surface: u32) {
+    let corners = [(0.0, -50.0), (100.0, -50.0), (100.0, 50.0), (0.0, 50.0)];
+    let vertices: Vec<Vec3> = corners.map(|(x, y)| Vec3::new(x, y, 0.0)).to_vec();
+    let face = |vertices| WalkFace { vertices, surface, normal: Vec3::Z, distance: 0.0 };
+    let boxed = |content| WalkBox { min: vertices[0], max: vertices[2], content };
+    let both = WalkBoxContent::Boxes { children: [1, 2], first_when: 0 };
+    let mesh = Walkmesh {
+        in_area: true,
+        position: Vec3::ZERO,
+        use_points: [Vec3::ZERO; 2],
+        faces: vec![face([0, 1, 2]), face([0, 2, 3])],
+        boxes: vec![boxed(both), boxed(WalkBoxContent::Face(0)), boxed(WalkBoxContent::Face(1))],
+        neighbours: vec![[None; 3]; 2],
+        borders: Vec::new(),
+        vertices: vertices.clone(),
+    };
+    let mut area = Struct::new(6);
+    area.set("Area_Name", Value::ResRef(b"area".to_vec()));
+    let mut information = Struct::new(u32::MAX);
+    information.set("Mod_Area_list", Value::List(vec![area]));
+    let id = |name: &str, kind: ResType| ResId::new(resref(name), kind);
+    play.world.area.name = resref("area");
+    play.content.add(id("module", ResType::IFO), Gff::new(*b"IFO ", information).write());
+    let rooms = vec![LytModel { model: resref("room"), position: Vec3::ZERO }];
+    play.content.insert(id("area", ResType::LYT), Lyt { rooms, ..Lyt::default() });
+    play.content.insert(id("room", ResType::WOK), Arc::new(mesh));
+    let rows: String = (1..=20).map(|row| format!("{row} 1 1 0\n")).collect();
+    table(play, "surfacemat", &format!("2DA V2.0\n\nwalk walkcheck lineofsight\n0 0 0 0\n{rows}"));
+}
+
+#[test]
+fn the_player_sees_the_area_from_the_last_room_of_the_leader() {
+    let mut play = world(Game::K1);
+    add_floor(&mut play, 1);
+    let player = play.player(-5.0);
+    play.step();
+    let room = |play: &Play| snapshot(&play.world, &play.content).room;
+    assert_eq!(room(&play), ResRef::default(), "nobody knows");
+    jump(&mut play.world, player, Vec3::X * 5.0);
+    play.step();
+    assert_eq!(room(&play), resref("room"));
+    jump(&mut play.world, player, Vec3::X * -5.0);
+    play.step();
+    assert_eq!(room(&play), resref("room"));
+}
+
+#[test]
+fn wheels_are_heard_as_long_as_they_turn() {
+    let mut play = world(Game::K1);
+    let droid = play.place(Kind::Creature(Box::new(Creature { appearance: 1, ..Creature::default() })), "droid", 1.0);
+    play.step();
+    let go = |play: &mut Play, animation| {
+        play.set(droid, animation);
+        play.step();
+        sounds(play)
+    };
+    assert_eq!(go(&mut play, Animation::WALK), ["start wheels", "rate 1"]);
+    assert_eq!(go(&mut play, Animation::WALK), Vec::<String>::new());
+    assert_eq!(go(&mut play, Animation::RUN), ["rate 1.25"]);
+    assert_eq!(go(&mut play, Animation::PAUSE), ["stop"]);
 }
