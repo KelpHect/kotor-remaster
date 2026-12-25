@@ -28,7 +28,9 @@ original's executable decides. Known to be wrong here:
   unpacked pictures (0x00423f90, 0x00424230), so metal and glass reflect the wrong side; the distance to an ambient lamp
   is measured once for a whole mesh, not at every vertex; lens flares are looked for from the light, not from the camera
   (0x004580c8), so no roof hides the suns of Tatooine; the blur and the scan lines of security cameras come after the
-  flares and their colours before, not the other way round (0x00437520, 0x004361f0); the sea of `stunt_31b` stands still.
+  flares and their colours before, not the other way round (0x00437520, 0x004361f0); textures with `decal` show both
+  sides, which only lightsabers and particles do (0x00471860), so beams of light are twice as bright; the sea of
+  `stunt_31b` stands still, and the Hutt of `tar_m03ae` isn't where the module's file puts him.
 - **Not settled:** `kotor_walk_taris_5` and `_hangar` lose their fights; `kotor_retail_differential` makes 44 choices in
   the conversations of the Endar Spire where the record says 54; `kotor_quest_trace` and `kotor_conversation_flow` may
   need more than 20 minutes.
