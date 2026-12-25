@@ -45,7 +45,10 @@ pub(super) fn fire(ctx: &mut Ctx<'_>, id: ObjectId, target: ObjectId, blow: &Blo
         let parried_by = matches!(blow.result, Outcome::Deflected | Outcome::Returned).then_some(target);
         let end = End { sound, leaves_mark };
         let start = FlightStart::Weapon { is_left: blow.fires_left };
-        flight::launch(ctx.world, Throw { from: id, start, model, clip: "travel01", flash, legs, end, parried_by });
+        flight::launch(
+            ctx.world,
+            Throw { from: id, start, model, clip: "travel01", flash, legs, end, parried_by, takes_weapon: false },
+        );
     }
     if let Some(shot) = shot {
         flight::play(ctx, shot, SoundGroup::Combat, from);

@@ -47,6 +47,7 @@ pub(super) fn show(ctx: &mut Ctx<'_>, caster: ObjectId, cast: &Cast, path: Optio
         legs: vec![Leg { to: FlightEnd::Place(to), millis, push, stops_before: 0.0 }],
         end: End::default(),
         parried_by: None,
+        takes_weapon: false,
     };
     flight::launch(ctx.world, throw);
 }

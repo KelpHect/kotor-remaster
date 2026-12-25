@@ -1,4 +1,4 @@
-//! What throws a body through the air: a push of the Force.
+//! What throws a body through the air: a push of the Force, or a leap that it helps with.
 
 use ke_frame::ObjectId;
 use ke_math::{Vec2, Vec3};
@@ -13,10 +13,12 @@ use crate::object::Object;
 use crate::trigger;
 use crate::world::World;
 
-/// Somebody is thrown to a place. He can't do anything about that.
+/// Somebody flies to a place. He can't do anything about that.
 #[derive(Clone, Copy, Debug, PartialEq, Reflect)]
 pub(super) struct Leap {
     to: Vec2,
+    /// In metres per second.
+    speed: f32,
 }
 
 /// How fast the Force throws somebody, in metres per second (K1 0x0051c0d0).
@@ -51,10 +53,23 @@ pub(crate) fn push(world: &mut World, content: &Content, id: ObjectId, center: V
         }
         (_, Some(Contact::Inside) | None) => start,
     };
+    take_off(world, content, &mut terrain, id, Leap { to, speed: SPEED });
+}
+
+/// Lets a creature leap to a place, which takes a third of a second however far it is (K1 0x0051c0d0).
+pub(crate) fn leap(world: &mut World, content: &Content, id: ObjectId, to: Vec3) {
+    const SECONDS: f32 = 0.33;
+    let Some(from) = world.objects.get(id).map(Object::position) else { return };
+    let speed = (to - from).truncate().length() / SECONDS;
+    let mut terrain = Terrain::new(world, content);
+    take_off(world, content, &mut terrain, id, Leap { to: to.truncate(), speed });
+}
+
+fn take_off<'a>(world: &mut World, content: &'a Content, terrain: &mut Terrain<'a>, id: ObjectId, leap: Leap) {
     if let Some(creature) = world.objects.get_mut(id).and_then(Object::creature_mut) {
-        (creature.movement.leap, creature.movement.route) = (Some(Leap { to }), None);
+        (creature.movement.leap, creature.movement.route) = (Some(leap), None);
     }
-    fly(world, content, &mut terrain, id);
+    fly(world, content, terrain, id);
 }
 
 /// Whether somebody is in the air.
@@ -65,9 +80,9 @@ pub(super) fn is_flying(object: &Object) -> bool {
 /// Moves somebody who is in the air by one step.
 pub(super) fn fly<'a>(world: &mut World, content: &'a Content, terrain: &mut Terrain<'a>, id: ObjectId) {
     let Some(object) = world.objects.get(id) else { return };
-    let Some(Leap { to }) = object.creature().and_then(|creature| creature.movement.leap) else { return };
+    let Some(Leap { to, speed }) = object.creature().and_then(|creature| creature.movement.leap) else { return };
     let from = object.position().truncate();
-    let (way, length) = (to - from, SPEED * STEP);
+    let (way, length) = (to - from, speed * STEP);
     let is_there = way.length() <= length;
     let place = terrain.on_floor(if is_there { to } else { from + way.normalize_or_zero() * length });
     trigger::walk(world, id, place);

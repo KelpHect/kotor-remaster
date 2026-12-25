@@ -237,6 +237,20 @@ fn register_special(table: &mut Table) {
         [push.floats[0], push.floats[1], push.floats[2]] = center.position.to_array();
         push
     });
+    // Both forget whether the better kind is meant (K1 0x005353f0, K2 0x006784d0).
+    table.add(
+        Action::EffectLightsaberThrow,
+        |ctx: &mut Ctx<'_>, first: ObjectId, second: ObjectId, third: ObjectId, _is_advanced: i32| {
+            let mut throw = nobodys(ctx, Kind::LightsaberThrow, &[]);
+            [throw.objects[0], throw.objects[1], throw.objects[2]] = [first, second, third];
+            throw
+        },
+    );
+    table.add(Action::EffectForceJump, |ctx: &mut Ctx<'_>, target: ObjectId, is_advanced: i32| {
+        let mut jump = plain(ctx, Kind::ForceJump, &[is_advanced]);
+        jump.objects[0] = target;
+        jump
+    });
     table.add(Action::EffectForceResisted, |ctx: &mut Ctx<'_>, source: ObjectId| {
         let mut resisted = magical(ctx, Kind::ForceResisted, &[]);
         resisted.objects[0] = source;

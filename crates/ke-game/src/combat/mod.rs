@@ -41,7 +41,7 @@ use ke_rules::{FeatId, PowerId};
 pub use alert::{Alert, hates, stand_down};
 pub(crate) use alert::{alarm, announce};
 pub use attack::{Assault, Scripted, begin_deed, order_attack, use_feat};
-pub(crate) use attack::{begin_use, range};
+pub(crate) use attack::{begin_use, range, striking_distance};
 pub use blow::{Blow, Outcome, Swing};
 pub use forfeit::{Forbidden, Terms};
 pub(crate) use forfeit::{check, put_on};

@@ -12,6 +12,7 @@ use super::{
 };
 use crate::animation::{self, Animation};
 use crate::content::Content;
+use crate::effect::{self, Kind, Lasting};
 use crate::faction::{FRIEND, reputation};
 use crate::item;
 use crate::movement::{self, Gait, Walk};
@@ -207,6 +208,13 @@ pub(super) fn attack(ctx: &mut Ctx<'_>, id: ObjectId, assault: &Assault) -> Prog
         abandon(ctx.world, id);
         return Progress::Over;
     }
+    let is_held = state.round.is_held();
+    if is_clear
+        && distance >= JUMP * JUMP
+        && let Some(jump) = jump(ctx, id, assault)
+    {
+        return if is_held { Progress::Going } else { jump_at(ctx, id, &jump) };
+    }
     let Some(object) = ctx.world.objects.get_mut(id) else { return Progress::Over };
     object.tasks.push_front(Task::Combat(Order::Attack(*assault)));
     if let Some(place) = step_back {
@@ -217,6 +225,34 @@ pub(super) fn attack(ctx: &mut Ctx<'_>, id: ObjectId, assault: &Assault) -> Prog
         object.tasks.push_front(Task::Walk(walk(target, to, &reach, is_shot)));
     }
     Progress::Over
+}
+
+/// How far away an enemy is at least at whom somebody jumps, in metres.
+const JUMP: f32 = 10.0;
+
+/// The attack that somebody with a lightsaber makes with a jump instead of going there. He has to have learned that, to
+/// have chosen no other special way, and to have nothing between him and the other one (K1 0x005b7b30, K2 0x006e29b0).
+fn jump(ctx: &Ctx<'_>, id: ObjectId, assault: &Assault) -> Option<Assault> {
+    ctx.world.objects.get(assault.target)?.creature()?;
+    let me = ctx.world.objects.get(id)?;
+    let has_saber = held(ctx.world, ctx.content, me, Slot::RightWeapon).is_some_and(BaseItem::is_lightsaber);
+    if assault.feat.is_some() || assault.script.is_some() || !has_saber {
+        return None;
+    }
+    let feat = best_rank(ctx, id, FeatId::FORCE_JUMP)?;
+    let is_free = movement::is_way_free(ctx.world, ctx.content, id, assault.target);
+    is_free.then_some(Assault { feat: Some(feat), ..*assault })
+}
+
+/// Starts the attack at once, and jumps while it goes on.
+fn jump_at(ctx: &mut Ctx<'_>, id: ObjectId, assault: &Assault) -> Progress {
+    let progress = start(ctx, id, assault);
+    if progress == Progress::Over {
+        let mut jump = effect::make(ctx.world, id, Kind::ForceJump, &[]);
+        jump.objects[0] = assault.target;
+        effect::apply(ctx, id, effect::lasting(jump, Lasting::Instant));
+    }
+    progress
 }
 
 /// Runs to a target until it is in reach. Whoever shoots only has to see it.
@@ -492,6 +528,11 @@ fn attention(ctx: &Ctx<'_>, id: ObjectId) -> f32 {
 /// How far a creature can be from another to attack it (K1 0x004fb0f0).
 pub(crate) fn range(world: &World, content: &Content, me: &Object, them: &Object) -> f32 {
     reach(world, content, me, them).most
+}
+
+/// How far from another a creature stands to strike it, so that the clips fit.
+pub(crate) fn striking_distance(world: &World, content: &Content, me: &Object, them: &Object) -> f32 {
+    reach(world, content, me, them).best
 }
 
 /// How near a creature has to come to its target (K1 0x004f1310, 0x004fb0f0).

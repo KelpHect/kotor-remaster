@@ -342,7 +342,7 @@ impl<'a> Bout<'a> {
             if result == Outcome::Miss
                 && let Some(them) = them
             {
-                let can_deflect = them.can_deflect(me, me.strike(hand, false)) && self.is_faced();
+                let can_deflect = them.can_deflect(me, me.strike(hand, false)) && self.can_parry();
                 result = match () {
                     () if can_deflect => Outcome::Deflected,
                     () if self.is_shielded(them, shot.is_left) => Outcome::Shielded,
@@ -369,7 +369,7 @@ impl<'a> Bout<'a> {
 
     /// Whether the target can stop a bolt. An effect can make sure of that, too (K1 0x005b8e50).
     fn deflection(&self) -> Deflection {
-        if !self.is_faced() {
+        if !self.can_parry() {
             return Deflection::Impossible;
         }
         let assured = self.them.effects.of(Kind::AssuredDeflection).last();
@@ -570,6 +570,11 @@ impl<'a> Bout<'a> {
     /// Whether the target looks where the bolts come from (K1 0x005b78e0).
     fn is_faced(&self) -> bool {
         self.them.orientation.dot(self.me.orientation) <= 0.0
+    }
+
+    /// Whether the target could stop a bolt with its lightsaber: it sees who fires, and has not thrown it (K1 0x005b78e0).
+    fn can_parry(&self) -> bool {
+        self.is_faced() && !self.ctx.world.flights.has_weapon_of(self.them.id())
     }
 
     /// Whether the target's energy shield stops this kind of bolt. Whoever knows how to use a lightsaber against them relies

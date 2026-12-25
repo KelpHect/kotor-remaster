@@ -181,6 +181,8 @@ fn instance(object: &Object, world: &World, content: &Content, surroundings: Opt
     attachments.iter_mut().for_each(|head| head.environment = environment);
     let armed = object.creature().filter(|_| !world.dialogue.hides_weapons(id));
     let weapons = armed.into_iter().flat_map(|creature| creature.manner.hands.weapons(content));
+    let is_thrown = world.flights.has_weapon_of(id);
+    let weapons = weapons.filter(|weapon| !(is_thrown && weapon.node == "rhand"));
     attachments.extend(weapons.map(|weapon| Attachment {
         model: weapon.model,
         node: weapon.node,

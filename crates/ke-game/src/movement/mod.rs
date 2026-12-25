@@ -41,7 +41,7 @@ pub(crate) use actions::register;
 pub use follow::Trail;
 pub(crate) use follow::{arrive, begin_anew, bring, facing, fetch_stragglers, gather, put};
 pub use ground::{Floor, Ground, Surfaces};
-pub(crate) use leap::{Stop, push};
+pub(crate) use leap::{Stop, leap, push};
 pub(crate) use order::obey;
 pub use order::{Order, Target};
 pub(crate) use shape::Shapes;
@@ -165,6 +165,14 @@ pub fn safe_place(
 /// Whether a creature can stand at a place (K1 0x004be5e0).
 pub fn can_stand(world: &World, content: &Content, creature: ObjectId, place: Vec3) -> bool {
     Walker::of(world, content, creature).is_some_and(|walker| Terrain::new(world, content).can_stand(&walker, place))
+}
+
+/// Whether nothing stands on the straight way from one creature to another.
+pub(crate) fn is_way_free(world: &World, content: &Content, creature: ObjectId, target: ObjectId) -> bool {
+    let position = |id| world.objects.get(id).map(|object| object.position().truncate());
+    let ends = position(creature).zip(position(target));
+    let walker = Walker::new(world, content, creature, target);
+    walker.zip(ends).is_some_and(|(walker, (from, to))| Terrain::new(world, content).is_clear(&walker, from, to))
 }
 
 /// Whether one can see from one point to another. Walls, doors and placeables hide what is behind them, except for two of

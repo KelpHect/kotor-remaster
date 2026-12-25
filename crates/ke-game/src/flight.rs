@@ -33,6 +33,7 @@ struct Flying {
     arrives: Time,
     end: End,
     parry: Option<(ObjectId, Time)>,
+    takes_weapon: bool,
 }
 
 /// What happens when something arrives.
@@ -56,6 +57,8 @@ pub(crate) struct Throw {
     pub end: End,
     /// Who stops it with a lightsaber at the end of the first part.
     pub parried_by: Option<ObjectId>,
+    /// Whether it is the weapon in the right hand of whoever throws it.
+    pub takes_weapon: bool,
 }
 
 /// So long before a bolt comes somebody lifts his lightsaber, in milliseconds (K1 0x006d7bc0).
@@ -67,6 +70,11 @@ impl Flights {
         self.all.iter().map(|flying| &flying.seen)
     }
 
+    /// Whether the weapon in somebody's right hand is in the air. Until it is back it isn't in his hand.
+    pub(crate) fn has_weapon_of(&self, id: ObjectId) -> bool {
+        self.all.iter().any(|flying| flying.takes_weapon && flying.seen.from == id)
+    }
+
     /// Nothing flies on into another area.
     pub(crate) fn clear(&mut self) {
         self.all.clear();
@@ -75,7 +83,7 @@ impl Flights {
 
 /// Lets something fly.
 pub(crate) fn launch(world: &mut World, throw: Throw) {
-    let Throw { from, start, model, clip, flash, legs, end, parried_by } = throw;
+    let Throw { from, start, model, clip, flash, legs, end, parried_by, takes_weapon } = throw;
     let now = world.clock.now();
     let millis: u32 = legs.iter().map(|leg| leg.millis).sum();
     let first = legs.first().map_or(0, |leg| leg.millis);
@@ -84,7 +92,7 @@ pub(crate) fn launch(world: &mut World, throw: Throw) {
     let clip = ResRef::new(clip).unwrap_or_default();
     let seen = Flight { id: flights.count, model, clip, from, start, flash, legs, since: world.clock.step() };
     let parry = parried_by.map(|who| (who, now + u64::from(first.saturating_sub(PARRY))));
-    flights.all.push(Flying { seen, arrives: now + u64::from(millis), end, parry });
+    flights.all.push(Flying { seen, arrives: now + u64::from(millis), end, parry, takes_weapon });
 }
 
 /// Lets somebody lift his lightsaber when a bolt is near, and lets everything arrive that has flown long enough.

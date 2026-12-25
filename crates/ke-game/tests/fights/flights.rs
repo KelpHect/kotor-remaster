@@ -1,9 +1,7 @@
 //! What is seen and heard of shots and powers.
 
-mod common;
-
-use common::arena::{Fight, RIGHT, SECOND};
-use common::{Code, nothing, resref};
+use crate::common::arena::{Fight, RIGHT, SECOND};
+use crate::common::{Code, nothing, resref};
 use ke_formats::{Game, ResId, ResType};
 use ke_frame::{
     Command, EffectLook, EffectTarget, Flight, FlightEnd, FlightStart, Leg, ObjectId, PlayerAction, Snapshot, Sound,

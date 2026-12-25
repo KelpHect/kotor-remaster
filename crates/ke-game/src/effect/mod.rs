@@ -9,6 +9,7 @@
 //! | File | What is there |
 //! |---|---|
 //! | `kind.rs` | the kinds of effects and the states of creatures, with the original's numbers |
+//! | `leap.rs` | leaping to somebody |
 //! | `make.rs` | the script actions that make effects |
 //! | `handlers.rs` | the script actions that apply effects, look at them and take them away |
 //! | `change.rs` | another body, another faction, and fury |
@@ -19,11 +20,13 @@
 //! | `mastery.rs` | what comes with being as light or as dark as one can be |
 //! | `poison.rs` | poison |
 //! | `sight.rs` | what the renderer has to show, and the mark beside a portrait |
+//! | `throw.rs` | the thrown lightsaber |
 
 mod change;
 mod handlers;
 mod harm;
 mod kind;
+mod leap;
 mod make;
 mod mastery;
 mod numbers;
@@ -31,6 +34,7 @@ mod points;
 mod poison;
 mod sight;
 mod state;
+mod throw;
 
 use std::sync::Arc;
 
@@ -367,6 +371,9 @@ fn begin(ctx: &mut Ctx<'_>, target: ObjectId, kind: Kind, effect: &mut Effect, a
         Kind::Poison => poison::enter(ctx, target, effect, arrival),
         Kind::PureLight | Kind::PureDark => mastery::enter(ctx, target, effect, arrival),
         Kind::Visual => sight::show(ctx, target, effect),
+        Kind::LightsaberThrow => throw::throw(ctx, target, effect),
+        Kind::ForceJump => leap::prepare(ctx, target, effect),
+        Kind::Landing => leap::leap(ctx, target, effect),
         Kind::Beam => sight::show_beam(ctx, target, effect, arrival),
         Kind::Icon => sight::show_icon(ctx, target, effect),
         Kind::ForceShield => sight::raise_shield(ctx, target, effect),
