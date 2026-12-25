@@ -287,7 +287,8 @@ impl Studio {
     /// Runs the screens for a step.
     fn frame(&mut self) -> Wishes {
         let (seconds, size, moments) = (STEP.as_secs_f32(), self.front.size, self.moments.take());
-        let glance = Glance { events: &[], pad: None, now: None, seconds, size, moments: &moments };
+        let renderer = self.painter.as_ref().and_then(|(_, painter)| painter.renderer());
+        let glance = Glance { events: &[], pad: None, now: None, seconds, size, moments: &moments, renderer };
         let wishes = self.front.screens.frame(&glance);
         // Without a painter saved games have no pictures. It takes a while to get one, so nobody does it for that.
         if let Some((_, painter)) = &mut self.painter {
@@ -375,7 +376,7 @@ impl Host {
         if let Some(failure) = &self.failure {
             return Err(failure.to_string().into());
         }
-        let movie = self.program.view().movie.as_ref().map(|movie| movie.name.clone());
+        let movie = self.program.movie();
         let (open, nodes) = self.ask(|front| (front.screens.open_layouts(), front.screens.describe()))?;
         let controls = nodes.into_iter().map(|node| {
             let size = node.place.max - node.place.min;

@@ -1,7 +1,8 @@
 use ke_assets::{Assets, Handle, Texture};
-use ke_frame::{DrawItem, DrawList, StageView};
+use ke_frame::{DrawItem, DrawList, ObjectId, StageView};
 use ke_gpu::{Device, Format};
 use ke_graph::{Contents, Frame, TextureId};
+use ke_math::{Segment, Vec3};
 use ke_movie::Picture;
 
 use crate::classic::Classic;
@@ -154,6 +155,22 @@ impl Renderer {
         output: TextureId<'f>,
     ) -> Result<(), RenderError> {
         self.interface.add_movie(frame, picture, output)
+    }
+
+    /// Where a node of an object's model was in the last frame, or one of what hangs on it, such as its head. `None` as long as
+    /// the model isn't loaded.
+    pub fn node(&self, object: ObjectId, name: &str) -> Option<Vec3> {
+        self.scene.node(object, name)
+    }
+
+    /// The middle of the box around an object's model in the last frame. `None` as long as the model isn't loaded.
+    pub fn middle(&self, object: ObjectId) -> Option<Vec3> {
+        self.scene.middle(object)
+    }
+
+    /// The object whose model a line meets first, as the last frame showed them. One of them doesn't count.
+    pub fn object_at(&self, line: Segment, except: ObjectId) -> Option<ObjectId> {
+        self.scene.object_at(line, except)
     }
 
     /// Whether everything that the last frame should have shown is loaded, or known to be missing.

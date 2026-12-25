@@ -12,6 +12,7 @@
 
 mod catalogue;
 mod crash;
+mod cursors;
 mod exchange;
 mod failure;
 mod folders;

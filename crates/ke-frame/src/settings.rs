@@ -144,6 +144,9 @@ pub struct SoundSettings {
     pub environment: u8,
     /// Mix without the help of the sound card. It has no meaning any more and is kept for the original's screen.
     pub force_software: bool,
+    /// Nothing is heard while another window is in front.
+    #[reflect(default = true)]
+    pub mute_in_background: bool,
 }
 
 /// The mouse.
@@ -229,7 +232,15 @@ impl Default for GraphicsSettings {
 
 impl Default for SoundSettings {
     fn default() -> Self {
-        Self { music: 85, voices: 85, effects: 85, movies: 100, environment: 3, force_software: false }
+        Self {
+            music: 85,
+            voices: 85,
+            effects: 85,
+            movies: 100,
+            environment: 3,
+            force_software: false,
+            mute_in_background: true,
+        }
     }
 }
 

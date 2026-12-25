@@ -11,24 +11,26 @@ mod sight;
 mod source;
 mod steering;
 mod theater;
+mod walls;
 
 use std::sync::Arc;
 use std::time::Instant;
 
 use ke_assets::{Handle, Texture};
+use ke_audio::Setting;
 use ke_formats::{ResRef, TwoDa};
-use ke_frame::{Activity, DrawList, KeySetting, ProgramCommand, ProgramView};
+use ke_frame::{Activity, Command, DrawList, KeySetting, Listener, MovieView, ObjectId, ProgramCommand, ProgramView};
 use ke_jobs::Background;
-use ke_math::Vec2;
+use ke_math::{Vec2, Vec3};
 use ke_movie::Picture;
 use ke_platform::{Event, Key, MouseButton, Pad};
 use ke_reflect::CommandError;
-use ke_render::Shot;
+use ke_render::{Renderer, Shot};
 use ke_ui::play::Playing;
 use ke_ui::{Interface, NoSight, Node, Role, Screen, Sight, View, front};
 
+use crate::cursors::Look;
 use crate::exchange::{Moment, Moments, Wishes};
-use crate::host::STEP;
 use crate::open_game::OpenGame;
 use crate::pace::Pace;
 use bodies::Bodies;
@@ -39,6 +41,7 @@ use sight::Scene;
 use source::{GameSource, Pictures};
 use steering::{Keys, Steering};
 use theater::Theater;
+use walls::Rooms;
 
 /// The screens of the open game, and what the player does with them.
 pub struct Screens {
@@ -50,8 +53,8 @@ pub struct Screens {
     camera: FreeCamera,
     /// The world, while there is one.
     scene: Option<Scene>,
-    /// The mouse turns the camera.
-    is_looking: bool,
+    /// What the pointer looks like.
+    look: Look,
     /// What the screens want drawn.
     list: DrawList,
     /// Where they want the pointer.
@@ -65,6 +68,7 @@ struct Open {
     interface: Interface,
     pictures: Pictures,
     bodies: Bodies,
+    rooms: Rooms,
     /// The keys for walking, and the changes of the player that they were made with.
     keys: Option<(Vec<KeySetting>, Keys)>,
     activity: Activity,
@@ -83,6 +87,8 @@ pub struct Glance<'a> {
     /// Width and height of the display in pixels.
     pub size: [u32; 2],
     pub moments: &'a Moments,
+    /// Whoever has drawn the last picture, if somebody has.
+    pub renderer: Option<&'a Renderer>,
 }
 
 /// What is to be drawn: the movie, or else the screens over the world.
@@ -96,8 +102,8 @@ pub struct Seen<'a> {
     pub pictures: Vec<Handle<Texture>>,
     /// The pixel of the display to which the pointer has to go.
     pub pointer: Option<Vec2>,
-    /// The pointer stays where it is, because the mouse turns the camera.
-    pub is_looking: bool,
+    /// What the pointer looks like.
+    pub look: Look,
 }
 
 impl Screens {
@@ -109,7 +115,7 @@ impl Screens {
             workers,
             camera: FreeCamera::default(),
             scene: None,
-            is_looking: false,
+            look: Look::default(),
             list: DrawList::default(),
             pointer: None,
             made_up: Vec::new(),
@@ -130,36 +136,52 @@ impl Screens {
             wishes.program.push(ProgramCommand::ChangeSettings(Box::new(settings)));
         }
         self.list.items.clear();
-        (self.pointer, self.scene, self.is_looking) = (None, None, false);
+        (self.pointer, self.scene) = (None, None);
+        self.look = Look { is_pressed: self.controls.is_pressed(), ..Look::default() };
         let Some(open) = Open::of(&mut self.open, moment, &self.workers) else { return wishes };
         // The pictures of the next screen load while a movie is on.
         open.follow(view);
-        if let Some(movie) = &view.movie {
+        if let Some((movie, by)) = movie(moment) {
             let seconds = if self.controls.is_away() { 0.0 } else { glance.seconds };
-            if self.theater.play(movie, &open.game, moment.speakers.as_deref(), seconds, deeds.skips) {
-                wishes.program.push(ProgramCommand::EndMovie { number: movie.number });
+            let is_over = self.theater.play(&movie, &open.game, moment.speakers.as_deref(), seconds, deeds.skips);
+            match by {
+                Director::Program if is_over => {
+                    wishes.program.push(ProgramCommand::EndMovie { number: movie.number });
+                }
+                // The game knows by itself when it is over.
+                Director::Game { can_skip: true } if deeds.skips => wishes.commands.push(Command::SkipMovie),
+                _ => {}
             }
             return wishes;
         }
         self.theater.close();
-        self.scene = Scene::new(glance.moments, fraction(glance));
+        self.scene = Scene::new(glance.moments, glance.now);
         if let Some(scene) = &mut self.scene {
             let steering = open.steer(&self.controls, view, glance.size[0]);
-            open.follow_leader(scene, moment, &mut self.camera, &steering, glance.seconds);
+            let listener = open.follow_leader(scene, moment, &mut self.camera, &steering, glance.seconds);
+            if let Some(speakers) = &moment.speakers {
+                speakers.audio.set(Setting::Listener(listener));
+            }
             (wishes.movement, wishes.heading) = (steering.movement, self.camera.heading());
-            self.is_looking = steering.is_looking;
+            self.look.is_looking = steering.is_looking;
         }
-        let seen =
-            self.scene.as_ref().map(|scene| sight::View { scene, bodies: &open.bodies, assets: &open.game.assets });
+        let seen = self.scene.as_ref().map(|scene| sight::View {
+            scene,
+            renderer: glance.renderer,
+            bodies: &open.bodies,
+            assets: &open.game.assets,
+            leader: moment.play.party.first().map_or(ObjectId::INVALID, |leader| leader.object),
+            size: glance.size,
+        });
         let sight = seen.as_ref().map_or(&NoSight as &dyn Sight, |seen| seen);
         let shown = View { notices, sight, ..View::new(view, &moment.play) };
         let (list, output) = open.interface.frame(shown, &deeds.inputs, glance.seconds, glance.size);
         self.list = list;
         wishes.commands = output.commands;
         wishes.program.extend(output.program);
-        wishes.sounds = output.sounds;
+        (wishes.sounds, wishes.hum) = (output.sounds, output.hum);
         wishes.is_covered = open.interface.covers_world();
-        self.pointer = output.pointer;
+        (self.pointer, self.look.cursor) = (output.pointer, output.cursor);
         wishes
     }
 
@@ -172,7 +194,7 @@ impl Screens {
             list: &self.list,
             pictures: self.open.as_ref().map(|open| open.pictures.handles()).unwrap_or_default(),
             pointer: self.pointer,
-            is_looking: self.is_looking,
+            look: self.look,
         }
     }
 
@@ -226,6 +248,7 @@ impl Open {
                     interface,
                     pictures,
                     bodies: Bodies::default(),
+                    rooms: Rooms::new(workers),
                     keys: None,
                     activity: Activity::Starting,
                     is_loading: false,
@@ -270,35 +293,49 @@ impl Open {
         Steering::read(controls, keys, settings, width)
     }
 
-    /// Puts the camera behind the leader.
+    /// Puts the camera behind the leader, and says where the player hears from.
     fn follow_leader(
-        &self,
+        &mut self,
         scene: &mut Scene,
         moment: &Moment,
         camera: &mut FreeCamera,
         steering: &Steering,
         seconds: f32,
-    ) {
+    ) -> Listener {
         /// The height of the head of a man, until the model is loaded.
         const USUAL_HEAD: f32 = 1.68;
         let leader = moment.play.party.first().and_then(|leader| scene.instance(leader.object));
         let head = leader.and_then(|leader| self.bodies.node(&self.game.assets, leader.model, "camerahook"));
-        let followed = Followed {
-            area: scene.after.snapshot.area.layout,
-            content: &scene.after.content,
-            leader,
-            place: scene.focus(),
-            head: head.map_or(USUAL_HEAD, |head| head.z),
-        };
-        scene.camera = camera.follow(&followed, steering, seconds);
+        let (area, content) = (scene.after.snapshot.area.layout, &scene.after.content);
+        let (place, head) = (scene.focus(), head.map_or(USUAL_HEAD, |head| head.z));
+        let walls = self.rooms.of(area, content, &self.game.assets);
+        let followed = Followed { area, content, walls, leader, place, head };
+        let own = camera.follow(&followed, steering, seconds);
+        // It hears from between the camera and the head of the leader, nearer to that (K1 0x005f5370). A camera of the game
+        // hears for itself.
+        let (seen, share) = scene.after.snapshot.camera.map_or((own, 0.75), |camera| (camera, 0.0));
+        scene.camera = own;
+        let head = place + Vec3::Z * head;
+        Listener { place: seen.eye.lerp(head, share), forward: seen.forward, up: seen.up }
     }
 }
 
-/// How far the picture is on the way from the last step but one to the last. The world is seen a step late, so that there is
-/// always a step to go to.
-fn fraction(glance: &Glance) -> f32 {
-    let Some(now) = glance.now else { return 1.0 };
-    (now.saturating_duration_since(glance.moments.now.due).as_secs_f32() / STEP.as_secs_f32()).min(1.0)
+/// Who shows a movie.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Director {
+    Program,
+    Game { can_skip: bool },
+}
+
+/// The movie that is on now: one of the program, or one of the running game.
+fn movie(moment: &Moment) -> Option<(MovieView, Director)> {
+    if let Some(movie) = &moment.program.movie {
+        return Some((movie.clone(), Director::Program));
+    }
+    let movie = moment.play.movie.as_ref().filter(|_| moment.program.loading.is_none())?;
+    // The program counts its movies from 1 on, and will never have that many.
+    let view = MovieView { name: movie.name.to_string(), number: !(movie.since as u32) };
+    Some((view, Director::Game { can_skip: movie.can_skip }))
 }
 
 impl std::fmt::Debug for Screens {

@@ -13,6 +13,7 @@ mod moved;
 mod plays;
 mod rigs;
 mod shadows;
+mod sight;
 mod stage;
 mod tasks;
 mod textures;

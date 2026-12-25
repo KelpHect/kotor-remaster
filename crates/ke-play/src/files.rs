@@ -7,7 +7,7 @@ use ke_frame::StepInput;
 use ke_game::area::Destination;
 use ke_game::module::OpenError;
 use ke_game::save::LoadError;
-use ke_game::{Content, Output, World, module, step};
+use ke_game::{Content, Lengths, Output, World, module, step};
 
 /// Where the content of modules comes from: an install, or a test that makes it up.
 pub trait Library {
@@ -24,6 +24,8 @@ pub trait Library {
 pub struct Files {
     install: Install,
     texts: Arc<TalkTable>,
+    /// How long recorded lines and movies are.
+    lengths: Arc<Lengths>,
     /// The module whose files were needed last.
     last: Option<(ResRef, Arc<Content>)>,
 }
@@ -31,7 +33,12 @@ pub struct Files {
 /// A copy shares the opened archives and has no module in memory.
 impl Clone for Files {
     fn clone(&self) -> Self {
-        Self { install: self.install.clone(), texts: Arc::clone(&self.texts), last: None }
+        Self {
+            install: self.install.clone(),
+            texts: Arc::clone(&self.texts),
+            lengths: Arc::clone(&self.lengths),
+            last: None,
+        }
     }
 }
 
@@ -44,12 +51,13 @@ impl Files {
     pub fn open(folder: impl Into<PathBuf>) -> Result<Self, PlayError> {
         let install = Install::open(folder)?;
         let texts = Arc::new(install.talk_table()?);
-        Ok(Self::with_texts(install, texts))
+        Ok(Self::of_open_game(install, texts, Arc::default()))
     }
 
-    /// The files of a game that is open already.
-    pub fn with_texts(install: Install, texts: Arc<TalkTable>) -> Self {
-        Self { install, texts, last: None }
+    /// The files of a game that is open already. Without the lengths of its recordings lines go by as if nobody spoke them, and
+    /// movies are missing.
+    pub fn of_open_game(install: Install, texts: Arc<TalkTable>, lengths: Arc<Lengths>) -> Self {
+        Self { install, texts, lengths, last: None }
     }
 
     /// The install.
@@ -74,7 +82,7 @@ impl Library for Files {
             let mut resources = self.install.resources().clone();
             resources.mount_module(name, None)?;
             let content = Content::read(self.install.game(), Arc::clone(&self.texts), &resources)?;
-            self.last = Some((name, Arc::new(content)));
+            self.last = Some((name, Arc::new(content.with_lengths(Arc::clone(&self.lengths)))));
         }
         let (_, content) = self.last.as_ref().expect("it was just read");
         Ok(content)

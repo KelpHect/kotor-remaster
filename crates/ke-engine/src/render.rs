@@ -8,9 +8,10 @@ use std::time::{Duration, Instant};
 use ke_gpu::{AdapterChoice, AntiLag, Device, DeviceDesc, Format, GpuError, OutputMode, Pacing, SwapChain, Validation};
 use ke_graph::Capture;
 use ke_jobs::Background;
-use ke_platform::{Event, Pads, Pointer, WindowHandle};
+use ke_platform::{Event, Pads, WindowHandle};
 
 use crate::crash;
+use crate::cursors::Look;
 use crate::exchange::{Exchange, Moments};
 use crate::failure::Failure;
 use crate::folders::Folders;
@@ -61,8 +62,8 @@ struct Loop<'a> {
     anti_lag: Option<AntiLag>,
     pacer: Pacer,
     pads: Pads,
-    /// The mouse turns the camera and moves no pointer.
-    is_looking: bool,
+    /// The open game, and what the pointer looks like in it.
+    look: (Option<usize>, Look),
     /// The step of the program that the next picture shows.
     step: u64,
     /// The last step whose picture had nothing missing.
@@ -102,7 +103,7 @@ impl<'a> Loop<'a> {
             anti_lag,
             pacer: Pacer::default(),
             pads: Pads::default(),
-            is_looking: false,
+            look: (None, Look::default()),
             step: 0,
             drawn: None,
             photos: Vec::new(),
@@ -176,6 +177,7 @@ impl<'a> Loop<'a> {
             seconds,
             size: self.front.size,
             moments,
+            renderer: self.painter.renderer(),
         };
         let mut wishes = self.front.screens.frame(&glance);
         wishes.drawn = self.drawn;
@@ -185,9 +187,10 @@ impl<'a> Loop<'a> {
         if let Some(place) = seen.pointer {
             self.window.move_pointer([place.x as i32, place.y as i32]);
         }
-        if self.is_looking != seen.is_looking {
-            self.is_looking = seen.is_looking;
-            self.window.set_pointer(if self.is_looking { Pointer::Held } else { Pointer::Free });
+        let look = (seen.game.map(|game| Arc::as_ptr(game) as usize), seen.look);
+        if self.look != look {
+            self.look = look;
+            seen.game.inspect(|game| game.cursors.show(self.window, seen.look));
         }
     }
 

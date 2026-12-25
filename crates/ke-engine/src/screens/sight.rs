@@ -1,9 +1,10 @@
 use std::sync::Arc;
+use std::time::Instant;
 
 use ke_assets::{Assets, Model, Priority};
 use ke_frame::{Camera, Instance, ObjectId, Snapshot};
-use ke_math::{Vec2, Vec3};
-use ke_render::Shot;
+use ke_math::{Segment, Vec2, Vec3};
+use ke_render::{Renderer, Shot};
 use ke_ui::Sight;
 
 use super::bodies::Bodies;
@@ -24,13 +25,15 @@ pub struct Scene {
 const FARTHEST: f32 = 2.0;
 
 impl Scene {
-    /// The world at a moment between the last two steps. `None` without a world.
-    pub fn new(moments: &Moments, fraction: f32) -> Option<Self> {
+    /// The world at a moment between the last two steps of the game, or without a clock after the last one. It is seen a step
+    /// late, so that there is always a step to go to. `None` without a world.
+    pub fn new(moments: &Moments, now: Option<Instant>) -> Option<Self> {
         let after = moments.now.world.clone()?;
-        let before = moments.before.world.as_ref().map(|world| &world.snapshot);
         // Another area has nothing to do with the one before.
-        let before = before.filter(|before| before.area.layout == after.snapshot.area.layout);
+        let before = moments.before.as_ref().filter(|before| before.area.layout == after.snapshot.area.layout);
         let before = before.unwrap_or(&after.snapshot).clone();
+        let passed = |now: Instant| now.saturating_duration_since(after.since).as_secs_f32();
+        let fraction = now.map_or(1.0, |now| (passed(now) / after.lasts.as_secs_f32()).min(1.0));
         Some(Self { before, after, fraction, camera: Camera::default() })
     }
 
@@ -71,9 +74,17 @@ fn find(snapshot: &Snapshot, object: ObjectId) -> Option<&Instance> {
 #[derive(Debug)]
 pub struct View<'a> {
     pub scene: &'a Scene,
+    /// Whoever has drawn the last picture knows where everything was in it. Without a window nobody has.
+    pub renderer: Option<&'a Renderer>,
     pub bodies: &'a Bodies,
     pub assets: &'a Assets,
+    pub leader: ObjectId,
+    /// Width and height of the display in pixels.
+    pub size: [u32; 2],
 }
+
+/// How far away something can be to be pointed at, in metres.
+const SIGHT: f32 = 200.0;
 
 impl View<'_> {
     /// A place in the space of an object's model, in that of the area.
@@ -93,6 +104,9 @@ impl Sight for View<'_> {
     }
 
     fn middle(&self, object: ObjectId) -> Option<Vec3> {
+        if let Some(renderer) = self.renderer {
+            return renderer.middle(object);
+        }
         let handle = self.assets.handle::<Model>(self.scene.instance(object)?.model.as_str());
         let Some(model) = self.assets.get(handle).shown() else {
             self.assets.ask(handle, Priority::Now);
@@ -102,6 +116,9 @@ impl Sight for View<'_> {
     }
 
     fn node(&self, object: ObjectId, name: &str) -> Option<Vec3> {
+        if let Some(renderer) = self.renderer {
+            return renderer.node(object, name);
+        }
         let instance = self.scene.instance(object)?;
         let models = [instance.model].into_iter().chain(instance.attachments.iter().map(|part| part.model));
         models.into_iter().find_map(|model| {
@@ -110,7 +127,11 @@ impl Sight for View<'_> {
         })
     }
 
-    fn object_at(&self, _: Vec2) -> Option<ObjectId> {
-        None
+    fn object_at(&self, pixel: Vec2) -> Option<ObjectId> {
+        let camera = Sight::camera(self)?;
+        let half = Vec2::new(self.size[0] as f32, self.size[1] as f32) / 2.0;
+        let [right, down] = ((pixel - half) / half.y * (camera.field_of_view / 2.0).to_radians().tan()).to_array();
+        let way = camera.forward + camera.forward.cross(camera.up) * right - camera.up * down;
+        self.renderer?.object_at(Segment { from: camera.eye, to: camera.eye + way * SIGHT }, self.leader)
     }
 }

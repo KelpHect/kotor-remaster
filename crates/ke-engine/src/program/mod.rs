@@ -3,6 +3,7 @@
 //! It runs on the thread of the game, or wherever a test or a tool calls it. It never waits for the disk: files are read and
 //! written by background threads, and what they bring is taken in at the start of a step.
 
+mod hearing;
 mod loading;
 mod playlist;
 mod saving;
@@ -30,11 +31,13 @@ use ke_play::{Files, Journey, PlayError, Session};
 use crate::exchange::{Moment, Wishes, WorldNow};
 use crate::failure::Failure;
 use crate::folders::Folders;
+use crate::host::STEP;
 use crate::installs::Places;
 use crate::kept::Keeper;
 use crate::open_game::OpenGame;
 use crate::pace::Pace;
 use crate::speakers::Speakers;
+use hearing::Hearing;
 use loading::Hints;
 use playlist::Playlist;
 use saving::{Place, Shelf};
@@ -76,16 +79,18 @@ pub struct Program {
     commands: Vec<Command>,
     /// What tools want the program to do in the next step.
     asked: Vec<ProgramCommand>,
-    /// How many steps it has made.
+    /// How many steps it has made, and when the last one was due.
     steps: u64,
+    due: Instant,
+    /// The part of the game's next step that has passed.
+    time: f32,
     view: Arc<ProgramView>,
     play: Arc<InterfaceView>,
     world: Option<WorldNow>,
     notices: Vec<Notice>,
     /// A saved game waits for the picture of the world.
     photo: Option<SyncSender<Capture>>,
-    /// What the speakers were told last.
-    mode: SoundMode,
+    hearing: Hearing,
     /// What the next step tells the speakers.
     sounds: Vec<SoundEvent>,
     is_ending: bool,
@@ -150,12 +155,14 @@ impl Program {
             commands: Vec::new(),
             asked: Vec::new(),
             steps: 0,
+            due: Instant::now(),
+            time: 0.0,
             view: Arc::default(),
             play: Arc::default(),
             world: None,
             notices: Vec::new(),
             photo: None,
-            mode: SoundMode::default(),
+            hearing: Hearing::default(),
             sounds: Vec::new(),
             is_ending: false,
             workers,
@@ -187,6 +194,12 @@ impl Program {
         &self.view
     }
 
+    /// The movie that is on: one of the program or one of the running game.
+    pub fn movie(&self) -> Option<String> {
+        let own = self.view.movie.as_ref().map(|movie| movie.name.clone());
+        own.or_else(|| self.play.movie.as_ref().map(|movie| movie.name.to_string()))
+    }
+
     /// The game whose files are open.
     pub fn game(&self) -> Option<&Arc<OpenGame>> {
         self.game.as_ref()
@@ -213,8 +226,9 @@ impl Program {
 
     /// Does what a sixtieth of a second brings, and gives what can be seen after it.
     pub fn step(&mut self, wishes: Wishes, due: Instant) -> Result<Moment, Failure> {
-        let Wishes { movement, heading, commands, program, sounds, is_away, is_covered, drawn } = wishes;
+        let Wishes { movement, heading, commands, program, sounds, hum, is_away, is_covered, drawn } = wishes;
         self.steps += 1;
+        self.due = due;
         // Those who asked for it in an earlier step have handed over the picture of the world by now.
         if let Some(list) = self.shelf.as_mut().and_then(|shelf| shelf.take_list(self.pace)) {
             self.show(|view| view.saves = list);
@@ -224,7 +238,8 @@ impl Program {
         }
         self.go_on(StepInput { movement, heading, commands, ..StepInput::default() }, drawn)?;
         self.sounds.extend(sounds.iter().map(|sound| SoundEvent::Interface(sound.0)));
-        self.set_mode(is_away, is_covered);
+        self.hearing.set_mode(self.covering_sound(is_away, is_covered), &mut self.sounds);
+        self.hearing.set_hum(hum, &mut self.sounds);
         if let Some(speakers) = &self.speakers {
             speakers.report();
             speakers.audio.step(self.session.world.clock.step(), std::mem::take(&mut self.sounds));
@@ -374,8 +389,7 @@ impl Program {
     fn enter(&mut self, game: OpenGame, all: Vec<Install>) -> Result<(), Failure> {
         let kept = self.keeper.now.of(game.game()).clone();
         // The sound of the other game ends before a new one begins.
-        self.speakers = None;
-        self.mode = SoundMode::default();
+        (self.speakers, self.hearing) = (None, Hearing::default());
         if !self.wanted.is_silent && self.pace == Pace::Live {
             self.speakers = Some(Arc::new(Speakers::start(&game, &kept.settings.sound)?));
         }
@@ -415,6 +429,7 @@ impl Program {
             self.sounds.push(SoundEvent::LeaveArea);
         }
         (self.session, self.play) = (Session::default(), Arc::default());
+        self.hearing.forget_game();
         self.workers.step_back();
         self.sounds.push(SoundEvent::Music(MusicChange::Loading(None)));
         self.sounds.push(SoundEvent::Music(MusicChange::Menu(ResRef::new(music))));
@@ -425,7 +440,7 @@ impl Program {
     /// Starts a new game in a module.
     fn begin_game(&mut self, module: ResRef) {
         let Some(game) = &self.game else { return };
-        let files = Files::with_texts(game.install.clone(), game.texts.clone());
+        let files = game.files();
         let seed = match self.pace {
             Pace::Live => SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |time| time.subsec_nanos()),
             Pace::Stepped => 1,
@@ -453,7 +468,7 @@ impl Program {
     fn restore(&mut self, save: Result<Save, LoadError>) {
         match (save, &self.game) {
             (Ok(save), Some(game)) => {
-                let files = Files::with_texts(game.install.clone(), game.texts.clone());
+                let files = game.files();
                 self.travel(saving::module(&save), move || saving::resume(save, files));
             }
             (Err(error), _) => ke_log::error!("the saved game can't be loaded: {error}"),
@@ -547,8 +562,17 @@ impl Program {
 
     /// Makes a step of the game, and leaves the module when the party does.
     fn play(&mut self, mut input: StepInput) -> Result<(), Failure> {
+        // After a defeat the time goes slower and slower (K1 0x005f7330). Whatever the player wants meanwhile waits for the next
+        // step.
+        self.commands.append(&mut input.commands);
+        self.time += self.speed();
+        if self.time < 1.0 {
+            return Ok(());
+        }
+        self.time -= 1.0;
         input.commands.append(&mut self.commands);
         self.step_world(&input)?;
+        self.note_movie();
         if self.session.output().save {
             self.save(Place::Automatic, "");
         }
@@ -573,10 +597,27 @@ impl Program {
         Ok(())
     }
 
+    /// How fast the time of the game goes, where 1 is as fast as the clock.
+    fn speed(&self) -> f32 {
+        self.play.ending.map_or(1.0, |ending| ending.speed).clamp(0.05, 1.0)
+    }
+
+    /// Remembers the movies that the player sees while playing, which the main menu shows again.
+    fn note_movie(&mut self) {
+        let (Some(movie), Some(game)) = (&self.play.movie, &self.game) else { return };
+        let (name, game) = (movie.name.to_string(), game.game());
+        if !self.view.seen_movies.contains(&name) {
+            self.keeper.now.of_mut(game).seen_movies.insert(name.clone());
+            self.show(|view| {
+                view.seen_movies.insert(name);
+            });
+        }
+    }
+
     fn step_world(&mut self, input: &StepInput) -> Result<(), Failure> {
         self.session.step(input)?;
         let output = self.session.output();
-        self.sounds.extend(output.sounds.iter().cloned());
+        self.hearing.take_in(&output.sounds, &mut self.sounds);
         self.notices.extend(output.notices.iter().cloned());
         self.observe();
         Ok(())
@@ -588,7 +629,12 @@ impl Program {
         if let Some(content) = self.session.files().and_then(Files::content) {
             let world = &self.session.world;
             self.play = Arc::new(view(world, content, output));
-            self.world = Some(WorldNow { snapshot: Arc::new(snapshot(world, content)), content: Arc::clone(content) });
+            self.world = Some(WorldNow {
+                since: self.due,
+                lasts: STEP.div_f32(self.speed()),
+                snapshot: Arc::new(snapshot(world, content)),
+                content: Arc::clone(content),
+            });
         }
     }
 
@@ -616,19 +662,15 @@ impl Program {
         self.show(|view| view.settings = settings);
     }
 
-    /// Tells the speakers what may be heard now.
-    fn set_mode(&mut self, is_away: bool, is_covered: bool) {
-        let mode = match self.stage {
-            _ if is_away => SoundMode::Away,
-            _ if self.playlist.now().is_some() => SoundMode::Movie,
-            Stage::Playing if is_covered => SoundMode::Screen,
-            Stage::Playing if self.play.paused => SoundMode::Paused,
-            Stage::Playing => SoundMode::Playing,
-            _ => SoundMode::Screen,
-        };
-        if self.mode != mode {
-            self.mode = mode;
-            self.sounds.push(SoundEvent::Mode(mode));
+    /// What may be heard now when something covers the game or takes its place.
+    fn covering_sound(&self, is_away: bool, is_covered: bool) -> Option<SoundMode> {
+        match self.stage {
+            _ if is_away && self.view.settings.sound.mute_in_background => Some(SoundMode::Away),
+            _ if self.playlist.now().is_some() || self.play.movie.is_some() => Some(SoundMode::Movie),
+            Stage::Playing if is_covered => Some(SoundMode::Screen),
+            Stage::Playing if self.play.paused => Some(SoundMode::Paused),
+            Stage::Playing => None,
+            _ => Some(SoundMode::Screen),
         }
     }
 

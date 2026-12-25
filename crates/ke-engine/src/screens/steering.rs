@@ -67,6 +67,9 @@ impl Steering {
             return Self { movement, turn: turn.clamp(-1.0, 1.0), ..Self::default() };
         }
         let mouse = -controls.mouse()[0] as f32 / COUNTS * (10.0 + 0.45 * f32::from(settings.mouse.sensitivity));
+        // The main button makes the leader go where the player looks (K1 0x006227e0).
+        let goes = controls.is_pressed() && movement.y >= 0.0;
+        let movement = if goes { Vec2::new(movement.x, 1.0).normalize() } else { movement };
         Self { movement, turn: turn.clamp(-1.0, 1.0), mouse, is_looking }
     }
 }
@@ -90,7 +93,7 @@ const EDGE: f32 = 0.001;
 
 #[cfg(test)]
 mod tests {
-    use ke_platform::{Event, Key};
+    use ke_platform::{Event, Key, MouseButton};
 
     use super::*;
 
@@ -133,6 +136,8 @@ mod tests {
         assert_eq!(steer(&[&moved[..], &[Event::KeyDown(CONTROL)]].concat(), &settings), looks);
         settings.gameplay.mouse_look = true;
         assert_eq!(steer(&moved, &settings), looks);
+        let goes = steer(&[&moved[..], &[Event::ButtonDown(MouseButton::Left)]].concat(), &settings);
+        assert_eq!(goes, Steering { movement: Vec2::Y, ..looks });
         assert_eq!(steer(&[&moved[..], &[Event::KeyDown(CONTROL)]].concat(), &settings), Steering::default());
     }
 }

@@ -14,6 +14,8 @@ pub struct Controls {
     pointer: Option<Vec2>,
     /// How far the mouse has moved since the last frame, in its own counts.
     mouse: [i32; 2],
+    /// The main button of the mouse is down.
+    is_pressed: bool,
     pad: Pad,
     /// The buttons of the controller that are down, and when each of them repeats.
     held: Vec<(PadButton, f32)>,
@@ -62,6 +64,7 @@ impl Default for Controls {
             is_focused: true,
             pointer: None,
             mouse: [0; 2],
+            is_pressed: false,
             pad: Pad::default(),
             held: Vec::new(),
         }
@@ -85,6 +88,11 @@ impl Controls {
 
     pub fn mouse(&self) -> [i32; 2] {
         self.mouse
+    }
+
+    /// Whether the main button of the mouse is down.
+    pub fn is_pressed(&self) -> bool {
+        self.is_pressed
     }
 
     pub fn pad(&self) -> Pad {
@@ -115,9 +123,13 @@ impl Controls {
                     self.mouse = [self.mouse[0] + x, self.mouse[1] + y];
                     None
                 }
-                Event::ButtonDown(button) if button == main => Some(Input::ButtonDown),
+                Event::ButtonDown(button) if button == main => {
+                    self.is_pressed = true;
+                    Some(Input::ButtonDown)
+                }
                 Event::ButtonDown(button) if button == other => Some(Input::RightButtonDown),
                 Event::ButtonUp(button) if button == main => {
+                    self.is_pressed = false;
                     // K1 0x00405190: a movie ends when the button comes up.
                     deeds.skips = true;
                     Some(Input::ButtonUp)
@@ -139,7 +151,7 @@ impl Controls {
                     self.is_focused = is_focused;
                     if !is_focused {
                         // Nobody tells when they come up while another window is in front.
-                        self.keys = [false; 256];
+                        (self.keys, self.is_pressed) = ([false; 256], false);
                     }
                     None
                 }

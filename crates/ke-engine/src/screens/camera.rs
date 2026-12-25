@@ -2,9 +2,10 @@ use ke_formats::area::Are;
 use ke_formats::{ResId, ResRef, ResType};
 use ke_frame::{Camera, Instance};
 use ke_game::Content;
-use ke_math::Vec3;
+use ke_math::{Segment, Vec3};
 
 use super::steering::Steering;
+use super::walls::Walls;
 
 /// The camera behind the leader, which the player turns. It lives between the pictures and not in the game, so it answers at
 /// once (K1 0x0063bcb0).
@@ -16,6 +17,8 @@ pub struct FreeCamera {
     heading: f32,
     /// How fast it turns, in degrees per second against the clock.
     speed: f32,
+    /// Where it was in the last picture.
+    eye: Option<Vec3>,
 }
 
 /// Where the camera is: a row of `camerastyle.2da`, which the area names.
@@ -35,6 +38,7 @@ struct Style {
 pub struct Followed<'a> {
     pub area: ResRef,
     pub content: &'a Content,
+    pub walls: &'a Walls,
     /// How the leader is drawn, if it is.
     pub leader: Option<&'a Instance>,
     /// Where the leader stands in this picture.
@@ -63,11 +67,20 @@ impl FreeCamera {
             // Whoever arrives somewhere is seen from behind.
             let ahead = leader.place.turn * Vec3::Y;
             (self.area, self.speed, self.heading) = (followed.area, 0.0, ahead.y.atan2(ahead.x));
+            self.eye = None;
         }
         self.turn(steering, seconds);
         let style = Style::of(followed.area, followed.content);
         let ahead = Vec3::new(self.heading.cos(), self.heading.sin(), 0.0);
-        let eye = followed.place - ahead * style.distance + Vec3::Z * (followed.head + style.height);
+        let head = followed.place + Vec3::Z * followed.head;
+        // Where something has pushed it nearer, it goes back bit by bit: half of the way in a sixtieth of a second (K1
+        // 0x006398f0).
+        let distance = self.eye.map_or(style.distance, |eye| {
+            let last = (eye - head).truncate().length();
+            style.distance + (last - style.distance) * 0.5_f32.powf(seconds * 60.0)
+        });
+        let eye = keep_clear(head, head - ahead * distance + Vec3::Z * style.height, followed.walls);
+        self.eye = Some(eye);
         let (sin, cos) = style.down.to_radians().sin_cos();
         Camera {
             eye,
@@ -92,6 +105,23 @@ impl FreeCamera {
         }
         self.heading = (self.heading + (turned + steering.mouse).to_radians()).rem_euclid(std::f32::consts::TAU);
     }
+}
+
+/// How much room the camera needs on each side, in metres (K1 0x007a241c).
+const SPACE: f32 = 0.35;
+
+/// Keeps the camera out of walls: four lines go from the head of the leader past it, on both sides, above and below. The one
+/// that is cut off most pushes it nearer, and a little up (K1 0x0063b050).
+fn keep_clear(head: Vec3, eye: Vec3, walls: &Walls) -> Vec3 {
+    let away = eye - head;
+    let side = Vec3::new(-away.y, away.x, 0.0).normalize_or_zero();
+    let cut = |aside: Vec3| {
+        let to = eye + aside * SPACE;
+        Some(walls.end(Segment { from: head, to })?.distance(to))
+    };
+    let Some(cut) = [side, -side, Vec3::Z, -Vec3::Z].into_iter().filter_map(cut).reduce(f32::max) else { return eye };
+    let share = cut / away.length();
+    eye - away * share + Vec3::Z * share * (SPACE + 0.15)
 }
 
 impl Style {
@@ -124,13 +154,19 @@ mod tests {
 
     #[test]
     fn it_stands_behind_whoever_arrives_and_turns_around_it() {
-        let content = Content::new(Game::K1);
+        let (content, walls) = (Content::new(Game::K1), Walls::default());
         // Models look along +Y, so this one looks to the west.
         let west = Place { position: Vec3::ZERO, turn: Quat::from_rotation_z(FRAC_PI_2) };
         let leader = Instance { place: west, ..Instance::default() };
         let area = ResRef::new("yard").expect("short");
-        let followed =
-            Followed { area, content: &content, leader: Some(&leader), place: Vec3::new(1.0, 2.0, 0.5), head: 1.5 };
+        let followed = Followed {
+            area,
+            content: &content,
+            walls: &walls,
+            leader: Some(&leader),
+            place: Vec3::new(1.0, 2.0, 0.5),
+            head: 1.5,
+        };
         let mut camera = FreeCamera::default();
         let seen = camera.follow(&followed, &Steering::default(), 0.1);
         assert!((camera.heading() - PI).abs() < 1e-5, "{}", camera.heading());
@@ -141,6 +177,26 @@ mod tests {
         let mouse = Steering { mouse: -180.0, ..Steering::default() };
         let seen = camera.follow(&Followed { leader: None, ..followed }, &mouse, 0.1);
         assert!(seen.eye.distance(Vec3::new(-2.2, 2.0, 2.45)) < 1e-4, "{seen:?}");
+    }
+
+    #[test]
+    fn a_wall_behind_the_leader_pushes_it_nearer() {
+        // A wall across the way to the south, 2 metres behind the leader.
+        let corner = |x, z| Vec3::new(x, -2.0, z);
+        let walls = Walls::new(vec![[corner(9.0, -9.0), corner(-9.0, -9.0), corner(0.0, 20.0)]]);
+        let content = Content::new(Game::K1);
+        let leader = Instance::default();
+        let area = ResRef::new("yard").expect("short");
+        let (place, head) = (Vec3::ZERO, 1.5);
+        let followed = Followed { area, content: &content, walls: &walls, leader: Some(&leader), place, head };
+        let mut camera = FreeCamera::default();
+        let still = Steering::default();
+        let near = (0..60).map(|_| camera.follow(&followed, &still, 1.0 / 60.0).eye).last().expect("sixty pictures");
+        assert!((-2.0..-1.0).contains(&near.y) && near.z > 1.95, "{near:?}");
+        // Then the leader goes away from it.
+        let place = Vec3::new(0.0, 9.0, 0.0);
+        let far = (0..60).map(|_| camera.follow(&Followed { place, ..followed }, &still, 1.0 / 60.0).eye).last();
+        assert!(far.expect("sixty pictures").distance(Vec3::new(0.0, 5.8, 1.95)) < 0.01, "{far:?}");
     }
 
     #[test]

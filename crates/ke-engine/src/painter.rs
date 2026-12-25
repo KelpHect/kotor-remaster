@@ -39,6 +39,11 @@ impl Painter {
         self.graph.watch_shaders(background);
     }
 
+    /// Whoever draws the open game.
+    pub fn renderer(&self) -> Option<&Renderer> {
+        self.renderer.as_ref().map(|(_, renderer)| renderer)
+    }
+
     /// Whether everything that the last picture should have shown was there.
     pub fn is_complete(&self) -> bool {
         self.renderer.as_ref().is_some_and(|(_, renderer)| renderer.is_complete())

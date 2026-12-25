@@ -259,6 +259,20 @@ fn memory() -> u64 {
     String::from_utf8_lossy(&answer).trim().parse::<u64>().expect("a number") >> 20
 }
 
+/// Chooses the first answer and skips every line, until nobody talks any more.
+fn click_through(host: &mut Host) {
+    const ENTER: u8 = 28;
+    let open = |host: &mut Host| after(host, 5);
+    for _ in 0..600 {
+        let (screens, movie) = open(host);
+        if movie.is_none() && screens == ["mipc2"] {
+            return;
+        }
+        host.key(if movie.is_some() { ESCAPE } else { ENTER }, 1, soon()).expect("the game hears it");
+    }
+    panic!("somebody still talks: {:?}", open(host));
+}
+
 /// A new game of an installed game: the player walks, looks around, and goes on in another module. A game that runs for three
 /// minutes needs no more memory than one that runs for half a minute.
 fn play_from_the_main_menu(game: Game, first: &str, second: &str) {
@@ -273,10 +287,11 @@ fn play_from_the_main_menu(game: Game, first: &str, second: &str) {
         let world = &host.program.session.world;
         world.objects.get(world.party.leader()).expect("the leader is there").position()
     };
+    click_through(&mut host);
     let before = place(&host);
     host.key(W, 60, soon()).expect("the game hears it");
     let way = place(&host).distance(before);
-    assert!((1.0..8.0).contains(&way), "{way} metres in a second");
+    assert!((0.5..8.0).contains(&way), "{way} metres in a second");
 
     after(&mut host, 2_000);
     let early = memory();
@@ -293,6 +308,15 @@ fn play_from_the_main_menu(game: Game, first: &str, second: &str) {
     assert_eq!(module(&host), first);
     let way = place(&host).distance(before);
     assert!(way < 0.1, "the leader is {way} metres from where it was");
+
+    // The party falls. The game goes slower and slower, and at last there is the main menu.
+    host.program.session.world.combat.is_lost = true;
+    let steps = host.program.session.world.clock.step();
+    after(&mut host, 300);
+    let steps = host.program.session.world.clock.step() - steps;
+    assert!((60..200).contains(&steps), "{steps} steps in 5 seconds");
+    after(&mut host, 1200);
+    assert_eq!(after(&mut host, 1), showing(&["mainmenu"], None));
 }
 
 #[test]

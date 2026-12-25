@@ -375,6 +375,11 @@ impl Figure {
         Some(self.place * body.nodes()[body.skeleton().find_node(name)?])
     }
 
+    /// The same by the place of the node in the model.
+    pub(crate) fn node(&self, node: usize) -> Option<Affine3> {
+        self.body.as_ref()?.nodes().get(node).map(|node| self.place * *node)
+    }
+
     /// How much larger it is than made.
     pub(crate) fn scale(&self) -> f32 {
         self.place.matrix3.x_axis.length()

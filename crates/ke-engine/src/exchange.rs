@@ -7,13 +7,13 @@ use std::mem;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ke_frame::{Command, InterfaceView, Notice, ProgramCommand, ProgramView, Snapshot};
 use ke_game::Content;
 use ke_graph::Capture;
 use ke_math::Vec2;
-use ke_ui::Sound;
+use ke_ui::{Hum, Sound};
 
 use crate::front::Front;
 use crate::open_game::OpenGame;
@@ -39,9 +39,12 @@ pub struct Moment {
     pub photo: Option<SyncSender<Capture>>,
 }
 
-/// The world after a step.
+/// The world after a step of the game.
 #[derive(Clone, Debug)]
 pub struct WorldNow {
+    /// When the step was due, and how long it takes until the next one. The time of a game can go slower than the clock.
+    pub since: Instant,
+    pub lasts: Duration,
     pub snapshot: Arc<Snapshot>,
     /// The files of the module in which the party is.
     pub content: Arc<Content>,
@@ -50,9 +53,9 @@ pub struct WorldNow {
 /// What the screens know of the last steps.
 #[derive(Clone, Debug)]
 pub struct Moments {
-    /// The last moment but one.
-    pub before: Moment,
     pub now: Moment,
+    /// The world before the last step of the game.
+    pub before: Option<Arc<Snapshot>>,
     /// What the player is told of all steps since the last picture.
     pub notices: Vec<Notice>,
     /// Those who want a picture of the world.
@@ -67,8 +70,9 @@ pub struct Wishes {
     pub heading: f32,
     pub commands: Vec<Command>,
     pub program: Vec<ProgramCommand>,
-    /// Sounds of the screens.
+    /// Sounds of the screens, and one that is heard all the time.
     pub sounds: Vec<Sound>,
+    pub hum: Option<Hum>,
     /// The player works with another window.
     pub is_away: bool,
     /// A page of the menu covers the world.
@@ -108,14 +112,22 @@ impl Moment {
 impl Moments {
     /// The start of the program.
     pub fn first(due: Instant) -> Self {
-        Self { before: Moment::first(due), now: Moment::first(due), notices: Vec::new(), photos: Vec::new() }
+        Self { now: Moment::first(due), before: None, notices: Vec::new(), photos: Vec::new() }
     }
 
     /// Goes on to the next moment.
     pub fn push(&mut self, mut next: Moment) {
         self.notices.append(&mut next.notices);
         self.photos.extend(next.photo.take());
-        self.before = mem::replace(&mut self.now, next);
+        let before = mem::replace(&mut self.now, next).world;
+        // The program goes on without a step of the game while that is slow or waits.
+        let is_same = match (&before, &self.now.world) {
+            (Some(before), Some(now)) => Arc::ptr_eq(&before.snapshot, &now.snapshot),
+            _ => false,
+        };
+        if !is_same {
+            self.before = before.map(|world| world.snapshot);
+        }
     }
 
     /// Takes them out for a picture. What the player is told now isn't told again.
