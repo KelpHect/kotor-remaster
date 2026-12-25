@@ -182,7 +182,7 @@ impl Rules {
                 }
                 Property::DamageResistance { types, amount } => {
                     let weak_to = DamageTypes::NONE;
-                    kinds.push(EffectKind::DamageResistance { types, amount, left: None, weak_to });
+                    kinds.push(EffectKind::DamageResistance { types, amount, left: None, weak_to, is_shield: false });
                 }
                 Property::BonusFeat(feat) => kinds.push(EffectKind::BonusFeat(feat)),
                 Property::Save { save, amount } => {

@@ -3,8 +3,11 @@ use crate::class::{Class, SharedTables, read_classes};
 use crate::experience::Rewards;
 use crate::feat::{Feat, read_feats};
 use crate::power::{ForceCosts, Power, read_powers, recommended_power};
+use crate::profile::Profile;
 use crate::property::{Property, PropertyTables, RawProperty};
 use crate::recovery::Recovery;
+use crate::scaling::{Balance, read_balances};
+use crate::shield::{EnergyShield, read_shields};
 use crate::skill::{SkillRule, read_skills};
 use crate::table::{Source, Table, TableError};
 use crate::{Abilities, Ability, AlignmentGroup, BaseItemId, ClassId, DamageBonus, FeatId, PowerId, Race, Skill};
@@ -13,6 +16,7 @@ use ke_formats::{Game, TwoDa};
 /// The rules of one game, read from its tables.
 #[derive(Clone, Debug)]
 pub struct Rules {
+    pub(crate) profile: &'static Profile,
     classes: Vec<Class>,
     feats: Vec<Option<Feat>>,
     skills: [SkillRule; Skill::ALL.len()],
@@ -26,6 +30,9 @@ pub struct Rules {
     experience: Vec<u32>,
     pub(crate) rewards: Rewards,
     pub(crate) recovery: Recovery,
+    /// The rows of `autobalance.2da`, which only K2 has.
+    pub(crate) balances: Vec<Balance>,
+    pub(crate) shields: Vec<EnergyShield>,
 }
 
 impl Rules {
@@ -59,6 +66,7 @@ impl Rules {
             (0..experience.rows()).map(|row| column.int(row) as u32).collect()
         };
         Ok(Self {
+            profile: Profile::of(game),
             skills: read_skills(&skill_table)?,
             powers: read_powers(&source.table("spells")?, &levels)?,
             base_items: read_base_items(&source.table("baseitems")?)?,
@@ -67,6 +75,8 @@ impl Rules {
             force_costs: ForceCosts::read(&source.table("forceadjust")?)?,
             rewards: Rewards::read(game, &mut source)?,
             recovery: Recovery::read(game, &mut source)?,
+            balances: read_balances(&mut source)?,
+            shields: read_shields(&mut source)?,
             classes,
             feats,
             experience,

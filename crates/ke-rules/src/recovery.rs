@@ -1,5 +1,5 @@
 use crate::table::{Source, TableError};
-use crate::{Ability, AlignmentGroup, Creature, EffectKind, FeatId, Form, Pool, Skill};
+use crate::{Ability, Creature, EffectKind, FeatId, Form, Pool, Skill};
 use ke_formats::{Game, TwoDa};
 
 /// How members of the party get points back by themselves.
@@ -67,8 +67,6 @@ pub struct Respite {
     pub is_fighting: bool,
     /// Force points beyond the usual limit that effects lend it.
     pub extra_force_points: i32,
-    /// K2: how strong the Force is in the room, from the area's list of rooms.
-    pub room_force: i32,
 }
 
 impl Creature<'_> {
@@ -130,12 +128,7 @@ impl Creature<'_> {
         if self.active_form() == Some(Form::ForceFocus) {
             rate += 0.5;
         }
-        let room = respite.room_force as f32 * rate / 100.0;
-        match self.sheet.alignment.group() {
-            AlignmentGroup::Light => rate + room,
-            AlignmentGroup::Dark => rate - room,
-            AlignmentGroup::Neutral => rate,
-        }
+        rate + self.force_of_room() as f32 * rate / 100.0
     }
 }
 
@@ -152,7 +145,7 @@ mod tests {
         creature(rules, sheet, &Equipment::default(), &[]).recovery(pool, &respite)
     }
 
-    const FIGHTING: Respite = Respite { is_fighting: true, extra_force_points: 0, room_force: 0 };
+    const FIGHTING: Respite = Respite { is_fighting: true, extra_force_points: 0 };
 
     #[test]
     fn in_k1_a_share_of_the_force_comes_back_after_a_fight() {
@@ -182,7 +175,9 @@ mod tests {
         let rules = k2_rules();
         let force = |alignment, room_force| {
             let jedi = Sheet { alignment: crate::Alignment::new(alignment), ..sheet(3, 5) };
-            recovery(&rules, &jedi, Pool::ForcePoints, Respite { room_force, ..Respite::default() })
+            let equipment = Equipment::default();
+            let creature = Creature { room_force, ..creature(&rules, &jedi, &equipment, &[]) };
+            creature.recovery(Pool::ForcePoints, &Respite::default())
         };
         assert_eq!([force(80, 50), force(50, 50), force(20, 50)], [1.5, 1.0, 0.5], "40 points in 40 seconds");
         assert_eq!(force(20, -50), 1.5);

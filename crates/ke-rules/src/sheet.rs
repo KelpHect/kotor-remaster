@@ -22,6 +22,8 @@ pub struct Sheet {
     pub natural_defence: u8,
     pub save_bonuses: SaveBonuses,
     pub growth: Growth,
+    /// K2: Force points that scripts have given it on top of its most.
+    pub bonus_force_points: i32,
 }
 
 /// The levels in one class.
@@ -80,6 +82,7 @@ impl Default for Sheet {
             natural_defence: 0,
             save_bonuses: SaveBonuses::default(),
             growth: Growth::Total { hit_points: 1, force_points: 0 },
+            bonus_force_points: 0,
         }
     }
 }

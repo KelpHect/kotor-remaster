@@ -127,6 +127,16 @@ pub enum Property {
     OnHit(OnHit),
     /// More damage on a critical hit.
     MassiveCritical(DamageBonus),
+    /// K2: its wearer's steps make no sound.
+    SilentSteps,
+    /// K2: a hit destroys a door or a container at once.
+    CutsDoors,
+    /// K2: better at sniper shots.
+    SniperUpgrade,
+    /// K2: better at rapid shots.
+    RapidShotUpgrade,
+    /// K2: leaves its wearer more dexterity.
+    MoreDexterity(i32),
     /// The dice of a creature's own weapon.
     CreatureDamage {
         dice: u8,
@@ -357,6 +367,11 @@ impl PropertyTables {
             60 => Property::LimitGender(subtype.try_into().ok()?),
             61 => Property::LimitSubrace(subtype.try_into().ok()?),
             62 => Property::LimitPerson(subtype),
+            63 => Property::SilentSteps,
+            64 => Property::CutsDoors,
+            66 => Property::SniperUpgrade,
+            67 => Property::RapidShotUpgrade,
+            68 => Property::MoreDexterity(raw_amount),
             69 => Property::LimitAbility { ability: ability()?, score: amount(26) },
             _ => return None,
         })
@@ -443,6 +458,7 @@ mod tests {
         assert_eq!(property(69, 4, 26, 1), Some(Property::LimitAbility { ability, score: 14 }));
         assert_eq!(property(60, 1, 0, 0), Some(Property::LimitGender(1)));
         assert_eq!(property(62, 0, 0, 0), Some(Property::LimitPerson(0)));
+        assert_eq!(property(68, 0, 2, 9), Some(Property::MoreDexterity(9)), "the amount itself");
     }
 
     #[test]

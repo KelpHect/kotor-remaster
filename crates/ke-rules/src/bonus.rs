@@ -1,12 +1,31 @@
-//! What effects add up to. K1 does all of it in 0x004f3fe0, with other rules for each kind of number.
+//! What effects add up to. The original does all of it in one function (K1 0x004f3fe0, K2 0x00582010), with other rules for
+//! each kind of number. The rules are the same in both games, only the limits differ.
 
 use crate::{Ability, Change, Danger, DefencePart, Effect, EffectKind, ItemKey, Opponent, Save, Skill, Source, Strike};
 use crate::{DamageTypes, Versus};
 
-/// What effects add to an ability score: 20 at most, and at least -30.
+/// How much effects can add to a number at most, and take from it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Limit {
+    pub gain: i32,
+    pub loss: i32,
+}
+
+impl Limit {
+    pub const fn both(most: i32) -> Self {
+        Self { gain: most, loss: most }
+    }
+
+    /// The difference, with both sides cut to the limit.
+    pub fn cut(self, gain: i32, loss: i32) -> i32 {
+        gain.min(self.gain) - loss.min(self.loss)
+    }
+}
+
+/// What effects add to an ability score.
 ///
 /// Of increases from one source only the largest counts. Decreases all count.
-pub fn ability_bonus<'a>(effects: impl IntoIterator<Item = &'a Effect>, ability: Ability) -> i32 {
+pub(crate) fn ability_bonus<'a>(effects: impl IntoIterator<Item = &'a Effect>, ability: Ability, limit: Limit) -> i32 {
     let (mut gain, mut loss) = (Tally::default(), 0);
     for effect in effects {
         match effect.kind {
@@ -17,17 +36,18 @@ pub fn ability_bonus<'a>(effects: impl IntoIterator<Item = &'a Effect>, ability:
             _ => {}
         }
     }
-    gain.total().min(20) - loss.min(30)
+    limit.cut(gain.total(), loss)
 }
 
-/// What effects add to an attack roll: 20 at most, and at least -20.
+/// What effects add to an attack roll.
 ///
 /// Every effect for one weapon counts. Of effects for all weapons only the largest of each power does; the item that an
 /// effect comes from makes no difference here.
-pub fn attack_bonus<'a>(
+pub(crate) fn attack_bonus<'a>(
     effects: impl IntoIterator<Item = &'a Effect>,
     strike: Strike,
     opponent: Option<Opponent>,
+    limit: Limit,
 ) -> i32 {
     let (mut gain, mut loss) = (Tally::default(), Tally::default());
     for effect in effects {
@@ -38,33 +58,37 @@ pub fn attack_bonus<'a>(
         let tally = if change == Change::Increase { &mut gain } else { &mut loss };
         tally.keep_largest(if weapon.is_none() { effect.source.spell.map(Key::Spell) } else { None }, amount);
     }
-    gain.total().min(20) - loss.total().min(20)
+    limit.cut(gain.total(), loss.total())
 }
 
-/// What effects add to a saving throw: 20 at most, and at least -20.
+/// What effects add to a saving throw and what they take away, before the limit.
 ///
 /// Of effects from one source only the largest counts. An effect against one danger counts only when that is what the
 /// throw is `against`.
-pub fn save_bonus<'a>(
+pub(crate) fn save_changes<'a>(
     effects: impl IntoIterator<Item = &'a Effect>,
     save: Save,
     against: Option<Danger>,
     opponent: Option<Opponent>,
-) -> i32 {
+) -> (i32, i32) {
     let counts = |of: Option<Save>, danger: Option<Danger>, versus: Versus| {
         of.is_none_or(|of| of == save) && (danger.is_none() || danger == against) && versus.includes(opponent)
     };
-    let (gain, loss) = by_source(effects, |kind| match *kind {
+    by_source(effects, |kind| match *kind {
         EffectKind::Save { change, save, amount, against, versus } if counts(save, against, versus) => {
             Some((change, amount))
         }
         _ => None,
-    });
-    gain.min(20) - loss.min(20)
+    })
 }
 
-/// What effects add to a skill: 30 at most, and at least -30. Of effects from one source only the largest counts.
-pub fn skill_bonus<'a>(effects: impl IntoIterator<Item = &'a Effect>, skill: Skill, opponent: Option<Opponent>) -> i32 {
+/// What effects add to a skill. Of effects from one source only the largest counts.
+pub(crate) fn skill_bonus<'a>(
+    effects: impl IntoIterator<Item = &'a Effect>,
+    skill: Skill,
+    opponent: Option<Opponent>,
+    limit: Limit,
+) -> i32 {
     let (gain, loss) = by_source(effects, |kind| match *kind {
         EffectKind::Skill { change, skill: of, amount, versus }
             if of.is_none_or(|of| of == skill) && versus.includes(opponent) =>
@@ -73,7 +97,7 @@ pub fn skill_bonus<'a>(effects: impl IntoIterator<Item = &'a Effect>, skill: Ski
         }
         _ => None,
     });
-    gain.min(30) - loss.min(30)
+    limit.cut(gain, loss)
 }
 
 /// What effects against everyone change about each part of a creature's defence.
@@ -247,6 +271,7 @@ mod tests {
     const POWER: Source = Source { item: None, spell: Some(12) };
     const NOTHING: Source = Source { item: None, spell: None };
     const DROID: Opponent = Opponent { race: Race::DROID, alignment: AlignmentGroup::Neutral };
+    const LIMIT: Limit = Limit { gain: 20, loss: 30 };
 
     fn strength(change: Change, amount: i32, source: Source) -> Effect {
         Effect { kind: EffectKind::Ability { change, ability: Ability::Strength, amount }, source }
@@ -265,38 +290,39 @@ mod tests {
     #[test]
     fn two_items_add_up_but_one_item_counts_once() {
         let up = |amount, source| strength(Change::Increase, amount, source);
-        assert_eq!(ability_bonus(&[up(2, ITEM), up(3, OTHER_ITEM)], Ability::Strength), 5);
-        assert_eq!(ability_bonus(&[up(2, ITEM), up(3, ITEM)], Ability::Strength), 3);
-        assert_eq!(ability_bonus(&[up(2, POWER), up(4, POWER), up(1, NOTHING), up(1, NOTHING)], Ability::Strength), 6);
-        assert_eq!(ability_bonus(&[up(2, ITEM)], Ability::Wisdom), 0);
+        let bonus = |effects: &[Effect], ability| ability_bonus(effects, ability, LIMIT);
+        assert_eq!(bonus(&[up(2, ITEM), up(3, OTHER_ITEM)], Ability::Strength), 5);
+        assert_eq!(bonus(&[up(2, ITEM), up(3, ITEM)], Ability::Strength), 3);
+        assert_eq!(bonus(&[up(2, POWER), up(4, POWER), up(1, NOTHING), up(1, NOTHING)], Ability::Strength), 6);
+        assert_eq!(bonus(&[up(2, ITEM)], Ability::Wisdom), 0);
     }
 
     #[test]
     fn ability_losses_from_one_source_all_count() {
         let down = |amount| strength(Change::Decrease, amount, POWER);
-        assert_eq!(ability_bonus(&[down(2), down(2), down(3)], Ability::Strength), -7);
+        assert_eq!(ability_bonus(&[down(2), down(2), down(3)], Ability::Strength, LIMIT), -7);
     }
 
     #[test]
     fn ability_changes_have_limits() {
         let many =
             |change| (0..10).map(move |item| strength(change, 5, Source { item: Some(ItemKey(item)), spell: None }));
-        assert_eq!(ability_bonus(&many(Change::Increase).collect::<Vec<_>>(), Ability::Strength), 20);
-        assert_eq!(ability_bonus(&many(Change::Decrease).collect::<Vec<_>>(), Ability::Strength), -30);
+        let bonus = |change| ability_bonus(&many(change).collect::<Vec<_>>(), Ability::Strength, LIMIT);
+        assert_eq!([bonus(Change::Increase), bonus(Change::Decrease)], [20, -30]);
     }
 
     #[test]
     fn a_weapon_bonus_counts_for_its_own_hand() {
         let effects = [attack(2, Some(WeaponPlace::MainHand), ITEM), attack(1, Some(WeaponPlace::MainHand), ITEM)];
-        assert_eq!(attack_bonus(&effects, Strike::MainHand, None), 3, "both properties of the weapon count");
-        assert_eq!(attack_bonus(&effects, Strike::ExtraMainHand, None), 3);
-        assert_eq!(attack_bonus(&effects, Strike::OffHand, None), 0);
+        let bonus = |strike| attack_bonus(&effects, strike, None, LIMIT);
+        assert_eq!(bonus(Strike::MainHand), 3, "both properties of the weapon count");
+        assert_eq!([bonus(Strike::ExtraMainHand), bonus(Strike::OffHand)], [3, 0]);
     }
 
     #[test]
     fn a_power_adds_to_attacks_once_and_items_every_time() {
         let effects = [attack(2, None, POWER), attack(4, None, POWER), attack(1, None, ITEM), attack(1, None, ITEM)];
-        assert_eq!(attack_bonus(&effects, Strike::MainHand, None), 6);
+        assert_eq!(attack_bonus(&effects, Strike::MainHand, None, LIMIT), 6);
     }
 
     #[test]
@@ -309,17 +335,16 @@ mod tests {
             versus: Versus::default(),
         };
         let effects = [Effect { kind, source: ITEM }];
-        assert_eq!(save_bonus(&effects, Save::Will, Some(Danger::Fear), None), 4);
-        assert_eq!(save_bonus(&effects, Save::Will, Some(Danger::Poison), None), 0);
-        assert_eq!(save_bonus(&effects, Save::Will, None, None), 0);
+        let gain = |against| save_changes(&effects, Save::Will, against, None).0;
+        assert_eq!([gain(Some(Danger::Fear)), gain(Some(Danger::Poison)), gain(None)], [4, 0, 0]);
     }
 
     #[test]
     fn a_skill_effect_for_all_skills_counts_for_each() {
         let kind = |change| EffectKind::Skill { change, skill: None, amount: 40, versus: Versus::default() };
         let effects = |change| [Effect { kind: kind(change), source: ITEM }];
-        assert_eq!(skill_bonus(&effects(Change::Increase), Skill::Stealth, None), 30);
-        assert_eq!(skill_bonus(&effects(Change::Decrease), Skill::Repair, None), -30);
+        assert_eq!(skill_bonus(&effects(Change::Increase), Skill::Stealth, None, LIMIT), 20);
+        assert_eq!(skill_bonus(&effects(Change::Decrease), Skill::Repair, None, LIMIT), -30);
     }
 
     #[test]

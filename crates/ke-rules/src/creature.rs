@@ -1,9 +1,11 @@
-use crate::bonus::{ability_bonus, attack_bonus, save_bonus, skill_bonus};
+use crate::bonus::{ability_bonus, attack_bonus, save_changes, skill_bonus};
 use crate::damage::shown_damage;
 use crate::{
-    Ability, BaseItem, Change, DamageTypes, Danger, DefenceBonus, Effect, EffectKind, Equipment, FeatId, Form, Growth,
-    Immunity, Item, LevelDice, Opponent, Race, Rules, Save, Sheet, Skill, Slot, Strike, Wield, is_immune, modifier,
+    Ability, AlignmentGroup, Attack, BaseItem, ClassId, Danger, DefenceBonus, Effect, EffectKind, Equipment, FeatId,
+    Form, Growth, Immunity, Item, LevelDice, Opponent, PowerId, Property, Race, Rules, Save, Scaling, Sheet, Skill,
+    Slot, Strike, Wield, is_immune, modifier,
 };
+use ke_reflect::Reflect;
 
 /// A creature as the rules see it at one moment: what it is, what it wears and what works on it.
 #[derive(Clone, Copy, Debug)]
@@ -18,8 +20,17 @@ pub struct Creature<'a> {
     /// Whether it can't defend itself, because it is stunned, paralysed, asleep or dying.
     pub is_helpless: bool,
     pub is_blind: bool,
-    /// The form it has taken on, which only K2 has.
+    /// The hit points it has now. Without a number it counts as unhurt. Only K2's feat Survival asks for them.
+    pub hit_points: Option<i32>,
+    /// K2: the form it has taken on.
     pub form: Option<Form>,
+    /// K2: whether it only defends itself.
+    pub is_in_total_defence: bool,
+    /// K2: how strong the Force is in the room, from the area's list of rooms. It helps the light side and hinders the
+    /// dark one.
+    pub room_force: i32,
+    /// K2: how the level of the player changes it. Members of the party don't change.
+    pub scaling: Scaling,
 }
 
 /// Whether a creature sees who attacks it.
@@ -33,8 +44,9 @@ pub enum Sight {
 }
 
 /// A creature's defence, with every part it is made of.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 pub struct Defence {
+    /// From its classes and, in K2, from the level of the player.
     pub class: i32,
     pub natural: i32,
     pub armor: i32,
@@ -46,19 +58,28 @@ pub struct Defence {
     pub feat: i32,
     /// What it loses while it can't defend itself.
     pub helpless: i32,
+    /// K2: from its form.
+    pub form: i32,
+    /// K2: from only defending itself.
+    pub total_defence: i32,
+    /// K2: from the power Battle Precognition.
+    pub precognition: i32,
 }
 
 impl Defence {
     /// What an attack has to reach.
     pub fn total(self) -> i32 {
-        let parts = [self.class, self.natural, self.armor, self.shield, self.dexterity, self.dodge, self.deflection];
-        10 + parts.iter().sum::<i32>() + self.feat + self.helpless
+        let worn = self.natural + self.armor + self.shield + self.deflection;
+        let own = self.class + self.dexterity + self.dodge + self.feat + self.helpless;
+        10 + worn + own + self.form + self.total_defence + self.precognition
     }
 }
 
-/// What a creature adds to an attack roll, with every part it is made of.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What a creature adds to an attack roll, with every part it is made of. The screens show only the first six and the feats
+/// for shooting; the others belong to one attack.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 pub struct AttackBonus {
+    /// From its classes and, in K2, from the level of the player.
     pub base: i32,
     /// The penalty for fighting with two weapons, after what feats give back.
     pub two_weapons: i32,
@@ -67,25 +88,60 @@ pub struct AttackBonus {
     pub focus: i32,
     pub dueling: i32,
     pub effects: i32,
+    /// K2: from the feats for shooting.
+    pub targeting: i32,
+    /// From the way of attacking.
+    pub combat_move: i32,
+    /// From a target that is close to a blaster, or that holds one while it is struck.
+    pub distance: i32,
+    /// K2: from its form.
+    pub form: i32,
+    /// K2: from feats that count when others in the party have the same target.
+    pub shared_target: i32,
+    /// K2: from the player's charisma, for his companions.
+    pub charisma: i32,
+    /// K2: from what the attacker's party inspires.
+    pub inspiration: i32,
+    /// K2: what the target's party takes away.
+    pub dread: i32,
 }
 
 impl AttackBonus {
     /// What comes to the roll.
     pub fn total(self) -> i32 {
-        self.base + self.two_weapons + self.ability + self.focus + self.dueling + self.effects
+        let own = self.base + self.two_weapons + self.ability + self.focus + self.dueling + self.effects;
+        let situation = self.targeting + self.combat_move + self.distance + self.form;
+        own + situation + self.shared_target + self.charisma + self.inspiration - self.dread
     }
 }
 
 impl<'a> Creature<'a> {
-    /// A creature of human size that can see and move, without a form.
+    /// A creature of human size that can see and move, and nothing else that is special.
     pub fn new(rules: &'a Rules, sheet: &'a Sheet, equipment: &'a Equipment, effects: &'a [Effect]) -> Self {
-        Self { rules, sheet, equipment, effects, size: 3, is_helpless: false, is_blind: false, form: None }
+        Self {
+            rules,
+            sheet,
+            equipment,
+            effects,
+            size: 3,
+            is_helpless: false,
+            is_blind: false,
+            hit_points: None,
+            form: None,
+            is_in_total_defence: false,
+            room_force: 0,
+            scaling: Scaling::NONE,
+        }
     }
 
-    /// The form that works: one for lightsabers needs one in the right hand. K2 0x005763e0.
-    pub fn active_form(&self) -> Option<Form> {
-        let saber = self.equipment.get(Slot::RightWeapon).is_some_and(|item| item.base.is_lightsaber());
-        self.form.filter(|form| saber || !form.needs_lightsaber())
+    /// Its level, which K2 raises for creatures outside the party. K1 0x005a5fd0, K2 0x006a4e00.
+    pub fn level(&self) -> i32 {
+        self.scaled(self.sheet.level())
+    }
+
+    fn scaled(&self, level: u8) -> i32 {
+        let level = i32::from(level) + self.scaling.level;
+        if level < 0 { 1 } else { level }
     }
 
     /// Whether it has `feat`, learned or from an item. K1 0x005a6630.
@@ -94,14 +150,20 @@ impl<'a> Creature<'a> {
     }
 
     /// The best of three feats that build on each other: 3, 2, 1 or 0 for none.
-    fn feat_rank(&self, line: [FeatId; 3]) -> i32 {
+    pub(crate) fn feat_rank(&self, line: [FeatId; 3]) -> i32 {
         (1..=3).rev().find(|rank| self.has_feat(line[rank - 1])).unwrap_or(0) as i32
+    }
+
+    /// The same for feats with numbers in a row, from `first`.
+    pub(crate) fn rank_from(&self, first: FeatId, count: u16) -> i32 {
+        (1..=count).rev().find(|rank| self.has_feat(FeatId(first.0 + rank - 1))).map_or(0, i32::from)
     }
 
     /// The score of an ability, which is never below 3. K1 0x005a6190.
     pub fn score(&self, ability: Ability) -> i32 {
         let race = self.rules.race_adjustment(self.sheet.race, ability);
-        (i32::from(self.sheet.abilities[ability]) + race + ability_bonus(self.effects, ability)).max(3)
+        let effects = ability_bonus(self.effects, ability, self.rules.profile.limits.ability);
+        (i32::from(self.sheet.abilities[ability]) + race + effects).max(3)
     }
 
     /// What an ability adds to rolls.
@@ -115,9 +177,9 @@ impl<'a> Creature<'a> {
         if self.is_helpless { dexterity.min(0) } else { dexterity }
     }
 
-    /// The bonus to attack rolls from its classes. K1 0x005a60d0.
+    /// The bonus to attack rolls from its classes. K1 0x005a60d0, K2 0x006a6f80.
     pub fn base_attack(&self) -> i32 {
-        self.rules.base_attack(self.sheet)
+        self.rules.base_attack(self.sheet) + self.scaling.attack
     }
 
     /// The item in `slot` and its kind.
@@ -126,32 +188,44 @@ impl<'a> Creature<'a> {
         Some((item, self.rules.base_item(item.base)?))
     }
 
-    /// The most hit points it can have. K1 0x004ed310.
+    /// The most hit points it can have. K1 0x004ed310, K2 0x0057e8c0.
     pub fn max_hit_points(&self) -> i32 {
         let constitution = self.modifier(Ability::Constitution);
-        let level = i32::from(self.sheet.level());
+        let level = self.level();
+        let veteran = if self.has_feat(FeatId::WAR_VETERAN) { 25 } else { 0 };
         // Improved toughness, between the two, takes damage off instead.
         let toughness =
             if self.has_feat(FeatId::MASTER_TOUGHNESS) { 2 } else { i32::from(self.has_feat(FeatId::TOUGHNESS)) };
         match &self.sheet.growth {
             Growth::Levels(levels) => {
-                levels.iter().map(|dice| (i32::from(dice.hit_die) + constitution).max(1) + toughness).sum()
+                let of_level = |dice: &LevelDice| (i32::from(dice.hit_die) + constitution).max(1) + toughness;
+                levels.iter().map(of_level).sum::<i32>() + veteran
             }
             Growth::Total { hit_points, .. } => {
-                let toughness = toughness + if self.has_feat(FeatId::WOOKIEE_TOUGHNESS) { 2 } else { 0 };
-                (hit_points + constitution * level).max(level) + toughness * level
+                let wookiee = [FeatId::WOOKIEE_TOUGHNESS, FeatId::WOOKIEE_TOUGHNESS_2, FeatId::WOOKIEE_TOUGHNESS_3];
+                let wookiee = [0, 2, 3, 4][self.feat_rank(wookiee) as usize];
+                // The player gets the veteran's points once, everyone else for each level.
+                (hit_points + constitution * level).max(level) + (toughness + wookiee + veteran) * level
             }
         }
     }
 
-    /// The most Force points it can have. K1 0x004fd490.
+    /// What its abilities add to its Force points for each level.
+    fn force_modifier(&self) -> i32 {
+        self.rules.profile.force_abilities.iter().map(|ability| self.modifier(*ability)).sum()
+    }
+
+    /// The most Force points it can have. K1 0x004fd490, K2 0x0057eca0.
     pub fn max_force_points(&self) -> i32 {
         if self.sheet.race == Race::DROID {
             return 0;
         }
         let uses_force = |class| self.rules.class(class).is_some_and(|class| class.uses_force);
-        let abilities = self.modifier(Ability::Wisdom) + self.modifier(Ability::Charisma);
-        let mut extra = if self.has_feat(FeatId::FORCE_SENSITIVE) { 40 } else { 0 };
+        let abilities = self.force_modifier();
+        let mut extra = self.sheet.bonus_force_points;
+        if self.has_feat(FeatId::FORCE_SENSITIVE) {
+            extra += 40;
+        }
         for effect in self.effects {
             if let EffectKind::MaxForcePoints(amount) = effect.kind {
                 extra += amount;
@@ -164,13 +238,13 @@ impl<'a> Creature<'a> {
                 }
                 // The levels of a class without the Force give nothing, whatever the abilities say.
                 let levels = levels.iter().filter(|dice| dice.force_die != 0);
-                levels.map(|dice| (i32::from(dice.force_die) + abilities).max(1)).sum::<i32>() + extra
+                (levels.map(|dice| (i32::from(dice.force_die) + abilities).max(1)).sum::<i32>() + extra).max(0)
             }
             Growth::Total { force_points, .. } => {
                 if !self.sheet.classes.iter().any(|entry| uses_force(entry.class)) {
                     return 0;
                 }
-                let level = i32::from(self.sheet.level());
+                let level = self.level();
                 (force_points + abilities * level + extra).max(level)
             }
         }
@@ -179,9 +253,9 @@ impl<'a> Creature<'a> {
     /// The hit points and Force points that it has when it is made, from those that its template or a saved game names.
     /// These leave out what abilities and feats give. K1 0x005afce0.
     pub fn starting_points(&self, hit_points: i32, force_points: i32) -> (i32, i32) {
-        let level = i32::from(self.sheet.level());
+        let level = self.level();
         let hit_bonus = self.modifier(Ability::Constitution) * level;
-        let force_bonus = (self.modifier(Ability::Wisdom) + self.modifier(Ability::Charisma)) * level;
+        let force_bonus = self.force_modifier() * level;
         let (most_hits, most_force) = (self.max_hit_points(), self.max_force_points());
         match &self.sheet.growth {
             Growth::Levels(levels) => {
@@ -207,27 +281,52 @@ impl<'a> Creature<'a> {
         }
     }
 
-    /// Its defence as the character sheet shows it. K1 0x004ed1d0.
+    /// Its defence as the character sheet shows it. K1 0x004ed1d0, K2 0x0057e530.
     pub fn defence(&self) -> Defence {
         self.defence_with(DefenceBonus::new(self.effects), Sight::Seen)
     }
 
-    /// Its defence against one attack. K1 0x005ad0e0.
-    pub fn defence_against(&self, attacker: Opponent, attack: DamageTypes, sight: Sight) -> Defence {
-        let mut bonus = DefenceBonus::versus(self.effects, attacker, attack);
-        if sight != Sight::Seen {
+    /// Its defence against one attack. K1 0x005ad0e0, K2 0x006a5110.
+    pub fn defence_against(&self, attacker: &Creature, attack: &Attack) -> Defence {
+        let types = attacker.attack_types(attack.strike);
+        let mut bonus = DefenceBonus::versus(self.effects, attacker.as_opponent(), types);
+        if attack.sight != Sight::Seen {
             // Effects against some opponents still count for a creature that doesn't see them.
             bonus.dodge -= DefenceBonus::new(self.effects).dodge;
         }
-        self.defence_with(bonus, sight)
+        Defence {
+            form: self.form_defence(attack.is_answered),
+            total_defence: if self.is_in_total_defence { self.total_defence() } else { 0 },
+            precognition: self.precognition(),
+            ..self.defence_with(bonus, attack.sight)
+        }
+    }
+
+    /// What it gains when it only defends itself: more with four levels of a class that lives by not being hit. The
+    /// original looks at the first two classes only. K2 0x006a5110.
+    fn total_defence(&self) -> i32 {
+        let nimble = [ClassId::SCOUNDREL, ClassId::JEDI_SENTINEL, ClassId::WATCHMAN, ClassId::ASSASSIN];
+        let mut classes = self.sheet.classes.iter().take(2);
+        let is_nimble = classes.any(|it| nimble.contains(&it.class) && it.level.saturating_sub(it.drained) >= 4);
+        if is_nimble { 6 } else { 4 }
+    }
+
+    /// K2 0x006a5110.
+    fn precognition(&self) -> i32 {
+        let has_armor = self.worn(Slot::Body).is_some_and(|(_, base)| base.defence > 0);
+        if has_armor || !self.sheet.knows(PowerId::BATTLE_PRECOGNITION) {
+            return 0;
+        }
+        self.modifier(Ability::Wisdom).max(0)
     }
 
     fn defence_with(&self, bonus: DefenceBonus, sight: Sight) -> Defence {
-        let body = self.worn(Slot::Body).map(|(_, base)| base);
-        let limit = body.and_then(|body| body.max_dexterity);
-        let dexterity = limit.map_or(self.dexterity(), |limit| self.dexterity().min(limit.into()));
+        let body = self.worn(Slot::Body);
+        let limit = body.and_then(|(item, base)| Some(i32::from(base.max_dexterity?) + more_dexterity(item)));
+        let dexterity = limit.map_or(self.dexterity(), |limit| self.dexterity().min(limit));
+        let body = body.map(|(_, base)| base);
         Defence {
-            class: self.rules.by_class(self.sheet, |class, level| class.defence_bonus(level)),
+            class: self.rules.by_class(self.sheet, |class, level| class.defence_bonus(level)) + self.scaling.defence,
             natural: i32::from(self.sheet.natural_defence) + bonus.natural,
             armor: body.map_or(0, |body| body.defence.into()) + bonus.armor,
             shield: bonus.shield,
@@ -240,14 +339,20 @@ impl<'a> Creature<'a> {
             deflection: bonus.deflection,
             feat: self.dueling(),
             helpless: if self.is_helpless { -4 } else { 0 },
+            ..Defence::default()
         }
     }
 
-    /// The bonus for fighting with one weapon and an empty left hand, which counts for attack and defence. K1 0x005a9f50.
+    /// The bonus for fighting with one weapon and an empty left hand, which counts for attack and defence. K1 0x005a9f50,
+    /// K2 0x006b6600.
     fn dueling(&self) -> i32 {
-        let one_handed = |base: &BaseItem| matches!(base.wield, Some(Wield::OneHanded | Wield::Pistol));
-        let right = self.worn(Slot::RightWeapon).is_some_and(|(_, base)| one_handed(base));
-        if right && self.equipment.get(Slot::LeftWeapon).is_none() {
+        let is_duelist = match self.equipment.get(Slot::RightWeapon) {
+            Some(_) => self
+                .worn(Slot::RightWeapon)
+                .is_some_and(|(_, base)| matches!(base.wield, Some(Wield::OneHanded | Wield::Pistol))),
+            None => self.rules.profile.duels_with_bare_hands,
+        };
+        if is_duelist && self.equipment.get(Slot::LeftWeapon).is_none() {
             self.feat_rank([FeatId::DUELING, FeatId::ADVANCED_DUELING, FeatId::MASTER_DUELING])
         } else {
             0
@@ -267,32 +372,47 @@ impl<'a> Creature<'a> {
         }
     }
 
-    /// What it adds to an attack roll. Without an `opponent` effects against some opponents are left out. K1 0x005a7ea0,
-    /// and 0x005a7770 for the numbers on the screens.
+    /// What it adds to an attack roll, without what belongs to one attack only. Without an `opponent` effects against some
+    /// opponents are left out. K1 0x005a7ea0 and K2 0x006a93a0, for the screens K1 0x005a7770 and K2 0x006a7db0.
     pub fn attack_bonus(&self, strike: Strike, opponent: Option<Opponent>) -> AttackBonus {
         let weapon = self.weapon(strike);
-        let focus = weapon.and_then(|(_, base)| base.focus_feat).is_some_and(|feat| self.has_feat(feat));
+        let mut focus = i32::from(weapon.and_then(|(_, base)| base.focus_feat).is_some_and(|feat| self.has_feat(feat)));
+        if weapon.is_some_and(|(item, _)| item.base.is_lightsaber()) {
+            focus += self.rank_from(FeatId::SUPERIOR_FOCUS_LIGHTSABER_1, 3);
+        }
         AttackBonus {
             base: self.base_attack(),
             two_weapons: self.two_weapon_penalty(strike),
             ability: self.attack_ability(weapon),
-            focus: focus.into(),
+            focus,
             dueling: self.dueling(),
-            effects: attack_bonus(self.effects, strike, opponent),
+            effects: self.attack_effects(strike, opponent),
+            targeting: if self.is_shooting() { self.rank_from(FeatId::TARGETING_1, 10) } else { 0 },
+            ..AttackBonus::default()
         }
     }
 
-    /// K1 0x005a54f0.
+    pub(crate) fn attack_effects(&self, strike: Strike, opponent: Option<Opponent>) -> i32 {
+        attack_bonus(self.effects, strike, opponent, self.rules.profile.limits.attack)
+    }
+
     fn attack_ability(&self, weapon: Option<(&Item, &BaseItem)>) -> i32 {
         let (strength, dexterity) = (self.modifier(Ability::Strength), self.dexterity());
         match weapon {
             Some((_, base)) if base.is_ranged => dexterity,
-            Some((item, _)) if item.base.is_lightsaber() => strength.max(dexterity),
+            Some((item, base)) if self.has_finesse(item, base) => strength.max(dexterity),
             _ => strength,
         }
     }
 
-    /// K1 0x005a7ea0.
+    /// Whether its dexterity can take the place of its strength with this weapon. K1 0x005a54f0, K2 0x006b8da0.
+    fn has_finesse(&self, item: &Item, base: &BaseItem) -> bool {
+        let saber = self.rules.profile.saber_finesse.is_none_or(|feat| self.has_feat(feat));
+        let melee = matches!(base.wield, Some(Wield::StunBaton | Wield::OneHanded | Wield::TwoHanded));
+        saber && item.base.is_lightsaber() || melee && self.has_feat(FeatId::FINESSE_MELEE_WEAPONS)
+    }
+
+    /// K1 0x005a7ea0, K2 0x006a93a0.
     fn two_weapon_penalty(&self, strike: Strike) -> i32 {
         let other = self.worn(Slot::LeftWeapon).or_else(|| {
             // The other end of a staff is a weapon of its own.
@@ -304,39 +424,81 @@ impl<'a> Creature<'a> {
             FeatId::ADVANCED_TWO_WEAPON_FIGHTING,
             FeatId::MASTER_TWO_WEAPON_FIGHTING,
         ]);
+        let superior = self.rank_from(FeatId::SUPERIOR_FOCUS_TWO_WEAPONS_1, 3);
         match strike {
             Strike::MainHand if other.is_weapon => {
                 // Only a weapon one size smaller is light. A stun baton is two sizes smaller. K1 0x004ed190.
                 let is_light = other.size + 1 == self.size || other.wield == Some(Wield::TwoHanded);
                 let penalty = if is_light { -4 } else { -6 };
                 // The first of the feats does nothing for the main hand.
-                penalty + [0, 0, 2, 4][rank as usize]
+                penalty + [0, 0, 2, 4][rank as usize] + superior.min(2)
             }
-            Strike::OffHand => [-10, -6, -4, -2][rank as usize],
+            Strike::OffHand => [-10, -6, -4, -2][rank as usize] + superior / 3,
             _ => 0,
         }
     }
 
-    /// The least and the most damage of a weapon, as the screens show them. K1 0x005a9e10.
+    /// The least and the most damage of a weapon, as the screens show them. K1 0x005a9e10, K2 0x006b5ee0.
     pub fn damage_range(&self, strike: Strike) -> (i32, i32) {
         let strength = self.modifier(Ability::Strength);
         let (mut low, mut high) = match self.weapon(strike).filter(|(_, base)| !base.is_worn_on_hands()) {
             Some((_, base)) => {
                 let dice = i32::from(base.damage_dice);
-                let bonus = if base.is_ranged { 0 } else { strength } + self.specialization(base);
+                let strength = match strike {
+                    _ if base.is_ranged => 0,
+                    // The screens of K2 also halve a loss, which attacks don't.
+                    Strike::OffHand if self.rules.profile.grip_counts_for_strength => strength / 2,
+                    _ => self.damage_strength(strike),
+                };
+                let bonus = strength + self.specialization(base) + self.damage_feats(base.is_ranged);
                 (dice + bonus, dice * i32::from(base.damage_die) + bonus)
             }
-            None => (1 + strength, i32::from(self.unarmed_die()) + strength),
+            None => {
+                let extra = self.unarmed_feats().iter().sum::<i32>();
+                (1 + strength + extra, i32::from(self.unarmed_die()) + strength + extra * 4)
+            }
         };
-        let effects = shown_damage(self.effects, strike);
+        let effects = shown_damage(self.effects, strike, self.rules.profile.limits.damage);
         low += effects.0;
         high += effects.1;
         (low.max(1), high.max(1))
     }
 
-    /// The die of a blow with bare hands: small creatures do more. K1 0x005a4d60.
+    /// The die of a blow with bare hands. In K1 small creatures do more. K1 0x005a4d60, K2 0x006a8fe0.
     pub fn unarmed_die(&self) -> u8 {
-        if self.size < 3 { 2 } else { 1 }
+        self.rules.profile.unarmed_dice[usize::from(self.size >= 3)]
+    }
+
+    /// The dice of four that feats of K2 add to a blow with bare hands, in the order in which they are rolled. K2 0x006abf70.
+    pub(crate) fn unarmed_feats(&self) -> [i32; 2] {
+        [self.rank_from(FeatId::ECHANI_STRIKE_1, 3), self.rank_from(FeatId::UNARMED_SPECIALIST_1, 8)]
+    }
+
+    /// What strength adds to the damage of an attack. In K2 the other hand has half of it, also with a blaster, and a blade
+    /// that is held alone half as much again. K1 0x005a8be0, K2 0x006abf70.
+    pub(crate) fn damage_strength(&self, strike: Strike) -> i32 {
+        let strength = self.modifier(Ability::Strength);
+        let grip = self.rules.profile.grip_counts_for_strength;
+        if grip && strike == Strike::OffHand {
+            return if strength > 0 { strength / 2 } else { strength };
+        }
+        if self.is_shooting() {
+            return 0;
+        }
+        let blade = self
+            .worn(Slot::RightWeapon)
+            .is_some_and(|(_, base)| matches!(base.wield, Some(Wield::OneHanded | Wield::TwoHanded)));
+        let is_alone = grip && blade && self.equipment.get(Slot::LeftWeapon).is_none();
+        if is_alone && strength > 0 { strength * 3 / 2 } else { strength }
+    }
+
+    /// What feats of K2 add to the damage of blasters or blades. K2 0x006abf70.
+    pub(crate) fn damage_feats(&self, is_ranged: bool) -> i32 {
+        let combat = self.rank_from(FeatId::INCREASE_COMBAT_DAMAGE_1, 3);
+        if is_ranged {
+            return combat * 2 + [0, 1, 2, 4, 6, 8][self.rank_from(FeatId::PRECISE_SHOT_1, 5) as usize];
+        }
+        combat.max(self.rank_from(FeatId::INCREASE_MELEE_DAMAGE_1, 3)) * 2
     }
 
     /// What a feat for the kind of weapon adds to its damage. K1 0x005a67d0.
@@ -346,11 +508,10 @@ impl<'a> Creature<'a> {
 
     /// How many dice of six a sneak attack adds. K1 0x005a9050.
     pub fn sneak_attack_dice(&self) -> u8 {
-        let has = |dice: &u8| self.has_feat(FeatId(FeatId::SNEAK_ATTACK_1.0 + u16::from(*dice) - 1));
-        (1..=10).rev().find(has).unwrap_or(0)
+        self.rank_from(FeatId::SNEAK_ATTACK_1, 10) as u8
     }
 
-    /// What it adds to a saving throw without its effects. K1 0x005ab810 and 0x005aa1b0.
+    /// What it adds to a saving throw without its effects. K1 0x005ab810 and 0x005aa1b0, K2 0x006ba620 and 0x006b73a0.
     pub fn base_save(&self, save: Save) -> i32 {
         let ability = match save {
             Save::Fortitude => self.modifier(Ability::Constitution),
@@ -360,18 +521,61 @@ impl<'a> Creature<'a> {
         let conditioning =
             self.feat_rank([FeatId::CONDITIONING, FeatId::IMPROVED_CONDITIONING, FeatId::MASTER_CONDITIONING]);
         let class = self.rules.by_class(self.sheet, |class, level| class.save_bonus(save, level));
-        class + conditioning + ability + self.sheet.save_bonuses.get(save)
+        class + self.scaling.saves + conditioning + ability + self.sheet.save_bonuses.get(save)
     }
 
-    /// What it adds to a saving throw against `danger` from `opponent`.
+    /// What it adds to a saving throw against `danger` from `opponent`, as the screens show it.
     pub fn save(&self, save: Save, danger: Option<Danger>, opponent: Option<Opponent>) -> i32 {
-        self.base_save(save) + save_bonus(self.effects, save, danger, opponent)
+        self.base_save(save) + self.save_effects(save, danger, opponent)
     }
 
-    /// Its value in a skill. Nothing without a rank in a skill that needs one. K1 0x005aa570.
+    fn save_effects(&self, save: Save, danger: Option<Danger>, opponent: Option<Opponent>) -> i32 {
+        let (gain, loss) = save_changes(self.effects, save, danger, opponent);
+        self.rules.profile.limits.save.cut(gain + self.survival(), loss)
+    }
+
+    /// What it adds when it rolls a saving throw. In K2 the room has its part in that, and Survival counts once more. K2
+    /// 0x006e4630.
+    pub(crate) fn rolled_save(&self, save: Save, danger: Option<Danger>, opponent: Option<Opponent>) -> i32 {
+        let effects = self.save_effects(save, danger, opponent) + self.force_of_room() + self.survival();
+        self.base_save(save) + effects.min(self.rules.profile.limits.save.gain)
+    }
+
+    /// What the Force in the room does for it.
+    pub(crate) fn force_of_room(&self) -> i32 {
+        match self.sheet.alignment.group() {
+            AlignmentGroup::Light => self.room_force,
+            AlignmentGroup::Neutral => 0,
+            AlignmentGroup::Dark => -self.room_force,
+        }
+    }
+
+    /// What the feat Survival adds to saving throws below half of the hit points: 1, and 1 more for each tenth less. K2
+    /// 0x00582010.
+    fn survival(&self) -> i32 {
+        match self.hit_points {
+            Some(points) if points >= 0 && self.has_feat(FeatId::SURVIVAL) => {
+                (5 - points * 10 / self.max_hit_points().max(1)).max(0)
+            }
+            _ => 0,
+        }
+    }
+
+    /// Its value in a skill. Nothing without a rank in a skill that needs one. K1 0x005aa570, K2 0x006b7bb0.
+    ///
+    /// The computer that it uses can add to it in K2, which only the game knows.
     pub fn skill(&self, skill: Skill, opponent: Option<Opponent>) -> i32 {
         let rule = self.rules.skill(skill);
-        let rank = i32::from(self.sheet.skills.get(skill));
+        let hides = |power| skill == Skill::Stealth && self.sheet.knows(power);
+        let rank = match i32::from(self.sheet.skills.get(skill)) {
+            0 if hides(PowerId::FORCE_CAMOUFLAGE) => 1,
+            rank => rank,
+        };
+        let camouflage = match () {
+            () if hides(PowerId::MASTER_FORCE_CAMOUFLAGE) => 8,
+            () if hides(PowerId::IMPROVED_FORCE_CAMOUFLAGE) => 4,
+            () => 0,
+        };
         if rank == 0 && !rule.untrained {
             return 0;
         }
@@ -390,36 +594,32 @@ impl<'a> Creature<'a> {
             }
         };
         let blindness = if sees_badly { -4 } else { 0 };
-        let total = rank + skill_bonus(self.effects, skill, opponent) + ability + blindness + self.feat_rank(line);
-        total.clamp(-127, 127)
+        let effects = skill_bonus(self.effects, skill, opponent, self.rules.profile.limits.skill);
+        (rank + effects + ability + blindness + self.feat_rank(line) + camouflage).clamp(-127, 127)
     }
 
-    /// Whether it can use a skill at all. Some need a rank. K1 0x005af880.
+    /// Whether it can use a skill at all. Some need a rank. K1 0x005af880, K2 0x006b7a00.
     pub fn can_use_skill(&self, skill: Skill) -> bool {
-        self.rules.skill(skill).untrained || self.sheet.skills.get(skill) > 0
+        let powers = [PowerId::FORCE_CAMOUFLAGE, PowerId::IMPROVED_FORCE_CAMOUFLAGE, PowerId::MASTER_FORCE_CAMOUFLAGE];
+        let hides = skill == Skill::Stealth
+            && (self.has_feat(FeatId::PERSONAL_CLOAKING_SHIELD)
+                || powers.into_iter().any(|power| self.sheet.knows(power)));
+        self.rules.skill(skill).untrained || self.sheet.skills.get(skill) > 0 || hides
     }
 
-    /// What others have to reach to resist its Force powers. K1 0x004ef6e0.
-    pub fn power_difficulty(&self) -> i32 {
+    /// What others have to reach to resist its Force powers, and `power` if it is one. K1 0x004ef6e0, K2 0x0058a1c0.
+    pub fn power_difficulty(&self, power: Option<PowerId>) -> i32 {
         let focus = [FeatId::FORCE_FOCUS, FeatId::ADVANCED_FORCE_FOCUS, FeatId::MASTER_FORCE_FOCUS];
+        let focus = self.rules.profile.force_focus[self.feat_rank(focus) as usize];
         let abilities = self.modifier(Ability::Wisdom) + self.modifier(Ability::Charisma);
-        i32::from(self.sheet.level_after_drain()) + abilities + 5 + [0, 1, 2, 4][self.feat_rank(focus) as usize]
+        let screams = PowerId::FORCE_SCREAM..=PowerId::MASTER_FORCE_SCREAM;
+        let scream = if power.is_some_and(|power| screams.contains(&power)) { 5 } else { 0 };
+        self.scaled(self.sheet.level_after_drain()) + abilities + 5 + focus + scream
     }
 
     /// Whether it is immune to `danger` from `opponent`.
     pub fn is_immune(&self, danger: Immunity, opponent: Option<Opponent>) -> bool {
         is_immune(self.effects, danger, opponent)
-    }
-
-    /// What it adds to a roll to deflect a bolt, after the feats: its base attack and its effects. Both kinds of effects
-    /// add, also the one that is meant to take away. K1 0x005b8e50.
-    pub fn deflection_bonus(&self) -> i32 {
-        let effects = self.effects.iter().map(|effect| match effect.kind {
-            EffectKind::BoltDeflection { change: Change::Increase | Change::Decrease, amount } => amount,
-            _ => 0,
-        });
-        let feats = [FeatId::JEDI_DEFENSE, FeatId::ADVANCED_JEDI_DEFENSE, FeatId::MASTER_JEDI_DEFENSE];
-        self.base_attack() + [0, 0, 3, 6][self.feat_rank(feats) as usize] + effects.sum::<i32>()
     }
 
     /// What it is for the effects of others.
@@ -428,22 +628,53 @@ impl<'a> Creature<'a> {
     }
 }
 
+/// What an armor of K2 adds to the dexterity that it leaves its wearer. K2 0x006b5db0.
+fn more_dexterity(armor: &Item) -> i32 {
+    let amounts = armor.active().map(|property| match property {
+        Property::MoreDexterity(amount) => *amount,
+        _ => 0,
+    });
+    amounts.sum()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{creature, item, rules, sheet};
-    use crate::{Alignment, ClassId, ClassLevels, LevelDice, Property, SaveBonuses, SkillRanks, Source, Versus};
+    use crate::testing::{creature, item, k2_rules, rules, sheet};
+    use crate::{Certainty, Change, ClassLevels, Deflection, PartyAid, SaveBonuses, SkillRanks, Source, Versus};
 
     const FIGHTER: u8 = 0;
     const MYSTIC: u8 = 3;
 
     /// What the checks in here look at, for someone of human size who can move and see.
     fn check<T>(sheet: &Sheet, worn: &[(Slot, u16)], effects: &[Effect], look: impl FnOnce(Creature) -> T) -> T {
+        look(creature(&rules(), sheet, &wearing(worn), effects))
+    }
+
+    /// The same by the rules of K2.
+    fn check_k2<T>(sheet: &Sheet, worn: &[(Slot, u16)], effects: &[Effect], look: impl FnOnce(Creature) -> T) -> T {
+        look(creature(&k2_rules(), sheet, &wearing(worn), effects))
+    }
+
+    fn wearing(worn: &[(Slot, u16)]) -> Equipment {
         let mut equipment = Equipment::default();
         for (slot, base) in worn {
             equipment.put(*slot, item(*slot as u32, *base, &[]));
         }
-        look(creature(&rules(), sheet, &equipment, effects))
+        equipment
+    }
+
+    fn attack(sight: Sight) -> Attack {
+        Attack {
+            strike: Strike::MainHand,
+            combat_move: None,
+            distance: 20.0,
+            sight,
+            certainty: Certainty::None,
+            deflection: Deflection::Impossible,
+            is_answered: false,
+            aid: PartyAid::default(),
+        }
     }
 
     fn with(mut sheet: Sheet, ability: Ability, score: u8) -> Sheet {
@@ -553,11 +784,9 @@ mod tests {
         };
         let totals = |dexterity, race| {
             let sheet = with(sheet(FIGHTER, 1), Ability::Dexterity, dexterity);
-            let attacker = Opponent { race: Race::HUMAN, alignment: Alignment::NEUTRAL.group() };
             let effects = [dodge(race)];
-            [Sight::Seen, Sight::Unnoticed, Sight::Invisible].map(|sight| {
-                check(&sheet, &[], &effects, |it| it.defence_against(attacker, DamageTypes::SLASHING, sight).total())
-            })
+            [Sight::Seen, Sight::Unnoticed, Sight::Invisible]
+                .map(|sight| check(&sheet, &[], &effects, |it| it.defence_against(&it, &attack(sight)).total()))
         };
         assert_eq!([totals(16, None), totals(8, None)], [[17, 10, 10], [13, 10, 9]]);
         assert_eq!(totals(16, Some(Race::HUMAN)), [17, 14, 14], "a bonus against some opponents always counts");
@@ -670,12 +899,191 @@ mod tests {
     #[test]
     fn powers_are_harder_to_resist_from_a_master() {
         let mut jedi = with(with(sheet(MYSTIC, 3), Ability::Wisdom, 14), Ability::Charisma, 12);
-        let difficulty = |jedi: &Sheet| check(jedi, &[], &[], |jedi| jedi.power_difficulty());
+        let difficulty = |jedi: &Sheet| check(jedi, &[], &[], |jedi| jedi.power_difficulty(None));
         assert_eq!(difficulty(&jedi), 11);
         jedi.feats = vec![FeatId::FORCE_FOCUS, FeatId::ADVANCED_FORCE_FOCUS, FeatId::MASTER_FORCE_FOCUS];
         assert_eq!(difficulty(&jedi), 15);
         jedi.classes[0].drained = 1;
         assert_eq!(difficulty(&jedi), 14);
+    }
+
+    #[test]
+    fn in_k2_a_scream_is_hard_to_resist() {
+        let mut jedi = with(sheet(MYSTIC, 3), Ability::Wisdom, 14);
+        jedi.feats = vec![FeatId::FORCE_FOCUS];
+        let difficulty = |power| check_k2(&jedi, &[], &[], |jedi| jedi.power_difficulty(power));
+        assert_eq!([None, Some(PowerId(160)), Some(PowerId(162))].map(difficulty), [12, 17, 12]);
+        jedi.feats.push(FeatId::ADVANCED_FORCE_FOCUS);
+        assert_eq!(check_k2(&jedi, &[], &[], |jedi| jedi.power_difficulty(None)), 13);
+    }
+
+    #[test]
+    fn in_k2_only_wisdom_gives_force_points() {
+        let mut jedi = with(with(sheet(MYSTIC, 2), Ability::Wisdom, 14), Ability::Charisma, 18);
+        jedi.bonus_force_points = 5;
+        assert_eq!(check_k2(&jedi, &[], &[], |jedi| jedi.max_force_points()), 25, "twice 8 and 2, and 5 from scripts");
+        jedi.bonus_force_points = -30;
+        assert_eq!(check_k2(&jedi, &[], &[], |jedi| jedi.max_force_points()), 0);
+        jedi.growth = Growth::Total { hit_points: 0, force_points: 10 };
+        jedi.bonus_force_points = 0;
+        assert_eq!(check_k2(&jedi, &[], &[], |jedi| jedi.starting_points(0, 4).1), 8);
+    }
+
+    #[test]
+    fn in_k2_a_veteran_has_more_hit_points() {
+        let points = |sheet: &Sheet| check_k2(sheet, &[], &[], |it| it.max_hit_points());
+        let mut hero = sheet(FIGHTER, 2);
+        hero.feats = vec![FeatId::WAR_VETERAN, FeatId::WOOKIEE_TOUGHNESS_3];
+        assert_eq!(points(&hero), 45, "the player only gets the veteran's 25, once");
+        hero.growth = Growth::Total { hit_points: 20, force_points: 0 };
+        assert_eq!(points(&hero), 78, "others get 25 and 4 for each level");
+    }
+
+    #[test]
+    fn a_creature_of_k2_grows_with_the_player() {
+        let rules = k2_rules();
+        let (mut sheet, equipment) = (with(sheet(FIGHTER, 3), Ability::Constitution, 12), Equipment::default());
+        sheet.growth = Growth::Total { hit_points: 10, force_points: 0 };
+        let scaling = Scaling { level: 4, attack: 9, defence: 6, saves: 8, ..Scaling::NONE };
+        let strong = Creature { scaling, ..creature(&rules, &sheet, &equipment, &[]) };
+        assert_eq!((strong.level(), strong.max_hit_points()), (7, 17), "one for each of the 7 levels");
+        assert_eq!((strong.base_attack(), strong.defence().total()), (12, 16));
+        assert_eq!(strong.base_save(Save::Will), 9);
+        assert_eq!(strong.power_difficulty(None), 12);
+        let weak = Creature { scaling: Scaling { level: -5, ..Scaling::NONE }, ..strong };
+        assert_eq!(weak.level(), 1);
+    }
+
+    #[test]
+    fn in_k2_it_takes_a_feat_to_fence() {
+        let mut quick = with(with(sheet(FIGHTER, 1), Ability::Dexterity, 18), Ability::Strength, 12);
+        let ability = |sheet: &Sheet, base| {
+            check_k2(sheet, &[(Slot::RightWeapon, base)], &[], |it| it.attack_bonus(Strike::MainHand, None).ability)
+        };
+        let (sword, saber) = (0, 8);
+        assert_eq!([ability(&quick, saber), ability(&quick, sword)], [1, 1]);
+        quick.feats = vec![FeatId::FINESSE_LIGHTSABERS];
+        assert_eq!([ability(&quick, saber), ability(&quick, sword)], [4, 1]);
+        quick.feats = vec![FeatId::FINESSE_MELEE_WEAPONS];
+        assert_eq!([ability(&quick, saber), ability(&quick, sword)], [4, 4], "a lightsaber is a blade too");
+        quick.abilities[Ability::Strength] = 20;
+        assert_eq!(ability(&quick, sword), 5, "strength stays when it is better");
+    }
+
+    #[test]
+    fn feats_of_k2_for_weapons_go_further() {
+        let bonus = |feats: &[u16], worn: &[(Slot, u16)], strike| {
+            let sheet = Sheet { feats: feats.iter().copied().map(FeatId).collect(), ..sheet(FIGHTER, 1) };
+            check_k2(&sheet, worn, &[], |it| it.attack_bonus(strike, None))
+        };
+        let (saber, pistol) = ([(Slot::RightWeapon, 8)], [(Slot::RightWeapon, 4)]);
+        assert_eq!([&[156][..], &[156, 157, 158]].map(|feats| bonus(feats, &saber, Strike::MainHand).focus), [1, 3]);
+        assert_eq!(bonus(&[156], &pistol, Strike::MainHand).focus, 0);
+        assert_eq!([&pistol, &saber].map(|worn| bonus(&[126, 127, 128], worn, Strike::MainHand).targeting), [3, 0]);
+        let two = [(Slot::RightWeapon, 0), (Slot::LeftWeapon, 0)];
+        let penalties =
+            |feats: &[u16]| [Strike::MainHand, Strike::OffHand].map(|strike| bonus(feats, &two, strike).two_weapons);
+        assert_eq!([penalties(&[159]), penalties(&[159, 160])], [[-5, -10], [-4, -10]]);
+        assert_eq!(penalties(&[159, 160, 161]), [-4, -9]);
+    }
+
+    #[test]
+    fn in_k2_bare_hands_can_duel() {
+        let mut fighter = sheet(FIGHTER, 1);
+        fighter.feats = vec![FeatId::DUELING];
+        let duels = |worn: &[(Slot, u16)]| check_k2(&fighter, worn, &[], |it| it.defence().feat);
+        assert_eq!([duels(&[]), duels(&[(Slot::RightWeapon, 0)]), duels(&[(Slot::RightWeapon, 5)])], [1, 1, 0]);
+        assert_eq!(duels(&[(Slot::LeftWeapon, 0)]), 0);
+    }
+
+    #[test]
+    fn in_k2_a_creature_can_only_defend_itself() {
+        let defence = |sheet: &Sheet, is_in_total_defence| {
+            check_k2(sheet, &[], &[], |it| {
+                let it = Creature { is_in_total_defence, ..it };
+                it.defence_against(&it, &attack(Sight::Seen)).total()
+            })
+        };
+        let mut rogue = sheet(2, 4);
+        assert_eq!([defence(&rogue, false), defence(&rogue, true)], [10, 16]);
+        rogue.classes[0].drained = 1;
+        assert_eq!(defence(&rogue, true), 14, "6 only from the fourth level");
+        assert_eq!(defence(&sheet(FIGHTER, 5), true), 14);
+        rogue.classes = vec![rogue.classes[0].clone(); 2];
+        rogue.classes.push(ClassLevels { drained: 0, ..rogue.classes[0].clone() });
+        assert_eq!(defence(&rogue, true), 14, "the third class doesn't count");
+    }
+
+    #[test]
+    fn who_foresees_a_fight_needs_no_armor() {
+        let mut jedi = with(sheet(MYSTIC, 1), Ability::Wisdom, 16);
+        let gain = |jedi: &Sheet, worn: &[(Slot, u16)]| {
+            check_k2(jedi, worn, &[], |it| it.defence_against(&it, &attack(Sight::Seen)).precognition)
+        };
+        assert_eq!(gain(&jedi, &[]), 0);
+        jedi.classes[0].powers = vec![PowerId::BATTLE_PRECOGNITION];
+        let (armor, robe) = ([(Slot::Body, 1)], [(Slot::Body, 3)]);
+        assert_eq!([gain(&jedi, &[]), gain(&jedi, &robe), gain(&jedi, &armor)], [3, 3, 0]);
+        jedi.abilities[Ability::Wisdom] = 6;
+        assert_eq!(gain(&jedi, &[]), 0, "no harm from a dull mind");
+    }
+
+    #[test]
+    fn an_armor_of_k2_can_leave_more_dexterity() {
+        let (rules, quick) = (k2_rules(), with(sheet(FIGHTER, 1), Ability::Dexterity, 20));
+        let dexterity = |properties: &[Property]| {
+            let mut equipment = Equipment::default();
+            equipment.put(Slot::Body, item(1, 1, properties));
+            creature(&rules, &quick, &equipment, &[]).defence().dexterity
+        };
+        assert_eq!([dexterity(&[]), dexterity(&[Property::MoreDexterity(1)])], [3, 4]);
+        assert_eq!(dexterity(&[Property::MoreDexterity(1), Property::MoreDexterity(4)]), 5, "all there is");
+    }
+
+    #[test]
+    fn the_force_hides_who_never_learned_to_sneak() {
+        let mut jedi = with(sheet(MYSTIC, 1), Ability::Dexterity, 14);
+        let look = |jedi: &Sheet| {
+            check_k2(jedi, &[], &[], |it| (it.can_use_skill(Skill::Stealth), it.skill(Skill::Stealth, None)))
+        };
+        assert_eq!(look(&jedi), (false, 0));
+        jedi.feats = vec![FeatId::PERSONAL_CLOAKING_SHIELD];
+        assert_eq!(look(&jedi), (true, 0));
+        jedi.feats.clear();
+        let mut knowing = |powers: &[u16]| {
+            jedi.classes[0].powers = powers.iter().copied().map(PowerId).collect();
+            look(&jedi)
+        };
+        assert_eq!([knowing(&[156]), knowing(&[156, 157])], [(true, 3), (true, 7)]);
+        assert_eq!(knowing(&[156, 157, 158]), (true, 11), "it counts as one rank");
+    }
+
+    #[test]
+    fn who_is_badly_hurt_holds_on() {
+        let mut fighter = sheet(FIGHTER, 2);
+        fighter.feats = vec![FeatId::SURVIVAL];
+        let save = |hit_points| {
+            check_k2(&fighter, &[], &[], |it| Creature { hit_points, ..it }.save(Save::Reflex, None, None))
+        };
+        assert_eq!([None, Some(20), Some(10), Some(9), Some(8), Some(7)].map(save), [0, 0, 0, 1, 1, 2]);
+        assert_eq!([Some(2), Some(1), Some(0), Some(-1)].map(save), [4, 5, 5, 0]);
+    }
+
+    #[test]
+    fn effects_can_do_more_in_k2() {
+        let sheet = sheet(FIGHTER, 1);
+        let effects = |change| {
+            let up = move |item| Effect {
+                kind: EffectKind::Ability { change, ability: Ability::Strength, amount: 25 },
+                source: Source { item: Some(crate::ItemKey(item)), spell: None },
+            };
+            [1, 2, 3, 4].map(up)
+        };
+        let score = |effects: &[Effect]| {
+            let strength = |it: Creature| it.score(Ability::Strength);
+            (check(&sheet, &[], effects, strength), check_k2(&sheet, &[], effects, strength))
+        };
+        assert_eq!(score(&effects(Change::Increase)), (30, 70));
     }
 
     #[test]

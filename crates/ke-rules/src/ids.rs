@@ -60,9 +60,35 @@ impl FeatId {
     pub const MASTER_EMPATHY: Self = Self(122);
     pub const IMPROVED_TOUGHNESS: Self = Self(123);
     pub const MASTER_TOUGHNESS: Self = Self(124);
-    /// The feats from here on are in K2 only.
+
+    // From here on only K2 has them. A name with a 1 is the first of a row of feats that build on each other.
+
+    /// The first of ten.
+    pub const TARGETING_1: Self = Self(126);
+    pub const CLOSE_COMBAT: Self = Self(139);
+    pub const IMPROVED_CLOSE_COMBAT: Self = Self(140);
     pub const REGENERATE_FORCE_POINTS: Self = Self(143);
+    pub const IGNORE_PAIN_1: Self = Self(150);
+    pub const INCREASE_COMBAT_DAMAGE_1: Self = Self(153);
+    pub const SUPERIOR_FOCUS_LIGHTSABER_1: Self = Self(156);
+    pub const SUPERIOR_FOCUS_TWO_WEAPONS_1: Self = Self(159);
+    pub const DEFLECT: Self = Self(168);
+    pub const INNER_STRENGTH_1: Self = Self(169);
+    pub const INCREASE_MELEE_DAMAGE_1: Self = Self(172);
+    pub const DUAL_STRIKE_1: Self = Self(190);
+    pub const FINESSE_LIGHTSABERS: Self = Self(193);
+    pub const FINESSE_MELEE_WEAPONS: Self = Self(194);
     pub const REGENERATE_HIT_POINTS: Self = Self(196);
+    pub const SURVIVAL: Self = Self(199);
+    pub const PERSONAL_CLOAKING_SHIELD: Self = Self(201);
+    pub const WAR_VETERAN: Self = Self(206);
+    pub const ECHANI_STRIKE_1: Self = Self(209);
+    /// The first of eight.
+    pub const UNARMED_SPECIALIST_1: Self = Self(212);
+    pub const WOOKIEE_TOUGHNESS_2: Self = Self(224);
+    pub const WOOKIEE_TOUGHNESS_3: Self = Self(225);
+    /// The first of five.
+    pub const PRECISE_SHOT_1: Self = Self(240);
 }
 
 /// A race, by its row in `racialtypes.2da`. Only droids and humans have rules of their own. K1 also has over a hundred
@@ -79,6 +105,22 @@ impl Race {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
 pub struct PowerId(pub u16);
 
+/// Only K2 has these.
+impl PowerId {
+    pub const CRUSH_OPPOSITION_3: Self = Self(146);
+    pub const CRUSH_OPPOSITION_6: Self = Self(149);
+    pub const FORCE_CAMOUFLAGE: Self = Self(156);
+    pub const IMPROVED_FORCE_CAMOUFLAGE: Self = Self(157);
+    pub const MASTER_FORCE_CAMOUFLAGE: Self = Self(158);
+    pub const FORCE_SCREAM: Self = Self(159);
+    pub const MASTER_FORCE_SCREAM: Self = Self(161);
+    pub const FORCE_REPULSION: Self = Self(162);
+    pub const FORCE_REDIRECTION: Self = Self(163);
+    pub const INSPIRE_FOLLOWERS_3: Self = Self(169);
+    pub const INSPIRE_FOLLOWERS_6: Self = Self(172);
+    pub const BATTLE_PRECOGNITION: Self = Self(179);
+}
+
 /// A class, by its row in `classes.2da`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
 pub struct ClassId(pub u8);
@@ -90,6 +132,13 @@ impl ClassId {
     pub const JEDI_GUARDIAN: Self = Self(3);
     pub const JEDI_CONSULAR: Self = Self(4);
     pub const JEDI_SENTINEL: Self = Self(5);
+    // K2 only.
+    pub const WEAPON_MASTER: Self = Self(11);
+    pub const JEDI_MASTER: Self = Self(12);
+    pub const WATCHMAN: Self = Self(13);
+    pub const MARAUDER: Self = Self(14);
+    pub const SITH_LORD: Self = Self(15);
+    pub const ASSASSIN: Self = Self(16);
 }
 
 /// A kind of item, by its row in `baseitems.2da`.

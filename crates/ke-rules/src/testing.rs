@@ -21,6 +21,10 @@ pub fn k2_rules() -> Rules {
             "label value\ntimeperhp x 4\noutofcombathpbase x 1\nincombathpbase x 0\nconmodbonus x 0.5\nskillrankbonus x 9
 fpregentime x 40\noutofcombatfpbase x 1\nincombatfpbase x 0.25\nwismodbonus x 0",
         )),
+        "autobalance" => Some(table(
+            "vpmult tohitmult armormult damagemult savemult crmod levelmult\n0 0 0 0 0 0 0 0
+1 0.5 0.9 0.6 0.12 0.85 -3 0.75",
+        )),
         "npc" => {
             let rows = (0..12).map(|row| format!("\n{row} Friend 80")).collect::<String>();
             Some(table(&format!("tag percentxp{rows}\n12 Remote 0\n13 All 100\n14 Each 0")))
@@ -49,6 +53,7 @@ pub fn sheet(class: u8, level: u8) -> Sheet {
         natural_defence: 0,
         save_bonuses: SaveBonuses::default(),
         growth: Growth::Levels(vec![dice; level.into()]),
+        bonus_force_points: 0,
     }
 }
 
@@ -195,6 +200,7 @@ numdice die rank\n0 **** **** ****\n1 **** **** 1\n2 **** **** 2\n3 **** **** 4\
         }
         "iprp_onhitdur" => "effectchance durationrounds\n0 25 2\n1 50 3",
         "regeneration" => "healthregen forceregen\n0 0 0\n1 0 2",
+        "forceshields" => "damageflags vulnerflags resistance amount\n0 4224 2048 300 50\n1 4352 2048 300 20",
         "xptable" => "level c0 c1 c2\n0 1 50 75 200\n1 2 25 60 150\n2 3 20 50 100",
         "npc" => {
             "

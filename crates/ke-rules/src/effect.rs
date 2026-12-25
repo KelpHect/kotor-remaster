@@ -90,6 +90,8 @@ pub enum EffectKind {
         left: Option<i32>,
         /// The types that use it up twice as fast.
         weak_to: DamageTypes,
+        /// Whether it comes from an energy shield. In K2 a power attack uses it up faster.
+        is_shield: bool,
     },
     ForceResistance {
         change: Change,
@@ -114,6 +116,8 @@ pub enum EffectKind {
     },
     /// Raises the most Force points that the creature can have.
     MaxForcePoints(i32),
+    /// Attacks of the main hand on top of the usual ones in each round.
+    ExtraAttacks(i32),
     /// Gives a feat as long as it lasts.
     BonusFeat(FeatId),
     /// Changes the roll to deflect bolts.

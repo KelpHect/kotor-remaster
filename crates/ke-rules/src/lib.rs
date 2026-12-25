@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod ability;
+mod aid;
 mod alignment;
 mod base_item;
 mod body;
@@ -26,10 +27,13 @@ mod ids;
 mod item;
 mod level_up;
 mod power;
+mod profile;
 mod property;
 mod recovery;
 mod rules;
+mod scaling;
 mod sheet;
+mod shield;
 mod skill;
 mod slot;
 mod speed;
@@ -40,12 +44,11 @@ mod template;
 pub mod testing;
 
 pub use ability::{Abilities, Ability, modifier};
+pub use aid::PartyAid;
 pub use alignment::{Alignment, AlignmentGroup};
 pub use base_item::{BaseItem, Wearer, Wield};
 pub use body::{Bodies, Body, Drive, Speed, SpeedFactor};
-pub use bonus::{
-    DefenceBonus, ability_bonus, attack_bonus, damage_immunity, force_resistance, save_bonus, skill_bonus,
-};
+pub use bonus::{DefenceBonus, damage_immunity, force_resistance};
 pub use class::{Class, ClassFeat, ClassSkill, FeatGain, FeatOffer, Rank};
 pub use combat::{
     Attack, AttackResult, AttackRoll, Certainty, CombatMove, Deflection, Hand, Hit, SaveResult, SaveRoll, SneakView,
@@ -69,6 +72,7 @@ pub use power::{ForceCosts, Power, PowerKind, Side};
 pub use property::{OnHit, OnHitKind, Property, RawProperty, Uses};
 pub use recovery::Respite;
 pub use rules::Rules;
+pub use scaling::Scaling;
 pub use sheet::{ClassLevels, Growth, LevelDice, SaveBonuses, Sheet, SkillRanks};
 pub use skill::{Skill, SkillRule};
 pub use slot::Slot;

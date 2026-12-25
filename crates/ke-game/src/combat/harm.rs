@@ -1,6 +1,6 @@
 use ke_frame::ObjectId;
 use ke_reflect::Reflect;
-use ke_rules::{Damage, DamageTypes, FeatId, Protection, take_damage};
+use ke_rules::{Damage, DamageTypes, FeatId, take_damage};
 
 use super::News;
 use crate::area;
@@ -81,7 +81,7 @@ pub fn damage(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId, hurt: &Hurt) {
 /// reduction leaves.
 fn protected(world: &World, content: &Content, id: ObjectId, amount: i32, types: DamageTypes) -> i32 {
     let protection = by_rules(world, content, id, |it| it.protection());
-    let mut protection = protection.unwrap_or_else(|| Protection::new([], 0));
+    let mut protection = protection.unwrap_or_default();
     let amount = protection.immune(amount, types);
     let amount = protection.resist(amount, types);
     if types.intersects(DamageTypes::PHYSICAL) { protection.reduce(amount, 0) } else { amount }

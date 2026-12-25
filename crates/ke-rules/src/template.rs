@@ -79,6 +79,7 @@ impl Rules {
                 will: from.will_bonus as i8,
             },
             growth,
+            bonus_force_points: from.k2.bonus_force_points,
         };
         from.feats.iter().for_each(|feat| sheet.learn(FeatId(*feat)));
         Ok(sheet)
