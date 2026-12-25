@@ -7,6 +7,7 @@ use ke_gpu::{Device, Filter, Outside, SamplerDesc, SamplerIndex, Sampling, Textu
 
 use super::loader::Loader;
 use crate::RenderError;
+use crate::effects::{MOST_STEPS, MovingPicture};
 use crate::rows::Table;
 use crate::surfaces::{LookRow, SurfaceBook};
 
@@ -17,6 +18,8 @@ pub(crate) struct Textures {
     /// What the surfaces are made of that show them, for the Remaster. The first row is for surfaces without a texture.
     pub(crate) looks: Table<LookRow>,
     book: SurfaceBook,
+    /// The step of the game up to which their pictures have moved.
+    step: u64,
 }
 
 /// A texture on the graphics card.
@@ -35,6 +38,8 @@ pub(crate) struct Loaded {
     pictures: Vec<Texture>,
     /// For how many steps of the game each picture of an animation stays.
     steps: u64,
+    /// For a picture that moves by itself.
+    moving: Option<MovingPicture>,
 }
 
 impl Loaded {
@@ -78,7 +83,7 @@ impl Textures {
         let book = SurfaceBook::shipped();
         let mut looks = Table::new("looks");
         looks.take([book.row_of("", &Txi::default())].into_iter());
-        Self { loaded: HashMap::new(), looks, book }
+        Self { loaded: HashMap::new(), looks, book, step: 0 }
     }
 
     pub(crate) fn get(&self, handle: Handle<Asset>) -> Option<&Loaded> {
@@ -91,6 +96,19 @@ impl Textures {
             self.looks.set(texture.look, book.row_of(&assets.name(*handle), &texture.asset.settings));
         }
         self.book = book;
+    }
+
+    /// Lets the pictures that move by themselves go on to a step of the game.
+    pub(crate) fn go_on(&mut self, step: u64, loader: &mut Loader) -> Result<(), RenderError> {
+        let steps = step.saturating_sub(self.step).min(MOST_STEPS);
+        self.step = step;
+        for Loaded { asset, pictures, moving, .. } in self.loaded.values_mut() {
+            let data = moving.as_mut().and_then(|moving| moving.step(steps, asset));
+            if let (Some(data), [picture]) = (data, &pictures[..]) {
+                loader.repaint(picture, asset, &data)?;
+            }
+        }
+        Ok(())
     }
 
     /// Brings a texture up to date with its asset.
@@ -130,7 +148,8 @@ impl Textures {
             None => self.looks.take([row].into_iter()),
         };
         let alpha = Alpha::of(&asset, &data);
-        self.loaded.insert(handle, Loaded { asset, view, sampler, look, alpha, pictures, steps });
+        let moving = MovingPicture::new(&name, &asset, &data);
+        self.loaded.insert(handle, Loaded { asset, view, sampler, look, alpha, pictures, steps, moving });
         Ok(())
     }
 }

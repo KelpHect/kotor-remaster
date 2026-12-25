@@ -12,8 +12,8 @@ use ke_graph::Frame;
 use ke_math::{Affine3, Vec3, Vec4};
 
 use super::{
-    Blade, Flares, Grass, GrassPass, GrassShow, Gust, Obstacle, Placement, QuadList, Quads, Source, SourceInput,
-    SourceShow, Surfaces, Surroundings, View, Wind, draw_sources,
+    Blade, Flares, Grass, GrassPass, GrassShow, Gust, MOST_STEPS, Obstacle, Placement, QuadList, Quads, Source,
+    SourceInput, SourceShow, Surfaces, Surroundings, View, Wind, draw_sources,
 };
 use crate::scene::{self, Canvas, Figure, FigureId, Scene, Textures};
 use crate::{RenderError, Shot};
@@ -92,10 +92,6 @@ enum Solid {
     Room,
     Object(Obstacle),
 }
-
-/// The most steps that go by in a frame. After a longer pause the original goes on as if only a tenth of a second had
-/// passed (K1 0x004509b0).
-const MOST_STEPS: u64 = 6;
 
 impl Effects {
     pub(crate) fn new(device: &Device, assets: Assets) -> Result<Self, RenderError> {

@@ -136,6 +136,32 @@ fn a_fountain_goes_on_with_the_steps_of_the_game() {
 }
 
 #[test]
+fn waves_push_the_pixels_of_a_texture_about() {
+    let floor = Sheet { glow: Vec3::ONE, ..Sheet::floor("beam", Vec3::ZERO) };
+    let halves = tga(16, 16, |x, _| if x < 8 { [200, 0, 0, 255] } else { [0, 0, 200, 255] });
+    let settings = b"mipmap 0\nfilter 0\nproceduretype arturo\narturowidth 8\narturoheight 8\ndistort 1\n\
+        distortionamplitude 3\nspeed 40";
+    let pictures = [("beam.tga", halves), ("beam.txi", settings.to_vec())];
+    let mut studio = studio("waves", &[floor], &[], &pictures);
+    let above = camera(Vec3::new(0.0, 0.0, 1.0), Vec3::ZERO);
+    let mut colors = |step: u64| -> Vec<[u8; 3]> {
+        let picture = studio.picture(&after(step), &after(step), 1.0, above);
+        (0..SIZE * SIZE).map(|at| color(&picture, at % SIZE, at / SIZE)).collect()
+    };
+    let still = colors(0);
+    assert_eq!(still, colors(5), "the first picture of the waves comes with the sixth step");
+    let first = colors(6);
+    assert_eq!(first, colors(6), "nothing moves without a step");
+    let (first, later): (Vec<_>, Vec<_>) = (first, colors(11));
+    for (moved, before) in [(&first, &still), (&later, &first)] {
+        let changed = moved.iter().zip(before).filter(|(moved, before)| moved != before).count() as u32;
+        assert!(changed > SIZE * SIZE / 20, "{changed} pixels changed");
+        assert!(moved.iter().all(|color| [[200, 0, 0], [0, 0, 200]].contains(color)), "only its own colours");
+    }
+    studio.assert_clean();
+}
+
+#[test]
 fn a_flare_shines_through_the_picture_until_something_hides_its_light() {
     let lamp = Lamp {
         texture: "flare",

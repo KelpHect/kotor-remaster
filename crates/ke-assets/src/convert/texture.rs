@@ -2,7 +2,7 @@ use ke_formats::texture::{self, PixelFormat};
 use ke_formats::{FormatError, Txi};
 
 use super::normal_map;
-use crate::{Arrangement, Texture, TextureFormat};
+use crate::{Arrangement, Level, Texture, TextureFormat};
 
 /// Turns a picture and its settings into a texture and its data.
 ///
@@ -21,25 +21,14 @@ pub(crate) fn convert(picture: texture::Texture, settings: Txi) -> Result<(Textu
     } else {
         cut_out_frames(Picture::of(&picture, 0), &settings)
     };
-    let wanted = if settings.mipmap { Wanted::All } else { Wanted::First };
-    let finish = |picture: Picture| {
-        let picture = if is_height_map { picture.with_directions(settings.bump_scale)? } else { picture };
-        Ok(picture.with_levels(wanted))
-    };
+    let finish = |picture: Picture| picture.finish(is_height_map, &settings);
     let pictures: Vec<Picture> = pictures.into_iter().map(finish).collect::<Result<_, FormatError>>()?;
     let first = &pictures[0];
     let (format, [width, height]) = (first.format, first.size.map(|side| side as u32));
     let (levels, layer_bytes) = Texture::lay_out(format, width, height, first.levels.len() as u32);
     let mut data = Vec::with_capacity(layer_bytes as usize * pictures.len());
     for (layer, picture) in pictures.iter().enumerate() {
-        for (level, place) in picture.levels.iter().zip(&levels) {
-            data.resize(layer * layer_bytes as usize + place.offset as usize, 0);
-            for row in level.chunks_exact(level.len() / place.rows as usize) {
-                let start = data.len();
-                data.extend_from_slice(row);
-                data.resize(start + place.row_pitch as usize, 0);
-            }
-        }
+        picture.lay_down(&levels, layer * layer_bytes as usize, &mut data);
     }
     data.resize(layer_bytes as usize * pictures.len(), 0);
     let texture = Texture {
@@ -57,6 +46,28 @@ pub(crate) fn convert(picture: texture::Texture, settings: Txi) -> Result<(Textu
         settings,
     };
     Ok((texture, data))
+}
+
+impl Texture {
+    /// The [data](crate::Assets::take_data) of this texture with another picture, for one that the program paints.
+    ///
+    /// `pixels` are the rows of the first level without gaps, in the texture's format. A bump map takes heights instead, one
+    /// byte each. Nothing comes back when the number of bytes is wrong, or for a texture with several layers or a packed
+    /// format.
+    pub fn repaint(&self, pixels: Vec<u8>) -> Option<Vec<u8>> {
+        let is_height_map = self.settings.is_bump_map;
+        let format = if is_height_map { TextureFormat::Gray8 } else { self.format };
+        let size = [self.width, self.height].map(|side| side as usize);
+        let fits = pixels.len() == size[0] * size[1] * format.block_bytes() as usize;
+        if !fits || format.block_side() > 1 || self.arrangement != Arrangement::Single {
+            return None;
+        }
+        let picture = Picture { format, size, levels: vec![pixels] }.finish(is_height_map, &self.settings).ok()?;
+        let mut data = Vec::with_capacity(self.layer_bytes as usize);
+        picture.lay_down(&self.levels, 0, &mut data);
+        data.resize(self.layer_bytes as usize, 0);
+        Some(data)
+    }
 }
 
 /// One picture with its levels, each without gaps between the rows.
@@ -83,6 +94,24 @@ impl Picture {
             },
             size: [file.width as usize, file.height as usize],
             levels: (0..file.levels).map(|level| file.level(image, level).to_vec()).collect(),
+        }
+    }
+
+    /// Turns heights into directions, and gives it the levels that the settings want.
+    fn finish(self, is_height_map: bool, settings: &Txi) -> Result<Self, FormatError> {
+        let picture = if is_height_map { self.with_directions(settings.bump_scale)? } else { self };
+        Ok(picture.with_levels(if settings.mipmap { Wanted::All } else { Wanted::First }))
+    }
+
+    /// Appends the levels to the data of a texture whose layers and levels lie at these places.
+    fn lay_down(&self, places: &[Level], layer: usize, data: &mut Vec<u8>) {
+        for (level, place) in self.levels.iter().zip(places) {
+            data.resize(layer + place.offset as usize, 0);
+            for row in level.chunks_exact(level.len() / place.rows as usize) {
+                let start = data.len();
+                data.extend_from_slice(row);
+                data.resize(start + place.row_pitch as usize, 0);
+            }
         }
     }
 
@@ -129,16 +158,22 @@ impl Picture {
 
 /// Every pixel becomes the rounded mean of four, or of two where a side is a single pixel.
 fn halve(pixels: &[u8], width: usize, height: usize, bytes: usize) -> Vec<u8> {
-    let mut smaller = Vec::with_capacity((width / 2).max(1) * (height / 2).max(1) * bytes);
+    if bytes == 1 { halve_pixels::<1>(pixels, width, height) } else { halve_pixels::<4>(pixels, width, height) }
+}
+
+fn halve_pixels<const BYTES: usize>(pixels: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let pixels = pixels.as_chunks::<BYTES>().0;
+    let mut smaller = Vec::with_capacity((width / 2).max(1) * (height / 2).max(1) * BYTES);
     for y in 0..(height / 2).max(1) {
-        for x in 0..(width / 2).max(1) {
-            for part in 0..bytes {
-                let at = |x: usize, y: usize| {
-                    u32::from(pixels[(y.min(height - 1) * width + x.min(width - 1)) * bytes + part])
-                };
-                let sum = at(2 * x, 2 * y) + at(2 * x + 1, 2 * y) + at(2 * x, 2 * y + 1) + at(2 * x + 1, 2 * y + 1);
-                smaller.push(((sum + 2) / 4) as u8);
-            }
+        let [upper, lower] = [2 * y, 2 * y + 1].map(|y| &pixels[y.min(height - 1) * width..][..width]);
+        let mean = |four: [&[u8; BYTES]; 4]| -> [u8; BYTES] {
+            std::array::from_fn(|part| ((four.iter().map(|pixel| u16::from(pixel[part])).sum::<u16>() + 2) / 4) as u8)
+        };
+        if let ([upper], [lower]) = (upper, lower) {
+            smaller.extend_from_slice(&mean([upper, upper, lower, lower]));
+        }
+        for ([a, b], [c, d]) in upper.as_chunks().0.iter().zip(lower.as_chunks().0) {
+            smaller.extend_from_slice(&mean([a, b, c, d]));
         }
     }
     smaller
@@ -217,6 +252,28 @@ mod tests {
         assert_eq!(level(&texture, &data, 0, 2), [1, 2, 3, 4], "directions are taken as they are");
         let error = convert(picture(PixelFormat::Gray8, 6, 4, 1, vec![0; 24]), Txi::read(b"isbumpmap 1"));
         assert!(error.is_err_and(|error| error.to_string().contains("6 by 4")));
+    }
+
+    #[test]
+    fn a_painted_picture_goes_the_way_of_one_from_a_file() {
+        let first: Vec<u8> = (0..64).collect();
+        let second: Vec<u8> = (100..164).collect();
+        for (format, settings) in [(PixelFormat::Rgba8, ""), (PixelFormat::Rgba8, "mipmap 0"), (PixelFormat::Gray8, "")]
+        {
+            let width = 16 / if format == PixelFormat::Rgba8 { 4 } else { 1 };
+            let (texture, data) = converted(picture(format, width, 4, 1, first.clone()), settings);
+            assert_eq!(texture.repaint(first.clone()), Some(data));
+            let (_, other) = converted(picture(format, width, 4, 1, second.clone()), settings);
+            assert_eq!(texture.repaint(second.clone()), Some(other), "{format:?} {settings}");
+            assert_eq!(texture.repaint(vec![0; 63]), None);
+        }
+        let (bumps, _) = converted(picture(PixelFormat::Gray8, 4, 4, 1, vec![0; 16]), "isbumpmap 1\nbumpmapscaling 3");
+        let heights: Vec<u8> = (0..16).map(|at| at * 9).collect();
+        let (_, others) =
+            converted(picture(PixelFormat::Gray8, 4, 4, 1, heights.clone()), "isbumpmap 1\nbumpmapscaling 3");
+        assert_eq!(bumps.repaint(heights), Some(others));
+        let (packed, _) = converted(picture(PixelFormat::Bc1, 4, 4, 1, vec![0; 8]), "");
+        assert_eq!(packed.repaint(vec![0; 8]), None);
     }
 
     #[test]

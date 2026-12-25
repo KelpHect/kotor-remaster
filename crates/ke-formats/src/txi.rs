@@ -68,11 +68,11 @@ pub enum Blending {
 pub struct Procedure {
     /// What happens.
     pub kind: ProcedureKind,
-    /// Distorts the picture behind the surface.
+    /// Whether the waves push the pixels of the texture's own picture about. Otherwise they are what it shows.
     pub distort: i32,
-    /// Distorts by an angle.
+    /// Whether they push them in a circle, and not along the diagonal.
     pub distort_angle: i32,
-    /// How far it distorts.
+    /// How many pixels far.
     pub distortion: f32,
     /// How fast it goes.
     pub speed: f32,
@@ -106,7 +106,7 @@ pub enum ProcedureKind {
         /// Rows of the grid.
         height: i32,
     },
-    /// Distorts what is behind it in rings.
+    /// Rings that the original bends the whole picture with.
     RingDistortion,
     /// Of the program, but no texture has it: `life`, `perlin` and `wave`.
     Other,

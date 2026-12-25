@@ -17,6 +17,7 @@ mod grass;
 mod list;
 #[cfg(test)]
 mod made_up;
+mod moving;
 mod obstacle;
 mod place;
 mod quad;
@@ -42,6 +43,7 @@ pub use view::View;
 pub use wind::{Gust, Wind};
 
 pub(crate) use grass::{Grass, GrassPass, GrassShow};
+pub(crate) use moving::MovingPicture;
 pub(crate) use obstacle::Obstacle;
 pub(crate) use quads::Quads;
 pub(crate) use world::Effects;
@@ -53,6 +55,10 @@ pub const STEPS_PER_SECOND: u16 = ke_anim::STEPS_PER_SECOND;
 
 /// The length of a step in seconds.
 pub(crate) const STEP: f32 = 1.0 / STEPS_PER_SECOND as f32;
+
+/// The most steps that go by in a frame. After a longer pause the original goes on as if only a tenth of a second had
+/// passed (K1 0x004509b0).
+pub(crate) const MOST_STEPS: u64 = 6;
 
 /// What is around the effects during a step.
 #[derive(Clone, Copy, Debug)]

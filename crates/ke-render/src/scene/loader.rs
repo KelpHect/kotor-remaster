@@ -14,11 +14,16 @@ pub(crate) struct Loader {
     list: Option<CommandList>,
     /// Textures that shaders can't read yet.
     arriving: Vec<Texture>,
+    /// Textures that get another picture, and what the memory with it holds.
+    repainted: Vec<(Texture, Buffer, Vec<CopyRows>)>,
 }
+
+/// Where the rows of a level start in a buffer, and how far apart they are.
+type CopyRows = (u64, u32);
 
 impl Loader {
     pub(crate) fn new(device: &Device) -> Self {
-        Self { device: device.clone(), list: None, arriving: Vec::new() }
+        Self { device: device.clone(), list: None, arriving: Vec::new(), repainted: Vec::new() }
     }
 
     /// Makes a buffer with this content.
@@ -39,9 +44,7 @@ impl Loader {
         data: &[u8],
     ) -> Result<Vec<Texture>, GpuError> {
         let layers = asset.arrangement.count();
-        // Gray has to become four bytes, because shaders would read a single one as red.
-        let wider = if asset.format == TextureFormat::Gray8 { 4 } else { 1 };
-        let staging = if wider == 1 { self.stage(data)? } else { self.stage(&spread(data))? };
+        let (staging, wider) = self.stage_texture(asset, data)?;
         match asset.arrangement {
             Arrangement::Single | Arrangement::Cube => {
                 Ok(vec![self.texture(name, asset, &staging, wider, 0..layers)?])
@@ -49,6 +52,30 @@ impl Loader {
             Arrangement::Frames { .. } => {
                 (0..layers).map(|layer| self.texture(name, asset, &staging, wider, layer..layer + 1)).collect()
             }
+        }
+    }
+
+    /// Gives a texture of one layer another picture. `data` is that of the asset with this picture.
+    pub(crate) fn repaint(
+        &mut self,
+        texture: &Texture,
+        asset: &ke_assets::Texture,
+        data: &[u8],
+    ) -> Result<(), GpuError> {
+        let (staging, wider) = self.stage_texture(asset, data)?;
+        let rows =
+            |level: usize| (asset.place(0, level).start as u64 * wider, asset.levels[level].row_pitch * wider as u32);
+        self.repainted.push((texture.clone(), staging, (0..asset.levels.len()).map(rows).collect()));
+        Ok(())
+    }
+
+    /// Memory with the data of a texture, and how many times as many bytes it has there.
+    fn stage_texture(&self, asset: &ke_assets::Texture, data: &[u8]) -> Result<(Buffer, u64), GpuError> {
+        // Gray has to become four bytes, because shaders would read a single one as red.
+        if asset.format == TextureFormat::Gray8 {
+            Ok((self.stage(&spread(data))?, 4))
+        } else {
+            Ok((self.stage(data)?, 1))
         }
     }
 
@@ -90,26 +117,46 @@ impl Loader {
 
     /// Sends off what was made since the last time. Everything that is drawn after this sees it.
     pub(crate) fn send(&mut self) -> Result<(), GpuError> {
-        let Some(list) = self.list.take() else { return Ok(()) };
-        let copied = self.device.queue(QueueKind::Copy).submit(&self.device, vec![list.finish()?])?;
         let direct = self.device.queue(QueueKind::Direct);
-        direct.wait_for(&self.device, copied)?;
-        if self.arriving.is_empty() {
+        if let Some(list) = self.list.take() {
+            let copied = self.device.queue(QueueKind::Copy).submit(&self.device, vec![list.finish()?])?;
+            direct.wait_for(&self.device, copied)?;
+        }
+        if self.arriving.is_empty() && self.repainted.is_empty() {
             return Ok(());
         }
         // The queue has waited already, and nothing in this list reads them. Only their layout has to change.
         let mut list = self.device.command_list(QueueKind::Direct)?;
-        list.transitions(self.arriving.iter().map(|texture| Transition {
+        let changed = |texture, from, to| Transition {
             resource: Resource::Texture(texture),
             wait: Uses::NONE,
             flush: Uses::NONE,
             hold: Uses::NONE,
             reveal: Uses::NONE,
-            from: Layout::Common,
-            to: Layout::ShaderRead(Reach::Both),
+            from,
+            to,
+        };
+        let (for_shaders, for_copies) = (Layout::ShaderRead(Reach::Both), Layout::CopyDest(Reach::Both));
+        list.transitions(self.arriving.iter().map(|texture| changed(texture, Layout::Common, for_shaders)));
+        // The frames before this one are drawn when the queue gets here, and those after it wait for it.
+        list.transitions(self.repainted.iter().map(|(texture, ..)| Transition {
+            hold: Uses::COPY_DEST,
+            reveal: Uses::COPY_DEST,
+            ..changed(texture, for_shaders, for_copies)
+        }));
+        for (texture, staging, levels) in &self.repainted {
+            for (mip, (start, pitch)) in (0..).zip(levels) {
+                list.copy_to_texture(staging, *start, *pitch, texture, mip, 0);
+            }
+        }
+        list.transitions(self.repainted.iter().map(|(texture, ..)| Transition {
+            wait: Uses::COPY_DEST,
+            flush: Uses::COPY_DEST,
+            ..changed(texture, for_copies, for_shaders)
         }));
         direct.submit(&self.device, vec![list.finish()?])?;
         self.arriving.clear();
+        self.repainted.clear();
         Ok(())
     }
 

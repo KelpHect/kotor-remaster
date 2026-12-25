@@ -198,6 +198,7 @@ impl Scene {
     /// Takes in what a frame shows.
     pub(crate) fn update(&mut self, shot: &Shot<'_>) -> Result<(), RenderError> {
         self.stock.step = shot.before.step;
+        self.stock.textures.go_on(shot.before.step, &mut self.loader)?;
         let figures = self.stock.figures;
         self.enter(shot.after);
         self.cast(shot.after);
