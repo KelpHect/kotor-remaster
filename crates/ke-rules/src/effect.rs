@@ -1,0 +1,364 @@
+use crate::{Ability, AlignmentGroup, DamageTypes};
+
+/// An effect on a creature that changes a number or keeps other effects away.
+///
+/// It doesn't say how long it lasts or who made it: that is the business of the game.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Effect {
+    pub kind: EffectKind,
+    pub source: Source,
+}
+
+/// What an effect comes from. Effects from one source don't add up like those from different ones: see the functions that
+/// add effects.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Source {
+    /// The item, when one made it.
+    pub item: Option<ItemKey>,
+    /// The row in `spells.2da` of the power or ability that made it.
+    pub spell: Option<u16>,
+}
+
+/// Tells one item from every other one. Any number does, such as the item's number in the world.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ItemKey(pub u32);
+
+/// What an effect does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum EffectKind {
+    Ability {
+        change: Change,
+        ability: Ability,
+        amount: i32,
+    },
+    Attack {
+        change: Change,
+        amount: i32,
+        /// The weapon it is for. `None` for all.
+        weapon: Option<WeaponPlace>,
+        versus: Versus,
+    },
+    Damage {
+        change: Change,
+        /// A row of `iprp_damagecost.2da`: up to 5 that many points, above it dice.
+        amount: i32,
+        types: DamageTypes,
+        weapon: Option<WeaponPlace>,
+        versus: Versus,
+    },
+    Defence {
+        change: Change,
+        part: DefencePart,
+        amount: i32,
+        versus: Versus,
+        /// The attacks it counts against, as the original stores it. `None` for all.
+        against: Option<DamageTypes>,
+    },
+    Save {
+        change: Change,
+        /// `None` for all three.
+        save: Option<Save>,
+        amount: i32,
+        /// What is saved against. `None` for everything.
+        against: Option<Danger>,
+        versus: Versus,
+    },
+    Skill {
+        change: Change,
+        /// `None` for all.
+        skill: Option<Skill>,
+        amount: i32,
+        versus: Versus,
+    },
+    DamageImmunity {
+        change: Change,
+        types: DamageTypes,
+        /// The share of the damage in percent.
+        percent: i32,
+    },
+    ForceResistance {
+        change: Change,
+        amount: i32,
+    },
+    /// Changes the roll to deflect bolts.
+    BoltDeflection {
+        change: Change,
+        amount: i32,
+    },
+    Immunity {
+        to: Immunity,
+        versus: Versus,
+    },
+}
+
+/// Whether an effect adds or takes away. The original counts the two apart, each under rules of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Change {
+    Increase,
+    Decrease,
+}
+
+/// The opponents for whom an effect counts. The default is everyone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Versus {
+    pub race: Option<Race>,
+    pub alignment: Option<AlignmentGroup>,
+}
+
+impl Versus {
+    /// Whether the effect counts against `opponent`. Without an opponent only effects against everyone do.
+    pub fn includes(self, opponent: Option<Opponent>) -> bool {
+        self.race.is_none_or(|race| opponent.is_some_and(|opponent| opponent.race == race))
+            && self.alignment.is_none_or(|group| opponent.is_some_and(|opponent| opponent.alignment == group))
+    }
+}
+
+/// What effects can ask about the creature on the other side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Opponent {
+    pub race: Race,
+    pub alignment: AlignmentGroup,
+}
+
+/// The two races of both games. The numbers are the rows in `racialtypes.2da`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Race {
+    Droid = 5,
+    Human = 6,
+}
+
+impl Race {
+    /// The race with this row in `racialtypes.2da`; the other rows are empty.
+    pub fn from_number(number: i32) -> Option<Self> {
+        [Self::Droid, Self::Human].into_iter().find(|race| *race as i32 == number)
+    }
+}
+
+/// Where a weapon is worn, with the numbers that effects use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WeaponPlace {
+    MainHand = 1,
+    OffHand = 2,
+    CreatureLeft = 3,
+    CreatureRight = 4,
+    CreatureBite = 5,
+    /// Gloves, for blows with bare hands.
+    Hands = 7,
+}
+
+/// What an attack is made with. K1 0x004d3da0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Strike {
+    MainHand,
+    OffHand,
+    /// The weapon that grows on the creature.
+    Creature,
+    /// An attack with the main hand beyond the creature's usual number.
+    ExtraMainHand,
+    Unarmed,
+    /// A blow with bare hands beyond the creature's usual number.
+    ExtraUnarmed,
+}
+
+impl Strike {
+    /// Whether an effect for the weapon in `place` counts for this attack. K1 0x004f3fe0.
+    pub fn uses(self, place: WeaponPlace) -> bool {
+        match self {
+            Self::MainHand => place == WeaponPlace::MainHand,
+            Self::OffHand => place == WeaponPlace::OffHand,
+            Self::Creature => place == WeaponPlace::CreatureLeft,
+            Self::ExtraMainHand => matches!(place, WeaponPlace::MainHand | WeaponPlace::CreatureLeft),
+            Self::Unarmed | Self::ExtraUnarmed => place == WeaponPlace::Hands,
+        }
+    }
+}
+
+/// The parts of defence that effects change. Only dodge bonuses add up; of the others the largest counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DefencePart {
+    Dodge,
+    Natural,
+    Armor,
+    Shield,
+    Deflection,
+}
+
+/// The three saving throws, with the original's numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Save {
+    Fortitude = 1,
+    Reflex = 2,
+    Will = 3,
+}
+
+/// What a saving throw is made against, with the numbers that scripts use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Danger {
+    Acid = 1,
+    SneakAttack = 2,
+    Cold = 3,
+    Death = 4,
+    Disease = 5,
+    LightSide = 6,
+    Electrical = 7,
+    Fear = 8,
+    Fire = 9,
+    MindAffecting = 10,
+    DarkSide = 11,
+    Poison = 12,
+    Sonic = 13,
+    Trap = 14,
+    ForcePower = 15,
+    Ion = 16,
+    Blaster = 17,
+    Paralysis = 18,
+}
+
+/// The skills of both games, by their row in `skills.2da`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Skill {
+    ComputerUse,
+    Demolitions,
+    Stealth,
+    Awareness,
+    Persuade,
+    Repair,
+    Security,
+    TreatInjury,
+}
+
+impl Skill {
+    /// All of them, by number.
+    pub const ALL: [Self; 8] = [
+        Self::ComputerUse,
+        Self::Demolitions,
+        Self::Stealth,
+        Self::Awareness,
+        Self::Persuade,
+        Self::Repair,
+        Self::Security,
+        Self::TreatInjury,
+    ];
+
+    /// The skill with this number.
+    pub fn from_number(number: i32) -> Option<Self> {
+        usize::try_from(number).ok().and_then(|index| Self::ALL.get(index)).copied()
+    }
+}
+
+/// What a creature can be immune to, with the numbers that scripts use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Immunity {
+    /// Everything below.
+    All = 0,
+    MindAffecting = 1,
+    Poison = 2,
+    Disease = 3,
+    Fear = 4,
+    Trap = 5,
+    Paralysis = 6,
+    Blindness = 7,
+    Deafness = 8,
+    Slow = 9,
+    Entangle = 10,
+    Silence = 11,
+    Stun = 12,
+    Sleep = 13,
+    Charm = 14,
+    Domination = 15,
+    Confusion = 16,
+    Curse = 17,
+    Daze = 18,
+    AbilityDecrease = 19,
+    AttackDecrease = 20,
+    DamageDecrease = 21,
+    DamageImmunityDecrease = 22,
+    DefenceDecrease = 23,
+    MovementSpeedDecrease = 24,
+    SaveDecrease = 25,
+    ForceResistanceDecrease = 26,
+    SkillDecrease = 27,
+    Knockdown = 28,
+    NegativeLevel = 29,
+    SneakAttack = 30,
+    CriticalHit = 31,
+    Death = 32,
+}
+
+impl EffectKind {
+    /// Whether the game leaves this effect out when it would be put on a creature: because it does nothing, or because the
+    /// creature is protected. `protected` is the creature's plot flag, `immune` whether it is immune against whoever made
+    /// the effect. K1 0x004d84d0 and the functions that follow it.
+    pub fn is_refused(&self, protected: bool, immune: impl FnOnce(Immunity) -> bool) -> bool {
+        let (change, does_nothing, immunity) = match *self {
+            Self::Ability { change, amount, .. } => (change, amount < 1, Immunity::AbilityDecrease),
+            Self::Attack { change, amount, .. } => (change, amount < 1, Immunity::AttackDecrease),
+            Self::Damage { change, .. } => {
+                return change == Change::Decrease && immune(Immunity::DamageDecrease);
+            }
+            Self::Defence { change, amount, .. } => (change, amount < 1, Immunity::DefenceDecrease),
+            Self::Save { change, amount, .. } => (change, amount < 1, Immunity::SaveDecrease),
+            Self::Skill { change, amount, .. } => (change, amount < 0, Immunity::SkillDecrease),
+            Self::DamageImmunity { change, percent, .. } => (change, percent < 0, Immunity::DamageImmunityDecrease),
+            Self::ForceResistance { change, amount } => (change, amount < 0, Immunity::ForceResistanceDecrease),
+            Self::BoltDeflection { .. } | Self::Immunity { .. } => return false,
+        };
+        does_nothing || change == Change::Decrease && (protected || immune(immunity))
+    }
+}
+
+/// Whether `effects` make a creature immune to `danger` from `opponent`. K1 0x005a6960.
+pub fn is_immune<'a>(
+    effects: impl IntoIterator<Item = &'a Effect>,
+    danger: Immunity,
+    opponent: Option<Opponent>,
+) -> bool {
+    effects.into_iter().any(|effect| match effect.kind {
+        EffectKind::Immunity { to, versus } => (to == Immunity::All || to == danger) && versus.includes(opponent),
+        _ => false,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DROID: Opponent = Opponent { race: Race::Droid, alignment: AlignmentGroup::Neutral };
+
+    #[test]
+    fn an_effect_against_droids_needs_a_droid() {
+        let versus = Versus { race: Some(Race::Droid), alignment: None };
+        assert!(versus.includes(Some(DROID)));
+        assert!(!versus.includes(Some(Opponent { race: Race::Human, ..DROID })));
+        assert!(!versus.includes(None), "no opponent is no droid");
+        assert!(Versus::default().includes(None));
+    }
+
+    #[test]
+    fn an_extra_attack_uses_the_main_weapon() {
+        assert!(Strike::ExtraMainHand.uses(WeaponPlace::MainHand));
+        assert!(Strike::ExtraUnarmed.uses(WeaponPlace::Hands));
+        assert!(!Strike::MainHand.uses(WeaponPlace::OffHand));
+    }
+
+    #[test]
+    fn a_protected_creature_loses_nothing_but_gains() {
+        let ability = |change| EffectKind::Ability { change, ability: Ability::Wisdom, amount: 2 };
+        assert!(ability(Change::Decrease).is_refused(true, |_| false));
+        assert!(!ability(Change::Increase).is_refused(true, |_| true));
+        assert!(!ability(Change::Decrease).is_refused(false, |_| false));
+        let nothing = EffectKind::Ability { change: Change::Increase, ability: Ability::Wisdom, amount: 0 };
+        assert!(nothing.is_refused(false, |_| false));
+    }
+
+    #[test]
+    fn a_decrease_is_refused_by_its_own_immunity() {
+        let immune =
+            |to| [Effect { kind: EffectKind::Immunity { to, versus: Versus::default() }, source: Source::default() }];
+        let slower = EffectKind::Skill { change: Change::Decrease, skill: None, amount: 4, versus: Versus::default() };
+        let refused = |to| slower.is_refused(false, |danger| is_immune(&immune(to), danger, Some(DROID)));
+        assert!(refused(Immunity::SkillDecrease));
+        assert!(refused(Immunity::All));
+        assert!(!refused(Immunity::AbilityDecrease));
+    }
+}
