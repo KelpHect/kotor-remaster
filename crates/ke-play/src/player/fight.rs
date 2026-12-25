@@ -1,22 +1,25 @@
 //! Fights: the player orders attacks, one enemy after the other, until none is near.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ke_frame::{Command, ObjectId, PlayerAction};
 use ke_game::faction::{self, ENEMY};
 use ke_game::object::{Object, ObjectType};
+use ke_math::Vec3;
 
 use super::walk::hindrance;
 use super::{Hands, Progress, Sight, Work};
 use crate::route::Fight;
 
-/// Which enemies have fallen since the player last looked for a fight. The party fights on its own while other lines are
-/// worked on, and a fight that follows them counts those, too.
+/// Who has fallen. The party fights on its own while other lines are worked on, and a fight that follows them counts those,
+/// too.
 #[derive(Debug, Default)]
 pub(super) struct Fallen {
-    /// Everybody who was seen lying dead.
-    dead: BTreeSet<ObjectId>,
-    /// The enemies among them that no line has counted yet.
+    module: ObjectId,
+    /// Everybody who was seen lying dead in this module, with the tag in small letters and the place. Most of them vanish
+    /// after a while.
+    dead: BTreeMap<ObjectId, (String, Vec3)>,
+    /// The enemies that no line has counted yet.
     new: BTreeSet<ObjectId>,
 }
 
@@ -25,11 +28,26 @@ impl Fallen {
     pub(super) fn look(&mut self, sight: Sight<'_>) {
         /// How far away somebody can fall and still belong to the player's fights, in metres.
         const NEAR: f32 = 40.0;
+        let module = sight.world.module.object;
+        if self.module != module {
+            (self.module, self.dead) = (module, BTreeMap::new());
+        }
         for creature in creatures(sight).filter(|creature| sight.world.is_dead(creature.id())) {
-            if self.dead.insert(creature.id()) && is_enemy(sight, creature) && distance(sight, creature) <= NEAR {
+            if self.dead.contains_key(&creature.id()) {
+                continue;
+            }
+            let tag = creature.tag().to_string().to_ascii_lowercase();
+            self.dead.insert(creature.id(), (tag, creature.position()));
+            if is_enemy(sight, creature) && distance(sight, creature) <= NEAR {
                 self.new.insert(creature.id());
             }
         }
+    }
+
+    /// Where those with a tag died who are gone.
+    pub(super) fn gone<'a>(&'a self, sight: Sight<'a>, tag: &'a str) -> impl Iterator<Item = Vec3> + 'a {
+        let gone = self.dead.iter().filter(|(id, _)| !sight.world.objects.contains(**id));
+        gone.filter(|(_, (own, _))| own.eq_ignore_ascii_case(tag)).map(|(_, (_, place))| *place)
     }
 }
 
@@ -40,7 +58,8 @@ fn creatures(sight: Sight<'_>) -> impl Iterator<Item = &Object> {
     creatures.filter(|object| world.objects.placed().contains(&object.id()))
 }
 
-fn is_enemy(sight: Sight<'_>, creature: &Object) -> bool {
+/// Whether somebody is an enemy of the leader.
+pub(super) fn is_enemy(sight: Sight<'_>, creature: &Object) -> bool {
     let world = sight.world;
     let (creature, leader) = (creature.id(), sight.leader());
     faction::reputation(&world.objects, &world.party, &world.factions, creature, leader) <= ENEMY
@@ -53,6 +72,27 @@ fn distance(sight: Sight<'_>, creature: &Object) -> f32 {
     let places = members.filter_map(|member| world.objects.get(*member)).map(Object::position);
     let distances = places.map(|place| (place - creature.position()).truncate().length());
     distances.fold(f32::INFINITY, f32::min)
+}
+
+/// The nearest enemy that lives, and isn't farther than `range` metres from a member of the party.
+fn nearest<'a>(sight: Sight<'a>, range: f32, is_wanted: impl Fn(&Object) -> bool) -> Option<&'a Object> {
+    let far = |enemy: &Object| (enemy.position() - sight.place()).length();
+    let enemies = creatures(sight).filter(|creature| {
+        !sight.world.is_dead(creature.id())
+            && is_wanted(creature)
+            && is_enemy(sight, creature)
+            && distance(sight, creature) <= range
+    });
+    enemies.min_by(|a, b| far(a).total_cmp(&far(b)))
+}
+
+/// Does what is usual with the nearest target, as the key for that does: the leader attacks an enemy.
+pub(super) fn attack(sight: Sight<'_>, hands: &mut Hands) -> Progress {
+    /// How far away the game looks for a target, in metres.
+    const REACH: f32 = 20.0;
+    let Some(enemy) = nearest(sight, REACH, |_| true) else { return Progress::Failed("no enemy is near".to_owned()) };
+    hands.give(Command::Act { action: PlayerAction::Attack, target: enemy.id() });
+    Progress::Done(enemy.tag().to_string())
 }
 
 /// A line that lets the player fight.

@@ -5,9 +5,12 @@
 
 mod company;
 mod fight;
+mod habits;
 mod look;
+mod talk;
 mod things;
 mod tour;
+mod using;
 mod walk;
 
 use std::fmt;
@@ -20,7 +23,7 @@ use ke_math::Vec3;
 use ke_reflect::Reflect;
 
 pub(crate) use self::tour::Tour;
-use crate::route::{Expectation, Line, Policy, Route, Step};
+use crate::route::{Expectation, Line, Route, Step};
 use crate::troubles::Troubles;
 
 /// Follows a route from its first line to its last, or to the first one that fails.
@@ -35,7 +38,8 @@ pub struct Player {
     steps: u32,
     begun: u32,
     /// How to answer in conversations that no line waits for.
-    policy: Option<Policy>,
+    answers: Option<talk::Answers>,
+    habits: habits::Habits,
     fallen: fight::Fallen,
     done: Vec<LineReport>,
     helped: Vec<String>,
@@ -132,7 +136,8 @@ impl Player {
             work: None,
             steps: 0,
             begun: 0,
-            policy: None,
+            answers: None,
+            habits: habits::Habits::default(),
             fallen: fight::Fallen::default(),
             done: Vec::new(),
             helped: Vec::new(),
@@ -145,23 +150,35 @@ impl Player {
         self.troubles.collect(sight.content.game(), sight.world, sight.output);
         self.fallen.look(sight);
         let mut hands = Hands::default();
-        // Several lines can be done at once, such as checks. The next step of the game only follows one that isn't.
-        while let Some(line) = self.route.lines.get(self.at).filter(|_| !self.has_failed()) {
-            if sight.world.module.stage == Stage::Opening {
-                // Nobody can do anything before the party has arrived.
-                return Some(hands.input);
-            }
-            let line = line.clone();
-            let progress = self.work(&line, sight, &mut hands);
-            if hands.is_helped {
+        if sight.world.module.stage == Stage::Opening && !self.is_over() {
+            // Nobody can do anything before the party has arrived.
+            return Some(hands.input);
+        }
+        self.work_on_lines(sight, &mut hands)?;
+        self.steps += 1;
+        let line = self.route.lines.get(self.at).map(|line| &line.step);
+        if let Some(answers) = self.answers.as_mut().filter(|_| !matches!(line, Some(Step::Dialogue { .. }))) {
+            // One that doesn't get on makes the line fail that waits for its end.
+            let _ = answers.go_on(sight.world.dialogue.talk(), &mut hands);
+        }
+        self.habits.go_on(sight, &mut hands);
+        Some(hands.input)
+    }
+
+    fn is_over(&self) -> bool {
+        self.at == self.route.lines.len() || self.has_failed()
+    }
+
+    /// Works on one line after the other up to one that needs another step of the game. Nothing when none is left.
+    fn work_on_lines(&mut self, sight: Sight<'_>, hands: &mut Hands) -> Option<()> {
+        while !self.is_over() {
+            let line = self.route.lines[self.at].clone();
+            let progress = self.work(&line, sight, hands);
+            if std::mem::take(&mut hands.is_helped) {
                 self.helped.push(format!("line {}: {}", line.number, line.text));
-                hands.is_helped = false;
             }
             let (passed, detail) = match progress {
-                Progress::Going => {
-                    self.steps += 1;
-                    return Some(hands.input);
-                }
+                Progress::Going => return Some(()),
                 Progress::Done(detail) => (true, detail),
                 Progress::Failed(detail) => (false, detail),
             };
@@ -173,8 +190,7 @@ impl Player {
             self.begun = self.steps;
             if !hands.input.commands.is_empty() {
                 // What was asked for needs a step before the next line can see what came of it.
-                self.steps += 1;
-                return Some(hands.input);
+                return Some(());
             }
         }
         None
@@ -225,16 +241,28 @@ impl Player {
             Step::Idle { seconds } if elapsed < *seconds => return Progress::Going,
             Step::Idle { .. } | Step::Note => return Progress::Done(String::new()),
             Step::Module { name, timeout } => {
-                return wait(look::check(&Expectation::Module(*name), sight, &self.troubles), elapsed, *timeout);
+                return wait(
+                    look::check(&Expectation::Module(*name), sight, &self.troubles, &self.fallen),
+                    elapsed,
+                    *timeout,
+                );
             }
             Step::Expect { what, timeout } => {
-                return wait(look::check(what, sight, &self.troubles), elapsed, *timeout);
+                return wait(look::check(what, sight, &self.troubles, &self.fallen), elapsed, *timeout);
             }
             Step::AutoDialogue(policy) => {
-                self.policy.clone_from(policy);
+                self.answers = policy.clone().map(talk::Answers::new);
                 return Progress::Done(String::new());
             }
+            Step::Dialogue { policy, optional, timeout } => {
+                Box::new(talk::Conversation::new(policy.clone(), *optional, *timeout))
+            }
+            Step::Talk { tag, attack, timeout } => match talk::Calling::new(tag, *attack, *timeout, sight) {
+                Ok(work) => Box::new(work),
+                Err(problem) => return Progress::Failed(problem),
+            },
             Step::List { kinds, range } => return Progress::Done(look::list(sight, kinds, *range)),
+            Step::Sheet => return Progress::Done(look::sheet(sight)),
             Step::Globals { words } => return Progress::Done(look::globals(sight.world, words)),
             Step::Script { name } => {
                 hands.help(Command::RunScript { script: *name, object: sight.leader() });
@@ -246,6 +274,26 @@ impl Player {
             Step::Leader { companion } => return company::lead(*companion, sight, hands, elapsed),
             Step::Solo(solo) => return company::go_alone(*solo, sight, hands, elapsed),
             Step::Fight(how) => Box::new(fight::Fighting::new(how.clone(), sight, &mut self.fallen)),
+            Step::Use { tag, holding, nth, timeout } => {
+                match using::Using::new(tag, holding.as_deref(), *nth, *timeout, sight) {
+                    Ok(work) => Box::new(work),
+                    Err(problem) => return Progress::Failed(problem),
+                }
+            }
+            Step::OpenDoor { tag, result } => match using::Using::open(tag, result.clone(), sight) {
+                Ok(work) => Box::new(work),
+                Err(problem) => return Progress::Failed(problem),
+            },
+            Step::Unlock { tag } => match using::Using::unlock(tag, sight) {
+                Ok(work) => Box::new(work),
+                Err(problem) => return Progress::Failed(problem),
+            },
+            Step::LevelUp { optional } => return company::level_up(*optional, sight, hands, elapsed),
+            Step::PartySelect { companions, timeout } => {
+                return company::choose(companions, *timeout, sight, hands, elapsed);
+            }
+            Step::Galaxy { planet, timeout } => return company::travel(*planet, *timeout, sight, hands, elapsed),
+            Step::Key(key) if key.eq_ignore_ascii_case("r") => return fight::attack(sight, hands),
             Step::Loot { wanted, timeout } => return things::loot(wanted, *timeout, sight, hands, elapsed),
             Step::Deposit { item } => return things::deposit(item, sight, hands),
             Step::CloseLoot => return things::close(sight, hands),

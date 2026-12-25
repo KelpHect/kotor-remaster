@@ -171,6 +171,12 @@ impl Talk {
         self.is_paused
     }
 
+    /// The replies that the player sees, from the first to the last: the place of each among the replies of the file, and
+    /// whether the player can choose it. None while a line is spoken.
+    pub fn replies(&self) -> impl Iterator<Item = (u32, bool)> {
+        self.offers.iter().map(|offer| (offer.reply, offer.is_open))
+    }
+
     /// Whether an object takes part.
     pub fn has_part(&self, id: ObjectId) -> bool {
         id.is_valid() && (id == self.owner || id == self.partner || self.speakers.iter().any(|(_, other)| *other == id))

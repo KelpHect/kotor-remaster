@@ -3,6 +3,7 @@
 #![allow(dead_code, reason = "each test program uses a part of it")]
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use ke_formats::gff::{Gff, Struct, Value};
 use ke_formats::{Game, ReadError, ResId, ResRef, ResType, TwoDa};
@@ -48,7 +49,7 @@ impl Shelf {
         }
         let variables = TwoDa::read(b"2DA V2.0\n\nname type\n0 beats Number\n1 done Boolean\n").expect("a table");
         content.insert(ResId::new(resref("globalcat"), ResType::TWO_DA), variables);
-        content.insert(ResId::new(resref("beat"), ResType::NCS), Program::new(resref("beat"), &beat.end().0));
+        content.insert(ResId::new(resref("beat"), ResType::NCS), beat.program("beat"));
         self.0.insert(resref(name), content);
     }
 
@@ -133,8 +134,13 @@ impl Code {
             .call(Action::SetGlobalNumber)
     }
 
-    fn end(self) -> Self {
-        self.with(&[&[0x20, 0x00]])
+    pub fn object(self, value: u32) -> Self {
+        self.with(&[&[0x04, 0x06], &value.to_be_bytes()])
+    }
+
+    /// The finished script.
+    pub fn program(self, name: &str) -> Arc<Program> {
+        Program::new(resref(name), &self.with(&[&[0x20, 0x00]]).0)
     }
 
     fn with(mut self, bytes: &[&[u8]]) -> Self {

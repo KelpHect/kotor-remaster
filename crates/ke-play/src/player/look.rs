@@ -5,18 +5,30 @@ use std::fmt::Write as _;
 use ke_formats::ResRef;
 use ke_game::object::{Object, ObjectType};
 use ke_game::{Global, World, item};
+use ke_math::Vec3;
 
 use super::Sight;
+use super::fight::Fallen;
 use crate::route::{Creatures, Expectation};
 use crate::troubles::Troubles;
 
 /// Whether something is true, with what was found.
-pub(super) fn check(what: &Expectation, sight: Sight<'_>, troubles: &Troubles) -> Result<String, String> {
+pub(super) fn check(
+    what: &Expectation,
+    sight: Sight<'_>,
+    troubles: &Troubles,
+    fallen: &Fallen,
+) -> Result<String, String> {
     let world = sight.world;
     match what {
         Expectation::Module(name) => {
             let is = world.module.name;
             verdict(is == *name, format!("the module is {is}"))
+        }
+        Expectation::Dialogue(name) => {
+            let is = world.dialogue.talk().map(|talk| talk.file());
+            let is_it = is.is_some_and(|is| is.as_str().eq_ignore_ascii_case(name));
+            verdict(is_it, is.map_or_else(|| "nobody talks".to_owned(), |is| format!("the conversation is {is}")))
         }
         Expectation::Global(name, wanted) => {
             let value = global(world, name).ok_or_else(|| format!("no variable is called {name}"))?;
@@ -32,14 +44,14 @@ pub(super) fn check(what: &Expectation, sight: Sight<'_>, troubles: &Troubles) -
             verdict(wanted.holds(count as f32), format!("{count} failures"))
         }
         Expectation::Alive(which) => {
-            let (found, dead) = count(world, which);
+            let (found, dead) = count(sight, which, fallen);
             verdict(
                 found > dead && which.count.is_none_or(|count| count == found),
                 format!("{dead} of {found} are dead"),
             )
         }
         Expectation::Dead(which) => {
-            let (found, dead) = count(world, which);
+            let (found, dead) = count(sight, which, fallen);
             verdict(
                 found > 0 && found == dead && which.count.is_none_or(|count| count == found),
                 format!("{dead} of {found} are dead"),
@@ -52,6 +64,10 @@ pub(super) fn check(what: &Expectation, sight: Sight<'_>, troubles: &Troubles) -
         Expectation::Near(tag, limit) => {
             let distance = distance(world, first(world, tag)?);
             verdict(distance <= *limit, format!("it is {distance:.1} m away"))
+        }
+        Expectation::Journal(tag, wanted) => {
+            let state = world.journal.state(tag.as_bytes());
+            verdict(wanted.holds(state as f32), format!("the quest is at {state}"))
         }
         Expectation::Item(template, wanted) => {
             let name = ResRef::new(template).ok_or_else(|| format!("{template} is no name of a file"))?;
@@ -104,12 +120,15 @@ fn distance(world: &World, object: &Object) -> f32 {
     (way.x * way.x + way.y * way.y).sqrt()
 }
 
-/// How many creatures there are, and how many of them are dead.
-fn count(world: &World, which: &Creatures) -> (usize, usize) {
-    let creatures = objects(world, &which.tag).filter(|object| {
-        object.object_type() == ObjectType::Creature && which.range.is_none_or(|range| distance(world, object) <= range)
-    });
-    creatures.fold((0, 0), |(all, dead), object| (all + 1, dead + usize::from(world.is_dead(object.id()))))
+/// How many creatures there are, and how many of them are dead. Those count, too, whose bodies have vanished.
+fn count(sight: Sight<'_>, which: &Creatures, fallen: &Fallen) -> (usize, usize) {
+    let world = sight.world;
+    let is_near = |place: Vec3| which.range.is_none_or(|range| (place - sight.place()).truncate().length() <= range);
+    let creatures = objects(world, &which.tag).filter(|object| object.object_type() == ObjectType::Creature);
+    let creatures: Vec<&Object> = creatures.filter(|object| is_near(object.position())).collect();
+    let dead = creatures.iter().filter(|object| world.is_dead(object.id())).count();
+    let gone = fallen.gone(sight, &which.tag).filter(|place| is_near(*place)).count();
+    (creatures.len() + gone, dead + gone)
 }
 
 /// The names of types in routes.
@@ -151,6 +170,22 @@ pub(super) fn list(sight: Sight<'_>, kinds: &[String], range: Option<f32>) -> St
         let _ = write!(text, "{id:x} {kind} {tag} at {:.2},{:.2},{:.2}, {distance:.1} m; ", at.x, at.y, at.z);
     }
     text
+}
+
+/// What the character is, has and can, for whoever writes a route.
+pub(super) fn sheet(sight: Sight<'_>) -> String {
+    let world = sight.world;
+    let Some(leader) = world.objects.get(sight.leader()) else { return String::new() };
+    let Some(creature) = leader.creature() else { return String::new() };
+    let items = item::belongings(world, leader.id()).filter_map(|id| world.objects.get(id));
+    let items = items.map(|item| format!("{} x{}", item.template, item.item().map_or(0, |item| item.count)));
+    let items = items.collect::<Vec<_>>().join(", ");
+    let (level, points, credits) = (creature.sheet.level(), leader.all_hit_points(), world.supplies.purse.credits);
+    let force = creature.all_force_points();
+    format!(
+        "level {level}, {points}/{} hit points, {force} Force points, {credits} credits: {items}",
+        leader.max_hit_points
+    )
 }
 
 /// The variables of the campaign that say something.

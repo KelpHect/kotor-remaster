@@ -74,7 +74,7 @@ impl Visit {
     }
 
     fn play(&mut self, files: &mut Files, seconds: u32) -> Result<(), PlayError> {
-        let mut inputs = Inputs { tour: Some(Tour::default()), list: Vec::new() };
+        let mut inputs = Inputs { tour: Some(Tour::new()), list: Vec::new() };
         let steps = seconds * Clock::STEPS_PER_SECOND as u32;
         let mut times = self.play_once(files, steps, &mut inputs, Reload::Never)?;
         self.longest_first = longest(&times);

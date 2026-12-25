@@ -8,11 +8,12 @@ use ke_game::movement::{self, Obstacle};
 use ke_game::object::{Object, ObjectType};
 use ke_math::{Vec2, Vec3};
 
+use super::using::Using;
 use super::{Hands, Progress, Sight, Work};
 use crate::route::Place;
 
-/// Steers the leader to a place.
-#[derive(Clone, Debug)]
+/// Steers the leader to a place, and lets it open the doors that are closed on the way.
+#[derive(Debug)]
 pub(super) struct Walk {
     /// What the leader shall come near to.
     target: Vec3,
@@ -21,12 +22,21 @@ pub(super) struct Walk {
     /// How far the player pushes the stick: 1 for running.
     push: f32,
     /// The points that lie ahead, the next one first. The last one can lie beside the target when nobody can stand there.
-    way: VecDeque<Vec3>,
+    /// The player has to look for a way first when there is none.
+    way: Option<VecDeque<Vec3>>,
     /// How long the way was when the leader last came forward, and for how many steps it hasn't since.
     left: f32,
     idle_steps: u32,
     /// How often the leader didn't get on.
     halts: u32,
+    /// Where the player steered last, in radians against the clock from +X.
+    heading: f32,
+    /// Whether that way ends before something that is in the way of the rest.
+    is_partial: bool,
+    /// The closed door that the leader opens now.
+    door: Option<Using>,
+    /// What was in the way last, and how often the leader went up to it.
+    met: (ObjectId, u32),
 }
 
 /// How far a walk got.
@@ -34,71 +44,133 @@ pub(super) struct Walk {
 pub(super) enum Stride {
     Going,
     Arrived,
-    /// The leader doesn't get on, whatever the player tries.
-    Stuck,
+    /// The leader doesn't get on, whatever the player tries. Here is why.
+    Stuck(String),
 }
 
 impl Walk {
-    /// How many steps without any progress make the player try something else.
-    const PATIENCE: u32 = 60;
-    /// How often the player tries something else.
-    const TRIES: u32 = 8;
-
-    /// Looks for a way.
-    pub(super) fn to(target: Vec3, stop: f32, sight: Sight<'_>) -> Result<Self, Obstacle> {
-        let way = look_for_way(target, stop, sight)?;
-        Ok(Self { target, stop, push: 1.0, way: way.into(), left: f32::INFINITY, idle_steps: 0, halts: 0 })
+    pub(super) fn to(target: Vec3, stop: f32) -> Self {
+        Self {
+            target,
+            stop,
+            push: 1.0,
+            way: None,
+            left: f32::INFINITY,
+            idle_steps: 0,
+            halts: 0,
+            heading: 0.0,
+            is_partial: false,
+            door: None,
+            met: (ObjectId::INVALID, 0),
+        }
     }
 
     /// The same walk without running.
-    pub(super) fn slowly(mut self) -> Self {
+    fn slowly(mut self) -> Self {
         self.push = 0.5;
         self
     }
 
-    /// Steers for one step.
-    pub(super) fn go_on(&mut self, sight: Sight<'_>, hands: &mut Hands) -> Stride {
+    /// Something else held the player up, and the leader may stand somewhere else now.
+    pub(super) fn halt(&mut self) {
+        (self.way, self.door) = (None, None);
+        (self.left, self.idle_steps) = (f32::INFINITY, 0);
+    }
+
+    /// Steers for one step, `elapsed` seconds after the line began.
+    pub(super) fn go_on(&mut self, sight: Sight<'_>, hands: &mut Hands, elapsed: f32) -> Stride {
         /// How near the leader has to come to a point before it turns to the next one.
         const NEAR: f32 = 0.3;
+        /// How many steps without any progress make the player try something else, and how often.
+        const PATIENCE: u32 = 60;
+        const TRIES: u32 = 8;
+        if let Some(door) = &mut self.door {
+            match door.go_on(sight, hands, elapsed) {
+                Progress::Going => return Stride::Going,
+                // When it stays shut, the leader meets it again.
+                Progress::Done(_) | Progress::Failed(_) => self.halt(),
+            }
+        }
         let place = sight.place();
         if flat(self.target, place).length() <= self.stop {
             return Stride::Arrived;
         }
-        while self.way.front().is_some_and(|point| flat(*point, place).length() < NEAR) {
-            self.way.pop_front();
+        let way = match &mut self.way {
+            Some(way) => way,
+            None => match look_for_way(self.target, self.stop, sight) {
+                Ok(way) => {
+                    self.is_partial = false;
+                    self.way.insert(way.into())
+                }
+                Err(obstacle) => return self.meet(obstacle, sight),
+            },
+        };
+        while way.front().is_some_and(|point| flat(*point, place).length() < NEAR) {
+            way.pop_front();
         }
-        let Some(next) = self.way.front() else { return Stride::Arrived };
-        let left = flat(*next, place).length() + length(&self.way);
+        let Some(next) = way.front() else {
+            if self.is_partial {
+                self.halt();
+                return Stride::Going;
+            }
+            return Stride::Arrived;
+        };
+        let mut wanted = flat(*next, place);
+        let left = wanted.length() + length(way);
         if left < self.left - 0.1 {
             (self.left, self.idle_steps) = (left, 0);
         } else {
             self.idle_steps += 1;
         }
-        let mut wanted = flat(*next, place);
-        if self.idle_steps > Self::PATIENCE {
-            if self.halts == Self::TRIES {
-                return Stride::Stuck;
+        if self.idle_steps > PATIENCE {
+            if self.halts == TRIES {
+                return Stride::Stuck("the leader doesn't get on".to_owned());
             }
             // Somebody or something is in the way. A few steps to the side, then anew from there.
-            if self.idle_steps < Self::PATIENCE + 25 {
-                let side = if self.halts.is_multiple_of(2) { wanted.perp() } else { -wanted.perp() };
-                wanted = side + wanted * 0.3;
-            } else {
+            if self.idle_steps == PATIENCE + 25 {
                 self.halts += 1;
-                (self.left, self.idle_steps) = (f32::INFINITY, 0);
-                if let Ok(way) = look_for_way(self.target, self.stop, sight) {
-                    self.way = way.into();
-                }
+                self.halt();
                 return Stride::Going;
             }
+            let side = if self.halts.is_multiple_of(2) { wanted.perp() } else { -wanted.perp() };
+            wanted = side + wanted * 0.3;
         }
         self.steer(wanted, sight, hands);
         Stride::Going
     }
 
+    /// Goes up to what is in the way, as a person does who wants to get on. A door is opened, somebody may go away, and
+    /// often something happens on the way there.
+    fn meet(&mut self, obstacle: Obstacle, sight: Sight<'_>) -> Stride {
+        const TRIES: u32 = 4;
+        let object = match obstacle {
+            Obstacle::Object(id) => sight.world.objects.get(id),
+            Obstacle::NoWay => None,
+        };
+        let Some(object) = object else { return Stride::Stuck(describe(obstacle, sight)) };
+        self.met = if self.met.0 == object.id() { (object.id(), self.met.1 + 1) } else { (object.id(), 1) };
+        if self.met.1 > TRIES {
+            return Stride::Stuck(describe(obstacle, sight));
+        }
+        if object.door().is_some() {
+            self.door = Some(Using::door(object, sight));
+        } else {
+            match look_for_way(object.position(), 3.0, sight) {
+                Ok(way) => (self.way, self.is_partial) = (Some(way.into()), true),
+                Err(_) => return Stride::Stuck(describe(obstacle, sight)),
+            }
+        }
+        Stride::Going
+    }
+
+    /// Goes straight on in the direction of the last step.
+    fn push_on(&self, hands: &mut Hands) {
+        (hands.input.heading, hands.input.movement) = (self.heading, Vec2::Y * self.push);
+    }
+
     /// The faster the leader goes, the wider its turns are, and it only turns while it goes. So the player holds back before
     /// a sharp turn, and pushes harder when the leader is one of those who don't move then.
-    fn steer(&self, wanted: Vec2, sight: Sight<'_>, hands: &mut Hands) {
+    fn steer(&mut self, wanted: Vec2, sight: Sight<'_>, hands: &mut Hands) {
         /// About how far a point beside the leader has to be to be reached at full speed, in metres.
         const TURNING_CIRCLE: f32 = 4.5;
         let turning = (0.3 + self.idle_steps as f32 * 0.01).min(self.push);
@@ -106,7 +178,8 @@ impl Walk {
         let direction = wanted.normalize_or_zero();
         let is_sharp =
             direction.dot(facing) < 0.7 || facing.perp_dot(direction).abs() * TURNING_CIRCLE > wanted.length();
-        hands.input.heading = direction.to_angle();
+        self.heading = direction.to_angle();
+        hands.input.heading = self.heading;
         hands.input.movement = Vec2::Y * if is_sharp { turning } else { self.push };
     }
 }
@@ -148,14 +221,18 @@ fn look_for_way(target: Vec3, stop: f32, sight: Sight<'_>) -> Result<Vec<Vec3>, 
 }
 
 /// Why the player can't do anything now.
-pub(super) fn hindrance(sight: Sight<'_>) -> Option<&'static str> {
+pub(super) fn hindrance(sight: Sight<'_>) -> Option<String> {
     let world = sight.world;
-    if world.supplies.screen.is_some() {
-        Some("a container or a shop is open")
+    if let Some(talk) = world.dialogue.talk() {
+        Some(format!("the conversation {} goes on, entry {}", talk.file(), talk.entry()))
+    } else if world.dialogue.is_active() {
+        Some("somebody is about to talk".to_owned())
+    } else if world.supplies.screen.is_some() {
+        Some("a container or a shop is open".to_owned())
     } else if world.clock.is_paused() {
-        Some("the game is paused")
+        Some("the game is paused".to_owned())
     } else if world.is_dead(sight.leader()) {
-        Some("the leader is down")
+        Some("the leader is down".to_owned())
     } else {
         None
     }
@@ -197,7 +274,8 @@ impl Goto {
         timeout: f32,
         sight: Sight<'_>,
     ) -> Self {
-        Self { place, stop, slowly, through, timeout, walk: None, module: sight.world.module.object }
+        let module = sight.world.module.object;
+        Self { place, stop, slowly, through, timeout, walk: None, module }
     }
 
     /// Where to go, and how near is near enough.
@@ -209,6 +287,7 @@ impl Goto {
                 let usual = match object.object_type() {
                     ObjectType::Waypoint => 0.4,
                     ObjectType::Trigger => 0.3,
+                    ObjectType::Door if self.through => 0.2,
                     ObjectType::Door => 1.8,
                     _ => 1.5,
                 };
@@ -242,37 +321,39 @@ impl Work for Goto {
         }
         let hindrance = hindrance(sight);
         if elapsed >= self.timeout {
-            return Progress::Failed(hindrance.map_or_else(|| "it takes too long".to_owned(), |why| (*why).to_owned()));
+            return Progress::Failed(hindrance.unwrap_or_else(|| "it takes too long".to_owned()));
         }
         if hindrance.is_some() {
-            self.walk = None;
+            if let Some(walk) = &mut self.walk {
+                walk.halt();
+            }
             return Progress::Going;
         }
         let walk = match &mut self.walk {
             Some(walk) => walk,
-            None => {
-                let (target, stop) = match self.target(sight) {
-                    Ok(target) => target,
-                    Err(problem) => return Progress::Failed(problem),
-                };
-                match Walk::to(target, stop, sight) {
-                    Ok(walk) => self.walk.insert(if self.slowly { walk.slowly() } else { walk }),
-                    Err(obstacle) => return Progress::Failed(describe(obstacle, sight)),
+            None => match self.target(sight) {
+                Ok((target, stop)) => {
+                    let walk = Walk::to(target, stop);
+                    self.walk.insert(if self.slowly { walk.slowly() } else { walk })
                 }
-            }
+                Err(problem) => return Progress::Failed(problem),
+            },
         };
-        match walk.go_on(sight, hands) {
+        match walk.go_on(sight, hands, elapsed) {
             Stride::Going => Progress::Going,
             // Whoever wants to go through goes on until the module changes.
-            Stride::Arrived if self.through => Progress::Going,
+            Stride::Arrived if self.through => {
+                walk.push_on(hands);
+                Progress::Going
+            }
             Stride::Arrived => Progress::Done(String::new()),
-            Stride::Stuck => Progress::Failed("the leader doesn't get on".to_owned()),
+            Stride::Stuck(problem) => Progress::Failed(problem),
         }
     }
 }
 
 /// What stands in the way, for the report.
-pub(super) fn describe(obstacle: Obstacle, sight: Sight<'_>) -> String {
+fn describe(obstacle: Obstacle, sight: Sight<'_>) -> String {
     let Obstacle::Object(id) = obstacle else { return "no way leads there".to_owned() };
     let Some(object) = sight.world.objects.get(id) else { return "something is in the way".to_owned() };
     let lock =

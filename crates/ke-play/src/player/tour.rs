@@ -4,12 +4,19 @@ use ke_frame::StepInput;
 use ke_game::module::Stage;
 use ke_math::{Vec2, Vec3};
 
-use super::walk::{Stride, Walk, describe, hindrance};
-use super::{Hands, Sight};
+use super::habits::Habits;
+use super::talk::Answers;
+use super::walk::{Stride, Walk, hindrance};
+use super::{Hands, Sight, seconds};
+use crate::route::{Choice, Policy};
 
-/// Walks to every point of the area's paths, always to the nearest one that is left.
-#[derive(Debug, Default)]
+/// Walks to every point of the area's paths, always to the nearest one that is left, and takes the first reply in every
+/// conversation on the way.
+#[derive(Debug)]
 pub(crate) struct Tour {
+    answers: Answers,
+    habits: Habits,
+    steps: u32,
     /// The points that nobody has been to, unless the area hasn't been looked at yet.
     left: Option<Vec<Vec3>>,
     walk: Option<(Vec3, Walk)>,
@@ -21,11 +28,34 @@ pub(crate) struct Tour {
 }
 
 impl Tour {
+    pub fn new() -> Self {
+        let answers = Answers::new(Policy { choice: Choice::First, patient: false });
+        Self {
+            answers,
+            habits: Habits::default(),
+            steps: 0,
+            left: None,
+            walk: None,
+            points: 0,
+            reached: 0,
+            missed: Vec::new(),
+        }
+    }
+
     /// What the player does in the next step.
     pub fn act(&mut self, sight: Sight<'_>) -> StepInput {
         let mut hands = Hands::default();
+        self.steps += 1;
+        self.habits.go_on(sight, &mut hands);
+        if let Err(problem) = self.answers.go_on(sight.world.dialogue.talk(), &mut hands)
+            && !self.missed.contains(&problem)
+        {
+            self.missed.push(problem);
+        }
         if sight.world.module.stage != Stage::Open || hindrance(sight).is_some() {
-            self.walk = None;
+            if let Some((_, walk)) = &mut self.walk {
+                walk.halt();
+            }
             return hands.input;
         }
         let left = self.left.get_or_insert_with(|| {
@@ -39,16 +69,13 @@ impl Tour {
             let nearest = (0..left.len()).min_by(|a, b| distance(&left[*a]).total_cmp(&distance(&left[*b])));
             let Some(nearest) = nearest else { return hands.input };
             let point = left.swap_remove(nearest);
-            match Walk::to(point, 0.5, sight) {
-                Ok(walk) => self.walk = Some((point, walk)),
-                Err(obstacle) => self.missed.push(note(point, &describe(obstacle, sight))),
-            }
+            self.walk = Some((point, Walk::to(point, 0.5)));
         }
         if let Some((point, walk)) = &mut self.walk {
-            match walk.go_on(sight, &mut hands) {
+            match walk.go_on(sight, &mut hands, seconds(self.steps)) {
                 Stride::Going => return hands.input,
                 Stride::Arrived => self.reached += 1,
-                Stride::Stuck => self.missed.push(note(*point, "the leader doesn't get on")),
+                Stride::Stuck(problem) => self.missed.push(note(*point, &problem)),
             }
             self.walk = None;
         }

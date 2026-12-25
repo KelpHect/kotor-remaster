@@ -27,6 +27,10 @@ target\debug\ke --time-limit 600 play engine/tests/walk/opening.walk folder=C:\G
 wrong in scripts, and which lines used a command of the developer's console. A quest that was finished with such help
 proves less than one without.
 
+`routes.json` says where a route begins: in the first module of a new game, or in a save. The saves were made with the
+original and belong to whoever made them, so they aren't in the repository: `saves=` names their folder. `from=` lets a route
+begin somewhere else, in the module or the folder of the save that it names.
+
 ## Record and repeat
 
 An engine that stays open keeps the game between calls:
@@ -49,14 +53,15 @@ game, so it doesn't belong into the repository.
 
 ```bat
 cargo build --release -p ke-engine -p ke-tools
-target\release\ke --time-limit 3600 check page=results.md k1=C:\Games\swkotor k2=C:\Games\swkotor2
+target\release\ke --time-limit 3600 check page=results.md k1=C:\Games\swkotor k2=C:\Games\swkotor2 saves=saves
 ```
 
 `check` plays all routes of `routes.json`, visits every module of both games, and writes a page with the routes that reach
 their end, the first line that fails in the others, the modules, and everything that went wrong, with what is in most places
 first. `visit` looks at single modules and answers in JSON.
 
-In a visit the player arrives and walks to every point of the area's paths, always to the nearest one that is left. A module
+In a visit the player arrives and walks to every point of the area's paths, always to the nearest one that is left. On the way
+it opens doors, and gives the first reply that is new in every conversation. A module
 is visited three times with the same inputs, the last time with saving and loading on the way. That has to lead to the same world each
 time. The shortest time of each step is the one that counts, because other programs disturb every visit at another moment. "The first time" is the longest step of the first
 visit, which also decodes files that nothing needed before. Times only mean something in a release build.
@@ -74,6 +79,6 @@ the executable decides. `check` does the same with all recordings.
 
 ## Teach the player something new
 
-A new line gets a variant of `route::Step`, its words in `route::step`, and an arm in `Player::work`. The player only looks at
-the world and gives commands that a screen gives, too. A command of the developer's console goes through `Player::help`, which
-notes it.
+A new line gets a variant of `route::Step`, its words in `route/words.rs`, and an arm in `Player::work`. The player only looks at
+the world and gives commands that a screen gives, too. A command of the developer's console goes through `Hands::help`, which
+notes it. What a person does whatever he is about, such as ending a movie, belongs into `player/habits.rs`.

@@ -6,11 +6,19 @@ use std::fs;
 use std::path::Path;
 
 use common::{Code, Shelf, resref};
+use ke_formats::dlg::{Dlg, DlgCondition, DlgLink, DlgNode};
+use ke_formats::gff::{LocString, Struct};
+use ke_formats::{CodePage, ResId, ResRef, ResType};
 use ke_frame::StepInput;
+use ke_game::area::{self, Arrival};
+use ke_game::door::Door;
+use ke_game::object::{Creature, Hook, Kind, Object};
+use ke_game::placeable::Placeable;
 use ke_game::{Output, World};
-use ke_math::Vec2;
+use ke_math::{Vec2, Vec3};
 use ke_play::route::{Choice, DoorResult, Fight, Hint, Place, Policy, Route, Step};
 use ke_play::{Library, Player, Sight, make_step};
+use ke_script::Action;
 
 fn read(line: &str) -> Step {
     let route = Route::read(line).unwrap_or_else(|error| panic!("{line}: {error}"));
@@ -113,7 +121,11 @@ fn follow(route: &str) -> (Player, World) {
     let mut shelf = Shelf::default();
     shelf.add("first", Code::count_beats(1));
     shelf.add("second", Code::count_beats(2));
-    let mut world = shelf.begin("first");
+    let world = shelf.begin("first");
+    follow_in(shelf, world, route)
+}
+
+fn follow_in(mut shelf: Shelf, mut world: World, route: &str) -> (Player, World) {
     let mut output = Output::default();
     let mut player = Player::new(Route::read(route).expect("a route"));
     for _ in 0..60 * 60 {
@@ -181,4 +193,104 @@ fn what_went_wrong_in_scripts_counts() {
     let troubles = player.troubles().list();
     assert_eq!(troubles.len(), 1, "the same fault counts up: {troubles:?}");
     assert!(troubles[0].count >= 2 && troubles[0].what.starts_with("script beat, byte "), "{troubles:?}");
+}
+
+/// Somebody three metres away who always says the same first and hears three replies: to the first the number `beats` grows by
+/// one, to the second by ten, and both lead back. The third one ends it.
+fn talker(shelf: &mut Shelf, world: &mut World) {
+    let content = shelf.content("first");
+    let script = |name: &str, code: Code| (ResId::new(resref(name), ResType::NCS), code.program(name));
+    let begin = Code::default().object(1).string("").call(Action::BeginConversation);
+    for (id, program) in
+        [script("answer", begin), script("one", Code::count_beats(1)), script("ten", Code::count_beats(10))]
+    {
+        content.insert(id, program);
+    }
+    let node = |text: &str, links: &[usize], script: &str| {
+        let empty = DlgNode::read(&Struct::default(), CodePage::Western);
+        let link = |node: &usize| DlgLink {
+            node: *node,
+            condition: DlgCondition { action: empty.script.clone(), is_inverted: false },
+            second_condition: DlgCondition { action: empty.script.clone(), is_inverted: false },
+            is_either: false,
+            shows_inactive: false,
+        };
+        let mut node = DlgNode { links: links.iter().map(link).collect(), delay: None, ..empty.clone() };
+        node.text = LocString { strref: None, texts: vec![(0, text.as_bytes().to_vec())] };
+        node.script.script = ResRef::new(script).expect("a short name");
+        node
+    };
+    let entries = vec![node("Well?", &[0, 1, 2], "")];
+    let replies = vec![node("One.", &[0], "one"), node("Ten.", &[0], "ten"), node("Bye.", &[], "")];
+    let start = node("", &[0], "").links;
+    let empty = Dlg::read(&Struct::default(), CodePage::Western);
+    content.insert(ResId::new(resref("talk"), ResType::DLG), Dlg { starts: start, entries, replies, ..empty });
+    let mut guard = Object::new(Kind::Creature(Box::<Creature>::default()), "talker").at(Vec3::new(0.0, 3.0, 0.0));
+    guard.talker.conversation = resref("talk");
+    guard.hooks.set(Hook::Dialogue, resref("answer"));
+    let guard = world.add(guard);
+    area::enter(world, guard, Arrival::New);
+}
+
+#[test]
+fn the_player_talks_and_answers_by_a_rule() {
+    for (answers, beats) in [
+        // Every reply once, the way out last.
+        ("dialogue", 11),
+        ("dialogue index 2", 0),
+        ("dialogue index 1 1 2", 20),
+        ("dialogue hint talk:*=0,talk:0=2", 0),
+    ] {
+        let mut shelf = Shelf::default();
+        shelf.add("first", Code::default());
+        let mut world = shelf.begin("first");
+        talker(&mut shelf, &mut world);
+        let route = format!("talk talker timeout=5\nexpect dialogue talk\n{answers}\nexpect global beats = {beats}");
+        let (player, _) = follow_in(shelf, world, &route);
+        assert!(player.has_passed(), "{answers}: {:?}", player.lines());
+    }
+}
+
+#[test]
+fn a_conversation_goes_on_while_another_line_waits() {
+    let mut shelf = Shelf::default();
+    shelf.add("first", Code::default());
+    let mut world = shelf.begin("first");
+    talker(&mut shelf, &mut world);
+    let route = "autodialogue first\ntalk talker\nexpect global beats = 11 timeout=5\nautodialogue off\ntalk talker
+                 idle 3\nexpect dialogue talk";
+    let (player, world) = follow_in(shelf, world, route);
+    assert!(player.has_passed(), "{:?}", player.lines());
+    assert_eq!(world.dialogue.talk().map(|talk| talk.replies().count()), Some(3), "nobody answers any more");
+}
+
+#[test]
+fn the_player_uses_doors_and_boxes() {
+    let mut shelf = Shelf::default();
+    shelf.add("first", Code::default());
+    let mut world = shelf.begin("first");
+    let mut chest = Placeable { usable: true, ..Placeable::default() };
+    chest.contents.is_container = true;
+    let mut locked = Door::default();
+    (locked.lock.locked, locked.lock.key) = (true, "gate_key".into());
+    for (kind, tag, x) in [
+        (Kind::Door(Box::default()), "door", 1.0),
+        (Kind::Placeable(Box::new(chest)), "chest", -1.0),
+        (Kind::Door(Box::new(locked)), "gate", 0.5),
+    ] {
+        let thing = world.add(Object::new(kind, tag).at(Vec3::new(x, 0.0, 0.0)));
+        area::enter(&mut world, thing, Arrival::New);
+    }
+    let route = "use door\nuse chest\ncloseloot\nopendoor door\nopendoor gate locked gate_key\nuse gate timeout=20";
+    let (player, _) = follow_in(shelf, world, route);
+    let lines: Vec<(bool, &str)> = player.lines().iter().map(|line| (line.passed, line.detail.as_str())).collect();
+    let expected = [
+        (true, "opened"),
+        (true, "it is open"),
+        (true, ""),
+        (true, "closed"),
+        (true, "it needs its key"),
+        (false, "it is locked, key gate_key"),
+    ];
+    assert_eq!(lines, expected);
 }
