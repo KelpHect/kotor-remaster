@@ -1,0 +1,59 @@
+use std::error::Error;
+use std::fmt;
+
+use ke_gpu::GpuError;
+
+/// Why the program ended early.
+#[derive(Debug)]
+pub enum Failure {
+    /// Windows refused a window or a thread.
+    System(Box<dyn Error + Send + Sync>),
+    /// The graphics card, its driver or Direct3D failed.
+    Gpu(GpuError),
+    /// `--validate` found this many mistakes. The log has them.
+    Validation(usize),
+    /// The program itself has a fault, and one of its threads stopped at it.
+    Panic,
+}
+
+impl Failure {
+    /// What the program returns to whoever started it.
+    pub fn exit_code(&self) -> u8 {
+        match self {
+            // The C++ engine returns the same number. The wrapper for runs on the card allows no further ones after it.
+            Self::Gpu(GpuError::DeviceRemoved { .. }) => 70,
+            // What Rust programs return.
+            Self::Panic => 101,
+            Self::System(_) | Self::Gpu(_) | Self::Validation(_) => 1,
+        }
+    }
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::System(error) => write!(f, "{error}"),
+            Self::Gpu(error) => write!(f, "{error}"),
+            Self::Validation(count) => write!(f, "the debug layer found {count} mistakes"),
+            Self::Panic => write!(f, "the program stopped at a fault of its own"),
+        }
+    }
+}
+
+impl From<GpuError> for Failure {
+    fn from(error: GpuError) -> Self {
+        Self::Gpu(error)
+    }
+}
+
+impl From<ke_platform::Error> for Failure {
+    fn from(error: ke_platform::Error) -> Self {
+        Self::System(error.into())
+    }
+}
+
+impl From<std::io::Error> for Failure {
+    fn from(error: std::io::Error) -> Self {
+        Self::System(error.into())
+    }
+}

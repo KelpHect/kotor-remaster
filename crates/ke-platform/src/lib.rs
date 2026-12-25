@@ -4,6 +4,8 @@
 
 mod error;
 mod input;
+#[cfg(feature = "test-util")]
+mod player;
 mod window;
 
 pub use error::Error;

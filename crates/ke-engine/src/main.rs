@@ -1,5 +1,139 @@
 //! The program: window, input, frame loop, command line and settings.
 
-fn main() -> anyhow::Result<()> {
-    anyhow::bail!("the Rust engine doesn't run the game yet; use the C++ engine in engine/")
+mod failure;
+mod options;
+mod render;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::mpsc;
+use std::thread::{self, JoinHandle};
+use std::{env, io};
+
+use ke_platform::{Window, WindowDesc, WindowHandle};
+
+use failure::Failure;
+use options::{Options, USAGE};
+
+fn main() -> ExitCode {
+    let arguments = env::args_os().skip(1).map(|argument| argument.to_string_lossy().into_owned());
+    let options = match Options::parse(arguments) {
+        Ok(options) => options,
+        Err(mistake) => {
+            eprintln!("{mistake}\n\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    if let Err(error) = start_log() {
+        ke_log::warn!("no log file: {error}");
+    }
+    match Program::open(options).and_then(Program::run) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(failure) => {
+            ke_log::error!("{failure}");
+            ExitCode::from(failure.exit_code())
+        }
+    }
+}
+
+/// Folder for what the program writes on this PC alone: logs, crash reports, caches.
+fn data_folder() -> io::Result<PathBuf> {
+    let local = env::var_os("LOCALAPPDATA").ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?;
+    Ok(PathBuf::from(local).join("kotor-remaster"))
+}
+
+fn start_log() -> io::Result<()> {
+    let file = data_folder().map(|folder| folder.join("engine.log"));
+    ke_log::start(&ke_log::Settings { level: ke_log::Level::Info, file: file.as_deref().ok(), console: true })?;
+    file.map(|_| ())
+}
+
+/// The window on the thread that made it, and the render thread that draws into it.
+///
+/// The window's thread only handles messages and never waits for the renderer. What happens to the window goes to the
+/// render thread through a channel. The render thread closes the window when it has let go of it.
+struct Program {
+    window: Window,
+    renderer: JoinHandle<Result<(), Failure>>,
+}
+
+impl Program {
+    fn open(options: Options) -> Result<Self, Failure> {
+        let (events, happened) = mpsc::channel();
+        let window = Window::open(&WindowDesc { title: "KOTOR Remaster", size: [1280, 720] }, move |event| {
+            // The render thread may have ended. The window closes then, and nobody needs its last events.
+            let _ = events.send(event);
+        })?;
+        let handle = window.handle();
+        let renderer = thread::Builder::new().name("render".into()).spawn(move || {
+            let _closes = ClosesWindow(handle);
+            render::run(handle, &happened, &options)
+        })?;
+        Ok(Self { window, renderer })
+    }
+
+    fn run(self) -> Result<(), Failure> {
+        self.window.run();
+        self.renderer.join().unwrap_or(Err(Failure::Panic))
+    }
+}
+
+/// Closes the window when the render thread ends, whatever the reason.
+struct ClosesWindow(WindowHandle);
+
+impl Drop for ClosesWindow {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    /// Lines in which the render thread says that it has drawn a frame of a new size.
+    fn sizes_drawn() -> usize {
+        ke_log::recent().iter().filter(|line| line.contains("the picture is")).count()
+    }
+
+    /// Does something to the window that changes its picture and waits for a frame of the new size.
+    fn redrawn_after(action: impl FnOnce()) {
+        let (before, started) = (sizes_drawn(), Instant::now());
+        action();
+        while sizes_drawn() == before {
+            assert!(started.elapsed() < Duration::from_secs(20), "no frame of the new size");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn frames_go_on_whatever_happens_to_the_window() {
+        ke_log::start(&ke_log::Settings { level: ke_log::Level::Debug, file: None, console: true })
+            .expect("no file to open");
+        let options = Options { frames: None, hidden: true, software: true, validate: true };
+        let program = Program::open(options).expect("a window and a thread");
+        let window = program.window.handle();
+        let player = thread::spawn(move || {
+            // Ends the test when the player gives up, too.
+            let _closes = ClosesWindow(window);
+            redrawn_after(|| ());
+            redrawn_after(|| window.drag_to([900, 700]));
+            redrawn_after(|| window.drag_to([333, 777]));
+            window.minimise();
+            window.restore();
+            redrawn_after(|| window.press_alt_enter());
+            window.change_scale(150);
+            redrawn_after(|| window.press_alt_enter());
+            redrawn_after(|| window.change_scale(300));
+            // Nothing but the title bar is left.
+            window.drag_to([1, 1]);
+            redrawn_after(|| window.drag_to([640, 480]));
+            window.click_close();
+        });
+        let drawn = program.run();
+        player.join().expect("every change is followed by a frame");
+        drawn.expect("no mistake in any frame");
+    }
 }

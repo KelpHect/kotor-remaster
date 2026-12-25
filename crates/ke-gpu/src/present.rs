@@ -165,6 +165,12 @@ impl SwapChain {
         self.collect_images(size)
     }
 
+    /// Width and height of the images in pixels.
+    pub fn size(&self) -> [u32; 2] {
+        let image = &self.images[0];
+        [image.width(), image.height()]
+    }
+
     /// What the display receives.
     pub fn mode(&self) -> OutputMode {
         self.mode

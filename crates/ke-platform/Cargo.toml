@@ -6,6 +6,10 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# Lets tests of other crates treat a window as a player would.
+test-util = []
+
 [dependencies.windows]
 workspace = true
 features = [

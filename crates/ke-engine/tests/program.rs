@@ -1,0 +1,56 @@
+//! Starts the built program the way a player's PC does.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::{env, fs};
+
+/// An empty folder that is deleted at the end.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Self {
+        let path = env::temp_dir().join(format!("ke-engine-{name}-{}", std::process::id()));
+        fs::create_dir_all(&path).expect("the folder for temporary files is writable");
+        Self(path)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn run(program: &Path, data: &Folder, options: &[&str]) -> Output {
+    let mut command = Command::new(program);
+    command.args(options).env("LOCALAPPDATA", &data.0).output().expect("the program starts")
+}
+
+#[test]
+fn it_draws_the_asked_frames_and_leaves_a_log() {
+    let data = Folder::new("log");
+    let program = Path::new(env!("CARGO_BIN_EXE_ke-engine"));
+    let output = run(program, &data, &["--software", "--hidden", "--validate", "--frames", "20"]);
+    let console = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{console}");
+    let log = fs::read_to_string(data.0.join("kotor-remaster/engine.log")).expect("a log file");
+    assert!(log.contains("20 frames in"), "{log}");
+    assert_eq!(console.replace('\r', ""), log.replace('\r', ""), "the console shows the same");
+}
+
+/// Every player has the same Direct3D: the program doesn't fall back to the one of Windows.
+#[test]
+fn it_refuses_to_run_without_its_own_direct3d() {
+    let data = Folder::new("runtime");
+    let built = Path::new(env!("CARGO_BIN_EXE_ke-engine"));
+    let program = data.0.join("ke-engine.exe");
+    fs::copy(built, &program).expect("room for a copy");
+    fs::create_dir(data.0.join("D3D12")).expect("a new folder");
+    let adapter = Path::new("D3D12").join("d3d10warp.dll");
+    fs::copy(built.with_file_name(&adapter), data.0.join(&adapter))
+        .expect("the software adapter lies beside the program");
+    let output = run(&program, &data, &["--software", "--hidden", "--frames", "1"]);
+    let console = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{console}");
+    assert!(console.contains("CreateDeviceFactory"), "{console}");
+}

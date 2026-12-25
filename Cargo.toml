@@ -31,7 +31,6 @@ ke-rules = { path = "crates/ke-rules" }
 ke-script = { path = "crates/ke-script" }
 ke-tools = { path = "crates/ke-tools" }
 ke-ui = { path = "crates/ke-ui" }
-anyhow = "1"
 windows = "0.101"
 
 [workspace.lints.rust]
