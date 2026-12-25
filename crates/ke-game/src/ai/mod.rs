@@ -97,6 +97,14 @@ pub(crate) fn look_around(world: &mut World, content: &Content, id: ObjectId) {
     senses::look(world, content, id, Look::Everybody);
 }
 
+/// Lets a creature forget whom it has noticed and look around again, so that it hears of everybody once more.
+pub(crate) fn look_anew(world: &mut World, content: &Content, id: ObjectId) {
+    if let Some(routine) = routine_of(&mut world.objects, id) {
+        routine.senses.forget(|_| true);
+        look_around(world, content, id);
+    }
+}
+
 /// Runs the spawn script and, when they are due, the heartbeat script and the looks around (K1 0x004eb6e0, K2 0x0056b8a0).
 fn think(ctx: &mut Ctx<'_>, id: ObjectId, occasion: Occasion) {
     let now = ctx.world.clock.now();

@@ -9,11 +9,11 @@ use ke_reflect::Reflect;
 use ke_script::{Action, Continuation, Text};
 
 use crate::ai;
-use crate::area;
 use crate::clock::Time;
 use crate::combat;
 use crate::door;
 use crate::module;
+use crate::object::remains::{self, End};
 use crate::object::{Hook, ObjectType, Touch};
 use crate::script::{Ctx, Table};
 use crate::trigger;
@@ -46,8 +46,10 @@ pub enum What {
     Run(Continuation),
     /// It hears of something and runs its script for that.
     Signal(Signal),
-    /// It is taken out of the world.
+    /// It is dead or broken long enough, and is taken out of the world.
     Destroy,
+    /// A script takes it out of the world.
+    Vanish,
     /// It is opened, when it is a door. A lock doesn't matter any more.
     Open,
     /// It is closed, when it is a door.
@@ -177,7 +179,8 @@ fn deliver(ctx: &mut Ctx<'_>, event: Event) {
     match what {
         What::Run(piece) => ctx.resume(piece, target),
         What::Signal(signal) => hear(ctx, caller, target, signal),
-        What::Destroy => area::destroy(ctx, target),
+        What::Destroy => remains::destroy(ctx, target, End::Death),
+        What::Vanish => remains::destroy(ctx, target, End::Script),
         What::Open => door::open(ctx, target, caller),
         What::Close => door::close(ctx, target, caller),
     }

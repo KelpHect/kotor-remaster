@@ -2,15 +2,15 @@
 
 use std::f64::consts::FRAC_PI_2;
 
-use ke_formats::ResRef;
 use ke_formats::objects::{
     CreatureScripts, DoorScripts, EncounterScripts, PlaceableScripts, TriggerScripts, Utc, Utd, Ute, Uti, Utm, Utp,
     Uts, Utt, Utw,
 };
+use ke_formats::{ResRef, TwoDa};
 use ke_frame::ObjectId;
 use ke_rules::{Equipment, Sheet};
 
-use super::{Creature, Hook, Hooks, Item, Kind, Lock, Object, direction};
+use super::{Creature, Hook, Hooks, Item, Kind, Lock, Object, Remains, direction};
 use crate::ai::{Routine, Senses};
 use crate::animation::Manner;
 use crate::content::Content;
@@ -29,8 +29,7 @@ pub(crate) fn hooks(scripts: impl IntoIterator<Item = (Hook, ResRef)>) -> Hooks 
     hooks
 }
 
-/// A creature. Without a faction it is nobody's friend or enemy. The original leaves one out whose race or classes make
-/// no sense (K1 0x005afce0).
+/// A creature. The original leaves one out whose race or classes make no sense (K1 0x005afce0).
 pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Option<Object> {
     let sheet = match content.rules().map(|rules| rules.read_sheet(from)) {
         Some(Ok(sheet)) => sheet,
@@ -91,11 +90,24 @@ pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Op
         (Hook::Blocked, on_blocked),
     ]);
     object.name = from.first_name.clone();
-    object.faction = from.faction.unwrap_or(u16::MAX).into();
+    object.faction = faction(from.faction, content);
     object.plot = from.plot;
     object.immortal = from.min_1_hp;
+    object.remains = Remains {
+        destroyable: from.state.is_destroyable,
+        raiseable: from.state.is_raiseable,
+        selectable: from.state.dead_selectable,
+        ..Remains::default()
+    };
     (object.hit_points, object.max_hit_points) = (points.hits, points.most_hits);
     Some(object)
+}
+
+/// The faction of a creature. In the place of one that doesn't exist it gets the first hostile one (K1 0x004f1c40).
+fn faction(number: Option<u16>, content: &Content) -> i32 {
+    const FIRST_HOSTILE: i32 = 1;
+    let count = content.table("repute").map_or(0, TwoDa::rows);
+    number.filter(|number| usize::from(*number) < count).map_or(FIRST_HOSTILE, i32::from)
 }
 
 /// The points with which a creature starts.

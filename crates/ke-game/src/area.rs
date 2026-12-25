@@ -9,7 +9,7 @@ use ke_script::{Action, Text};
 use crate::clock::Time;
 use crate::event::{Event, Signal, What};
 use crate::module::Stage;
-use crate::object::{Object, ObjectType};
+use crate::object::{Object, ObjectType, remains};
 use crate::script::{Ctx, Table};
 use crate::trigger::Region;
 use crate::turn::Level;
@@ -161,24 +161,13 @@ pub fn destroy_later(world: &mut World, id: ObjectId, delay: u64) {
     world.events.post(Event { due, caller: id, target: id, what: What::Destroy });
 }
 
-/// Takes an object out of the world for good. The player's character and members of the party stay (K1 0x004fece0).
-pub(crate) fn destroy(ctx: &mut Ctx<'_>, id: ObjectId) {
-    let world = &mut *ctx.world;
-    if world.party.player == id || world.party.contains(id) {
-        return;
-    }
-    leave(world, id);
-    world.turns.remove(id);
-    world.objects.remove(id);
-}
-
 pub(crate) fn register(table: &mut Table) {
     table.add(Action::GetModule, |ctx: &mut Ctx<'_>| ctx.world.module.object);
     table.add(Action::GetModuleFileName, |ctx: &mut Ctx<'_>| Text::from(ctx.world.module.name.as_str()));
     table.add(Action::GetModuleName, |ctx: &mut Ctx<'_>| ctx.world.module.title.clone());
     table.add(Action::StartNewModule, start_new_module);
     table.add(Action::GetArea, get_area);
-    table.add(Action::DestroyObject, destroy_object);
+    table.add(Action::DestroyObject, remains::destroy_object);
     table.add(Action::SetPlayerRestrictMode, |ctx: &mut Ctx<'_>, restricted: bool| {
         ctx.world.area.restricted = restricted;
     });
@@ -230,12 +219,5 @@ fn get_area(ctx: &mut Ctx<'_>, target: ObjectId) -> ObjectId {
     match ctx.world.objects.get(target).map(Object::object_type) {
         None | Some(ObjectType::Module) => ObjectId::INVALID,
         Some(_) => ctx.world.area.object,
-    }
-}
-
-/// K1 0x0052ff20. How the object fades is for the picture only.
-fn destroy_object(ctx: &mut Ctx<'_>, object: ObjectId, seconds: f32, _: bool, _: f32, _: Option<i32>) {
-    if ctx.world.objects.contains(object) {
-        destroy_later(ctx.world, object, u64::from((seconds * 1000.0) as u32));
     }
 }

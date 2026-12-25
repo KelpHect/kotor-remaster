@@ -23,7 +23,7 @@ use crate::content::{Content, Template};
 use crate::event::{Event, Events, Last, Signal, What};
 use crate::faction::Factions;
 use crate::globals::{Global, Globals};
-use crate::object::{Hook, Hooks, Kind, Object, ObjectType, template};
+use crate::object::{Ghosts, Hook, Hooks, Kind, Object, ObjectType, template};
 use crate::random::Random;
 use crate::script::Ctx;
 use crate::trigger::{self, Region};
@@ -397,6 +397,7 @@ fn leave_behind(world: &mut World, content: &Content, next: ResRef) {
         objects.extend(ids.into_iter().filter_map(|id| world.objects.remove(id)));
     }
     world.turns.retain(|id| world.objects.contains(id));
+    world.ghosts = Ghosts::default();
     let events = std::mem::take(&mut world.events);
     let area = std::mem::take(&mut world.area);
     let name = world.module.name;

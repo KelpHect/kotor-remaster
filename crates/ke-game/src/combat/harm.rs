@@ -8,7 +8,7 @@ use crate::clock::Time;
 use crate::content::Content;
 use crate::event::{Event, Signal, What};
 use crate::faction::{ENEMY, PLAYER, reputation};
-use crate::object::{Hook, Object, ObjectType, by_rules};
+use crate::object::{Hook, Object, ObjectType, broke, by_rules};
 use crate::script::Ctx;
 use crate::world::World;
 
@@ -161,6 +161,10 @@ pub fn kill(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId) {
         // Doors and placeables. Their script hears of it, and two seconds later they are gone.
         object.remains.is_lying = true;
         object.hit_points = object.hit_points.min(0);
+        if let Some(behind) = broke(ctx, id) {
+            kill(ctx, behind, by);
+        }
+        let world = &mut *ctx.world;
         world.events.signal(world.clock.now(), by, id, Signal::Combat(News::Broken));
         area::destroy_later(world, id, 2000);
         return;

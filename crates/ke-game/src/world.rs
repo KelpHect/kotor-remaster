@@ -9,7 +9,7 @@ use crate::event::Events;
 use crate::faction::Factions;
 use crate::globals::Globals;
 use crate::module::Visits;
-use crate::object::{Object, ObjectType, Objects};
+use crate::object::{Ghosts, Object, ObjectType, Objects};
 use crate::party::Party;
 use crate::random::Streams;
 use crate::script::Parameters;
@@ -28,6 +28,8 @@ pub struct World {
     pub random: Streams,
     /// Everything scripts can name.
     pub objects: Objects,
+    /// What is still to be seen of objects that are gone.
+    pub ghosts: Ghosts,
     /// Who has its turn when.
     pub turns: Turns,
     /// What happens later.
@@ -62,6 +64,7 @@ impl World {
             clock: Clock::default(),
             random: Streams::new(seed),
             objects: Objects::default(),
+            ghosts: Ghosts::default(),
             turns: Turns::default(),
             events: Events::default(),
             module: Module::default(),

@@ -32,6 +32,7 @@ pub(crate) mod handlers;
 mod hook;
 mod locals;
 pub(crate) mod lock;
+pub(crate) mod remains;
 mod solid;
 mod sounds;
 mod store;
@@ -51,6 +52,8 @@ pub use creature::{Creature, by_rules};
 pub use hook::{Hook, Hooks};
 pub use locals::Locals;
 pub use lock::Lock;
+pub(crate) use remains::broke;
+pub use remains::{Fade, Ghosts, Remains};
 pub(crate) use solid::Meshes;
 pub use solid::Solid;
 pub(crate) use sounds::Noise;
@@ -278,25 +281,6 @@ kinds! {
     Encounter = 256;
     /// A sound.
     Sound = 512;
-}
-
-/// What becomes of an object when it dies.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
-pub struct Remains {
-    /// Whether its body disappears.
-    pub destroyable: bool,
-    /// Whether it can be brought back to life.
-    pub raiseable: bool,
-    /// Whether the player can point at its body.
-    pub selectable: bool,
-    /// Whether it is dead and that has had its consequences.
-    pub is_lying: bool,
-}
-
-impl Default for Remains {
-    fn default() -> Self {
-        Self { destroyable: true, raiseable: true, selectable: false, is_lying: false }
-    }
 }
 
 /// What an object listens for. Creatures call each other to help with words that only scripts hear.
