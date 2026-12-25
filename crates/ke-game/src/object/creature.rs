@@ -1,4 +1,5 @@
 use ke_frame::ObjectId;
+use ke_reflect::Reflect;
 use ke_rules::{Alignment, ClassId, PowerId};
 use ke_script::Action;
 
@@ -7,7 +8,7 @@ use crate::ai::Routine;
 use crate::script::{Ctx, Table};
 
 /// What only creatures have.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Reflect)]
 pub struct Creature {
     /// The row in `appearance.2da`.
     pub appearance: i32,
@@ -49,7 +50,7 @@ impl Default for Creature {
 }
 
 /// A class of a creature and how far it got there.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 pub struct ClassLevel {
     /// The class.
     pub class: ClassId,

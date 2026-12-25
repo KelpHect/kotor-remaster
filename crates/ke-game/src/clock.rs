@@ -1,9 +1,11 @@
 use std::ops::Add;
 
+use ke_reflect::Reflect;
+
 /// A moment of the game clock, in milliseconds since the campaign began.
 ///
 /// The original keeps a calendar day and the milliseconds within it. One number says the same and compares directly.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Reflect)]
 pub struct Time(u64);
 
 impl Time {
@@ -32,7 +34,7 @@ impl Add<u64> for Time {
 }
 
 /// The game clock. It moves by one step at a time and stands still between steps, however long those take.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Clock {
     step: u64,
     now: Time,

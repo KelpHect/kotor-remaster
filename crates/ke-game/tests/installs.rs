@@ -120,6 +120,38 @@ fn the_endar_spire_comes_to_life_in_the_order_of_the_original() {
     assert_eq!(spawns, expected);
 }
 
+/// Saves in every other second, reads the file back and plays on beside the world that was never saved.
+fn save_and_go_on(content: &Content, name: &str) {
+    let mut world = play(content, name, 0).world;
+    let mut other = world.clone();
+    let mut output = Output::default();
+    let mut largest = 0;
+    for number in 0..600 {
+        if number % 120 == 60 {
+            let file = other.store();
+            largest = largest.max(file.len());
+            other = World::restore(&file).expect("the file is whole");
+        }
+        step(&mut world, content, &StepInput::default(), &mut output);
+        step(&mut other, content, &StepInput::default(), &mut output);
+        assert_eq!(world.hash(), other.hash(), "step {number}");
+    }
+    assert_eq!(world, other);
+    println!("the largest file of {name} has {largest} bytes");
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn the_endar_spire_goes_on_after_loading() {
+    save_and_go_on(&load(&install("KOTOR_INSTALL"), "end_m01aa"), "end_m01aa");
+}
+
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn the_ebon_hawk_goes_on_after_loading() {
+    save_and_go_on(&load(&install("KOTOR2_INSTALL"), "001ebo"), "001ebo");
+}
+
 #[test]
 #[ignore = "needs KOTOR2_INSTALL"]
 fn the_ebon_hawk_of_the_second_game_comes_to_life() {
@@ -141,8 +173,9 @@ fn the_ebon_hawk_of_the_second_game_comes_to_life() {
     assert_eq!(first, expected);
 }
 
-/// Prints the actions without a handler and how many shipped scripts call each.
-fn list_missing(install: &Install) {
+/// Prints the actions without a handler and how many shipped scripts call each. There may never be more than `before` that
+/// one of them calls.
+fn list_missing(install: &Install, before: usize) {
     let mut scripts = BTreeMap::new();
     for resource in install.every_resource().expect("readable archives") {
         if resource.id().kind == ResType::NCS {
@@ -177,16 +210,17 @@ fn list_missing(install: &Install) {
     for (count, number, action) in missing.iter().filter(|(count, ..)| *count > 0) {
         println!("{count:6} scripts  {number:4} {action}");
     }
+    assert!(used <= before, "{used} actions that scripts use have no handler, there were {before}");
 }
 
 #[test]
 #[ignore = "needs KOTOR_INSTALL"]
 fn actions_of_the_first_game_without_a_handler() {
-    list_missing(&install("KOTOR_INSTALL"));
+    list_missing(&install("KOTOR_INSTALL"), 371);
 }
 
 #[test]
 #[ignore = "needs KOTOR2_INSTALL"]
 fn actions_of_the_second_game_without_a_handler() {
-    list_missing(&install("KOTOR2_INSTALL"));
+    list_missing(&install("KOTOR2_INSTALL"), 420);
 }

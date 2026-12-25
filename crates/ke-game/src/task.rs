@@ -6,13 +6,14 @@
 use std::collections::VecDeque;
 
 use ke_frame::ObjectId;
+use ke_reflect::Reflect;
 use ke_script::{Action, Continuation};
 
 use crate::clock::Time;
 use crate::script::{Ctx, Table};
 
 /// The tasks of an object, the next one first.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Tasks {
     waiting: VecDeque<Task>,
     /// When the task at the front was first worked on.
@@ -20,7 +21,7 @@ pub struct Tasks {
 }
 
 /// Something an object can be busy with.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Reflect)]
 pub enum Task {
     /// Run a piece of a script: `ActionDoCommand`.
     Do(Continuation),

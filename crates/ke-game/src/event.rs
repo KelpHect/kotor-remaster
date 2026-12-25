@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use ke_formats::ResRef;
 use ke_frame::ObjectId;
+use ke_reflect::Reflect;
 use ke_script::{Action, Continuation, Text};
 
 use crate::ai;
@@ -15,13 +16,14 @@ use crate::script::{Ctx, Table};
 
 /// The queue, ordered by time. Events of the same moment stay in the order in which they were posted
 /// (K1 0x004afdb0).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Events {
     waiting: VecDeque<Event>,
 }
 
 /// Something that happens to an object at a set time.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Reflect)]
+#[reflect(name = "WorldEvent")]
 pub struct Event {
     /// When.
     pub due: Time,
@@ -34,7 +36,7 @@ pub struct Event {
 }
 
 /// What can happen to an object.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Reflect)]
 pub enum What {
     /// A piece of a script goes on: `DelayCommand` and `AssignCommand`.
     Run(Continuation),
@@ -45,7 +47,7 @@ pub enum What {
 }
 
 /// Something an object hears of.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Reflect)]
 pub enum Signal {
     /// It is time for its heartbeat script.
     Heartbeat,
@@ -64,7 +66,7 @@ pub enum Signal {
 }
 
 /// How a creature noticed or lost another.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 pub enum Sense {
     /// It sees it now.
     Seen,
@@ -78,7 +80,7 @@ pub enum Sense {
 
 /// What an object remembers of the last events it got. `GetEnteringObject`, `GetLastPerceived` and the like read it,
 /// also from scripts that another event started later.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Last {
     /// Who came in last.
     pub entering: ObjectId,

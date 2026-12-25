@@ -3,6 +3,7 @@
 use ke_formats::ResRef;
 use ke_frame::ObjectId;
 use ke_math::Vec3;
+use ke_reflect::Reflect;
 use ke_script::Action;
 
 use crate::clock::Time;
@@ -13,7 +14,7 @@ use crate::turn::Level;
 use crate::world::World;
 
 /// The module that is played.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Module {
     /// Its name.
     pub name: ResRef,
@@ -28,7 +29,7 @@ pub struct Module {
 }
 
 /// The area of the module.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Area {
     /// The name of its files.
     pub name: ResRef,

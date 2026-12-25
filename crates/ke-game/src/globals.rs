@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use ke_reflect::Reflect;
 use ke_script::{Action, Location, Text};
 
 use crate::script::{Ctx, Table};
@@ -9,13 +10,13 @@ use crate::script::{Ctx, Table};
 ///
 /// Only those that the game declares in `globalcat.2da` exist. A script that writes another name, or one of another
 /// type, changes nothing, and reading it gives 0 or nothing (K1 0x00529030). Shipped scripts do both.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Globals {
     values: BTreeMap<String, Global>,
 }
 
 /// The value of a global variable.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Reflect)]
 pub enum Global {
     /// Yes or no.
     Boolean(bool),

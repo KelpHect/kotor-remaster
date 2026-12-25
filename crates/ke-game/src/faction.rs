@@ -2,6 +2,7 @@
 
 use ke_formats::TwoDa;
 use ke_frame::ObjectId;
+use ke_reflect::Reflect;
 use ke_script::Action;
 
 use crate::object::{Object, ObjectType, Objects};
@@ -18,7 +19,7 @@ pub const FRIEND: i32 = 90;
 const NEUTRAL: i32 = 50;
 
 /// What the factions think of each other, from 0 to 100.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Factions {
     /// The opinion of each faction about each other than the player's, one faction after the other.
     standings: Vec<u8>,

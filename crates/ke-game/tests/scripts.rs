@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Code, Play, nothing, ran, resref};
+use common::{Code, Play, ran, resref};
 use ke_formats::Game;
 use ke_frame::{Command, StepInput};
 use ke_game::{Global, World, step};
@@ -124,29 +124,69 @@ fn a_command_changes_only_variables_that_exist() {
     assert_eq!(play.world.globals.iter().collect::<Vec<_>>(), [("k_known", &Global::Number(7))]);
 }
 
+/// Twenty creatures that roll dice, wait and send each other pieces of scripts.
+fn busy(seed: u32) -> Play {
+    let mut play = Play::new(Game::K1);
+    play.world.random = World::new(seed).random;
+    // The arguments are in the order of the stack: value, index, object.
+    let roll = Code::new().int(6).call(Action::Random).int(3).object(0).call(Action::SetLocalNumber);
+    let later =
+        roll.clone().with_call(Code::new().call(Action::GetFirstPC).call(Action::GetTag).call(Action::PrintString));
+    let wait = Code::new().float(0.7).call(Action::ActionWait).piece(later.clone()).call(Action::ActionDoCommand);
+    play.script(
+        "beat",
+        Code::new().piece(later).float(1.3).call(Action::DelayCommand).with_call(wait).with_call(roll).end(),
+    );
+    for x in 0..20 {
+        let creature = play.creature("creature", x as f32);
+        play.hook(creature, ke_game::object::Hook::Heartbeat, "beat");
+    }
+    play.player(3.0);
+    play
+}
+
+#[test]
+fn a_restored_world_goes_on_like_the_one_it_came_from() {
+    let mut play = busy(5);
+    let mut other = busy(5);
+    let mut most_waiting = 0;
+    for number in 0..1200 {
+        // Every 50 steps the second world goes through a file.
+        if number % 50 == 0 {
+            let file = other.world.store();
+            other.world = World::restore(&file).expect("the file is whole");
+            most_waiting = most_waiting.max(other.world.events.waiting().len());
+        }
+        assert_eq!(play.step(), other.step(), "step {number}");
+        assert_eq!(play.world.hash(), other.world.hash(), "step {number}");
+    }
+    assert_eq!(play.world, other.world);
+    assert!(most_waiting > 3, "pieces of scripts waited in the files: {most_waiting}");
+}
+
+#[test]
+fn a_damaged_file_is_refused() {
+    let file = busy(5).world.store();
+    for length in [0, 1, file.len() / 2, file.len() - 1] {
+        assert!(World::restore(&file[..length]).is_err(), "{length} bytes");
+    }
+    let mut changed = file.clone();
+    changed[file.len() / 2] ^= 1;
+    assert!(World::restore(&changed).is_err());
+}
+
 #[test]
 fn the_same_start_gives_the_same_world_at_every_step() {
-    let play = |seed: u32| {
-        let mut play = Play::new(Game::K1);
-        play.world.random = World::new(seed).random;
-        let roll = Code::new().int(6).call(Action::Random).int(3).object(0).call(Action::SetLocalNumber);
-        // The arguments are in the order of the stack: value, index, object.
-        play.script("roll", roll.end());
-        play.script("quiet", nothing());
-        for x in 0..20 {
-            let creature = play.creature("creature", x as f32);
-            play.hook(creature, ke_game::object::Hook::Heartbeat, "roll");
-        }
-        play.player(3.0);
-        let worlds: Vec<World> = (0..600)
-            .map(|_| {
-                play.step();
-                play.world.clone()
-            })
-            .collect();
-        worlds
+    let course = |seed: u32| {
+        let mut play = busy(seed);
+        (0..600).map(move |_| {
+            play.step();
+            play.world.hash()
+        })
     };
-    let first = play(5);
-    assert!(first == play(5));
-    assert!(first.last() != play(6).last(), "another seed gives another course");
+    let first: Vec<u64> = course(5).collect();
+    assert_eq!(first, course(5).collect::<Vec<_>>());
+    assert_ne!(first, course(6).collect::<Vec<_>>(), "another seed gives another course");
+    let different: std::collections::BTreeSet<_> = first.iter().collect();
+    assert_eq!(different.len(), first.len(), "every step is another state");
 }

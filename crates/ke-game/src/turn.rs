@@ -1,6 +1,7 @@
 //! Whose turn it is: the order in which the objects of the world think and act within a step.
 
 use ke_frame::ObjectId;
+use ke_reflect::Reflect;
 
 use crate::ai;
 use crate::clock::Time;
@@ -26,12 +27,12 @@ pub enum Level {
 ///
 /// The order is that in which objects came to their level, and each level remembers whose turn was last. When an object
 /// causes something that happens at once, its level stops there and goes on with the next object in the next step.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Turns {
     levels: [Round; 4],
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
 struct Round {
     members: Vec<ObjectId>,
     /// The position of the one whose turn was last.

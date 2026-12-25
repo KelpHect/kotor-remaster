@@ -4,6 +4,7 @@ pub(crate) mod handlers;
 mod senses;
 
 use ke_frame::ObjectId;
+use ke_reflect::Reflect;
 
 pub use senses::{Noticed, Senses};
 
@@ -16,7 +17,7 @@ use crate::turn::Level;
 use senses::Look;
 
 /// When a creature thinks and looks around.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Routine {
     /// Whether its spawn script has run.
     pub spawned: bool,

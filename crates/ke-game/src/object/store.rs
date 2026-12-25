@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ke_frame::ObjectId;
 use ke_math::Vec3;
+use ke_reflect::Reflect;
 
 use super::{Object, ObjectType};
 
@@ -9,13 +10,15 @@ use super::{Object, ObjectType};
 ///
 /// The lists by tag, by type and by place are kept here and nowhere else. An object can't change its tag, type or
 /// position behind their back, because only this type can write those.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Reflect)]
 pub struct Objects {
     all: BTreeMap<ObjectId, Object>,
     /// The number the next object gets.
     next: u32,
     /// Lower-case tags with their objects in the order they were added.
+    #[reflect(rebuilt)]
     by_tag: BTreeMap<Vec<u8>, Vec<ObjectId>>,
+    #[reflect(rebuilt)]
     by_type: BTreeSet<(ObjectType, ObjectId)>,
     /// The objects that stand in the area, from west to east.
     placed: Vec<ObjectId>,
@@ -35,13 +38,27 @@ impl Objects {
         let id = ObjectId::new(self.next);
         self.next += 1;
         object.id = id;
-        // The module can't be found by its tag. The original never puts it into the list.
-        if object.object_type() != ObjectType::Module {
-            self.by_tag.entry(object.tag.as_bytes().to_ascii_lowercase()).or_default().push(id);
-        }
-        self.by_type.insert((object.object_type(), id));
+        self.list(&object);
         self.all.insert(id, object);
         id
+    }
+
+    /// Makes the lists by tag and type again, after the objects were loaded or changed by a tool.
+    pub fn rebuild(&mut self) {
+        (self.by_tag, self.by_type) = Default::default();
+        let all = std::mem::take(&mut self.all);
+        for object in all.values() {
+            self.list(object);
+        }
+        self.all = all;
+    }
+
+    fn list(&mut self, object: &Object) {
+        // The module can't be found by its tag. The original never puts it into the list.
+        if object.object_type() != ObjectType::Module {
+            self.by_tag.entry(object.tag.as_bytes().to_ascii_lowercase()).or_default().push(object.id);
+        }
+        self.by_type.insert((object.object_type(), object.id));
     }
 
     /// Takes an object out for good.

@@ -1,5 +1,7 @@
+use ke_reflect::Reflect;
+
 /// The variables that scripts keep on an object: 96 switches and 8 small numbers (K1 0x0059b000).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Locals {
     switches: [u32; 3],
     numbers: [u8; 8],

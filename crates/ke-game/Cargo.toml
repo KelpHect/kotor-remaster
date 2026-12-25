@@ -11,6 +11,7 @@ ke-formats.workspace = true
 ke-frame.workspace = true
 ke-log.workspace = true
 ke-math.workspace = true
+ke-reflect.workspace = true
 ke-rules.workspace = true
 ke-script.workspace = true
 

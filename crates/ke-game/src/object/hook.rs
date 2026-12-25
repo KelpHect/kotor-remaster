@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 
 use ke_formats::ResRef;
+use ke_reflect::Reflect;
 
 /// An occasion on which an object runs a script of its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Reflect)]
 pub enum Hook {
     /// Every few seconds.
     Heartbeat,
@@ -86,7 +87,7 @@ pub enum Hook {
 }
 
 /// The scripts of an object, by occasion.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Hooks(BTreeMap<Hook, ResRef>);
 
 impl Hooks {

@@ -1,8 +1,10 @@
+use ke_reflect::Reflect;
+
 /// A stream of random numbers with the original's generator and range.
 ///
 /// The original draws everything from one stream of the C runtime, so any draw changes all later ones.
 /// Here every part of the game has a stream of its own, and a new draw in one leaves the others as they were.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Reflect)]
 pub struct Random {
     state: u32,
 }
@@ -27,7 +29,7 @@ impl Random {
 }
 
 /// The streams of the parts of the game.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Reflect)]
 pub struct Streams {
     /// Dice and choices of scripts.
     pub scripts: Random,

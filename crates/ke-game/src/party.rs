@@ -1,10 +1,11 @@
 use ke_frame::ObjectId;
+use ke_reflect::Reflect;
 use ke_script::Action;
 
 use crate::script::{Ctx, Table};
 
 /// The player's character and who travels with it.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Party {
     /// The character that the player made.
     pub player: ObjectId,

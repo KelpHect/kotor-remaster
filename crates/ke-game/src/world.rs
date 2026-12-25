@@ -1,4 +1,6 @@
 use ke_frame::ObjectId;
+use ke_reflect::binary::{DocumentError, from_document, to_document};
+use ke_reflect::{Reflect, hash};
 
 use crate::area::{Area, Module};
 use crate::clock::Clock;
@@ -15,7 +17,7 @@ use crate::turn::{Level, Turns};
 /// Nothing else keeps state, and nothing in here points to anything outside: it can be copied, compared, stored and
 /// read back. A function takes the parts it needs, such as `&mut Objects` and `&Party`, so that its signature says what
 /// it can change.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Reflect)]
 pub struct World {
     /// The game's time.
     pub clock: Clock,
@@ -58,6 +60,27 @@ impl World {
             globals: Globals::default(),
             run_script_variable: -1,
         }
+    }
+
+    /// The whole state in the form in which files hold it.
+    pub fn store(&self) -> Vec<u8> {
+        to_document(self)
+    }
+
+    /// Reads what [`Self::store`] gives. The game goes on from there as if nothing had happened.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file is damaged or comes from a newer program.
+    pub fn restore(file: &[u8]) -> Result<Self, DocumentError> {
+        let mut world: Self = from_document(file)?;
+        world.objects.rebuild();
+        Ok(world)
+    }
+
+    /// A number that stands for the whole state. Two worlds with the same one have gone the same way.
+    pub fn hash(&self) -> u64 {
+        hash(self)
     }
 
     /// Takes in a new object. It has turns from now on, unless it is of a type that never does anything. It isn't in the

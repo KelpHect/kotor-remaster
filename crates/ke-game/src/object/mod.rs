@@ -37,6 +37,7 @@ pub(crate) mod template;
 use ke_formats::ResRef;
 use ke_frame::ObjectId;
 use ke_math::Vec3;
+use ke_reflect::Reflect;
 use ke_script::Text;
 
 pub use creature::{ClassLevel, Creature};
@@ -51,7 +52,7 @@ use crate::task::Tasks;
 /// An object: what all have in common, and one part for its type.
 ///
 /// It names other objects by number and never holds them. An object that is gone is then simply not found.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Reflect)]
 pub struct Object {
     id: ObjectId,
     tag: Text,
@@ -143,7 +144,7 @@ impl Object {
 macro_rules! kinds {
     ($($(#[$doc:meta])* $name:ident $(($data:ty, $get:ident, $get_mut:ident))? = $bit:literal;)+) => {
         /// The part of an object that belongs to its type.
-        #[derive(Clone, Debug, PartialEq)]
+        #[derive(Clone, Debug, PartialEq, Reflect)]
         pub enum Kind {
             $($(#[$doc])* $name $((Box<$data>))?,)+
         }
@@ -217,7 +218,7 @@ kinds! {
 }
 
 /// What becomes of an object when it dies.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 pub struct Remains {
     /// Whether its body disappears.
     pub destroyable: bool,
@@ -234,7 +235,7 @@ impl Default for Remains {
 }
 
 /// What an object listens for. Creatures call each other to help with words that only scripts hear.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Ears {
     /// Whether it listens at all.
     pub open: bool,
@@ -253,7 +254,7 @@ impl Ears {
 }
 
 /// What only items have.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Item {
     /// The row in `baseitems.2da`.
     pub base: i32,
@@ -262,14 +263,14 @@ pub struct Item {
 }
 
 /// What only triggers have.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Trigger {
     /// The corners of its outline in the area.
     pub outline: Vec<Vec3>,
 }
 
 /// What only doors have.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Door {
     /// The row in `genericdoors.2da`.
     pub appearance: i32,
@@ -278,7 +279,7 @@ pub struct Door {
 }
 
 /// What only placeables have.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Placeable {
     /// The row in `placeables.2da`.
     pub appearance: i32,

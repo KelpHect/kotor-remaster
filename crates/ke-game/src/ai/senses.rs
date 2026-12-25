@@ -1,4 +1,5 @@
 use ke_frame::ObjectId;
+use ke_reflect::Reflect;
 
 use crate::content::Content;
 use crate::event::{Sense, Signal};
@@ -6,7 +7,7 @@ use crate::object::Object;
 use crate::world::World;
 
 /// The creatures that one notices, in the order in which it noticed them.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Senses {
     noticed: Vec<Noticed>,
     /// How far it sees, in metres.
@@ -16,7 +17,7 @@ pub struct Senses {
 }
 
 /// A creature that another notices.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 pub struct Noticed {
     /// Which.
     pub creature: ObjectId,
