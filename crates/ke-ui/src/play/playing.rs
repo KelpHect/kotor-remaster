@@ -358,8 +358,8 @@ const NEAR_POINTER: f32 = 0.1;
 const NEAR_LEADER: f32 = 30.0;
 
 impl Playing {
-    /// Shows what comes in the place of everything else: a defeat, the credits or a conversation. Says whether there is
-    /// any.
+    /// Shows what comes in the place of everything else: a defeat, the credits, a conversation or a race. Says whether
+    /// there is any.
     fn show_instead(&mut self, ui: &mut Ui) -> bool {
         let ending = ui.game.ending;
         if ending.is_some_and(|ending| ending.is_over) && !mem::replace(&mut self.is_over, true) {
@@ -381,6 +381,9 @@ impl Playing {
                 Some(computer) if computer.shows_camera => ui.open_once(ComputerCamera),
                 Some(computer) => ui.open_once(Computer::new(computer.look)),
             }
+        } else if ui.game.minigame.is_some() {
+            // The models of a race or a turret show everything themselves. Only the pause is left.
+            self.show_pause(ui);
         } else {
             return false;
         }
@@ -413,7 +416,10 @@ impl Playing {
         const BUTTON: &str = "TB_PAUSE";
         explain(ui, BUTTON, 48019, actions::PAUSE[0]);
         let is_paused = ui.is_paused;
-        let by_key = actions::PAUSE.iter().any(|action| ui.action(*action)) || ui.pad_pressed(PadButton::X);
+        // The key that opens the options otherwise pauses a race, too (K1 0x00621210).
+        let of_race = ui.game.minigame.as_ref().map(|_| actions::PAUSE_RACE);
+        let by_key = actions::PAUSE.into_iter().chain(of_race).any(|action| ui.action(action));
+        let by_key = by_key || ui.pad_pressed(PadButton::X);
         if ui.toggle(BUTTON, is_paused).is_some() || by_key {
             if is_paused {
                 ui.command(Command::SetPaused(false));

@@ -36,6 +36,7 @@ mod actions {
     pub const DISENGAGE: usize = 40;
     pub const FLOURISH: usize = 42;
     pub const TAKE_BACK: usize = 45;
+    pub const PAUSE_RACE: usize = 53;
     /// The first of nine replies.
     pub const REPLY: usize = 54;
     pub const LOAD: usize = 63;

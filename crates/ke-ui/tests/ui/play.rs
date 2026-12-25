@@ -7,8 +7,9 @@ use ke_formats::ResRef;
 use ke_frame::{
     ActionView, Alert, BarkView, ChoiceOfParty, Command, ComputerView, ContainerView, ConversationView, CreditsView,
     DrawItem, EndingView, FadeView, FightNews, FightView, Gains, Hindrance, InterfaceView, Lesson, MapView, MemberMark,
-    MemberView, MenuView, NearbyKind, NearbyView, Notice, ObjectId, PlayerAction, PlayingView, ProgramCommand,
-    ReplyView, RisingText, SummaryView, TargetView, VisitView, WayOutView, Words,
+    MemberView, MenuView, MinigameKind, MinigameRider, MinigameView, NearbyKind, NearbyView, Notice, ObjectId, Place,
+    PlayerAction, PlayingView, ProgramCommand, ReplyView, RisingText, SummaryView, TargetView, VisitView, WayOutView,
+    Words,
 };
 use ke_math::{Vec2, Vec3};
 use ke_ui::play::Playing;
@@ -852,6 +853,40 @@ fn a_defeat_is_told_once_and_leads_to_the_main_menu() {
     player.game.ending = ending(false, true);
     player.wait(0.0);
     assert_eq!(player.commands(), [ProgramCommand::ToMainMenu]);
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn a_race_leaves_only_the_pause() {
+    let mut player = fighter();
+    let place = Place::default();
+    let rider = MinigameRider {
+        object: LEADER,
+        place,
+        velocity: Vec3::ZERO,
+        radius: 1.0,
+        hit_points: 1,
+        max_hit_points: 1,
+        is_trigger: false,
+    };
+    player.game.minigame = Some(MinigameView {
+        kind: MinigameKind::Race,
+        player: rider,
+        offset: Vec3::ZERO,
+        speed: 0.0,
+        others: Vec::new(),
+        obstacles: Vec::new(),
+        guns: Vec::new(),
+    });
+    player.wait(0.0);
+    let of_display = ["BTN_CHAR1", "BTN_EQU", "TB_PAUSE", "LBL_NAME", "BTN_ACTION0", "LBL_MAP", "LBL_CMBTMSG"];
+    assert_eq!(of_display.map(|tag| player.find(tag).is_some()), [false; 7]);
+    player.key(ESCAPE);
+    assert_eq!(orders(&mut player), [Command::SetPaused(true)]);
+    player.wait(0.0);
+    assert!(player.find("LBL_PAUSEREASON").is_some(), "the box says why");
+    player.key(ESCAPE);
+    assert_eq!(orders(&mut player), [Command::SetPaused(false)]);
 }
 
 #[test]
