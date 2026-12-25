@@ -61,6 +61,8 @@ pub(crate) struct Wish {
     /// For toggles.
     pub on: bool,
     pub place: Option<Extent>,
+    /// A higher one lies on top of all lower ones.
+    pub level: i32,
     pub text: Option<Arc<str>>,
     pub color: Option<Vec3>,
     pub fill: Option<Option<Image>>,

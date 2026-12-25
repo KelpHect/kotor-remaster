@@ -14,8 +14,8 @@ use crate::{Extent, Look, Placement, Pulse};
 pub(crate) struct Tooltip {
     /// Loaded when it is needed for the first time.
     panel: Option<Panel>,
-    /// The control under the pointer.
-    control: Option<usize>,
+    /// The control under the pointer: the number of its screen and its own.
+    control: Option<(u32, usize)>,
     /// For how long the pointer has not moved.
     rest: f32,
     /// Where the pointer was when the box came up.
@@ -37,7 +37,7 @@ const LAYOUT: &str = "tooltip";
 
 impl Tooltip {
     /// The pointer moved, and this control is under it now (K1 0x0040c1e0, 0x004189a0).
-    pub(crate) fn pointer_moved(&mut self, control: Option<usize>) {
+    pub(crate) fn pointer_moved(&mut self, control: Option<(u32, usize)>) {
         if self.control != control {
             *self = Self { panel: self.panel.take(), control, ..Self::default() };
         }
@@ -57,7 +57,7 @@ impl Tooltip {
     }
 
     /// The control whose explanation is on show.
-    pub(crate) fn shown(&self) -> Option<usize> {
+    pub(crate) fn shown(&self) -> Option<(u32, usize)> {
         self.control.filter(|_| self.shown_at.is_some())
     }
 

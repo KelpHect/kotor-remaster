@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::mem;
 use std::sync::Arc;
 
@@ -9,6 +9,7 @@ use crate::control::{Control, Kind, SliderPart};
 use crate::face::FaceKind;
 use crate::fit::made_for;
 use crate::layout::Layout;
+use crate::mark::Mark;
 use crate::scroll_bar::ScrollPart;
 use crate::source::Library;
 use crate::{Border, Extent, Look, PadButton, Placement, Pulse, Sound};
@@ -21,6 +22,8 @@ pub(crate) struct Panel {
     alpha: f32,
     pub border: Border,
     pub controls: Vec<Control>,
+    /// What its screen draws besides them.
+    pub marks: Vec<Mark>,
     tags: HashMap<Box<str>, usize>,
     /// The control the keys act on.
     pub active: Option<usize>,
@@ -34,6 +37,8 @@ pub(crate) struct Panel {
     pub corner: Option<[i32; 2]>,
     /// The control that has the mouse while its button is down.
     held: Option<Held>,
+    /// The button went down beside all controls.
+    is_missed: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -98,6 +103,8 @@ pub(crate) struct Outcome {
     pub key: Option<u8>,
     /// The button of a controller that went down and has no meaning of its own.
     pub pad: Option<PadButton>,
+    /// The player clicked beside all controls.
+    pub is_missed: bool,
 }
 
 /// A step from one control to the next.
@@ -145,6 +152,7 @@ impl Panel {
             alpha: layout.alpha,
             border: layout.border,
             controls: layout.controls,
+            marks: Vec::new(),
             tags,
             active: None,
             hovered: None,
@@ -152,6 +160,7 @@ impl Panel {
             pointer_target: None,
             corner: None,
             held: None,
+            is_missed: false,
         })
     }
 
@@ -190,7 +199,19 @@ impl Panel {
 
     /// The topmost control at a point (K1 0x0040b690).
     fn control_at(&self, point: [i32; 2]) -> Option<usize> {
-        self.controls.iter().rposition(|control| !control.wish.hidden && control.extent().contains(point))
+        let controls = self.controls.iter().enumerate();
+        let hit = controls.filter(|(_, control)| !control.wish.hidden && control.extent().contains(point));
+        hit.max_by_key(|(index, control)| (control.wish.level, *index)).map(|(index, _)| index)
+    }
+
+    /// Whether a click at a point would press something.
+    pub(crate) fn has_button_at(&self, point: [i32; 2]) -> bool {
+        self.control_at(point).is_some_and(|control| self.answering(control, point).is_some())
+    }
+
+    /// Whether the button of the mouse went down here and hasn't come up yet.
+    pub(crate) fn has_mouse(&self) -> bool {
+        self.held.is_some() || self.is_missed
     }
 
     /// Whether the pointer lights this control. A list is lit only through a row that can be pressed (K1 0x004189d0,
@@ -350,6 +371,7 @@ impl Panel {
     /// click.
     pub(crate) fn button_down(&mut self, point: Option<[i32; 2]>, is_double: bool, outcome: &mut Outcome) {
         self.settle_pointer(point);
+        self.is_missed = self.hovered.is_none();
         let (Some(point), Some(hovered)) = (point, self.hovered) else { return };
         let answering = self.answering(hovered, point);
         let control = answering.unwrap_or(hovered);
@@ -407,8 +429,13 @@ impl Panel {
 
     /// The left mouse button came up (K1 0x0040a170, 0x0041abd0, 0x0041a700).
     pub(crate) fn button_up(&mut self, point: Option<[i32; 2]>, outcome: &mut Outcome) {
-        let Some(Held { control, part, .. }) = self.held.take() else { return };
+        let was_missed = mem::take(&mut self.is_missed);
+        let held = self.held.take();
         let Some(point) = point else { return };
+        let Some(Held { control, part, .. }) = held else {
+            outcome.is_missed = was_missed && self.control_at(point).is_none();
+            return;
+        };
         let over = self.control_at(point).map(|hovered| self.answering(hovered, point).unwrap_or(hovered));
         if let (HeldPart::Loose(_), Some(over)) = (part, over) {
             outcome.events.push((control, Event::Dropped(over)));
@@ -593,9 +620,17 @@ impl Panel {
             canvas.fill(color, 1.0);
         }
         self.border.draw(&mut canvas, whole, 1.0, pulse);
-        for control in self.controls.iter_mut().filter(|control| !control.wish.hidden) {
-            control.settle();
-            control.draw(&mut canvas, pulse);
+        let levels = self.controls.iter().map(|control| control.wish.level);
+        let levels: BTreeSet<i32> = levels.chain(self.marks.iter().map(|mark| mark.spot.level)).collect();
+        for level in levels {
+            let controls = self.controls.iter_mut();
+            for control in controls.filter(|control| !control.wish.hidden && control.wish.level == level) {
+                control.settle();
+                control.draw(&mut canvas, pulse);
+            }
+            for mark in self.marks.iter_mut().filter(|mark| mark.spot.level == level) {
+                mark.draw(&mut canvas, pulse);
+            }
         }
         // What the player drags is seen a second time, with the pointer in its middle (K1 0x0067cf00).
         if let Some(Held { control, part: HeldPart::Loose([x, y]), .. }) = self.held {

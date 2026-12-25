@@ -3,16 +3,23 @@
 use std::path::PathBuf;
 use std::{env, mem};
 
-use ke_frame::{DrawList, InterfaceView, ProgramCommand, ProgramView, SaveView};
+use ke_frame::{Command, DrawList, InterfaceView, Notice, ProgramCommand, ProgramView, SaveView};
 use ke_ui::{Input, Interface, Node, Output, Role, Screen, Sound, Source, View};
 
 use crate::painter::{Picture, paint};
+use crate::scenery::Scenery;
 use crate::shipped::Shipped;
 
 /// The screens of an installed game on a display, and what they show.
 pub struct Player {
     pub interface: Interface,
     pub view: ProgramView,
+    /// What the running game shows.
+    pub game: InterfaceView,
+    /// What the next frame tells the screens.
+    pub notices: Vec<Notice>,
+    /// The world behind the screens.
+    pub scenery: Scenery,
     pub size: [u32; 2],
     /// Everything the screens asked for.
     pub output: Output,
@@ -25,9 +32,21 @@ impl Player {
     }
 
     pub fn of(shipped: Shipped, screen: impl Screen + 'static, size: [u32; 2]) -> Self {
+        Self::with(shipped, screen, size, InterfaceView::default(), Scenery::default())
+    }
+
+    /// Somebody who plays, with something to see from the first frame on.
+    pub fn with(
+        shipped: Shipped,
+        screen: impl Screen + 'static,
+        size: [u32; 2],
+        game: InterfaceView,
+        scenery: Scenery,
+    ) -> Self {
         let mut interface = Interface::new(shipped.clone());
         interface.open(screen);
-        let mut this = Self { interface, view: view(), size, output: Output::default(), shipped };
+        let (output, notices) = (Output::default(), Vec::new());
+        let mut this = Self { interface, view: view(), game, notices, scenery, size, output, shipped };
         this.wait(0.0);
         this
     }
@@ -42,19 +61,24 @@ impl Player {
     }
 
     fn run(&mut self, inputs: &[Input], seconds: f32) {
-        let (_, output) = self.interface.frame(
-            View { program: &self.view, game: &InterfaceView::default() },
-            inputs,
-            seconds,
-            self.size,
-        );
-        let has_answered = !output.program.is_empty();
+        let notices = mem::take(&mut self.notices);
+        let view = View { program: &self.view, game: &self.game, notices: &notices, sight: &self.scenery };
+        let (_, output) = self.interface.frame(view, inputs, seconds, self.size);
+        let has_answered = !output.program.is_empty() || !output.commands.is_empty();
         for command in &output.program {
             if let ProgramCommand::ChangeSettings(settings) = command {
                 self.view.settings = (**settings).clone();
             }
         }
+        for command in &output.commands {
+            // The game does the simplest things at once, for the screens to go on.
+            if let Command::SetPaused(paused) = command {
+                self.game.paused = *paused;
+            }
+        }
+        self.output.commands.extend(output.commands);
         self.output.program.extend(output.program);
+        self.output.cursor = output.cursor;
         self.output.sounds.extend(output.sounds);
         self.output.pointer = output.pointer.or(self.output.pointer);
         if has_answered {
@@ -156,7 +180,8 @@ impl Player {
 
     /// What is drawn right now.
     pub fn drawing(&mut self) -> DrawList {
-        self.interface.frame(View { program: &self.view, game: &InterfaceView::default() }, &[], 0.0, self.size).0
+        let view = View { program: &self.view, game: &self.game, notices: &[], sight: &self.scenery };
+        self.interface.frame(view, &[], 0.0, self.size).0
     }
 
     /// Writes the picture into the folder in `KE_UI_PICTURES`, if there is one.

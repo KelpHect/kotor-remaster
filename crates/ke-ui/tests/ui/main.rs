@@ -3,6 +3,7 @@
 //! Tests that look at the games' own layouts need the installs. `pictures` paints screens into the folder in
 //! `KE_UI_PICTURES`, for a person to look at.
 
+mod beside;
 mod controls;
 mod front;
 mod lists;
@@ -13,6 +14,7 @@ mod pictures;
 mod placement;
 mod player;
 mod rows;
+mod scenery;
 mod shipped;
 mod texts;
 mod tooltips;

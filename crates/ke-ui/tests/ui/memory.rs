@@ -75,8 +75,7 @@ impl Source for Memory {
 
 /// One frame of an interface that has nothing to show but its layouts.
 pub fn frame(interface: &mut Interface, inputs: &[Input], seconds: f32, size: [u32; 2]) -> (DrawList, Output) {
-    let view = View { program: &ProgramView::default(), game: &InterfaceView::default() };
-    interface.frame(view, inputs, seconds, size)
+    interface.frame(View::new(&ProgramView::default(), &InterfaceView::default()), inputs, seconds, size)
 }
 
 fn letters_image() -> Image {

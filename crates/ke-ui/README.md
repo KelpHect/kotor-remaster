@@ -71,6 +71,12 @@ That is `front/movies.rs`, but for its first row and the look of the rows.
 | lay a bar or a part over the page | `Look::parts`: `parts: &["top"]` joins `top.gui`; all tags work as if they were in one layout |
 | cover the display | `Placement::Spread` for layouts that exist per size (`layout: "mipc2"`) |
 | show without taking the input | `Look::is_passive`, for what somebody calls out, and `put` to move the whole panel |
+| leave the player with the screen below | `Look::is_beside` and `open_beside`, for a box with a button in the corner |
+| give the keys a meaning of their own | `Look::takes_keys`, `action` (by its row in `keymap.2da`), `holds`, `key_name` |
+| let the game wait | `Look::stops_game` |
+| draw what has no control | `draw`, `write` and `fill` with a `Spot`; `raise` lays a control on top of them |
+| lay something over the world | `sight` says where things are, `see` where that is on the display |
+| hear what happened | `notices`: each comes once |
 
 Don't write numbers of pixels: the layout has them. Don't write texts: the table of all texts has them, in every language.
 A control without a text needs `ui.name`, so that players who can't see it know what it is; sliders and choices have theirs
@@ -121,7 +127,10 @@ picture you change.
   come from the settings of the texture.
 - It hands over what the player did as `Input`. Keys are DirectInput scan codes, as in `ke-platform`.
 - It draws the list as `ke_frame::draw` describes it. `Filter::Sharp` is a shader of its own.
-- It moves the pointer when `Output::pointer` says so: the original puts it on a button of every question.
+- It hands over what happened in the game since the last frame, `View::notices`, and implements `Sight` for what the display
+  shows of the world.
+- It moves the pointer when `Output::pointer` says so: the original puts it on a button of every question. The picture of
+  the pointer is `Output::cursor`.
 - It plays `Output::sounds`, which are rows of `guisounds.2da`, and the music of the main menu, `mus_theme_cult` in K1
   (0x005f9af0).
 - It keeps the settings. `KeySetting` holds only the keys that differ from `keymap.2da`.

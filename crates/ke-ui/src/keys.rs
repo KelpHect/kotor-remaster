@@ -1,5 +1,8 @@
 //! Keys by their DirectInput scan codes, which are the same for every layout of a keyboard.
 
+use ke_formats::TwoDa;
+use ke_frame::KeySetting;
+
 pub(crate) const ESCAPE: u8 = 0x01;
 pub(crate) const BACKSPACE: u8 = 0x0E;
 pub(crate) const TAB: u8 = 0x0F;
@@ -43,4 +46,31 @@ pub fn of_keymap(number: i32) -> Option<u8> {
 /// The row of a key in `bindablekeys.2da`.
 pub fn row(key: u8) -> Option<usize> {
     ROWS.iter().position(|other| *other == key)
+}
+
+/// Which key does what: `keymap.2da` with the changes of the player.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeyMap {
+    /// By the row of the action.
+    keys: Vec<Option<u8>>,
+}
+
+impl KeyMap {
+    /// The map that a table and the changes of the player make.
+    pub fn new(table: &TwoDa, changes: &[KeySetting]) -> Self {
+        let number = |row, column| table.int(row, table.column(column));
+        let usual = |row| of_keymap(number(row, "language0")?).filter(|_| number(row, "disabled") != Some(1));
+        let mut keys: Vec<Option<u8>> = (0..table.rows()).map(usual).collect();
+        for change in changes {
+            if let Some(key) = keys.get_mut(change.action as usize) {
+                *key = change.key;
+            }
+        }
+        Self { keys }
+    }
+
+    /// The key for an action, by the row of the action in the table. The original adds 200 to it (K1 0x00621210).
+    pub fn key(&self, action: usize) -> Option<u8> {
+        self.keys.get(action).copied().flatten()
+    }
 }

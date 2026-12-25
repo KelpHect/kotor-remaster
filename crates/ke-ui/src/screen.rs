@@ -1,15 +1,20 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use ke_formats::TwoDa;
-use ke_frame::{Command, InterfaceView, ProgramCommand, ProgramView, Stage};
+use ke_frame::{Command, InterfaceView, Notice, ProgramCommand, ProgramView, Stage, Words};
 use ke_math::{Vec2, Vec3};
 
 use crate::control::{Control, Kind};
 use crate::face::{FaceKind, Frame};
+use crate::keys::{self, KeyMap};
+use crate::mark::{Mark, Paint};
 use crate::message_box::MessageBox;
 use crate::panel::{Direction, Event, Outcome, Panel};
+use crate::sight::project;
 use crate::source::Library;
-use crate::{Alignment, Extent, PadButton, Placement, Row, Sound};
+use crate::text::Text;
+use crate::{Alignment, Cursor, Extent, PadButton, Placement, Row, Seen, Sight, Sound, Spot};
 
 /// One screen of a game: a layout, what its controls show, and what they do.
 ///
@@ -49,6 +54,14 @@ pub struct Look {
     pub placement: Placement,
     /// Whether it only shows something, such as what somebody calls out. The pointer and the keys go to the screen below.
     pub is_passive: bool,
+    /// Whether the player goes on with the screen below, as while a box says that the game is paused. The pointer works with
+    /// this one only over its buttons, and the keys never do.
+    pub is_beside: bool,
+    /// Whether the keys and the buttons of a controller go straight to the screen, which has a meaning of its own for them,
+    /// instead of leading from control to control. The key that leads back stays one.
+    pub takes_keys: bool,
+    /// Whether the game is paused as long as it is open. Screens on top of it don't need to say so again.
+    pub stops_game: bool,
 }
 
 /// Changes to a layout, for [`Screen::adjust`].
@@ -188,6 +201,8 @@ pub(crate) enum Change {
     Open(Box<dyn Screen>),
     /// Only when no screen with the same layout is open.
     OpenOnce(Box<dyn Screen>),
+    /// Right above the one that asks, unless it is open already.
+    OpenBeside(Box<dyn Screen>),
     Close(Option<Answer>),
 }
 
@@ -213,6 +228,8 @@ pub struct Output {
     pub sounds: Vec<Sound>,
     /// Where on the display the pointer has to go. The original puts it on a button of every question it asks.
     pub pointer: Option<Vec2>,
+    /// What the pointer looks like.
+    pub cursor: Cursor,
 }
 
 /// What a screen works with while it is updated: the values to show, its controls, and what the player just did.
@@ -223,6 +240,10 @@ pub struct Ui<'a> {
     pub program: &'a ProgramView,
     /// What the running game says. Without one everything in it is empty.
     pub game: &'a InterfaceView,
+    /// What happened in the game since the last frame. A screen hears of everything once.
+    pub notices: &'a [Notice],
+    /// What the display shows of the world.
+    pub sight: &'a dyn Sight,
     /// How much time has passed since the frame before, in seconds. It is 0 when the screen only answers an input.
     pub seconds: f32,
     /// Whether the screen has just been opened and is filled for the first time.
@@ -234,6 +255,14 @@ pub struct Ui<'a> {
     /// The place on the display of the panel's upper left corner, and how large a unit of the panel is there. Both are in the
     /// units of [`Ui::display`].
     pub(crate) place: (Vec2, f32),
+    /// How many pixels of the display a unit is.
+    pub scale: f32,
+    /// Where the pointer is, in pixels of the display.
+    pub pointer: Option<Vec2>,
+    /// Whether the pointer works with this screen.
+    pub has_pointer: bool,
+    pub(crate) keys: Option<&'a KeyMap>,
+    pub(crate) down: &'a BTreeSet<u8>,
     pub(crate) panel: &'a mut Panel,
     pub(crate) library: &'a mut Library,
     pub(crate) outcome: &'a Outcome,
@@ -311,10 +340,101 @@ impl Ui<'_> {
         self.outcome.key
     }
 
+    /// Whether the key for an action just went down. The number is its row in `keymap.2da`.
+    pub fn action(&self, action: usize) -> bool {
+        self.outcome.key.is_some() && self.keys.and_then(|keys| keys.key(action)) == self.outcome.key
+    }
+
+    /// Whether the key for an action is down.
+    pub fn holds(&self, action: usize) -> bool {
+        self.keys.and_then(|keys| keys.key(action)).is_some_and(|key| self.down.contains(&key))
+    }
+
+    /// What the key for an action is called.
+    pub fn key_name(&mut self, action: usize) -> Option<Arc<str>> {
+        let key = self.keys?.key(action)?;
+        let table = self.table("bindablekeys")?;
+        let name = table.int(keys::row(key)?, table.column("keynamestrref"))?;
+        Some(self.string(name as u32))
+    }
+
     /// Whether a button of a controller just went down that has no meaning of its own: not the ones to accept, to go back
-    /// and to move.
+    /// and to move, unless the screen takes them all.
     pub fn pad_pressed(&self, button: PadButton) -> bool {
         self.outcome.pad == Some(button)
+    }
+
+    /// Whether the player just clicked beside all controls.
+    pub fn clicked_beside(&self) -> bool {
+        self.outcome.is_missed
+    }
+
+    /// The tag of the topmost control under the pointer.
+    pub fn hovered(&self) -> Option<&str> {
+        self.panel.hovered.filter(|_| self.has_pointer).map(|control| &*self.panel.controls[control].tag)
+    }
+
+    /// Gives the pointer another look. It lasts for this frame.
+    pub fn cursor(&mut self, cursor: Cursor) {
+        if self.has_pointer {
+            self.output.cursor = cursor;
+        }
+    }
+
+    /// Where a point of the world is on the display.
+    pub fn see(&self, point: Vec3) -> Option<Seen> {
+        Some(project(&self.sight.camera()?, self.display, point))
+    }
+
+    /// Whether the layout has a control. Those of K2 lack some of K1's.
+    pub fn has(&self, tag: &str) -> bool {
+        self.panel.find(tag).is_some()
+    }
+
+    /// Where the layout has a control.
+    pub fn home(&mut self, tag: &str) -> Extent {
+        self.control(tag).map_or_else(Extent::default, |control| self.panel.controls[control].home)
+    }
+
+    /// Lays a control on top of all that have a lower level. Without this it is 0.
+    pub fn raise(&mut self, tag: &str, level: i32) {
+        if let Some(wish) = self.wish(tag) {
+            wish.level = level;
+        }
+    }
+
+    /// How tall a text is in a control of this width.
+    pub fn text_height(&mut self, tag: &str, text: &str) -> i32 {
+        let Some(control) = self.control(tag) else { return 0 };
+        let control = &self.panel.controls[control];
+        let (Kind::Face(face) | Kind::Edit(face)) = &control.kind else { return 0 };
+        let mut look = face.text.clone();
+        look.set(text);
+        look.height(face.text_place(control.extent()).width)
+    }
+
+    /// Draws a picture that isn't one of the controls. One that doesn't exist is left out.
+    pub fn draw(&mut self, picture: &str, spot: Spot) {
+        if let Some(image) = self.library.image(picture) {
+            self.panel.marks.push(Mark { spot, what: Paint::Picture(Some(image)) });
+        }
+    }
+
+    /// Fills a place with a color.
+    pub fn fill(&mut self, spot: Spot) {
+        self.panel.marks.push(Mark { spot, what: Paint::Picture(None) });
+    }
+
+    /// Writes a text that isn't one of the controls.
+    pub fn write(&mut self, font: &str, text: &str, alignment: Alignment, spot: Spot) {
+        let mut look = Text::new(self.library.font(font), spot.color, alignment, false);
+        look.set(text);
+        self.panel.marks.push(Mark { spot, what: Paint::Text(Box::new(look)) });
+    }
+
+    /// How tall a line of a font is.
+    pub fn line_height(&mut self, font: &str) -> i32 {
+        self.library.font(font).map_or(0, |font| font.line_height())
     }
 
     /// Hides a control.
@@ -348,6 +468,14 @@ impl Ui<'_> {
     /// An entry of the table of all texts.
     pub fn string(&mut self, strref: u32) -> Arc<str> {
         self.library.text(strref)
+    }
+
+    /// Words of the game.
+    pub fn words(&mut self, words: &Words) -> Arc<str> {
+        match words {
+            Words::Number(strref) => self.library.text(*strref),
+            Words::Own(text) => text.as_str().into(),
+        }
     }
 
     /// An entry of the table of all texts with values in the places it has for them.
@@ -609,6 +737,17 @@ impl Ui<'_> {
         self.panel.corner = Some(corner);
     }
 
+    /// Width and height of the whole screen.
+    pub fn size(&self) -> [i32; 2] {
+        let extent = self.panel.extent();
+        [extent.width, extent.height]
+    }
+
+    /// Makes the whole screen larger or smaller, but not its controls.
+    pub fn resize(&mut self, [width, height]: [i32; 2]) {
+        self.panel.resize(width, height);
+    }
+
     /// Asks the game for something.
     pub fn command(&mut self, command: Command) {
         self.output.commands.push(command);
@@ -632,6 +771,11 @@ impl Ui<'_> {
     /// Opens a screen on top of the others, unless one with the same layout is open.
     pub fn open_once(&mut self, screen: impl Screen + 'static) {
         self.changes.push(Change::OpenOnce(Box::new(screen)));
+    }
+
+    /// Opens a screen right above this one, unless it is open already. It has to close itself.
+    pub fn open_beside(&mut self, screen: impl Screen + 'static) {
+        self.changes.push(Change::OpenBeside(Box::new(screen)));
     }
 
     /// Closes this screen.

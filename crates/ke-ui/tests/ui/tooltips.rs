@@ -37,8 +37,8 @@ fn buttons() -> Interface {
 
 /// Where the text on the display is. The buttons have none.
 fn text(interface: &mut Interface, view: &ProgramView, inputs: &[Input], seconds: f32) -> Option<Rect> {
-    let view = View { program: view, game: &InterfaceView::default() };
-    let (list, _) = interface.frame(view, inputs, seconds, [640, 480]);
+    let game = InterfaceView::default();
+    let (list, _) = interface.frame(View::new(view, &game), inputs, seconds, [640, 480]);
     let letters = list.items.iter().filter_map(|item| match item {
         DrawItem::Quad(quad) => Some(Rect::new(quad.corners[0], quad.corners[2])),
         DrawItem::Stage(_) => None,

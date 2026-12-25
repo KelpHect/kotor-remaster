@@ -57,6 +57,21 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// The same place, but nothing is drawn outside of `window`, if there is one.
+    pub(crate) fn through(&mut self, window: Option<Extent>) -> Canvas<'_> {
+        let clip = window.map_or(self.clip, |window| {
+            let min = self.pixel([window.left, window.top]);
+            let max = self.pixel([window.left + window.width, window.top + window.height]);
+            self.clip.intersection(&Rect::new(min, max))
+        });
+        Canvas { list: self.list, clip, ..*self }
+    }
+
+    /// A canvas that begins at a place between the units.
+    pub(crate) fn moved(&mut self, way: Vec2) -> Canvas<'_> {
+        Canvas { origin: self.origin + self.scale * way, list: self.list, ..*self }
+    }
+
     /// Width and height in units of the layout.
     pub(crate) fn size(&self) -> [i32; 2] {
         self.size
@@ -65,7 +80,11 @@ impl<'a> Canvas<'a> {
     /// The place on the display of a point given in units of the layout. Enlarged pictures begin on a whole pixel, so that
     /// neighbours touch without a gap.
     fn pixel(&self, [x, y]: [i32; 2]) -> Vec2 {
-        let place = self.origin + self.scale * Vec2::new(x as f32, y as f32);
+        self.pixel_at(Vec2::new(x as f32, y as f32))
+    }
+
+    fn pixel_at(&self, place: Vec2) -> Vec2 {
+        let place = self.origin + self.scale * place;
         Vec2::new(place.x.round(), place.y.round())
     }
 
@@ -76,12 +95,17 @@ impl<'a> Canvas<'a> {
 
     /// Draws a picture stretched over `place`. Nothing is drawn when `place` has no size.
     pub(crate) fn image(&mut self, image: &Image, place: Extent, turn: Turn, color: Vec3, alpha: f32) {
-        if place.width <= 0 || place.height <= 0 {
+        let vector = |x: i32, y: i32| Vec2::new(x as f32, y as f32);
+        let (min, size) = (vector(place.left, place.top), vector(place.width, place.height));
+        self.picture(Some(image), Rect::new(min, min + size), turn, color, alpha);
+    }
+
+    /// Draws a picture, or a plain color, stretched over a place that doesn't have to begin on a unit.
+    pub(crate) fn picture(&mut self, image: Option<&Image>, place: Rect, turn: Turn, color: Vec3, alpha: f32) {
+        if place.is_empty() {
             return;
         }
-        let (left, top) = (place.left, place.top);
-        let (right, bottom) = (left + place.width, top + place.height);
-        let mut places = corners(self.pixel([left, top]), self.pixel([right, bottom]));
+        let mut places = corners(self.pixel_at(place.min), self.pixel_at(place.max));
         let angle = turn.angle.rem_euclid(360.0);
         // A quarter turn moves the picture's corners around inside the same rectangle (K1 0x004599b0).
         let quarters = if angle % 90.0 == 0.0 { (angle / 90.0) as usize } else { 0 };
@@ -98,7 +122,7 @@ impl<'a> Canvas<'a> {
             let corner = WHOLE[(corner + 4 - quarters) % 4];
             if turn.upside_down { Vec2::new(corner.x, 1.0 - corner.y) } else { corner }
         });
-        self.quad(places, uv, Some((image, image.filter)), color, alpha);
+        self.quad(places, uv, image.map(|image| (image, image.filter)), color, alpha);
     }
 
     /// Draws a picture with left and right exchanged.
