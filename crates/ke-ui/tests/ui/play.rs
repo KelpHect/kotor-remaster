@@ -551,12 +551,12 @@ fn the_fight_ends_with_its_button() {
 #[ignore = "needs KOTOR_INSTALL"]
 fn keys_do_what_the_table_says() {
     let mut player = fighter();
-    let keys = [TAB, 0x10, 0x12];
+    let keys = [TAB, 0x10, 0x12, 0x2d];
     for key in keys {
         player.key(key);
     }
     let next = |backwards| Command::NextTarget { backwards };
-    let expected = [Command::NextLeader, next(true), Command::SetPaused(true), next(false)];
+    let expected = [Command::NextLeader, next(true), Command::SetPaused(true), next(false), Command::Flourish];
     assert_eq!(orders(&mut player), expected);
     // A held key goes on from target to target.
     player.act(&[Input::KeyDown { key: 0x12, is_repeat: true }]);

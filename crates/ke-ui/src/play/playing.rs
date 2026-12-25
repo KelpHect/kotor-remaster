@@ -709,6 +709,9 @@ impl Playing {
         if ui.action(actions::USUAL) {
             self.do_usual(ui);
         }
+        if ui.action(actions::FLOURISH) {
+            ui.command(Command::Flourish);
+        }
         if ui.action(actions::SAVE) {
             ui.send(ProgramCommand::QuickSave);
         }
