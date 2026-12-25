@@ -74,6 +74,11 @@ impl Program {
         &self.code
     }
 
+    /// The numbers of the actions that the code can call, one for each place that calls one.
+    pub fn actions(&self) -> impl Iterator<Item = u16> {
+        self.ops.iter().filter_map(|op| if let Op::Action { number, .. } = op { Some(*number) } else { None })
+    }
+
     /// Where an instruction starts, in bytes from the start of the code.
     pub(crate) fn position(&self, op: u32) -> u32 {
         self.positions.get(op as usize).copied().unwrap_or(self.code.len() as u32)
