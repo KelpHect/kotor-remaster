@@ -301,7 +301,7 @@ mod tests {
     /// Runs an emitter that moves from place to place, one in each step.
     fn run(node: &model::Emitter, values: &EmitterValues, places: &[Placement]) -> Emitter {
         let (wind, surfaces) = (Wind::new(0, 1), Surfaces::default());
-        let around = Surroundings { eye: view().eye, wind: &wind, surfaces: &surfaces };
+        let around = Surroundings { eye: view().eye, sight: &[], wind: &wind, surfaces: &surfaces };
         let mut emitter = Emitter::new(node, 1);
         for place in places {
             emitter.step(&crate::effects::EmitterInput { place: *place, ..input(values) }, &around);

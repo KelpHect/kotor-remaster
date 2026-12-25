@@ -146,6 +146,30 @@ impl Emitter {
         self.has(EmitterFlags::POINT_TO_POINT) && !self.has_target
     }
 
+    /// Leaves everything as it is for a step.
+    pub(super) fn wait(&mut self) {
+        self.particles.retain_mut(|particle| {
+            particle.settle();
+            particle.stage != Stage::Gone
+        });
+        if let Some(place) = self.place {
+            self.previous = place;
+        }
+    }
+
+    /// How far from the emitter anything of it can be (K1 0x0048e1b0). `wind` is how strong that blows at most.
+    pub(super) fn reach(&self, values: &EmitterValues, wind: f32, place: Vec3, target: Option<&Placement>) -> f32 {
+        if let Some(target) = target {
+            return target.position.distance(place);
+        }
+        let fall = values.life * (values.mass * motion::FALL).abs() * 0.5;
+        let way = (values.velocity + values.random_velocity + wind + fall) * values.life;
+        let Phases { start, middle, end } = values.size;
+        let [width, height] = [0, 1].map(|side| start[side].max(end[side]).max(middle[side]) * 0.5);
+        let height = if height > 0.0 { height } else { width };
+        (width.hypot(height) + values.area[0].hypot(values.area[1]) * 0.01 + way) * 1.15
+    }
+
     /// Lets a step go by. A burst may push the air around it.
     pub fn step(&mut self, input: &EmitterInput<'_>, around: &Surroundings<'_>) -> Option<Gust> {
         self.particles.retain_mut(|particle| {

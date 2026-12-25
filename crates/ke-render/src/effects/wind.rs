@@ -1,4 +1,4 @@
-use ke_math::{Quat, Vec3};
+use ke_math::{Quat, Vec2, Vec3};
 
 use super::STEP;
 use super::place::unit;
@@ -90,6 +90,20 @@ impl Wind {
     pub fn during(&self, point: Vec3, seconds: f32) -> Vec3 {
         let push = self.gusts_at(point);
         if self.is_still() && push == Vec3::ZERO { Vec3::ZERO } else { self.blow(point, seconds, push) }
+    }
+
+    /// The wind without gusts on every square metre of four by four, first by Y and then by X. It repeats beyond them
+    /// (K1 0x004a5950).
+    pub(crate) fn square_metres(&self) -> [Vec2; 16] {
+        std::array::from_fn(|cell| {
+            let point = Vec3::new((cell / 4) as f32, (cell % 4) as f32, 0.0);
+            if self.is_still() { Vec2::ZERO } else { self.blow(point, 1.0, Vec3::ZERO).truncate() }
+        })
+    }
+
+    /// How strongly it blows at most, without gusts.
+    pub(crate) fn strength(&self) -> f32 {
+        self.wind.length()
     }
 
     /// Whether nothing moves anywhere: there is neither wind nor a gust.

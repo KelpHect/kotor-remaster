@@ -6,8 +6,9 @@ mod common;
 use common::model::{Lamp, Sheet, Source, model_with};
 use common::{SIZE, Studio, camera, color, tga};
 use ke_formats::ResRef;
+use ke_formats::gff::{Gff, Struct, Value};
 use ke_frame::{AreaSettings, Fog, Snapshot};
-use ke_math::Vec3;
+use ke_math::{Vec2, Vec3};
 
 const MIDDLE: u32 = SIZE / 2;
 
@@ -104,9 +105,19 @@ fn walls_and_fog_hide_particles_and_fog_leaves_light() {
 
 #[test]
 fn a_fountain_goes_on_with_the_steps_of_the_game() {
-    // One particle in every step, that rises by a tenth of a metre in each and never dies.
-    const RISING: &[(u32, &[f32])] =
-        &[(88, &[60.0]), (120, &[-1.0]), (144, &[0.1]), (84, &[1.0]), (392, &[1.0, 1.0, 1.0]), (168, &[6.0])];
+    // One particle in every step, that rises by a tenth of a metre in each and lives longer than the test.
+    const WHITE: &[f32] = &[1.0, 1.0, 1.0];
+    const RISING: &[(u32, &[f32])] = &[
+        (88, &[60.0]),
+        (120, &[9.0]),
+        (144, &[0.1]),
+        (148, &[0.1]),
+        (84, &[1.0]),
+        (80, &[1.0]),
+        (392, WHITE),
+        (380, WHITE),
+        (168, &[6.0]),
+    ];
     let fountain = Source { update: "Fountain", numbers: RISING, ..still("", "Normal", Vec3::ZERO) };
     let mut studio = studio("fountain", &[], &[fountain], &[]);
     let beside = camera(Vec3::new(0.0, -4.0, 0.0), Vec3::ZERO);
@@ -162,5 +173,101 @@ fn a_flare_shines_through_the_picture_until_something_hides_its_light() {
     assert!((140..160).contains(&fading), "half of the flare on the wall and not {fading}");
     let picture = after_steps(&mut studio, 11, beside).expect("a picture");
     assert_eq!(color(&picture, MIDDLE - 8, MIDDLE), [100; 3], "only the wall is left");
+    studio.assert_clean();
+}
+
+/// The corners of every blade on a face: from the foot against the clock. These are the rules of K1 0x004a87c0 once more, for
+/// a texture that is the same everywhere. `grown` is what is left of the form the blades grew in.
+fn blades([a, b, c]: [Vec3; 3], density: f32, size: f32, grown: f32) -> Vec<[Vec3; 4]> {
+    let mut state = (c.z + b.y + a.x).round_ties_even() as i32 as u32;
+    let mut next = || {
+        state = state.wrapping_mul(214_013).wrapping_add(2_531_011);
+        (state >> 16 & 0x7fff) % 10_000
+    };
+    let count = ((b - a).cross(c - b).length() * 0.5 * density).round_ties_even() as usize;
+    let mut blade = || {
+        let [x, y, z, turn, _quarter, height] = std::array::from_fn(|_| next() as f32 * 0.0001);
+        let foot = (a * x + b * y + c * z) / (x + y + z);
+        let (sine, cosine) = (turn * std::f32::consts::TAU).sin_cos();
+        let side = Vec3::new(cosine, sine, 0.0) * size * 0.5;
+        let height = (height - 0.5) * 0.4 + 1.0;
+        let top = foot + Vec3::Z * size * height;
+        let left = top - side * (1.0 + (height - 1.0) * grown);
+        let right = if grown == 1.0 { top + side * height } else { left + side * 2.0 };
+        [foot - side, foot + side, right, left]
+    };
+    (0..count).map(|_| blade()).collect()
+}
+
+#[test]
+fn grass_grows_where_the_original_puts_it() {
+    const DENSITY: f32 = 6.0;
+    const SIZE_OF_BLADES: f32 = 0.5;
+    let ground = Sheet { ground: Some(1), lightmap: "light", ..Sheet::floor("dirt", Vec3::ZERO) };
+    let [mdl, mdx] = model_with(&[ground], &[], &[]);
+    let mut grass = Struct::new(u32::MAX);
+    grass.set("Grass_TexName", Value::ResRef(b"blade".to_vec()));
+    grass.set("Grass_Density", Value::F32(DENSITY));
+    grass.set("Grass_QuadSize", Value::F32(SIZE_OF_BLADES));
+    ["Grass_Prob_LL", "Grass_Prob_LR", "Grass_Prob_UL", "Grass_Prob_UR"]
+        .into_iter()
+        .for_each(|quarter| grass.set(quarter, Value::F32(0.25)));
+    let mut studio = Studio::new(
+        "grass",
+        &[
+            ("area.lyt", b"beginlayout\nroomcount 1\n room 0 0 0\ndonelayout\n".to_vec()),
+            ("area.are", Gff::new(*b"ARE ", grass).write()),
+            ("surfacemat.2da", b"2DA V2.0\n\nlabel Grass\n0 dirt 0\n1 grass 1\n".to_vec()),
+            ("room.mdl", mdl),
+            ("room.mdx", mdx),
+            ("dirt.tga", plain([255; 4])),
+            ("blade.tga", plain([255; 4])),
+            ("light.tga", plain([200, 100, 50, 255])),
+        ],
+    );
+    let beside = camera(Vec3::new(0.3, -2.0, 0.4), Vec3::new(0.0, 0.0, 0.3));
+    // First the room is loaded, then its ground, then the light on it.
+    (0..3).for_each(|_| drop(studio.picture(&after(0), &after(0), 1.0, beside)));
+    let corners = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]].map(|[x, y]| Vec3::new(x, y, 0.0));
+    // Without wind they only lose the form they grew in: by the size of a blade in a second.
+    for (step, grown) in [(0, 1.0), (30, (1.0 - SIZE_OF_BLADES / 60.0).powi(30))] {
+        let picture = (0..=step).fold(None, |_, step: u64| {
+            let shows_it = step == 0 || step > 28;
+            let before = step.saturating_sub(1);
+            shows_it.then(|| studio.picture(&after(before), &after(step), 1.0, beside)).or_else(|| {
+                studio.picture(&after(before), &after(step), 1.0, beside);
+                None
+            })
+        });
+        let picture = picture.expect("the last step has a picture");
+        let faces = [[corners[0], corners[1], corners[2]], [corners[0], corners[2], corners[3]]];
+        let all: Vec<[Vec3; 4]> =
+            faces.into_iter().flat_map(|face| blades(face, DENSITY, SIZE_OF_BLADES, grown)).collect();
+        assert_eq!(all.len(), 24, "two faces of two square metres");
+        let right = beside.forward.cross(beside.up).normalize();
+        let up = right.cross(beside.forward);
+        let pixel = |at: Vec3| {
+            let way = at - beside.eye;
+            let half = SIZE as f32 * 0.5;
+            let ahead = way.dot(beside.forward);
+            Vec2::new(half + way.dot(right) / ahead * half, half - way.dot(up) / ahead * half)
+        };
+        let quads: Vec<[Vec2; 4]> = all.iter().map(|blade| blade.map(pixel)).collect();
+        let covers = |[a, b, c]: [Vec2; 3], at: Vec2| {
+            let side = |from: Vec2, to: Vec2| (to - from).perp_dot(at - from);
+            let sides = [side(a, b), side(b, c), side(c, a)];
+            sides.iter().all(|side| *side >= 0.0) || sides.iter().all(|side| *side <= 0.0)
+        };
+        let (mut covered, mut wrong) = (0, 0);
+        for (x, y) in (0..SIZE).flat_map(|y| (0..SIZE).map(move |x| (x, y))) {
+            let at = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+            let expected = quads.iter().any(|[a, b, c, d]| covers([*a, *b, *c], at) || covers([*a, *c, *d], at));
+            let seen = color(&picture, x, y);
+            assert!(seen == [0; 3] || seen == [200, 100, 50], "the light of the ground and nothing else: {seen:?}");
+            covered += u32::from(expected);
+            wrong += u32::from(expected != (seen != [0; 3]));
+        }
+        assert!(covered > 1500 && wrong < covered / 100, "{wrong} of {covered} pixels differ after {step} steps");
+    }
     studio.assert_clean();
 }

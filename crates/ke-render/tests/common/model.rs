@@ -18,6 +18,8 @@ pub struct Sheet {
     pub ambient: Vec3,
     pub glow: Vec3,
     pub alpha: f32,
+    /// The row of `surfacemat.2da` when it is ground to walk on, which is never drawn.
+    pub ground: Option<u32>,
 }
 
 impl Sheet {
@@ -34,6 +36,7 @@ impl Sheet {
             ambient: Vec3::ONE,
             glow: Vec3::ZERO,
             alpha: 1.0,
+            ground: None,
         }
     }
 }
@@ -117,16 +120,26 @@ impl Writer {
     }
 
     fn sheet(&mut self, sheet: &Sheet, number: u16, parent: u32) -> u32 {
-        let node = self.node(0x21, number, sheet.position, parent, 332);
+        let node = match sheet.ground {
+            Some(_) => self.node(0x221, number, sheet.position, parent, 336),
+            None => self.node(0x21, number, sheet.position, parent, 332),
+        };
         let mesh = node + 80;
         let [a, b, c, _] = sheet.corners;
         let normal = (b - a).cross(c - a).normalize();
         let mut faces = Vec::new();
         for (triangle, neighbour) in [([0_u16, 1, 2], 1_u16), ([0, 2, 3], 0)] {
             faces.extend(floats(normal.to_array().into_iter().chain([-normal.dot(a)])));
-            faces.extend(bytes![0_u32, u16::MAX, u16::MAX, neighbour, triangle[0], triangle[1], triangle[2]]);
+            let surface = sheet.ground.unwrap_or(0);
+            faces.extend(bytes![surface, u16::MAX, u16::MAX, neighbour, triangle[0], triangle[1], triangle[2]]);
         }
         self.list(mesh, 8, 2, &faces);
+        if sheet.ground.is_some() {
+            let leaves =
+                [0_u32, 1].map(|face| self.add(&[floats([0.0; 6]), bytes![0_u32, 0_u32, face, 0_u32]].concat()));
+            let tree = self.add(&[floats([0.0; 6]), bytes![leaves[0], leaves[1], u32::MAX, 0_u32]].concat());
+            self.set(mesh, 332, &bytes![tree]);
+        }
         self.set(mesh, 60, &floats([sheet.diffuse, sheet.ambient].into_iter().flat_map(Vec3::to_array)));
         self.set(mesh, 88, &text(sheet.texture));
         self.set(mesh, 120, &text(if sheet.lightmap.is_empty() { "NULL" } else { sheet.lightmap }));

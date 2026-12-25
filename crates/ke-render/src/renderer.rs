@@ -93,7 +93,8 @@ impl Renderer {
         output: TextureId<'f>,
     ) -> Result<(), RenderError> {
         self.scene.update(shot)?;
-        self.effects.update(&self.scene, shot);
+        let size = frame.drawing();
+        self.effects.update(&self.scene, shot, size.width as f32 / size.height as f32);
         let tables = self.scene.send(frame, shot.seconds)?;
         let Self { scene, effects, look, classic, remaster, remaster_settings, .. } = self;
         match (look, remaster) {

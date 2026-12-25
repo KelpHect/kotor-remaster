@@ -155,6 +155,11 @@ rows! {
 }
 
 impl FigureId {
+    #[cfg(test)]
+    pub(crate) fn for_tests(number: u32) -> Self {
+        Self(number)
+    }
+
     /// A number to begin random numbers with, another one for every figure.
     pub(crate) fn seed(self) -> u32 {
         self.0

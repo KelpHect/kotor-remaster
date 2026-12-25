@@ -13,6 +13,7 @@ mod blade;
 mod bolt;
 mod emitter;
 mod flares;
+mod grass;
 mod list;
 #[cfg(test)]
 mod made_up;
@@ -40,9 +41,12 @@ pub use surfaces::{Hit, Surfaces};
 pub use view::View;
 pub use wind::{Gust, Wind};
 
+pub(crate) use grass::{Grass, GrassPass, GrassShow};
 pub(crate) use obstacle::Obstacle;
 pub(crate) use quads::Quads;
 pub(crate) use world::Effects;
+
+use ke_math::{Vec3, Vec4};
 
 /// How many steps go by in a second.
 pub const STEPS_PER_SECOND: u16 = ke_anim::STEPS_PER_SECOND;
@@ -54,9 +58,19 @@ pub(crate) const STEP: f32 = 1.0 / STEPS_PER_SECOND as f32;
 #[derive(Clone, Copy, Debug)]
 pub struct Surroundings<'a> {
     /// Where the camera is.
-    pub eye: ke_math::Vec3,
+    pub eye: Vec3,
+    /// The sides of the space that the camera sees, each with a normal of length 1 that points inside. Without any it sees
+    /// everything.
+    pub sight: &'a [Vec4],
     /// The wind.
     pub wind: &'a Wind,
     /// What particles bounce off and what hides a light.
     pub surfaces: &'a Surfaces,
+}
+
+impl Surroundings<'_> {
+    /// Whether the camera sees something of a sphere.
+    pub(crate) fn sees(&self, middle: Vec3, radius: f32) -> bool {
+        self.sight.iter().all(|side| side.dot(middle.extend(1.0)) >= -radius)
+    }
 }

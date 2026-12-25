@@ -65,7 +65,8 @@ impl Classic {
             &draw(&mut scene.solid_pieces().iter().copied()),
             Some(background),
         )?;
-        // The place of grass and shadows.
+        effects.add_grass(frame, &canvas, scene)?;
+        // The place of shadows.
         self.surfaces.add(frame, "objects", &canvas, &draw(&mut scene.moving_pieces(view.camera.eye)), None)?;
         effects.add(frame, &canvas, scene.textures())?;
         self.show.add(frame, color, output);

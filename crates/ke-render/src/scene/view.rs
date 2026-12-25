@@ -32,6 +32,11 @@ impl View {
             * Mat4::look_to_rh(eye, forward.normalize(), up)
     }
 
+    /// The six sides of what it sees, each with a normal of length 1 that points inside.
+    pub(crate) fn sides(&self) -> [Vec4; 6] {
+        planes(&self.clip_from_world())
+    }
+
     pub(crate) fn constants(&self) -> ViewConstants {
         self.constants_with(self.clip_from_world())
     }

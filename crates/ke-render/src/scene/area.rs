@@ -7,7 +7,7 @@ use ke_formats::{FormatError, Lyt, ResRef, ResType, Vis};
 use ke_math::{Affine3, Vec2, Vec3};
 
 use super::Stock;
-use super::figure::{Figure, Look, Piece, Stance};
+use super::figure::{Figure, FigureId, Look, Piece, Stance};
 
 /// The rooms of an area, and which of them can be seen.
 #[derive(Debug, Default)]
@@ -122,6 +122,12 @@ impl Area {
             (low.x..=high.x).contains(&at.x) && (low.y..=high.y).contains(&at.y)
         };
         self.active.iter().any(|room| is_at(&self.rooms[*room])) || !self.rooms.iter().any(is_at)
+    }
+
+    /// Whether this is a room, and if so, whether it isn't hidden.
+    pub(crate) fn shows_room(&self, figure: FigureId) -> Option<bool> {
+        let place = self.rooms.iter().position(|room| room.figure.id() == figure)?;
+        Some(self.active.contains(&place))
     }
 
     /// The solid parts of the rooms that aren't hidden, in the order in which they are drawn.

@@ -326,6 +326,16 @@ impl Scene {
         figures.into_iter().flat_map(|(figure, _)| figure.moving_pieces(&self.stock)).collect::<Vec<_>>().into_iter()
     }
 
+    /// Whether a room isn't hidden.
+    pub(crate) fn shows_room(&self, room: FigureId) -> bool {
+        self.area.shows_room(room).unwrap_or(false)
+    }
+
+    /// Whether a room isn't hidden, or that of any other figure.
+    pub(crate) fn shows(&self, figure: &Figure) -> bool {
+        self.area.shows_room(figure.id()).unwrap_or_else(|| self.is_visible(figure))
+    }
+
     /// Whether the room of a figure isn't hidden (K1 0x0046e5c0).
     fn is_visible(&self, figure: &Figure) -> bool {
         match figure.class() {

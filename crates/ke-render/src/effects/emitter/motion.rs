@@ -8,7 +8,7 @@ use crate::effects::random::whole;
 use crate::effects::{Hit, Placement, STEP, Surroundings};
 
 /// How quickly things fall, in metres per second and second. The mass of an emitter multiplies it.
-const FALL: f32 = 9.81;
+pub(super) const FALL: f32 = 9.81;
 
 /// Below the square of this speed a particle that bounces comes to rest.
 const SLOW: f32 = 0.5;

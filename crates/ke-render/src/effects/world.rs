@@ -5,22 +5,23 @@ use ke_anim::{Moment, Play, Pose, Skeleton};
 use ke_assets::{Assets, Hold, MeshKind, Model, Priority, Shape, ShapePart, State, Texture};
 use ke_formats::area::Are;
 use ke_formats::gff::Gff;
-use ke_formats::model::{EmitterFlags, NodeKind, Property};
-use ke_formats::{CodePage, ResRef, ResType};
+use ke_formats::model::{EmitterFlags, ModelClass, NodeKind, Property};
+use ke_formats::{CodePage, ResRef, ResType, TwoDa};
 use ke_gpu::Device;
 use ke_graph::Frame;
-use ke_math::{Affine3, Vec3};
+use ke_math::{Affine3, Vec3, Vec4};
 
 use super::{
-    Blade, Flares, Gust, Obstacle, Placement, QuadList, Quads, Source, SourceInput, SourceShow, Surfaces, Surroundings,
-    View, Wind, draw_sources,
+    Blade, Flares, Grass, GrassPass, GrassShow, Gust, Obstacle, Placement, QuadList, Quads, Source, SourceInput,
+    SourceShow, Surfaces, Surroundings, View, Wind, draw_sources,
 };
-use crate::scene::{Canvas, Figure, FigureId, Scene, Textures};
+use crate::scene::{self, Canvas, Figure, FigureId, Scene, Textures};
 use crate::{RenderError, Shot};
 
 /// Everything in a world that moves on its own.
 #[derive(Debug)]
 pub(crate) struct Effects {
+    device: Device,
     assets: Assets,
     layout: ResRef,
     wind: Wind,
@@ -34,6 +35,10 @@ pub(crate) struct Effects {
     share: f32,
     list: QuadList,
     quads: Quads,
+    grass: Option<Grass>,
+    /// Keeps its textures loaded.
+    grass_textures: Vec<Hold<Texture>>,
+    grass_pass: GrassPass,
 }
 
 /// A model in the world, and what moves on it.
@@ -52,6 +57,8 @@ struct Carrier {
     place: Affine3,
     scale: f32,
     opacity: f32,
+    /// Whether the room it stands in isn't hidden.
+    is_shown: bool,
 }
 
 /// A light with flares.
@@ -93,6 +100,7 @@ const MOST_STEPS: u64 = 6;
 impl Effects {
     pub(crate) fn new(device: &Device, assets: Assets) -> Result<Self, RenderError> {
         Ok(Self {
+            device: device.clone(),
             assets,
             layout: ResRef::default(),
             wind: Wind::new(0, 1),
@@ -103,11 +111,16 @@ impl Effects {
             share: 1.0,
             list: QuadList::default(),
             quads: Quads::new(device)?,
+            grass: None,
+            grass_textures: Vec::new(),
+            grass_pass: GrassPass::new(device)?,
         })
     }
 
     /// Lets the steps go by that the game has made since the last frame.
-    pub(crate) fn update(&mut self, scene: &Scene, shot: &Shot<'_>) {
+    ///
+    /// `aspect` is the width of the picture divided by its height.
+    pub(crate) fn update(&mut self, scene: &Scene, shot: &Shot<'_>, aspect: f32) {
         let area = &shot.after.area;
         if self.layout != area.layout {
             self.enter(area.layout);
@@ -118,15 +131,16 @@ impl Effects {
             step if step == now => Moment { step, fraction: 0.0 },
             step => Moment { step, fraction: shot.fraction },
         };
-        self.take_over(&scene.figures_in(now), moment);
+        self.take_over(scene, now, moment);
         self.load_shapes(scene);
 
         // Nothing has gone by before the first frame, but what it shows has to begin.
         let steps = self.step.map_or(1, |last| now.saturating_sub(last)).min(MOST_STEPS);
         self.step = Some(now);
-        let eye = shot.moment_camera().eye;
+        let camera = shot.moment_camera();
+        let sight = scene::View { camera, aspect, fog: None }.sides();
         for step in (now + 1).saturating_sub(steps)..=now {
-            self.make_step(step, eye, &scene.figures_in(step));
+            self.make_step(step, camera.eye, &sight, &scene.figures_in(step));
         }
     }
 
@@ -135,20 +149,29 @@ impl Effects {
         self.carriers.clear();
         self.surfaces = Surfaces::default();
         self.has_rooms = false;
-        let file = self.assets.layers().find(layout.as_str(), ResType::ARE);
-        let area = file.and_then(|file| Gff::read(&file.read().ok()?).ok());
+        let layers = self.assets.layers();
+        let read = |name: &str, kind| layers.find(name, kind).and_then(|file| file.read().ok());
+        let area = read(layout.as_str(), ResType::ARE).and_then(|bytes| Gff::read(&bytes).ok());
         let area = area.map(|area| Are::read(&area.root, CodePage::Western));
-        self.wind = Wind::new(area.map_or(0, |area| area.weather.wind), 1);
+        self.wind = Wind::new(area.as_ref().map_or(0, |area| area.weather.wind), 1);
+        let surfaces = read("surfacemat", ResType::TWO_DA).and_then(|bytes| TwoDa::read(&bytes).ok());
+        self.grass = area.zip(surfaces).and_then(|(area, surfaces)| {
+            let column = surfaces.column("Grass");
+            let has_grass = |row| surfaces.int(row, column).is_some_and(|value| value != 0);
+            Grass::new(&area.grass, (0..surfaces.rows()).map(has_grass).collect())
+        });
+        self.grass_textures.clear();
     }
 
     /// Keeps what moves on the figures that are still there, and begins with it on new ones.
-    fn take_over(&mut self, figures: &[(&Figure, Affine3)], moment: Moment) {
+    fn take_over(&mut self, scene: &Scene, step: u64, moment: Moment) {
         let mut there = BTreeMap::new();
-        for (figure, _) in figures {
+        for (figure, _) in scene.figures_in(step) {
             let (id, Some(skeleton)) = (figure.id(), figure.skeleton()) else { continue };
             let known = self.carriers.remove(&id).filter(|carrier| Arc::ptr_eq(&carrier.skeleton, skeleton));
             let mut carrier = known.unwrap_or_else(|| Carrier::new(figure, skeleton, &self.assets));
             carrier.follow(figure, moment);
+            carrier.is_shown = scene.shows(figure);
             there.insert(id, carrier);
         }
         self.carriers = there;
@@ -156,10 +179,10 @@ impl Effects {
 
     /// Brings together what particles bounce off and what hides flares, once there is something that needs it.
     fn load_shapes(&mut self, scene: &Scene) {
-        if !self.carriers.values().any(Carrier::needs_shapes) {
+        if self.grass.is_none() && !self.carriers.values().any(Carrier::needs_shapes) {
             return;
         }
-        let Self { assets, carriers, surfaces, .. } = self;
+        let Self { assets, carriers, surfaces, grass, grass_textures, .. } = self;
         let mut missing = 0;
         for (figure, is_room) in scene.models() {
             let Some(carrier) = carriers.get_mut(&figure.id()) else { continue };
@@ -177,6 +200,14 @@ impl Effects {
             };
             carrier.solid = if is_room {
                 surfaces.add_room(carrier.faces(&shape));
+                if let Some(grass) = grass {
+                    let nodes = carrier.nodes(&[], Moment::default());
+                    for part in &shape.parts {
+                        grass.add_room(figure.id(), part, &(carrier.place * nodes[part.node as usize]));
+                    }
+                    let hold = |name: ResRef| assets.hold(assets.handle(name.as_str()), Priority::Now);
+                    *grass_textures = grass.textures().map(hold).collect();
+                }
                 Solid::Room
             } else {
                 Solid::Object(Obstacle::new(shape, &carrier.skeleton))
@@ -185,16 +216,24 @@ impl Effects {
         self.has_rooms = missing == 0;
     }
 
-    fn make_step(&mut self, step: u64, eye: Vec3, figures: &[(&Figure, Affine3)]) {
+    fn make_step(&mut self, step: u64, eye: Vec3, sight: &[Vec4], figures: &[(&Figure, Affine3)]) {
         self.wind.step();
-        let around = Surroundings { eye, wind: &self.wind, surfaces: &self.surfaces };
+        if let Some(grass) = &mut self.grass {
+            grass.step(eye, &self.wind);
+        }
+        let around = Surroundings { eye, sight, wind: &self.wind, surfaces: &self.surfaces };
         let mut gusts: Vec<Gust> = Vec::new();
         for (figure, place) in figures {
             if let Some(carrier) = self.carriers.get_mut(&figure.id()) {
                 carrier.step(figure.plays(), step, *place, &around, &mut gusts);
             }
         }
-        gusts.into_iter().for_each(|gust| self.wind.push(gust));
+        for gust in gusts {
+            self.wind.push(gust);
+            if let Some(grass) = &mut self.grass {
+                grass.push(gust);
+            }
+        }
 
         let has_lamps = |figure: &Figure| self.carriers.get(&figure.id()).is_some_and(|it| !it.lamps.is_empty());
         let lit: Vec<FigureId> = figures.iter().filter(|(it, _)| has_lamps(it)).map(|(it, _)| it.id()).collect();
@@ -220,6 +259,22 @@ impl Effects {
             })
     }
 
+    /// Adds the pass that draws the grass. The original does that after the rooms and before everything that stands in them.
+    pub(crate) fn add_grass<'f>(
+        &mut self,
+        frame: &mut Frame<'f>,
+        canvas: &Canvas<'_, 'f>,
+        scene: &Scene,
+    ) -> Result<(), RenderError> {
+        let Some(grass) = &mut self.grass else { return Ok(()) };
+        let texture = |name: ResRef| {
+            let texture = scene.textures().get(self.assets.handle(name.as_str()))?;
+            Some((texture.view, texture.sampler))
+        };
+        let show = GrassShow { share: self.share, shows: &|room| scene.shows_room(room), texture: &texture };
+        self.grass_pass.add(&self.device, frame, canvas, grass, &show)
+    }
+
     /// Adds the pass that draws particles and bolts, then the blades of lightsabers, and lens flares last (K1 0x004514f0).
     /// Everything else is in the picture before.
     pub(crate) fn add<'f>(
@@ -229,7 +284,7 @@ impl Effects {
         textures: &Textures,
     ) -> Result<(), RenderError> {
         let sources = self.carriers.values().filter_map(|carrier| {
-            let source = carrier.source.as_ref()?;
+            let source = carrier.source.as_ref().filter(|_| carrier.is_shown)?;
             let Carrier { place, scale, opacity, .. } = *carrier;
             Some(SourceShow { source, position: place.translation, scale, opacity })
         });
@@ -263,7 +318,7 @@ impl Saber {
             let [from, to] = [earlier, before].map(Placement::from);
             Affine3::from_rotation_translation(from.turn.slerp(to.turn, share), from.position.lerp(to.position, share))
         });
-        (carrier.opacity > 0.0).then_some(Blade {
+        (carrier.is_shown && carrier.opacity > 0.0).then_some(Blade {
             shape,
             texture: mesh.material.texture.unwrap_or_default(),
             has_fog: carrier.skeleton.model().fog,
@@ -305,6 +360,7 @@ impl Carrier {
             place: Affine3::IDENTITY,
             scale: 1.0,
             opacity: 1.0,
+            is_shown: true,
         }
     }
 
@@ -362,9 +418,20 @@ impl Carrier {
             lamp.color = pose.vector(lamp.node, Property::LIGHT_COLOR, Vec3::ZERO);
         }
         if let Some(source) = &mut self.source {
+            if !self.is_shown {
+                return source.wait();
+            }
             let mut events = plays.iter().flat_map(|play| self.skeleton.events(play, step));
             let detonates = events.any(|event| event.name.eq_ignore_ascii_case("detonate"));
-            let input = SourceInput { pose: &pose, nodes: &nodes, place, scale: self.scale, detonates, target: None };
+            let input = SourceInput {
+                pose: &pose,
+                nodes: &nodes,
+                place,
+                scale: self.scale,
+                detonates,
+                is_effect: self.skeleton.model().class == ModelClass::Effect,
+                target: None,
+            };
             source.step(&input, around, gusts);
         }
     }

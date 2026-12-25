@@ -63,7 +63,7 @@ fn at(x: f32, y: f32, z: f32) -> Placement {
 /// Runs some steps in still air above a floor that is 100 m wide.
 fn run(emitter: &mut Emitter, steps: usize, mut input: impl FnMut(usize) -> (EmitterValues, EmitterInput<'static>)) {
     let (wind, surfaces) = (Wind::new(0, 1), floor());
-    let around = Surroundings { eye: Vec3::new(0.0, -5.0, 1.0), wind: &wind, surfaces: &surfaces };
+    let around = Surroundings { eye: Vec3::new(0.0, -5.0, 1.0), sight: &[], wind: &wind, surfaces: &surfaces };
     for step in 0..steps {
         let (values, given) = input(step);
         emitter.step(&EmitterInput { values: &values, ..given }, &around);
@@ -187,7 +187,7 @@ fn a_burst_comes_once_for_every_event_and_pushes_the_air() {
     let node = model::Emitter { blast_radius: 5.0, blast_length: 1.0, ..node };
     let mut emitter = Emitter::new(&node, 1);
     let (wind, surfaces) = (Wind::new(0, 1), Surfaces::default());
-    let around = Surroundings { eye: Vec3::ZERO, wind: &wind, surfaces: &surfaces };
+    let around = Surroundings { eye: Vec3::ZERO, sight: &[], wind: &wind, surfaces: &surfaces };
     let values = EmitterValues { birth_rate: 12.7, life: -1.0, ..values() };
     let mut counts = Vec::new();
     for detonates in [false, true, true, false, true, false] {
@@ -314,7 +314,7 @@ fn particles_on_a_curve_arrive_at_the_end_of_their_life() {
 #[test]
 fn wind_carries_leaves_and_no_others() {
     let (wind, surfaces) = (Wind::new(2, 3), Surfaces::default());
-    let around = Surroundings { eye: Vec3::ZERO, wind: &wind, surfaces: &surfaces };
+    let around = Surroundings { eye: Vec3::ZERO, sight: &[], wind: &wind, surfaces: &surfaces };
     let values = EmitterValues { velocity: 0.0, life: -1.0, ..values() };
     let way = |flags| {
         let mut emitter = fountain(flags);

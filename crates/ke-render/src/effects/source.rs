@@ -16,6 +16,8 @@ struct Part {
     emitter: Emitter,
     /// Its numbers in the last step.
     values: EmitterValues,
+    /// Whether the camera saw anything of it then.
+    is_seen: bool,
     node: usize,
     parent: Option<usize>,
     /// The hook that particles fly to, or a bolt ends at: the first one below the emitter (K1 0x0049b240).
@@ -35,6 +37,8 @@ pub struct SourceInput<'a> {
     pub scale: f32,
     /// Whether one of its clips reached an event `detonate`.
     pub detonates: bool,
+    /// Whether the model is an effect. Those go on when nobody sees them.
+    pub is_effect: bool,
     /// Where the beams of this model end, when they were aimed at something.
     pub target: Option<Placement>,
 }
@@ -70,6 +74,7 @@ impl Source {
             .map(|(node, parent, emitter)| Part {
                 emitter: Emitter::new(emitter, seed.wrapping_add((node as u32).wrapping_mul(0x9e37_79b9))),
                 values: EmitterValues::read(|_, default| default, |_, default| default),
+                is_seen: false,
                 node,
                 parent,
                 hook: hook(node),
@@ -83,7 +88,15 @@ impl Source {
         self.parts.iter().map(|part| &part.emitter)
     }
 
+    /// Leaves everything as it is for a step.
+    pub fn wait(&mut self) {
+        self.parts.iter_mut().for_each(|part| part.emitter.wait());
+    }
+
     /// Lets a step go by. The gusts of its explosions go to `gusts`.
+    ///
+    /// An emitter waits as long as the camera sees nothing of what it can reach, unless its model is an effect
+    /// (K1 0x0046a730, 0x0048e1b0).
     pub fn step(&mut self, input: &SourceInput<'_>, around: &Surroundings<'_>, gusts: &mut Vec<Gust>) {
         let SourceInput { pose, nodes, detonates, .. } = *input;
         let owner = Placement::from(input.place);
@@ -95,6 +108,14 @@ impl Source {
                 |property, default| pose.vector(node, property, default),
             );
             let place = in_world(node);
+            let target = input.target.or_else(|| part.hook.map(in_world));
+            let reach = part.emitter.reach(&part.values, around.wind.strength(), place.position, target.as_ref());
+            if !input.is_effect && !around.sees(place.position, reach) {
+                part.emitter.wait();
+                part.is_seen = false;
+                continue;
+            }
+            part.is_seen = true;
             let above = part.parent.map_or(owner, in_world);
             gusts.extend(part.emitter.step(
                 &EmitterInput {
@@ -103,7 +124,7 @@ impl Source {
                     owner,
                     local_turn: above.turn.inverse() * place.turn,
                     scale: input.scale,
-                    target: input.target.or_else(|| part.hook.map(in_world)),
+                    target,
                     detonates,
                 },
                 around,
@@ -123,7 +144,8 @@ pub fn draw_sources(sources: &[SourceShow<'_>], share: f32, view: &View, list: &
         .enumerate()
         .flat_map(|(model, show)| {
             let distance = show.position.distance(view.eye);
-            show.source.parts.iter().map(move |part| Place { model, distance, show, part })
+            let seen = show.source.parts.iter().filter(|part| part.is_seen);
+            seen.map(move |part| Place { model, distance, show, part })
         })
         .collect();
     sort(&mut parts, &Place::goes_before);
@@ -219,7 +241,7 @@ mod tests {
 
     fn step(source: &mut Source, skeleton: &Skeleton, plays: &[Play], step: u64) -> Vec<Gust> {
         let (wind, surfaces) = (Wind::new(0, 1), Surfaces::default());
-        let around = Surroundings { eye: Vec3::ZERO, wind: &wind, surfaces: &surfaces };
+        let around = Surroundings { eye: Vec3::ZERO, sight: &[], wind: &wind, surfaces: &surfaces };
         let place = Affine3::from_translation(Vec3::new(0.0, 5.0, 0.0));
         let pose = Pose::new(skeleton, plays, None, Moment { step, fraction: 0.0 });
         let mut nodes = vec![Affine3::IDENTITY; skeleton.model().nodes.len()];
@@ -227,7 +249,8 @@ mod tests {
         nodes.iter_mut().for_each(|node| *node = place * *node);
         let detonates =
             plays.iter().flat_map(|play| skeleton.events(play, step)).any(|event| &*event.name == "detonate");
-        let input = SourceInput { pose: &pose, nodes: &nodes, place, scale: 1.0, detonates, target: None };
+        let input =
+            SourceInput { pose: &pose, nodes: &nodes, place, scale: 1.0, detonates, is_effect: false, target: None };
         let mut gusts = Vec::new();
         source.step(&input, &around, &mut gusts);
         gusts
