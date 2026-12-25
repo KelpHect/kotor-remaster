@@ -10,10 +10,11 @@ mod painter;
 
 use std::io::Cursor;
 
-use common::model::{Lamp, Sheet, model, model_with};
+use common::model::{Lamp, Sheet, Source, model, model_with};
 use common::{SIZE, Studio, color, tga};
 use ke_frame::{
-    Blend, DrawItem, DrawList, Filter, ImageId, Quad, Rect, Stage, StageCamera, StageHook, StageModel, StageView,
+    Blend, DrawItem, DrawList, Filter, ImageId, Quad, Rect, Stage, StageCamera, StageClip, StageHook, StageModel,
+    StageView,
 };
 use ke_math::{Vec2, Vec3};
 use ke_movie::{Movie, VideoDecoder, testing};
@@ -248,4 +249,47 @@ fn a_stage_lies_between_the_quads_around_it_in_the_light_of_its_own_models() {
     let [red, green, blue] = color(&picture, 48, 62);
     assert!((40..250).contains(&red), "the light of the stage falls on it: {red}");
     assert!(green.abs_diff(red / 2) <= 1 && blue == 0, "in its colour: {green}, {blue}");
+}
+
+#[test]
+fn particles_on_a_stage_go_on_with_its_clips() {
+    // One every tenth of a second that stays where it is.
+    const NUMBERS: &[(u32, &[f32])] = &[
+        (88, &[10.0]),
+        (120, &[60.0]),
+        (144, &[0.5]),
+        (148, &[0.5]),
+        (84, &[1.0]),
+        (80, &[1.0]),
+        (392, WHITE),
+        (380, WHITE),
+    ];
+    const WHITE: &[f32] = &[1.0, 1.0, 1.0];
+    let light =
+        Lamp { texture: "", position: Vec3::new(0.0, 0.0, 3.0), color: Vec3::ONE, radius: 0.0, size: 0.0, along: 0.0 };
+    let smoke = Source {
+        texture: "",
+        update: "Fountain",
+        shape: "Normal",
+        blend: "Lighten",
+        position: Vec3::ZERO,
+        numbers: NUMBERS,
+    };
+    let [mdl, mdx] = model_with(&[], &[smoke], &[light]);
+    let mut studio = Studio::new("smoke", &[("stage.mdl", mdl), ("stage.mdx", mdx)]);
+    let mut middle = |seconds: f32| {
+        let clip = StageClip { name: "any".into(), seconds, ..StageClip::default() };
+        let stage = Stage {
+            models: vec![StageModel { model: "stage".into(), clips: vec![clip], ..StageModel::default() }],
+            camera: StageCamera { model: 0, node: "node2".into(), field_of_view: 90.0, raise: None },
+        };
+        let view = StageView { place: EVERYWHERE, clip: EVERYWHERE, stage };
+        let picture = studio.interface(&DrawList { items: vec![DrawItem::Stage(Box::new(view))] }, &[]);
+        studio.assert_clean();
+        color(&picture, SIZE / 2, SIZE / 2)
+    };
+    assert_eq!(middle(0.0), [0; 3], "nothing has been born yet");
+    assert_eq!(middle(0.05), [0; 3], "the first one comes after a tenth of a second");
+    assert_eq!(middle(0.15), [255; 3], "it shines where nothing else stands");
+    assert_eq!(middle(0.0), [255; 3], "another clip begins, and the smoke stays");
 }

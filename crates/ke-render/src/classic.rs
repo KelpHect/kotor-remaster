@@ -73,13 +73,14 @@ impl Classic {
         Ok(())
     }
 
-    /// Adds the pass that draws a stage of the interface, and returns its picture. Its colours are multiplied with their
+    /// Adds the passes that draw a stage of the interface, and returns its picture. Its colours are multiplied with their
     /// alpha, and it is empty where nothing stands. There is no picture before the stage has its camera.
     pub(crate) fn add_stage<'f>(
         &self,
         frame: &mut Frame<'f>,
         scene: &Scene,
         tables: SceneTables<'f>,
+        effects: &mut Effects,
         stage: usize,
         size: Extent,
     ) -> Result<Option<TextureId<'f>>, RenderError> {
@@ -89,6 +90,7 @@ impl Classic {
         let depth = frame.texture("depth of the stage", DEPTH, size);
         let canvas = Canvas { tables, view: &view, color, depth };
         self.surfaces.add(frame, "stage", &canvas, &draw(scene, pieces.into_iter()), Some(Vec4::ZERO))?;
+        effects.add_stage(frame, &canvas, scene.textures(), stage)?;
         Ok(Some(color))
     }
 }

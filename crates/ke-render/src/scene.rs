@@ -426,6 +426,11 @@ impl Scene {
         figures
     }
 
+    /// A stage that the interface shows in this frame.
+    pub(crate) fn stage_at(&self, place: usize) -> Option<&Stage> {
+        self.stages.get(place)
+    }
+
     /// The camera of a stage and what it sees, in the order in which it is drawn. Nothing until its camera is loaded.
     pub(crate) fn stage(&self, place: usize) -> Option<(Camera, Vec<Piece>)> {
         let stage = self.stages.get(place)?;

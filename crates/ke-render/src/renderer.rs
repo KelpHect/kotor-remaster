@@ -142,12 +142,13 @@ impl Renderer {
         });
         let views: Vec<&StageView> = views.collect();
         self.scene.update_stages(&views.iter().map(|view| &view.stage).collect::<Vec<_>>())?;
+        self.effects.update_stages(&self.scene, views.len());
         let mut stages = Vec::with_capacity(views.len());
         if !views.is_empty() {
             let tables = self.scene.send(frame, 0.0, None)?;
             for (stage, view) in views.into_iter().enumerate() {
                 let (_, size) = interface::place_of(view);
-                stages.push(self.classic.add_stage(frame, &self.scene, tables, stage, size)?);
+                stages.push(self.classic.add_stage(frame, &self.scene, tables, &mut self.effects, stage, size)?);
             }
         }
         let pictures = Pictures { textures: pictures, loaded: self.scene.textures(), stages: &stages };

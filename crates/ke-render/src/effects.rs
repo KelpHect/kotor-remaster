@@ -11,6 +11,7 @@
 
 mod blade;
 mod bolt;
+mod carrier;
 mod emitter;
 mod flares;
 mod grass;

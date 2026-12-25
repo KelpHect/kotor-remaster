@@ -76,13 +76,17 @@ impl Studio {
     /// The picture of a moment, once everything in it is loaded.
     pub fn picture(&mut self, before: &Snapshot, after: &Snapshot, fraction: f32, camera: Camera) -> Picture {
         let shot = Shot { before, after, fraction, camera, seconds: self.seconds };
-        // The first frame asks for the models.
+        // The first frame asks for the models, and the next ones for what those need, such as the ground under grass.
         self.frame(&shot);
-        assert!(self.assets.wait(Duration::from_secs(30)), "still loading: {:?}", self.assets);
-        assert_eq!(self.assets.problems(), []);
-        let picture = self.frame(&shot);
-        assert!(self.renderer.is_complete());
-        picture
+        for _ in 0..10 {
+            assert!(self.assets.wait(Duration::from_secs(30)), "still loading: {:?}", self.assets);
+            assert_eq!(self.assets.problems(), []);
+            let picture = self.frame(&shot);
+            if self.renderer.is_complete() {
+                return picture;
+            }
+        }
+        panic!("every frame asks for something else: {:?}", self.assets);
     }
 
     fn frame(&mut self, shot: &Shot<'_>) -> Picture {

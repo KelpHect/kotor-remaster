@@ -9,9 +9,11 @@ use super::{Stock, in_order};
 /// A stage of the interface with its models. There is no area around it: only the lights of the models shine (K1
 /// 0x00458790).
 #[derive(Debug, Default)]
-pub(super) struct Stage {
+pub(crate) struct Stage {
     figures: Vec<Figure>,
     camera: Option<Camera>,
+    /// The moment that it shows, in the steps of its clock.
+    moment: Moment,
 }
 
 /// The time on a stage. Its clips say for how long they have been playing, so it begins with the oldest of them.
@@ -70,6 +72,7 @@ impl Stage {
     pub(super) fn pose(&mut self, stage: &ke_frame::Stage, stock: &mut Stock) {
         stock.lamps.clear();
         let clock = Clock::new(stage);
+        self.moment = clock.moment();
         for (place, model) in stage.models.iter().enumerate() {
             let turn = Affine3::from_rotation_translation(Quat::from_rotation_z(model.turn.to_radians()), Vec3::ZERO);
             let hook = model.stands_on.as_ref();
@@ -104,8 +107,21 @@ impl Stage {
         })
     }
 
-    pub(super) fn camera(&self) -> Option<Camera> {
+    pub(crate) fn camera(&self) -> Option<Camera> {
         self.camera
+    }
+
+    /// The moment that it shows. Its steps go on with the clips, and begin anew with others.
+    pub(crate) fn moment(&self) -> Moment {
+        self.moment
+    }
+
+    /// Everything on it, and where that is in a whole step.
+    pub(crate) fn figures_in(&self, step: u64) -> Vec<(&Figure, Affine3)> {
+        let mut figures = Vec::new();
+        let mut add = |figure, place| figures.push((figure, place));
+        self.figures.iter().for_each(|figure| figure.each_in(step, figure.place(), &mut add));
+        figures
     }
 
     /// What is seen of the models, in the order in which it is drawn.
