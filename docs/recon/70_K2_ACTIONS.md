@@ -155,7 +155,7 @@ end in a rule that K2 changed: an effect it creates, a level-up, a dialogue. Tho
 |---|---|---|---|---|
 | 30 | GetItemPossessedBy | 0x0053a390 | 0x00681050 | Looks through 20 equipment slots instead of 18: the second weapon set counts. |
 | 31 | CreateItemOnObject | 0x0052f570 | 0x0066f480 | A fourth argument hides the "item received" notice. The notice now names the item. The new item's flag for "dropped by a script" is set as before. |
-| 40, 300 | ActionPlayAnimation, PlayAnimation | 0x00540550 | 0x0068db00 | Creature animations 33 to 46 and 121, 122 and 124 are new. Constant 19 plays 10001 (K1 plays 10118 for 19 and 20). Constant 116 is gone (its animation, 10150, is now 45). A number above 10000 is taken as an animation id as it is. |
+| 40, 300 | ActionPlayAnimation, PlayAnimation | 0x00540550 | 0x0068db00 | Creature animations 33 to 46 and 121, 122 and 124 are new. Constant 19 plays 10001 (K1 plays 10118 for 19 and 20). Constant 116 is gone (its animation, 10150, is now 45). A number above 10000 is a row of `animations.2da` plus 10000. |
 | 82 | EffectResurrection | 0x00533660 | 0x00675e40 | Takes the percentage of vitality to come back with, at least 1 point (0x00599050). 0 gives 1 point, as in K1. |
 | 133 | EffectDeath | 0x005313f0 | 0x00672930 | A third argument keeps the body from fading. |
 | 150 | SetItemStackSize | 0x00546630 | 0x006971f0 | The gained or lost notice appears only when a party member holds the item. K1 shows it for everybody. |
