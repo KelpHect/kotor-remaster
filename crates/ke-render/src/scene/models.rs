@@ -110,7 +110,7 @@ impl Models {
             surfaces: mesh.geometry.surfaces,
             lightmap: mesh.geometry.lightmap.unwrap_or(NONE),
             tangents: mesh.geometry.tangents.unwrap_or(NONE),
-            pulls: mesh.geometry.pulls.unwrap_or(NONE),
+            pulls: mesh.geometry.pulls.or(mesh.geometry.constraints).unwrap_or(NONE),
             meshlets: mesh.geometry.meshlets,
             triangles: mesh.geometry.triangles,
             sphere: mesh.bounds.center().extend(mesh.bounds.radius),

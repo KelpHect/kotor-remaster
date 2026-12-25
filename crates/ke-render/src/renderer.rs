@@ -102,7 +102,7 @@ impl Renderer {
         self.scene.update(shot)?;
         let size = frame.drawing();
         self.effects.update(&self.scene, shot, size.width as f32 / size.height as f32);
-        let tables = self.scene.send(frame, shot.seconds)?;
+        let tables = self.scene.send(frame, shot.seconds, Some(self.effects.wind()))?;
         let Self { scene, effects, look, classic, remaster, remaster_settings, .. } = self;
         match (look, remaster) {
             (Look::Remaster, Some(remaster)) => remaster.add(frame, scene, tables, shot, remaster_settings, output),
@@ -133,7 +133,7 @@ impl Renderer {
         self.scene.update_stages(&views.iter().map(|view| &view.stage).collect::<Vec<_>>())?;
         let mut stages = Vec::with_capacity(views.len());
         if !views.is_empty() {
-            let tables = self.scene.send(frame, 0.0)?;
+            let tables = self.scene.send(frame, 0.0, None)?;
             for (stage, view) in views.into_iter().enumerate() {
                 let (_, size) = interface::place_of(view);
                 stages.push(self.classic.add_stage(frame, &self.scene, tables, stage, size)?);

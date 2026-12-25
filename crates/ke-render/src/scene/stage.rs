@@ -14,8 +14,33 @@ pub(super) struct Stage {
     camera: Option<Camera>,
 }
 
-/// The step of the game that is now on a stage. Its clips say how long they have been playing, not since which step.
-const NOW: u64 = 1 << 32;
+/// The time on a stage. Its clips say for how long they have been playing, so it begins with the oldest of them.
+#[derive(Clone, Copy, Debug)]
+struct Clock {
+    /// How many steps of the game have gone by since then.
+    steps: f32,
+}
+
+impl Clock {
+    /// The number of the step with which it begins.
+    const START: u64 = 1 << 32;
+
+    fn new(stage: &ke_frame::Stage) -> Self {
+        let clips = stage.models.iter().flat_map(|model| &model.clips);
+        Self { steps: clips.map(|clip| clip.seconds).fold(0.0, f32::max) * f32::from(STEPS_PER_SECOND) }
+    }
+
+    fn moment(self) -> Moment {
+        Moment { step: Self::START + self.steps as u64, fraction: self.steps.fract() }
+    }
+
+    /// The step in which something began that has been going on for so many seconds, and what is missing at its start, in
+    /// seconds.
+    fn since(self, seconds: f32) -> (u64, f32) {
+        let start = self.steps - seconds * f32::from(STEPS_PER_SECOND);
+        (Self::START + start as u64, -start.fract() / f32::from(STEPS_PER_SECOND))
+    }
+}
 
 impl Stage {
     /// Puts the models on the stage, and takes others off.
@@ -44,15 +69,15 @@ impl Stage {
     /// Brings the models to the moment that the stage shows, with their lights.
     pub(super) fn pose(&mut self, stage: &ke_frame::Stage, stock: &mut Stock) {
         stock.lamps.clear();
+        let clock = Clock::new(stage);
         for (place, model) in stage.models.iter().enumerate() {
             let turn = Affine3::from_rotation_translation(Quat::from_rotation_z(model.turn.to_radians()), Vec3::ZERO);
             let hook = model.stands_on.as_ref();
             let hook = hook.and_then(|hook| self.figures.get(hook.model)?.node_place(&hook.node));
             let stands_at = hook.map_or(Affine3::IDENTITY, |hook| ke_anim::attach(&hook)) * turn;
             let figure = &mut self.figures[place];
-            let motions = motions(&model.clips, figure);
-            let moment = Moment { step: NOW, fraction: 0.0 };
-            figure.pose(&Stance { motions: &motions, ..Stance::at(stands_at, moment) }, stock);
+            let motions = motions(&model.clips, clock, figure);
+            figure.pose(&Stance { motions: &motions, ..Stance::at(stands_at, clock.moment()) }, stock);
         }
         let lamps = std::mem::take(&mut stock.lamps);
         // The lamps have had their time to come up.
@@ -98,7 +123,7 @@ impl Stage {
 }
 
 /// The clips of a stage as those of the game. Each takes the place of the one before it.
-fn motions(clips: &[StageClip], figure: &Figure) -> Vec<Motion> {
+fn motions(clips: &[StageClip], clock: Clock, figure: &Figure) -> Vec<Motion> {
     let Some(skeleton) = figure.skeleton() else { return Vec::new() };
     let find = |name: &str| {
         // A model without the clip plays nothing, not even its clip `default`.
@@ -107,15 +132,14 @@ fn motions(clips: &[StageClip], figure: &Figure) -> Vec<Motion> {
     };
     let mut motions: Vec<Motion> = Vec::with_capacity(clips.len());
     for (clip, seconds) in begun(clips, |name| Some(find(name)?.length)) {
-        let steps = seconds * f32::from(STEPS_PER_SECOND);
-        let since = NOW - steps as u64;
+        let (since, from) = clock.since(seconds);
         if let Some(last) = motions.last_mut() {
             last.cut = Some(since);
         }
         motions.push(Motion {
             clip: ResRef::new(&clip.name).unwrap_or_default(),
             since,
-            from: steps.fract() / f32::from(STEPS_PER_SECOND),
+            from,
             speed: 1.0,
             looping: clip.looping,
             overlay: false,
@@ -151,6 +175,23 @@ fn height(figure: &Figure) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clip_begins_in_the_same_step_at_every_moment() {
+        let clip = |seconds| StageClip { name: "rotate".into(), seconds, ..StageClip::default() };
+        for step in 0..600 {
+            // The second clip is a second and a half younger than the first.
+            let now = 1.5 + step as f32 / 144.0;
+            let models =
+                [now, now - 1.5].map(|seconds| StageModel { clips: vec![clip(seconds)], ..StageModel::default() });
+            let clock = Clock::new(&ke_frame::Stage { models: models.into(), ..ke_frame::Stage::default() });
+            let Moment { step, fraction } = clock.moment();
+            let (since, from) = clock.since(now - 1.5);
+            assert!((Clock::START + 89..=Clock::START + 90).contains(&since));
+            let age = ((step - since) as f32 + fraction) / 60.0 + from;
+            assert!((age - (now - 1.5)).abs() < 1e-4, "{age} and not {}", now - 1.5);
+        }
+    }
 
     #[test]
     fn a_clip_that_follows_begins_when_the_one_before_has_ended() {

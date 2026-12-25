@@ -113,6 +113,11 @@ impl Effects {
         })
     }
 
+    /// The wind of the area.
+    pub(crate) fn wind(&self) -> &Wind {
+        &self.wind
+    }
+
     /// Lets the steps go by that the game has made since the last frame.
     ///
     /// `aspect` is the width of the picture divided by its height.

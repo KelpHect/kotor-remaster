@@ -132,11 +132,25 @@ impl Writer {
     }
 
     fn sheet(&mut self, sheet: &Sheet, skin: Option<&Skin>, number: u16, parent: u32) -> u32 {
-        let (kind, header, stride) = match (skin, sheet.ground) {
-            (Some(_), _) => (0x61, 432, 72_u32),
-            (None, Some(_)) => (0x221, 336, 40),
-            (None, None) => (0x21, 332, 40),
+        let (kind, header) = match (skin, sheet.ground) {
+            (Some(_), _) => (0x61, 432),
+            (None, Some(_)) => (0x221, 336),
+            (None, None) => (0x21, 332),
         };
+        self.sheet_of(kind, header, sheet, skin, number, parent)
+    }
+
+    /// A sheet whose node is of a kind with a header of so many bytes.
+    fn sheet_of(
+        &mut self,
+        kind: u16,
+        header: usize,
+        sheet: &Sheet,
+        skin: Option<&Skin>,
+        number: u16,
+        parent: u32,
+    ) -> u32 {
+        let stride = if skin.is_some() { 72_u32 } else { 40 };
         let node = self.node(kind, number, sheet.position, parent, header);
         let mesh = node + 80;
         let [a, b, c, _] = sheet.corners;
@@ -246,6 +260,20 @@ pub fn placeable(sheets: &[Sheet]) -> [Vec<u8>; 2] {
     let [mut mdl, mdx] = model(sheets);
     mdl[92] = 0x20;
     [mdl, mdx]
+}
+
+/// The two files of a model with one sheet of cloth. `holds` says for each corner how hard its spring pulls, from 0 to 255,
+/// though 0 fixes it. No corner goes farther than half a metre, and none swings for longer than a second.
+pub fn cloth(sheet: &Sheet, holds: [f32; 4]) -> [Vec<u8>; 2] {
+    write(|w, root| {
+        let node = w.sheet_of(0x121, 360, sheet, None, 1, root);
+        let own = node + 80 + 332;
+        w.list(own, 0, 4, &floats(holds));
+        w.set(own, 12, &floats([0.5, 100.0, 10.0]));
+        let positions = w.add(&floats(sheet.corners.into_iter().flat_map(Vec3::to_array)));
+        w.set(own, 24, &bytes![positions]);
+        vec![node]
+    })
 }
 
 /// The two files of a model with one sheet that follows two bones.

@@ -12,7 +12,7 @@ use crate::rows::rows;
 use crate::scene::Stock;
 use crate::scene::lamps::{Lamp, LampId, LampShadow, Target};
 use crate::scene::models::Loaded;
-use crate::scene::moved::VertexRange;
+use crate::scene::moved::{Cloth, VertexRange};
 use crate::scene::plays::Plays;
 
 /// The loaded part of a [`Figure`](super::Figure).
@@ -30,12 +30,18 @@ pub(crate) struct Body {
     is_painted: bool,
     /// Where its nodes are, in the space of the model.
     nodes: Vec<Affine3>,
+    /// The same after the step of the game that the frame is in, if something swings with it.
+    nodes_ahead: Vec<Affine3>,
+    /// The number of that step in the last frame.
+    goal: Option<u64>,
     /// The nodes that move.
     moving: Range<usize>,
     /// The nodes that are lights.
     lights: Vec<usize>,
     /// For every mesh the room for its vertices, if they don't stay with the node.
     moved: Vec<Option<VertexRange>>,
+    /// For every mesh that is cloth where its node was in the world after the last step.
+    swung: Vec<Option<Affine3>>,
     /// Whether the nodes are where they were made.
     is_at_rest: bool,
     /// The frame that wrote its parts last.
@@ -124,7 +130,10 @@ impl Body {
         let meshes = &model.asset.meshes;
         let moved: Vec<Option<VertexRange>> = meshes
             .iter()
-            .map(|mesh| matches!(mesh.kind, MeshKind::Skin(_)).then(|| stock.moved.take(mesh.geometry.vertices)))
+            .map(|mesh| {
+                let moves = matches!(mesh.kind, MeshKind::Skin(_) | MeshKind::Dangly { .. });
+                moves.then(|| stock.moved.take(mesh.geometry.vertices))
+            })
             .collect();
         let no_fog = if skeleton.model().fog { 0 } else { PartRow::NO_FOG };
         let row = |(index, mesh): (usize, &ke_assets::Mesh)| {
@@ -157,6 +166,9 @@ impl Body {
             first_material,
             is_painted,
             nodes: vec![Affine3::IDENTITY; nodes.len()],
+            nodes_ahead: Vec::new(),
+            goal: None,
+            swung: vec![None; meshes.len()],
             moving,
             lights,
             moved,
@@ -198,6 +210,15 @@ impl Body {
         &self.nodes
     }
 
+    /// The same after the step of the game that the frame is in.
+    pub(super) fn nodes_ahead(&self) -> &[Affine3] {
+        if self.nodes_ahead.is_empty() { &self.nodes } else { &self.nodes_ahead }
+    }
+
+    pub(super) fn has_cloth(&self) -> bool {
+        self.model.asset.meshes.iter().any(|mesh| matches!(mesh.kind, MeshKind::Dangly { .. }))
+    }
+
     /// Whether clips move a node.
     pub(super) fn moves(&self, node: u32) -> bool {
         self.moving.contains(&(node as usize))
@@ -217,8 +238,10 @@ impl Body {
         }
     }
 
-    /// Moves the nodes, and writes the parts that moved.
-    pub(super) fn pose(&mut self, stance: &Stance<'_>, stock: &mut Stock) {
+    /// Moves the nodes, and writes the parts that moved. `swings` says that it has cloth, or something that hangs on it.
+    pub(super) fn pose(&mut self, stance: &Stance<'_>, swings: bool, stock: &mut Stock) {
+        /// The most steps that cloth makes in a frame.
+        const MOST_STEPS: u64 = 4;
         self.plays.set(stance.all_motions(), &self.skeleton);
         let Moment { step, fraction } = stance.moment;
         let plain =
@@ -226,21 +249,32 @@ impl Body {
         let goal = if fraction > 0.0 { step + 1 } else { step };
         let head = self.head.take();
         self.head = Head::follow(head, stance.gaze.as_ref(), goal, stance.place, &self.skeleton, plain);
+        let look = |step, fraction| self.head.as_ref().map(|head| head.look_at(step, fraction));
         let mut pose = Pose::new(&self.skeleton, self.plays.as_slice(), stance.speech, stance.moment);
-        if let Some(head) = &self.head {
-            pose = pose.with_look(head.look_at(step, fraction));
+        if let Some(look) = look(step, fraction) {
+            pose = pose.with_look(look);
         }
         let is_animated = !self.plays.as_slice().is_empty() || stance.speech.is_some() || self.head.is_some();
         if is_animated || !self.is_at_rest {
             pose.places(&mut self.nodes);
         }
         self.is_at_rest = !is_animated;
+        // Nothing swings back when time does.
+        let last = self.goal.filter(|last| *last <= goal);
+        if swings && self.goal != Some(goal) {
+            self.nodes_ahead.clone_from(&self.nodes);
+            if is_animated && fraction > 0.0 {
+                let ahead = look(goal, 0.0).into_iter().fold(plain(goal), Pose::with_look);
+                ahead.places(&mut self.nodes_ahead);
+            }
+        }
+        self.goal = Some(goal);
 
         let has_past = self.written.is_some_and(|frame| stock.moved.is_past(frame));
         let scale = stance.place.matrix3.x_axis.length();
         for (index, mesh) in self.model.asset.meshes.iter().enumerate() {
             let node = mesh.node as usize;
-            if self.written.is_some() && !self.moving.contains(&node) {
+            if self.written.is_some() && !self.moving.contains(&node) && self.moved[index].is_none() {
                 continue;
             }
             let row = self.first_part + index as u32;
@@ -255,10 +289,27 @@ impl Body {
                     stock.moved.move_skin(old.mesh, vertices, places);
                     (stance.place, sphere_of_skin(bones, &self.nodes))
                 }
+                (MeshKind::Dangly { displacement, tightness, period }, Some(vertices)) => {
+                    let now = stance.ahead * self.nodes_ahead[node];
+                    let before = self.swung[index].replace(now).filter(|_| last.is_some());
+                    stock.moved.swing(Cloth {
+                        mesh: old.mesh,
+                        vertices,
+                        before,
+                        now,
+                        steps: last.map_or(0, |last| (goal - last).min(MOST_STEPS)) as u32,
+                        fraction: if fraction > 0.0 { fraction } else { 1.0 },
+                        displacement: *displacement,
+                        tightness: *tightness,
+                        period: *period,
+                    });
+                    let bounds = &mesh.bounds;
+                    (stance.place * self.nodes[node], bounds.center().extend(bounds.radius + displacement))
+                }
                 _ => (stance.place * self.nodes[node], mesh.bounds.center().extend(mesh.bounds.radius)),
             };
             let world = space.to_rows().map(Vec4::from_array);
-            let size = if self.moved[index].is_some() { scale } else { largest_axis(&space) };
+            let size = if matches!(mesh.kind, MeshKind::Skin(_)) { scale } else { largest_axis(&space) };
             let (mut alpha, mut glow) = (mesh.material.alpha, mesh.material.self_illumination);
             if is_animated {
                 alpha = pose.scalar(node, Property::ALPHA, alpha);

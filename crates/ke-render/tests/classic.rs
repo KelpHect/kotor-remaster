@@ -4,7 +4,7 @@
 #[expect(dead_code, reason = "not every test uses everything")]
 mod common;
 
-use common::model::{Lamp, Sheet, Skin, model, model_with, placeable, skin};
+use common::model::{Lamp, Sheet, Skin, cloth, model, model_with, placeable, skin};
 use common::{SIZE, Studio, camera, color, tga};
 use ke_formats::ResRef;
 use ke_frame::{AreaSettings, Attachment, Fog, Instance, ObjectId, Place, Snapshot};
@@ -456,4 +456,33 @@ fn things_under_a_lamp_throw_shadows_on_the_ground() {
     for (x, y) in [(-13, 0), (12, 0), (0, -13), (0, 12)] {
         assert_eq!(shade(x, y), 255, "nothing is dark beside it");
     }
+}
+
+#[test]
+fn cloth_stays_behind_and_comes_after() {
+    // The corners on the left are fixed, the others may go 0.42 m away from where they belong.
+    let sheet = Sheet { glow: Vec3::ONE, ..Sheet::floor("white", Vec3::ZERO) };
+    let [mdl, mdx] = cloth(&sheet, [0.0, 40.0, 40.0, 0.0]);
+    let mut studio = Studio::new("cloth", &[("thing.mdl", mdl), ("thing.mdx", mdx), ("white.tga", plain([255; 4]))]);
+    let snapshot = |step, x| {
+        let place = Place { position: Vec3::new(x, 0.0, 0.0), ..Place::default() };
+        let instance = Instance { object: ObjectId::new(7), model: name("thing"), place, ..Instance::default() };
+        Snapshot { step, instances: vec![instance], ..Snapshot::default() }
+    };
+    // Two metres in one step, seen from 3 m above the place where it arrives: a metre is 64 / 3 pixels wide.
+    let above = camera(Vec3::new(2.0, 0.0, 3.0), Vec3::new(2.0, 0.0, 0.0));
+    studio.picture(&snapshot(1, 0.0), &snapshot(2, 0.0), 1.0, above);
+    let is_white = |picture: &ke_graph::Picture, x: i32| color(picture, (MIDDLE as i32 + x) as u32, MIDDLE) != [0; 3];
+    let picture = studio.picture(&snapshot(2, 0.0), &snapshot(3, 2.0), 1.0, above);
+    assert!(is_white(&picture, -20) && !is_white(&picture, -23), "the fixed side goes with its node");
+    assert!(is_white(&picture, 11) && !is_white(&picture, 14), "the loose one stays behind as far as it may");
+    let halfway = studio.picture(&snapshot(2, 0.0), &snapshot(3, 2.0), 0.5, above);
+    assert!(!is_white(&halfway, 0) && is_white(&halfway, -5), "between two steps it is between them");
+    // The springs pull it back.
+    let mut picture = picture;
+    for step in 0..15 {
+        picture = studio.picture(&snapshot(3 + 4 * step, 2.0), &snapshot(4 + 4 * step, 2.0), 1.0, above);
+    }
+    assert!(is_white(&picture, 20) && !is_white(&picture, 23), "then it hangs as before");
+    studio.assert_clean();
 }

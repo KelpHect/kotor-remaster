@@ -31,6 +31,7 @@ use ke_gpu::{Device, ViewIndex};
 use ke_graph::{BufferId, Frame, Pass, TextureId};
 use ke_math::{Affine3, Vec3};
 
+use crate::effects::Wind;
 use crate::rows::{Copies, Table};
 use crate::surfaces::{SurfaceBook, SurfaceKind};
 use crate::{RenderError, Shot};
@@ -331,7 +332,9 @@ impl Scene {
             let gaze = gazes.get(&instance.object).copied();
             // The later list also has the clips of the earlier one, as long as something of them can be seen.
             let motions = &instance.motions;
-            object.figure.pose(&Stance { shade, motions, speech, gaze, ..Stance::at(place, moment) }, stock);
+            let ahead = object.places[1];
+            let stance = Stance { ahead, shade, motions, speech, gaze, ..Stance::at(place, moment) };
+            object.figure.pose(&stance, stock);
         }
     }
 
@@ -482,8 +485,13 @@ impl Scene {
         self.stock.materials.table.get(row)
     }
 
-    /// Sends what changed to the graphics card, and sets the constants of the frame.
-    pub(crate) fn send<'f>(&mut self, frame: &mut Frame<'f>, seconds: f32) -> Result<SceneTables<'f>, RenderError> {
+    /// Sends what changed to the graphics card, and sets the constants of the frame. Cloth swings in the `wind`.
+    pub(crate) fn send<'f>(
+        &mut self,
+        frame: &mut Frame<'f>,
+        seconds: f32,
+        wind: Option<&Wind>,
+    ) -> Result<SceneTables<'f>, RenderError> {
         let mut copies = Copies::default();
         let device = &self.device;
         let Stock { parts, models, materials, lights, textures, moved, .. } = &mut self.stock;
@@ -507,7 +515,7 @@ impl Scene {
             moved: moved_now,
             moved_before,
         });
-        tables.moved = moved.add_pass(frame, tables.meshes)?;
+        tables.moved = moved.add_pass(frame, tables.meshes, wind)?;
         Ok(tables)
     }
 }

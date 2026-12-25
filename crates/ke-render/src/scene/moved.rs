@@ -3,29 +3,47 @@
 //! A compute pass writes them for every frame. Those of the last frame stay for one more, so that the motion of every point is
 //! known. A mesh shader finds them through [`PartRow`](super::PartRow) and `load_vertex` in `vertex.hlsli`.
 
+mod cloth;
 mod skin;
 
 use ke_gpu::{Buffer, BufferDesc, Device, MemoryKind, ViewIndex};
-use ke_graph::{BufferId, Frame};
+use ke_graph::{BufferId, Contents, Frame};
 use ke_math::Affine3;
 
 use crate::RenderError;
+use crate::effects::Wind;
 use crate::rows::Slots;
+use cloth::Cloths;
 use skin::Skins;
+
+pub(crate) use cloth::Cloth;
 
 /// The room for moved vertices, and what has to be moved in a frame.
 #[derive(Debug)]
 pub(crate) struct MovedVertices {
     slots: Slots,
-    /// The vertices of this frame and the last one, in turns.
-    buffers: Option<[Buffer; 2]>,
-    /// Counts the frames. An even one writes the first buffer.
+    memory: Option<Memory>,
+    /// Counts the frames.
     frame: u64,
-    /// The first frame that wrote into these buffers.
-    first_frame: u64,
     /// Whether a pass of this frame has written into them.
     is_written: bool,
+    /// The states of cloth in smaller buffers, until they have been brought over.
+    outgrown: Option<Buffer>,
     skins: Skins,
+    cloths: Cloths,
+}
+
+/// Buffers with room for the same number of vertices.
+#[derive(Debug)]
+struct Memory {
+    /// The vertices of this frame and the last one, in turns: an even frame writes the first buffer.
+    vertices: [Buffer; 2],
+    /// The first frame that wrote into them.
+    first_frame: u64,
+    /// How cloth was moving after the last step of the game. The room of skins stays empty.
+    states: Buffer,
+    /// Whether a pass has written into the states.
+    has_states: bool,
 }
 
 /// Some neighbouring vertices of a [`MovedVertices`].
@@ -46,14 +64,18 @@ impl MovedVertices {
     /// The bytes of a vertex: `MovedVertex` in `vertex.hlsli`.
     const VERTEX: u64 = 24;
 
+    /// The bytes of its state: `Swing` in `cloth.cs.hlsl`.
+    const STATE: u64 = 36;
+
     pub(crate) fn new(device: &Device) -> Result<Self, RenderError> {
         Ok(Self {
             slots: Slots::default(),
-            buffers: None,
+            memory: None,
             frame: 0,
-            first_frame: 0,
             is_written: false,
+            outgrown: None,
             skins: Skins::new(device)?,
+            cloths: Cloths::new(device)?,
         })
     }
 
@@ -77,15 +99,24 @@ impl MovedVertices {
     /// Lets more be moved in a frame that has been started, after those who come now have taken room.
     pub(crate) fn go_on(&mut self, device: &Device) -> Result<(), RenderError> {
         self.skins.clear();
-        let needed = self.slots.len() as u64 * Self::VERTEX;
-        if needed == 0 || self.buffers.as_ref().is_some_and(|[buffer, _]| buffer.size() >= needed) {
+        self.cloths.clear();
+        let needed = self.slots.len() as u64;
+        let has_room = |memory: &Memory| memory.states.size() >= needed * Self::STATE;
+        if needed == 0 || self.memory.as_ref().is_some_and(has_room) {
             return Ok(());
         }
-        let size = needed.next_power_of_two();
-        let buffer =
-            |name| device.create_buffer(&BufferDesc { name, size, memory: MemoryKind::Gpu, shader_writes: true });
-        self.buffers = Some([buffer("moved vertices")?, buffer("moved vertices, too")?]);
-        self.first_frame = self.frame;
+        let vertices = needed.next_power_of_two();
+        let buffer = |name, size| {
+            let size = vertices * size;
+            device.create_buffer(&BufferDesc { name, size, memory: MemoryKind::Gpu, shader_writes: true })
+        };
+        let old = self.memory.replace(Memory {
+            vertices: [buffer("moved vertices", Self::VERTEX)?, buffer("moved vertices, too", Self::VERTEX)?],
+            first_frame: self.frame,
+            states: buffer("cloth", Self::STATE)?,
+            has_states: false,
+        });
+        self.outgrown = self.outgrown.take().or(old.map(|memory| memory.states));
         self.is_written = false;
         Ok(())
     }
@@ -97,7 +128,7 @@ impl MovedVertices {
 
     /// Whether what a frame has written is there as the past of the one that is on its way.
     pub(crate) fn is_past(&self, frame: u64) -> bool {
-        frame >= self.first_frame && frame + 1 == self.frame
+        self.memory.as_ref().is_some_and(|memory| frame >= memory.first_frame) && frame + 1 == self.frame
     }
 
     /// Moves a skin in this frame. `places` take its vertices to the space of the model: one for each bone, and the last one
@@ -106,16 +137,15 @@ impl MovedVertices {
         self.skins.add(mesh, vertices, places);
     }
 
-    /// Where shaders find the vertices of this frame and the last.
-    pub(crate) fn views(&self) -> [ViewIndex; 2] {
-        self.in_order().map_or([ViewIndex::NONE; 2], |buffers| buffers.map(Buffer::read_view))
+    /// Lets cloth swing in this frame.
+    pub(crate) fn swing(&mut self, cloth: Cloth) {
+        self.cloths.add(cloth);
     }
 
-    /// The buffer of this frame, then that of the last one, or the same again when nothing is in there yet.
-    fn in_order(&self) -> Option<[&Buffer; 2]> {
-        let [even, odd] = self.buffers.as_ref()?;
-        let [now, before] = if self.frame.is_multiple_of(2) { [even, odd] } else { [odd, even] };
-        Some([now, if self.frame > self.first_frame { before } else { now }])
+    /// Where shaders find the vertices of this frame and the last.
+    pub(crate) fn views(&self) -> [ViewIndex; 2] {
+        let memory = self.memory.as_ref();
+        memory.map_or([ViewIndex::NONE; 2], |memory| memory.in_order(self.frame).map(Buffer::read_view))
     }
 
     /// Adds the pass that moves the vertices. The constants of the frame have to be set.
@@ -123,17 +153,44 @@ impl MovedVertices {
         &mut self,
         frame: &mut Frame<'f>,
         meshes: BufferId<'f>,
+        wind: Option<&Wind>,
     ) -> Result<Option<MovedBuffers<'f>>, RenderError> {
         let is_first = !std::mem::replace(&mut self.is_written, true);
-        let Some([now, before]) = self.in_order() else { return Ok(None) };
+        let outgrown = self.outgrown.take();
+        let Some(memory) = &mut self.memory else { return Ok(None) };
+        let has_states = std::mem::replace(&mut memory.has_states, true) || outgrown.is_some();
+        let [now, before] = memory.in_order(self.frame);
         let target = frame.import_buffer("moved vertices", now);
         let before =
             if std::ptr::eq(now, before) { target } else { frame.import_buffer("moved vertices before", before) };
+        let states = frame.import_buffer("cloth", &memory.states);
+        if let Some(outgrown) = outgrown {
+            let size = outgrown.size();
+            let outgrown = frame.import_buffer("outgrown cloth", &outgrown);
+            let mut pass = frame.pass("bring cloth over");
+            pass.copy_from(outgrown);
+            pass.copy_to(states, Contents::Replace);
+            pass.record(move |commands| commands.copy_buffer(outgrown, 0, states, 0, size));
+        }
         let skins = self.skins.prepare(frame)?;
+        let cloths = self.cloths.prepare(frame, wind)?;
         let mut pass = frame.pass("move vertices");
         pass.read(meshes);
         let view = if is_first { pass.write(target) } else { pass.modify(target) };
-        pass.record(move |commands| skins.record(commands, view));
+        let states = if has_states { pass.modify(states) } else { pass.write(states) };
+        pass.record(move |commands| {
+            skins.record(commands, view);
+            cloths.record(commands, view, states);
+        });
         Ok(Some(MovedBuffers { now: target, before }))
+    }
+}
+
+impl Memory {
+    /// The vertices of a frame, then those of the one before, or the same again when nothing is in there yet.
+    fn in_order(&self, frame: u64) -> [&Buffer; 2] {
+        let [even, odd] = &self.vertices;
+        let [now, before] = if frame.is_multiple_of(2) { [even, odd] } else { [odd, even] };
+        [now, if frame > self.first_frame { before } else { now }]
     }
 }

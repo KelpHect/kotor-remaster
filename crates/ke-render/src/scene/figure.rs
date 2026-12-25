@@ -63,6 +63,8 @@ pub(crate) struct Dress {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Stance<'a> {
     pub(crate) place: Affine3,
+    /// Where it is after the step of the game that the moment is in.
+    pub(crate) ahead: Affine3,
     pub(crate) moment: Moment,
     pub(crate) shade: Shade,
     /// The clips of its own.
@@ -130,9 +132,9 @@ impl Shade {
 }
 
 impl Stance<'_> {
-    /// In its resting pose at a place.
+    /// In its resting pose at a place where it stays.
     pub(crate) fn at(place: Affine3, moment: Moment) -> Self {
-        Self { place, moment, shade: Shade::PLAIN, motions: &[], followed: &[], speech: None, gaze: None }
+        Self { place, ahead: place, moment, shade: Shade::PLAIN, motions: &[], followed: &[], speech: None, gaze: None }
     }
 
     /// The clips in the order in which they are applied: first those that move the whole body.
@@ -272,11 +274,12 @@ impl Figure {
     pub(crate) fn pose(&mut self, stance: &Stance<'_>, stock: &mut Stock) {
         self.place = stance.place;
         self.shade = stance.shade;
+        let swings = self.swings();
         let Some(body) = &mut self.body else { return };
         // The head turns, or the neck of a body that has it in one piece.
         let has_head = |child: &Child| child.follows() && child.figure.body.as_ref().is_some_and(Body::has_neck);
         let gaze = stance.gaze.filter(|_| !self.children.iter().any(has_head));
-        body.pose(&Stance { gaze, ..*stance }, stock);
+        body.pose(&Stance { gaze, ..*stance }, swings, stock);
         body.add_lamps(self.id, self.moving == Moving::BelowRoomNode, stance.moment, stance.place, stock);
         for child in &mut self.children {
             // Without its node it isn't in the world.
@@ -288,6 +291,7 @@ impl Figure {
             };
             let stance = Stance {
                 place: attach(&(stance.place * body.nodes()[node])),
+                ahead: attach(&(stance.ahead * body.nodes_ahead()[node])),
                 moment: stance.moment,
                 shade: Shade { opacity: stance.shade.opacity, ..Shade::PLAIN },
                 motions,
@@ -297,6 +301,11 @@ impl Figure {
             };
             child.figure.pose(&stance, stock);
         }
+    }
+
+    /// Whether it has cloth, or something that hangs on it.
+    fn swings(&self) -> bool {
+        self.body.as_ref().is_some_and(Body::has_cloth) || self.children.iter().any(|child| child.figure.swings())
     }
 
     /// Lets the lamps shine on it.

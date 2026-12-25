@@ -53,7 +53,7 @@ struct Mesh {
     uint surfaces;
     uint lightmap;
     uint tangents;
-    // Which bones pull at a vertex, and how much.
+    // Which bones pull at a vertex, and how much. Of cloth, how hard its spring holds it.
     uint pulls;
     uint meshlets;
     uint triangles;
