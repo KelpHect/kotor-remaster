@@ -536,8 +536,8 @@ int runMaterialFamilyTest(GameSession& game)
         return kotor::makeMaterialBatch(scene, install, triangle);
     };
 
-    // A cube map keeps its TXI after six mip chains; read as one image it was a 1:6 strip that the
-    // reflection lookup turned into blocky bands of colour.
+    // A cube map keeps its TXI after six mip chains; read as one image it is a 1:6 strip that the
+    // reflection lookup turns into blocky bands of colour.
     for (const char* name : {"cm_baremetal", "cm_bright", "cm_jedcom", "window"}) {
         const kotor::Texture* cube = textureOf(name);
         check(cube != nullptr && cube->txi.cube, concat(name, "_is_cube"));
@@ -637,7 +637,7 @@ int runMaterialFamilyTest(GameSession& game)
         check(false, "saber_model_loaded");
     }
 
-    // A sky model's header turns fog off for it; fogged, it was only the fog colour.
+    // A sky model's header turns fog off for it; fogged, it is only the fog colour.
     for (const auto& [name, fogged] : {std::pair{"m13aa_99z", false}, std::pair{"m13aa_01a", true}}) {
         const std::shared_ptr<kotor::Mdl> model = kotor::loadWorldModel(install, name);
         bool any = false;
@@ -678,14 +678,14 @@ int runMaterialFamilyTest(GameSession& game)
             kotor::Scene typeTwo = lit;
             typeTwo.lights.back().dynamicType = 2;
             check(kotor::roomMeshLight(typeTwo, {}).lights[0].quadratic < 0.0f, "room_mesh_skips_type_2_lights_004a44d6");
-            // RETAIL row 41: with no type 1 light 004a4580 disables GL_LIGHT1..3 and every room part draws
+            // Retail: with no type 1 light 004a4580 disables GL_LIGHT1..3 and every room part draws
             // unlit, even under an area-wide type 2 light (m41aa ShadowAurora, radius 5000).
             typeTwo.rooms.push_back({"m41aa_01a", {50.0f, 50.0f, 0.0f}});
             typeTwo.lights.back().radius = 5000.0f;
             check(kotor::roomMeshLight(typeTwo, {}).lights[0].quadratic < 0.0f,
                   "room_mesh_unlit_without_type_1_light_004a4580");
             // 004a3f70: a fading light joins an object at fade 0 and grows by 3 x frame time; a paused
-            // frame (step 0) leaves it black (RETAIL row 40, the Endar soldier).
+            // frame (step 0) leaves it black (retail, the Endar soldier).
             kotor::Scene fades = typeTwo;
             fades.lights.back().fading = true;
             fades.lightFades = true;
@@ -754,7 +754,7 @@ int runMaterialFamilyTest(GameSession& game)
         material.ambient = {0.0f, 0.0f, 0.0f};
         kotor::TextureBatch batch = kotor::makeMaterialBatch(scene, install, triangle);
         check(batch.materialAmbient.x == 1.0f, "white_diffuse_ignores_mesh_ambient");
-        // 00473900: a placed object's part skips 0046f410 and takes the mesh ambient (RETAIL row 33).
+        // 00473900: a placed object's part skips 0046f410 and takes the mesh ambient (retail).
         batch = kotor::makeMaterialBatch(scene, install, triangle, true);
         check(batch.materialAmbient.x == 0.0f, "object_part_uses_mesh_ambient");
         triangle.selfIllum = {0.2f, 0.2f, 0.2f};
@@ -775,12 +775,12 @@ int runMaterialFamilyTest(GameSession& game)
         glow.blend = kotor::BlendMode::Additive;
         check(kotor::batchFogColour(glow, {0.3f, 0.4f, 0.5f}).y == 0.4f, "additive_mesh_fogs_like_the_rest");
     }
-    // gearsteam16 in m41aa_01a: alpha 0.3, 0.12, 0 at percent 0, 0.5, 1. Multiplying by the percents
-    // made it start at nothing and stay near it.
+    // gearsteam16 in m41aa_01a: alpha 0.3, 0.12, 0 at percent 0, 0.5, 1. The percents are times:
+    // multiplying by them starts it at nothing and keeps it near there.
     check(kotor::emitterCurve(0.3f, 0.12f, 0.0f, 0.0f, 0.5f, 1.0f, 0.0f) == 0.3f, "percent_is_time_not_alpha");
     check(kotor::emitterCurve(0.3f, 0.12f, 0.0f, 0.0f, 0.5f, 1.0f, 0.5f) == 0.12f, "percent_places_the_middle_key");
     check(kotor::emitterCurve(1.0f, 9.0f, 0.0f, 255.0f, 0.5f, 1.0f, 0.5f) == 0.5f, "percent_255_means_no_middle_key");
-    // Grass by 004a6d30: whole to 15 m, gone by 30 m. A hard cut at 64 m was the old form. The fade
+    // Grass by 004a6d30: whole to 15 m, gone by 30 m. The fade
     // rides on the GL material alpha (0044f880), so only a bin without a lightmap fades; a
     // lightmapped bin draws its texel with GL_REPLACE and stays whole until the cut.
     {
@@ -798,7 +798,7 @@ int runMaterialFamilyTest(GameSession& game)
     }
     // Grass blades by 004a9630 and their sway by 004a68b0. A face of area 8 at density 1 grows
     // round(8) = 8 blades (004a7860), each H wide at the foot, its top at 0.8..1.2 H; the atlas
-    // quarter's v starts at the foot (the old form drew the texture upside down). With no wind the
+    // quarter's v starts at the foot. With no wind the
     // top drifts back over the foot and the top edge takes the foot's width.
     {
         kotor::Scene grassScene;
@@ -918,7 +918,7 @@ int runMaterialFamilyTest(GameSession& game)
             const std::vector<std::uint32_t> ids = game.effects().spawn(request);
             check(!ids.empty(), concat("vfx_", row, "_spawns_a_model"));
         }
-        // A progfx shell (006a1220): these rows have no model of their own, and drew nothing.
+        // A progfx shell (006a1220): these rows have no model of their own.
         const auto shellBatches = [&](const char* name) {
             std::size_t found = 0;
             for (const kotor::EntityMesh& mesh : world.entityMeshes) {
@@ -996,7 +996,7 @@ int runMaterialFamilyTest(GameSession& game)
             }
             check(bolts != 0u, "vfx_2037_beam_has_bolts");
         }
-        // A world lightning emitter ends on its reference child (the bolt was never drawn before).
+        // A world lightning emitter ends on its reference child.
         {
             kotor::Scene bare;
             const std::shared_ptr<kotor::Mdl> model = kotor::loadWorldModel(install, "v_lightns_dur");
@@ -1076,7 +1076,7 @@ int runMaterialFamilyTest(GameSession& game)
 
     // Creature body maps against the names retail binds (00697610 "%s%02d" for model-type B rows,
     // the model's own names for whole-body rows, racetex where the row has one). Each list is what
-    // retail drew for that model in that module (texture hook on the row 28 draw route, paired
+    // retail drew for that model in that module (texture hook on retail's draw route, paired
     // capture texnames_<module>.json); every base map our meshes of that model pick must be in it.
     struct RetailBodyMaps {
         const char* module;

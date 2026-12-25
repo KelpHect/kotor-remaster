@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Read-only full-install script-corpus scan and NCS<->NSS pairing ledger.
 
-Lane s1-04-scripts. Scans the owned install (chitin.key BIFs, modules/*.rim,
+Scans the owned install (chitin.key BIFs, modules/*.rim,
 rims/*.rim, patch.erf) **read-only**, deduplicates NCS payloads by SHA-256,
-verifies the promoted NCS codec (byte-identical re-encode, both modes),
+verifies the NCS codec (byte-identical re-encode, both modes),
 counts ACTION ops against the 772-entry table, pairs every unique NCS with
 the shipped NSS of the same resref, merges the clean-room decompile status,
 and emits the per-module action-usage table.
@@ -229,7 +229,7 @@ def build_ledger(game_dir: str, table_path: str, status_by_sha: dict | None,
     if status_by_sha is None:
         status_by_sha = {}
 
-    # ---- pass 1: occurrences -------------------------------------------------
+    # pass 1: occurrences
     ncs_occ: list[dict] = []
     nss_occ: list[dict] = []
     errors: list[dict] = []
@@ -266,7 +266,7 @@ def build_ledger(game_dir: str, table_path: str, status_by_sha: dict | None,
             'source': r['source'], 'source_kind': r['source_kind'],
         })
 
-    # ---- pass 2: decode + verify unique corpus -------------------------------
+    # pass 2: decode + verify unique corpus
     decoded = decode_unique(unique_payloads, arity_compact, jobs)
 
     # per-module action usage: module RIM -> {sha: count} then merge decoded
@@ -294,7 +294,7 @@ def build_ledger(game_dir: str, table_path: str, status_by_sha: dict | None,
                         for aid, c in sorted(agg_actions.items())},
         }
 
-    # ---- assemble ledger ------------------------------------------------------
+    # assemble ledger
     verification = {
         'ncs_occurrences': len(ncs_occ),
         'ncs_unique_sha256': len(unique),

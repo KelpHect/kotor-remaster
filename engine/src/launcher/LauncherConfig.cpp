@@ -49,8 +49,6 @@ std::string trimmed(const std::string& text)
 
 } // namespace
 
-// ---- LauncherConfig ----------------------------------------------------------------------------------------------
-
 LauncherConfig LauncherConfig::load(const fs::path& path)
 {
     LauncherConfig config;
@@ -165,8 +163,6 @@ void LauncherConfig::addExtraInstall(const std::string& path)
     set("extra." + std::to_string(existing.size()), path);
 }
 
-// ---- LaunchChoices -----------------------------------------------------------------------------------------------
-
 LaunchChoices LaunchChoices::fromConfig(const LauncherConfig& config)
 {
     LaunchChoices choices;
@@ -196,8 +192,6 @@ void LaunchChoices::toConfig(LauncherConfig& config) const
     config.set("remaster.native_font", nativeFont ? "1" : "0");
     config.set("remaster.font_file", toUtf8(fontFile));
 }
-
-// ---- launch plan -------------------------------------------------------------------------------------------------
 
 bool isBackendName(const std::string& name)
 {
@@ -282,8 +276,6 @@ LaunchPlan buildLaunchPlan(const LaunchChoices& choices, const fs::path& engine)
     return plan;
 }
 
-// ---- fonts -------------------------------------------------------------------------------------------------------
-
 std::vector<fs::path> scanFonts(const std::vector<fs::path>& folders)
 {
     std::vector<fs::path> fonts;
@@ -321,8 +313,6 @@ std::vector<fs::path> systemFontFolders()
 #endif
     return folders;
 }
-
-// ---- options -----------------------------------------------------------------------------------------------------
 
 const std::vector<OptionDef>& engineOptions()
 {

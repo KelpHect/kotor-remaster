@@ -403,22 +403,20 @@ int runApplication(const Options& options)
                 // Counts of the shipped module. Batches are per room and material, textures include
                 // the lightmaps, and an emitter is a particle source instead of an entity mesh.
                 const bool ok = loaded.rooms.size() == 15
-                    // 948 vertices left the static rooms for 3 room loop meshes (animloop2 of
-                    // M01aa_07a and animloop2 and 3 of M01aa_07b, retail 00607610): 232140 in all.
+                    // 3 room loop meshes (animloop2 of M01aa_07a, animloop2 and 3 of M01aa_07b, retail 00607610)
+                    // are drawn apart from the static rooms: 948 vertices of 232140.
                     && loaded.vertices.size() == 231192
                     && loaded.indices.size() == 231192
                     && loaded.batches.size() == 351
-                    // Hand items now use their UTI's ModelVariation (retail 005b30e0), which adds
-                    // w_BlstrRfl_002 and the red blade w_lsabrered01 of w_Lghtsbr_002: 167, Carth's head included.
-                    // The Dark Jedi's and Bandon's heads, dropped by the old head_g skip, add n_sithappren02_h and n_darthband01_h: 169.
-                    // The chunk emitter on plc_footlker loads its piece plc_chunkybit02, whose map fx_ExpParts is the last one: 170.
-                    // Body-part rows draw their rebuilt map on every body node (00697610 -> 006984a3
-                    // -> 0063c0a0, texnames_summary.tsv), so the other maps those models name
-                    // (N_CommM04 on N_RepSold, and the like) are no longer loaded: 162.
-                    // Held items keep their own maps (texnames_summary.tsv: C_DrdWar's w_RptnBlstr_001), which
-                    // the body rule had replaced on body-part owners: w_BlstrCrbn_001, w_BlstrRfl_001,
+                    // Among the textures: hand items use their UTI's ModelVariation (retail 005b30e0: w_BlstrRfl_002,
+                    // w_lsabrered01 of w_Lghtsbr_002), Carth's head, the Dark Jedi's and Bandon's heads
+                    // (n_sithappren02_h, n_darthband01_h), and fx_ExpParts of plc_chunkybit02, the piece the chunk
+                    // emitter on plc_footlker loads. Body-part rows draw their rebuilt map on every body node
+                    // (00697610 -> 006984a3 -> 0063c0a0, texnames_summary.tsv), so other maps those models name
+                    // (N_CommM04 on N_RepSold, and the like) are not loaded. Held items keep their own maps
+                    // (texnames_summary.tsv): C_DrdWar's w_RptnBlstr_001, w_BlstrCrbn_001, w_BlstrRfl_001,
                     // w_DsrptRfl_001, w_Vbroswrd_001 (appearance 355), w_BlstrPstl_001 (378), w_Lghtsbr_001,
-                    // w_lsabreblue01 (30) and w_lsabrered01 (41) come back: 170.
+                    // w_lsabreblue01 (30) and w_lsabrered01 (41).
                     && loaded.textures.size() == 170
                     && loaded.collisionVertices.size() == 850
                     && loaded.collision.size() == 1365
@@ -1025,7 +1023,7 @@ int runApplication(const Options& options)
     logInfo(concat("  Device:    ", state.backend->info().device));
     logInfo(concat("  Swapchain: ", state.backend->info().swapchain));
     if (!remaster.hiresTextures.empty()) {
-        // Remaster S16-01 (Vulkan only): the backend takes replacements at upload; GL keeps Classic.
+        // Remaster (Vulkan only): the backend takes replacements at upload; GL keeps Classic.
         if (state.activeBackend != BackendKind::Vulkan) {
             logWarn("hires textures: Vulkan only; this backend keeps the shipped textures");
         } else {
@@ -1735,7 +1733,7 @@ int runApplication(const Options& options)
             if (const int hudStep = inputScript.takeHud(); hudStep >= 0) {
                 hudHidden = hudStep == 1;
             }
-            // Lane relight: `time` / `timelapse` steps move the scene's time of day (kotor/Relight.h).
+            // `time` / `timelapse` steps move the scene's time of day (kotor/Relight.h).
             if (const std::optional<float> hours = inputScript.timeOfDay(
                     options.fixedDt > 0.0 ? static_cast<std::uint64_t>(inputScriptLogicalMs + 0.5) : SDL_GetTicks() - inputScriptStart)) {
                 if (!game || !kotor::setTimeOfDay(game->scene(), *hours)) {
@@ -1751,7 +1749,7 @@ int runApplication(const Options& options)
                                waited.waitedMs, " ms"));
             }
             // The retail walk's override scripts (warps, spawns, removing Trask), run as retail's driver
-            // runs them: no caller object (rs.py passes OBJECT_INVALID).
+            // runs them: no caller object (OBJECT_INVALID).
             for (const std::string& path : inputScript.takeScripts()) {
                 std::ifstream ncs(path, std::ios::binary);
                 const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(ncs)), std::istreambuf_iterator<char>());
@@ -2995,7 +2993,6 @@ int runApplication(const Options& options)
                         }
                         if (dialogueScreen && dialogueGui && gGuiPainter != nullptr && game->dialogue().active
                             && !options.debugUi && options.captureCamera.empty()) {
-                            // The conversation: the shipped dialog.gui between two letterbox bars.
                             dialogueScreen->update();
                             // A Computer conversation is the terminal screen, drawn whole over the world;
                             // any other is dialog.gui between two letterbox bars.
@@ -3231,10 +3228,9 @@ int runApplication(const Options& options)
                 }
                 if (!outcome.loadFolder.empty()) {
                     if (game->loadOriginalSave(outcome.loadFolder, true)) {
-                        // A loaded game is played as the PC: the avatar and its follow camera, as
-                        // after chargen. A session started without --third-person (the walk's
-                        // --module runs, the main menu) otherwise kept the free camera and no PC
-                        // model (WALK_DIFFS W29/W38).
+                        // A loaded game is played as the PC (the avatar and its follow camera, as after
+                        // chargen), also in a session started without --third-person (the walk's --module
+                        // runs, the main menu).
                         game->setThirdPerson(true);
                         state.guiSystem->close();
                         state.backend->setPreviewViews({});
@@ -3684,7 +3680,7 @@ int runApplication(const Options& options)
             const bool background = windowShown
                 && ((windowFlags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED)) != 0
                     || (windowFlags & SDL_WINDOW_INPUT_FOCUS) == 0);
-            // HFR (S16-02, remaster.present_fps): only the presentation cap moves; see docs/remaster/frame.md.
+            // HFR (remaster.present_fps): only the presentation cap moves; see docs/remaster/frame.md.
             const int maxFps = options.maxFps < 0 && remaster.enabled && remaster.presentFps > 0 ? remaster.presentFps
                                                                                                : options.maxFps;
             const double fps = pacedFps(maxFps, options.backgroundFps, offlineRun, background);

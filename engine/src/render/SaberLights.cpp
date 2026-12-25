@@ -254,7 +254,7 @@ std::vector<SaberBladeLight> saberBladeLights(const kotor::Scene& scene)
 {
     std::vector<SaberBladeLight> out;
     static thread_local std::vector<kotor::Vec3> blade;
-    // A scene's "scifi" block (lane holo) sets the flicker depth its blades' cores use: the light follows it.
+    // A scene's "scifi" block sets the flicker depth its blades' cores use: the light follows it.
     const kotor::SceneLight* file = scene.sceneLight.get();
     const float flickerDepth = file != nullptr && file->scifi.enabled && file->scifi.saber.on ? file->scifi.saber.flicker : 1.0f;
     for (const kotor::EntityMesh& mesh : scene.entityMeshes) {

@@ -69,7 +69,7 @@ class GameStore:
         self._walkable: frozenset | None = None
         self._lightmaps: frozenset | None = None
 
-    # -- BIF tier -----------------------------------------------------------
+    # BIF tier
     def bif(self, name: str) -> ka.BifFile:
         if name not in self._bifs:
             entry = next((b for b in self.key.bifs
@@ -82,7 +82,7 @@ class GameStore:
 
     def _record_for(self, e):
         """BIF record for a KEY entry.  Real BIFs store the full resource id
-        (bif_index<<20 | table_index) as the record id; the lane-05 fixture
+        (bif_index<<20 | table_index) as the record id; the fixture
         writer stores the bare table index.  Accept both."""
         bif = self.bif(self.key.bifs[e.bif_index]["name"])
         resid = (e.bif_index << 20) | e.table_index
@@ -95,11 +95,7 @@ class GameStore:
                 return bif.read_record(rec)
         return None
 
-    def bif_has(self, resref: str, res_type: int) -> bool:
-        return any(self._record_for(e)[1] is not None
-                   for e in self._by_key.get((resref.lower(), res_type), []))
-
-    # -- RIM tier -----------------------------------------------------------
+    # RIM tier
     def modules_dir(self) -> str:
         return os.path.join(self.game_dir, "modules")
 
@@ -116,7 +112,7 @@ class GameStore:
             raise LoadError(f"missing RIM {path}")
         return ka.read_rim(path)
 
-    # -- 2DA ----------------------------------------------------------------
+    # 2DA
     @property
     def walkable_surfaces(self) -> frozenset:
         """Surface ids whose surfacemat.2da 'walk' column is '1'."""

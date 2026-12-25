@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""G1 resource coverage ledger (lane s1-01-coverage).
+"""Resource coverage ledger.
 
 Enumerates EVERY resource of a user-owned KotOR 1.0.3.0 install (build SHA-256
 `0290889e0cea6ebc00021c1bdb945704fc4c45afaf7fcebabb0e82ba674437e6`), read-only:
@@ -14,14 +14,14 @@ Enumerates EVERY resource of a user-owned KotOR 1.0.3.0 install (build SHA-256
 
 For each resource the ledger records: archive path, resref, type id + label,
 payload size, payload SHA-256, payload magic, parser bucket, and parse status
-(ok / failed / open).  Gate G1 requires ZERO unhandled types: every type id in
+(ok / failed / open).  ZERO unhandled types are allowed: every type id in
 kotor_types.py maps to a real parser (tools/formats/gff.py, two_da.py, tlk.py,
 tools/resources/kotor_archive.py) or to a header validator implemented in this
 file for media/containers (wav, mp3, bik, tga, dds, tpc, txi, ssf, lip, lyt,
 wok/dwk/pwk=bwm, pth, vis, mdl/mdx, gui, ncs, nss, ini, ltr).
 
 Header-validator evidence (docs/recon/02_TECHNICAL_NOTES.md "Data formats",
-verified against the install by resource_probe.py and lane probes):
+verified against the install by resource_probe.py and other probes):
 * GFF: 56-byte header, magic "<TYPE> " + version "V3.2" (observed "ARE V3.2").
 * NCS: "NCS V1.0" + 0x42 opcode + u32be total size = 13-byte header
   (observed: `4e43532056312e30 42 00000017` for a 23-byte script).
@@ -44,7 +44,7 @@ docs/recon/06_MANIFEST.md (expected counts are cited in CROSS_CHECK_SPEC).
 
 The game directory is only ever opened read-only; the install hash is verified
 first and the run aborts on drift.  No game bytes are written to tracked files;
-the ledger goes to the lane artifacts directory (gitignored).
+the ledger goes to the artifacts directory (gitignored).
 
 Usage:
     python tools/inventory/resource_coverage.py \
@@ -78,14 +78,14 @@ from two_da import parse_2da, TwoDAError  # noqa: E402
 
 BUILD_SHA256 = "0290889e0cea6ebc00021c1bdb945704fc4c45afaf7fcebabb0e82ba674437e6"
 
-# type -> parser bucket.  Gate G1: every id in kotor_types.TYPE_INFO must be
+# type -> parser bucket.  Every id in kotor_types.TYPE_INFO must be
 # present here (see unhandled_type_ids()).
 
 GFF_TYPE_IDS = {
     2012, 2014, 2015, 2023, 2024, 2025, 2026, 2027, 2029, 2030, 2032, 2035,
     2038, 2040, 2042, 2044, 2047, 2051, 2056, 2058, 3003, 2037,
     # 2024 BTI / 2026 BTC carry GFF magic "BTI V3.2"/"BTC V3.2" (verified in this
-    # install; lane 03's corpus includes them: docs/recon/07_GFF_CORPUS.md).
+    # install: docs/recon/07_GFF_CORPUS.md).
 }
 
 TYPE_BUCKET: dict[int, str] = {t: "gff" for t in GFF_TYPE_IDS}
@@ -329,7 +329,7 @@ def v_lyt(data: bytes, rtype: int, tmp: "_TmpFile") -> tuple[str, str]:
     `#MAXLAYOUT ASCII`, `filedependancy <file>`, `beginlayout`, then ordered
     sections `<name>count <n>` followed by exactly n entry lines -- room/track/
     obstacle entries are `<name> <x> <y> <z>`, door-hook entries are
-    `<room> <door> <n> <8 numbers>` -- and `donelayout`."""
+    `<room> <node> <flag> <x> <y> <z> <qw> <qx> <qy> <qz>` -- and `donelayout`."""
     if not data.startswith(b"#MAXLAYOUT"):
         return "failed", "missing #MAXLAYOUT magic"
     if _text_ratio(data) < 0.99:
@@ -659,7 +659,7 @@ class _TmpFile:
 
 
 def unhandled_type_ids() -> list[int]:
-    """Gate G1: type ids in kotor_types.py without a parser bucket."""
+    """Type ids in kotor_types.py without a parser bucket."""
     return sorted(t for t in TYPE_INFO if t not in TYPE_BUCKET)
 
 

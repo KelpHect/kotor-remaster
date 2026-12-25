@@ -6,7 +6,7 @@
   prepare_copy.py nss   <copy dir> <name> <file.nss> --compiler <nwnnsscomp.exe> --nwscript <nwscript.nss>
 
 ini:  windowed 1920x1080 (no display-mode change), cheats on (the retail command interpreter's `warp`), sound off,
-      movies off, mouse teleport off. Graphics quality keys are left as the copy has them (see README in the report).
+      movies off, mouse teleport off. Graphics quality keys are left as the copy has them.
 save: copies a retail save folder into the copy's saves and patches, in place and size-preserving, the player
       creature's WORD Appearance_Type and BYTE Gender inside SAVEGAME.sav -> <LASTMODULE>.sav -> Module.ifo
       (Mod_PlayerList), so the PC matches our engine's default player (appearance.2da row 92).
@@ -35,8 +35,8 @@ def refuse_steam(path: Path) -> None:
 INI = {
     "Graphics Options": {"FullScreen": "0", "AllowWindowedMode": "1", "Width": "1920", "Height": "1080",
                          "RefreshRate": "60", "V-Sync": "0"},
-    # Movies off: the menu is up in under a second (run unk_m41aa 8 Dec). The boot crash once blamed on this
-    # (0x45a321) came from an ini written with CR CR LF line ends, fixed in set_ini.
+    # Movies off: the menu is up in under a second. An ini written with CR CR LF line ends crashes retail at boot
+    # (0x45a321); see set_ini.
     "Game Options": {"EnableCheats": "1", "Disable Movies": "1", "Enable Mouse Teleporting To Buttons": "0",
                      "Tutorial Popups": "0", "AutoSave": "0", "Mini Map": "1"},
     "Sound Options": {"Disable Sound": "1"},

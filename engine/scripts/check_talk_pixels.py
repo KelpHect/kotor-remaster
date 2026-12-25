@@ -23,8 +23,8 @@ except ImportError:
 ENGINE = Path(__file__).resolve().parents[1]
 DEFAULT_EXE = ENGINE / "build" / "msvc-release" / "kotor_engine.exe"
 WIDTH, HEIGHT = 1280, 720
-# Where the mouth is on screen depends on the dialogue pose and the capture camera, which other work
-# moves (the first measurement had it at y 0.60, a later pose at 0.77). The boxes are therefore placed
+# Where the mouth is on screen depends on the dialogue pose and the capture camera (seen at y 0.60
+# and at 0.77). The boxes are therefore placed
 # from the picture: the lower face is where the held shapes differ (the jaw moves with the lips, so
 # the centre of the difference sits 0.04 of the height below the lips), the brow is 0.33 above the lips.
 MOUTH_HALF = (0.06, 0.065)   # half width and height of the mouth box, fractions of the picture

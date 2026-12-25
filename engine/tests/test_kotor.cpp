@@ -126,7 +126,6 @@ void testDialogueShots()
     expect(other.enterEntry(0, 0) == 2, "first line is angle 2 on any seed");
 }
 
-// ACT_200 lowers the tag (005e6080): k_ptar_attack finds tag "droid1" as "Droid1".
 // A creature's bearing is the way it faces and its model faces +Y; a door turns by Bearing itself.
 void testCreatureDrawBearing()
 {
@@ -218,8 +217,8 @@ void testWok()
         }
     }
     const std::size_t face = header + vertices;
-    // Faces are three u32 vertex indices. Reading them as u16 was the cause of walks
-    // being blocked on shipped walkmeshes, so index 1 and 2 are checked explicitly.
+    // Faces are three u32 vertex indices. Read as u16 they block walks on shipped
+    // walkmeshes, so index 1 and 2 are checked explicitly.
     put32(bytes, face + 0, 0);
     put32(bytes, face + 4, 1);
     put32(bytes, face + 8, 2);
@@ -358,7 +357,7 @@ void testFramePacing()
     expect(pacedFps(0, 15, false, true) == 15.0, "frame pacing");
     expect(pacedFps(-1, 0, false, true) == ke::kDefaultMaxFps, "frame pacing");
     expect(pacedFps(10, 15, false, true) == 10.0, "frame pacing");
-    // A run with its own budget stays as fast as it was unless a cap was asked for.
+    // A run with its own budget stays uncapped unless a cap is asked for.
     expect(pacedFps(-1, 15, true, false) == 0.0, "frame pacing");
     expect(pacedFps(-1, 15, true, true) == 0.0, "frame pacing");
     expect(pacedFps(30, 15, true, false) == 30.0, "frame pacing");
@@ -462,7 +461,7 @@ void testMatterAlphaRef()
     expect(ke::kotor::matterAlphaRef(envMasked) < 0.0f, "environment-masked, lightmapped, blended, no reference: solid");
 }
 
-// rm-post settings: settings.ini keys and --remaster-* options land in RemasterSettings; defaults are off.
+// Remaster post settings: settings.ini keys and --remaster-* options land in RemasterSettings; defaults are off.
 void testRemasterPostSettings()
 {
     ke::RemasterSettings defaults;
@@ -506,7 +505,7 @@ void testRemasterPostSettings()
     expect(!ke::applyRemasterArg("--remaster-hires-textures", "", args), "--remaster-hires-textures needs a folder");
 }
 
-// Lane relight: the solar model, the time of day, the file's relight keys (kotor/Relight.h).
+// Relight: the solar model, the time of day, the file's relight keys (kotor/Relight.h).
 void testRelight()
 {
     using ke::kotor::Vec3;
@@ -566,7 +565,7 @@ void testRelight()
     expect(!ke::kotor::parseSceneLight(R"({"relight": {"lightmap_ao": 2}})", refusedFile, error),
            "relight: lightmap_ao out of range refused");
 
-    // Lane worlds: the night look and the moon key from the sky's moon discs.
+    // The night look and the moon key from the sky's moon discs.
     {
         ke::kotor::SceneLight nightFile;
         expect(ke::kotor::parseSceneLight(R"({
@@ -604,7 +603,7 @@ void testRelight()
                "relight: the moon key follows the sky's moon disc");
     }
 
-    // Lane worlds: a moon disc turns with the sun (moonDirectionAt). It stands at its azimuth and elevation at atHours,
+    // A moon disc turns with the sun (moonDirectionAt). It stands at its azimuth and elevation at atHours,
     // rises in the east and sets in the west, keeps pace with the sun unless its orbit drifts, and its crescent faces the sun.
     {
         constexpr float kPiT = 3.14159265f;
@@ -695,7 +694,7 @@ void testRelight()
                "moon: with its orbital drift the phase still barely changes over the evening");
     }
 
-    // Lane nature: the "nature" block, the wind fallback, the dense grass built from retail's blades.
+    // The "nature" block, the wind fallback, the dense grass built from retail's blades.
     {
         ke::kotor::SceneLight natureFile;
         expect(ke::kotor::parseSceneLight(R"({"nature": {"wind": {"azimuth": 90, "gustiness": 0.5},
@@ -832,7 +831,7 @@ void testRelight()
     expect(nearby && nearby->lamps.empty() && ke::kotor::lampGlowStrength(*nearby, nullptr, lampDay) == 6.0f,
            "relight: a table emitter without lamps always glows");
 
-    // Lane headlights: a lamp's visible source and its beam's haze scale.
+    // A lamp's visible source and its beam's haze scale.
     ke::kotor::SceneLight sourceFile;
     expect(ke::kotor::parseSceneLight(
                R"({"lights": [{"type": "spot", "position": [0, 0, 1], "direction": [0, -1, 0], "on_at": -2, "haze": 2.5,
@@ -854,7 +853,7 @@ void testRelight()
            "relight: a bad lamp source is refused");
 }
 
-// Lane atmos: the scene light file reader, the settings keys and the data-level apply.
+// The scene light file reader, the settings keys and the data-level apply.
 void testSceneLight()
 {
     using ke::kotor::SceneLight;
@@ -957,7 +956,7 @@ void testSceneLight()
     expect(refused(R"({"exposure": 1,})"), "scene light: trailing comma refused");
     expect(refused(R"({"exposure": 1} x)"), "scene light: text after the document refused");
     {
-        // Lane worlds: sun discs, volumetric clouds, the horizon, the ground dust and the light-shaft limit.
+        // Sun discs, volumetric clouds, the horizon, the ground dust and the light-shaft limit.
         SceneLight worlds;
         const char* text = R"({
             "sky": {"enabled": false, "rooms": ["m18aa_05a"],
@@ -983,7 +982,7 @@ void testSceneLight()
                "worlds: ground dust and shaft limit");
         expect(refused(R"({"sky": {"volumetric_clouds": {"type": "nimbus"}}})"), "worlds: unknown cloud type refused");
         {
-            // Lane clouds: the cirrus sheet, the moons' light, the erosion and the sky's share; defaults without them.
+            // The cirrus sheet, the moons' light, the erosion and the sky's share; defaults without them.
             SceneLight clouds;
             expect(ke::kotor::parseSceneLight(R"({"sky": {"volumetric_clouds": {"cirrus": 0.3, "cirrus_height": 8500,
                        "moon_light": 1.5, "erosion": 0.5, "sky_light": 1.2}}})",
@@ -1457,7 +1456,7 @@ void testCinema()
 
 } // namespace
 
-// Lane materials: the surface classifier on shipped TXI text (quoted from the install's TPC tails) and the
+// The surface classifier on shipped TXI text (quoted from the install's TPC tails) and the
 // override file.
 void testSurfaceClassifier()
 {
@@ -1680,7 +1679,7 @@ void testSaberLights()
     expect(red.x == 1.0f && red.y < 0.5f, "saber light: colour by name without texels");
 }
 
-// Lane perf: view culling keeps everything that could reach the view, and the ray quality settings.
+// View culling keeps everything that could reach the view, and the ray quality settings.
 void testPerf()
 {
     // A 60 degree view from the origin along +x (GL-style matrix, column major, y up = z world is not needed here).
@@ -1965,7 +1964,7 @@ void testParticleVfx()
            "vfx: the swarm is a function of scene time");
 }
 
-// Lane holo (kotor/SciFi.h): the "scifi" block of a scene light file and which texture is which energy surface.
+// kotor/SciFi.h: the "scifi" block of a scene light file and which texture is which energy surface.
 void testSciFi()
 {
     using ke::kotor::EnergyKind;
@@ -2031,7 +2030,7 @@ void testSciFi()
            "scifi: saber flicker depth");
 }
 
-// Lane water (kotor/Water.h): the file's block, the hidden textures and the bodies built from the hidden water.
+// kotor/Water.h: the file's block, the hidden textures and the bodies built from the hidden water.
 void testWater()
 {
     ke::kotor::SceneLight file;

@@ -1,8 +1,8 @@
 #pragma once
 
 // --input-script: a timed walk of mouse, key and screenshot steps, read from the same text file the
-// retail driver (SC\paired\walk\walk.py) plays against the original, so both sides see one route at
-// one resolution and their frames pair by name. Verification tooling, not a player feature.
+// retail driver plays against the original, so both sides see one route at one resolution and their
+// frames pair by name. Verification tooling, not a player feature.
 //
 // Lines (times in milliseconds; '#' starts a comment):
 //   section <name>      names the frames that follow

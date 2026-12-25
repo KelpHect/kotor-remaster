@@ -25,12 +25,7 @@ import kotor_archive as ka  # noqa: E402
 import kotor_gff_write as gw  # noqa: E402
 
 import validate_all  # noqa: E402
-import lyt  # noqa: E402
-import vis  # noqa: E402
-import tga  # noqa: E402
-import txi  # noqa: E402
 import ssf  # noqa: E402
-import wav  # noqa: E402
 import lip  # noqa: E402
 from test_bwm import build_bwm  # noqa: E402
 from test_mdl import build_mdl  # noqa: E402

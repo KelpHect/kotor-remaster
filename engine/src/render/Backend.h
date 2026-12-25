@@ -133,11 +133,11 @@ public:
         (void)count;
     }
     virtual bool screenshot(const std::filesystem::path& path) { (void)path; return false; }
-    // Remaster S16-01: high-resolution texture replacements, taken by the uploads that follow (Vulkan
+    // Remaster: high-resolution texture replacements, taken by the uploads that follow (Vulkan
     // only; other backends keep the shipped textures). Null restores Classic.
     virtual void setTextureCache(std::shared_ptr<kotor::TextureCache> cache) { (void)cache; }
 
-    // ---- 3D GUI previews (character generation model controls) ----------------
+    // 3D GUI previews (character generation model controls).
     // The preview scene is separate from the world scene: it is uploaded once with
     // setPreviewScene (nullptr clears it) and must stay alive until replaced. Each
     // frame the backend draws, after the world pass and before the UI, every view

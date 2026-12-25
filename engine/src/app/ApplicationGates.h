@@ -284,8 +284,8 @@ private:
         verdict(vOk, concat("clamp=", static_cast<int>(flags), " v_axis ",
                             clampV ? "clamped" : "repeats"));
         if (flags == 0) {
-            // The streak this gate exists for: with the old clamp-everywhere sampler the
-            // pinned share would sit at the expected value, far above the repeat result.
+            // A clamp-everywhere sampler (the streak this gate exists for) would pin the share
+            // at the expected value, far above the repeat result.
             verdict(expectedU_ >= 0.4f || expectedV_ >= 0.4f, "tiling_would_pin_a_clamped_sampler");
         }
     }
@@ -519,7 +519,7 @@ private:
     int frames_ = 0;
     int settle_ = 0;
     std::size_t variant_ = 0;
-    // Both axes repeat, both clamp (the old behaviour), U only, V only.
+    // Both axes repeat, both clamp, U only, V only.
     std::array<std::uint8_t, 4> flagsOrder_{0, 3, 1, 2};
     kotor::Scene probe_;
     SceneCamera camera_;
@@ -593,8 +593,7 @@ public:
             break;
         case Phase::HubChoiceWait:
             // Retail 006eb420: the class pick opens MAINCG with Quick or Custom, the portrait, the model
-            // in its smoke, the scores blank and Quick's help (241) in LB_DESC. Fails on the old flow,
-            // which went from the class straight to the portrait screen.
+            // in its smoke, the scores blank and Quick's help (241) in LB_DESC.
             if (gui.screenName() == "maincg_qorcpnl" && frames_ >= 12) {
                 CapturedFrame shot;
                 capture(backend, shot, "maincg_choice");

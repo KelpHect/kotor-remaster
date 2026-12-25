@@ -24,8 +24,8 @@ namespace {
 // Crash dumps: an access violation (or any other unhandled exception) in our code or a driver / runtime DLL
 // writes kotor_engine_<pid>.dmp, with the faulting thread's stack and every thread's, before the process ends.
 // The directory is KOTOR_CRASH_DUMP_DIR when set, else the executable's.
-// - MINIDUMP_EXCEPTION_INFORMATION comes from dbghelp.h: it is 4-byte packed (a hand-written copy put the
-//   pointer at offset 8 instead of 4, and MiniDumpWriteDump failed with an empty file).
+// - MINIDUMP_EXCEPTION_INFORMATION comes from dbghelp.h: it is 4-byte packed (a naturally aligned copy puts
+//   the pointer at offset 8 instead of 4, and MiniDumpWriteDump fails with an empty file).
 // - The dump is written by a thread of its own (dbghelp's advice: the crashing thread's stack may be corrupt or
 //   nearly exhausted, and it must not walk itself); the crashing thread waits for it.
 // - dbghelp.dll is loaded at start, not inside the crash (the loader lock may be held by the faulting thread).

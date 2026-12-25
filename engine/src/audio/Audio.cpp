@@ -44,7 +44,7 @@ float clampSample(float value)
     return std::clamp(value, -1.0f, 1.0f);
 }
 
-// Test hook (setLegacyImaDecodeForTest): decode IMA ADPCM the way the engine did before the fix.
+// Test hook (setLegacyImaDecodeForTest): a known-bad IMA ADPCM decode for the audio quality check to reject.
 std::atomic<bool> gLegacyImaForTest{false};
 
 bool decodeImaAdpcm(const std::uint8_t* data, std::size_t dataSize, std::uint16_t channels,
@@ -62,7 +62,7 @@ bool decodeImaAdpcm(const std::uint8_t* data, std::size_t dataSize, std::uint16_
         32767,
     };
     const bool legacy = gLegacyImaForTest.load();
-    // What the out-of-range read used to return: the table is followed by the step table.
+    // What an out-of-range read of the 8-entry index table returns: the step table follows it.
     static const int legacyIndexTable[16] = {-1, -1, -1, -1, 2, 4, 6, 8, 7, 8, 9, 10, 11, 12, 13, 14};
     if (channels == 0 || blockAlign < 4u * channels || dataSize < blockAlign) {
         return false;
@@ -93,7 +93,7 @@ bool decodeImaAdpcm(const std::uint8_t* data, std::size_t dataSize, std::uint16_
             channel.reserve(samplesPerBlock);
         }
         // The block header's predictor is the block's first output sample (2041 per 2048-byte
-        // stereo block); the pre-fix decoder dropped it.
+        // stereo block); the legacy decode drops it.
         if (!legacy) {
             for (std::uint16_t channel = 0; channel < channels; ++channel) {
                 decoded[channel].push_back(static_cast<float>(predictor[channel]) / 32768.0f);
@@ -108,7 +108,7 @@ bool decodeImaAdpcm(const std::uint8_t* data, std::size_t dataSize, std::uint16_
             if ((nibble & 8) != 0) diff = -diff;
             predictor[channel] = std::clamp(predictor[channel] + diff, -32768, 32767);
             // The index step uses the nibble's magnitude bits only; the sign bit selects nothing.
-            // Pre-fix: indexTable[nibble] read past the 8-entry table for every negative nibble.
+            // The legacy decode reads indexTable[nibble], past the 8-entry table for every negative nibble.
             const int adjust = legacy ? legacyIndexTable[nibble] : indexTable[nibble & 7];
             index[channel] = std::clamp(index[channel] + adjust, 0, 88);
             decoded[channel].push_back(static_cast<float>(predictor[channel]) / 32768.0f);
@@ -127,7 +127,7 @@ bool decodeImaAdpcm(const std::uint8_t* data, std::size_t dataSize, std::uint16_
         } else {
             // IMA stereo/multichannel: 8-sample groups per channel, 4 bytes each, channels
             // interleaved group by group, so one round consumes 4 bytes per channel.
-            // Pre-fix the cursor advanced 8 bytes per channel and skipped every other group.
+            // The legacy decode advances 8 bytes per channel and skips every other group.
             std::size_t cursor = 0;
             const std::size_t group = (legacy ? 8u : 4u) * static_cast<std::size_t>(channels);
             while (cursor + group <= payloadSize
@@ -458,7 +458,7 @@ struct Mixer::Impl {
     int sampleRate = kMixRate;
     // Retail has no master gain after the buses: the game never imports AIL_set_digital_master_volume_level
     // (swkotor.exe), and the loopback of danm13's ambient loop is exactly the logged level
-    // (0.335 = 95/127 * 67/127 * 0.85, SC/audio/retail/r6_steam_a.wav).
+    // (0.335 = 95/127 * 67/127 * 0.85).
     float master = 1.0f;
     float busVolume[5] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
     bool busMute[5] = {false, false, false, false, false};
@@ -628,7 +628,7 @@ struct Mixer::Impl {
                 // listener loses up to an eighth, a hidden one the obstruction. Update3DStream hands
                 // pow(level * f, 0.6) to AIL_set_stream_volume_pan, and Mss32 2112a940 raises the volume to
                 // 1.6666666 (the double at 2114bf78) again, so the amplitude is level * f * rear, linear
-                // (checked on the loopbacks r6_steam_a / b / c to 3 percent).
+                // (checked on retail loopbacks to 3 percent).
                 float f = 1.0f;
                 if (distance > voice.minDistance) {
                     f = (maxDistance - distance) / (maxDistance - voice.minDistance);
@@ -665,7 +665,7 @@ struct Mixer::Impl {
         const float side = (dx * rightX + dy * rightY) / distance;
         if (voice.stream3d) {
             // Retail 005dc560: pan = 1 - |dot| / 2 on the right, |dot| / 2 on the left (dot = direction .
-            // listener forward), clamped to 0.05 .. 0.95; r6_steam_a / b / c log pan 0.854 / 0.585 / 0.522
+            // listener forward), clamped to 0.05 .. 0.95; retail loopbacks log pan 0.854 / 0.585 / 0.522
             // at dots 0.292 / 0.830 / 0.956. Returned as 2 * pan - 1; mix() applies Mss32's law.
             const float dot = std::clamp((dx * std::cos(yaw) + dy * std::sin(yaw)) / distance, -1.0f, 1.0f);
             const float half = 0.5f * std::fabs(dot);
@@ -1166,8 +1166,8 @@ void Mixer::mix(float* interleavedStereo, int frames)
             rightGain = gain * 1.41421356f * std::sqrt((1.0f + pan) * 0.5f);
         } else {
             // A positional one-shot sample goes through Miles' 3D provider (AIL_set_3D_sample_volume), whose
-            // rendering no retail loopback has measured yet. It keeps the gain staging it always had,
-            // constant power and the 0.85 that used to be the master gain, until one does.
+            // rendering no retail loopback has measured. Until one does: constant power and an unverified
+            // 0.85 gain.
             constexpr float kUnverified3DSampleGain = 0.85f;
             leftGain = gain * kUnverified3DSampleGain * std::sqrt((1.0f - pan) * 0.5f);
             rightGain = gain * kUnverified3DSampleGain * std::sqrt((1.0f + pan) * 0.5f);

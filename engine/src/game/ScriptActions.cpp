@@ -46,8 +46,6 @@ constexpr std::int64_t kActionQueueEmpty = 65534;
 
 using Cells = std::optional<std::vector<script::Value>>;
 
-// ---- queue execution -------------------------------------------------------
-
 enum class Progress { Running, Finished };
 
 void jumpActor(ScriptApi api, std::uint32_t self, kotor::Vec3 point, std::optional<float> degrees)
@@ -191,7 +189,7 @@ bool runFrontAction(ScriptApi api, std::uint32_t self, float dt)
         const bool opensItself = taken.kind == ActorActionKind::OpenDoor && door.kind == kotor::EntityKind::Door
             && api.session.objectForEntityIndex(index) == self;
         if (taken.kind == ActorActionKind::OpenDoor && door.kind == kotor::EntityKind::Door && !opensItself) {
-            // World-state family: a locked door opens only with its key, else OnFailToOpen.
+            // A locked door opens only with its key, else OnFailToOpen.
             api.session.openDoor(index, self);
         } else if (taken.kind == ActorActionKind::OpenDoor) {
             door.open = true;
@@ -532,8 +530,6 @@ void tickOneActor(ScriptApi api, std::uint32_t self, float dt)
                        " instant actions run per tick"));
     }
 }
-
-// ---- handlers --------------------------------------------------------------
 
 // ACT_6 AssignCommand 0052e720 posts a zero-delay event to the target carrying
 // the script situation. It runs on a later tick with OBJECT_SELF = target, and

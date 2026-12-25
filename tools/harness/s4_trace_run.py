@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sprint 4 live trace of KotOR under the proven lane-06 harness.
+"""Live trace of KotOR under the harness.
 
 Runs the harness (which drives the real game to gameplay), attaches the Hydralysis semantic trace to the
 harness-owned process with the build-bound KotOR profile, tails the recorder segment into the trace session
@@ -7,7 +7,6 @@ through the live pump, and records a timeline plus the final query. The evidence
 `artifacts/lanes/s4-trace/runs/<label>/` and `artifacts/lanes/s4-trace/<label>.log`.
 
 Must run elevated (the game under the Mesa profile only accepts input at the same integrity level).
-UAC is disabled on this host; `run_elevated.ps1` starts this script with `-Verb RunAs`.
 
     python tools/harness/s4_trace_run.py --label s4-kotor-01
 """
@@ -16,7 +15,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -26,7 +24,6 @@ REPO = Path(__file__).resolve().parents[2]
 LANE = REPO / "artifacts" / "lanes" / "s4-trace"
 S1 = REPO / "artifacts" / "lanes" / "s1-06-dynamic"
 PROFILE = S1 / "profile"
-FALLBACK_PROFILE = LANE / "profile"
 TRACE_PROFILE = REPO / "tools" / "traces" / "kotor" / "swkotor-1.0.3.toml"
 HARNESS = REPO / "tools" / "harness" / "sprint1_dynamic_run.py"
 LIVE_HOOKS = REPO / "tools" / "harness" / "live_hooks.js"

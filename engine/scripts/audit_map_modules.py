@@ -1,12 +1,12 @@
 """Usage: audit_map_modules.py [game dir]. Exit 1 when a module with map art has a missing texture or an entry off the map.
 
-Audit 4: the map of every module, from the shipped data and the engine's transform.
+Checks the map of every module, from the shipped data and the engine's transform.
 
 For each of the 117 modules: the ARE's Map struct, the lbl_map<area> texture, and where the module's
 entry position lands on the map (Scene::Minimap::project, 440x256 view). Prints one line per module that
 is not clean and the counts.
 """
-import sys, os, struct, tempfile, glob
+import sys, os, tempfile, glob
 from PIL import Image
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path[:0] = [ROOT + "/tools/resources", ROOT + "/tools/formats", ROOT + "/tools"]

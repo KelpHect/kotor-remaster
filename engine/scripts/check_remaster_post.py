@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Remaster rm-post gate (docs/SPRINT16.md S16-01, S16-03, S16-04): hidden-window Vulkan readback per feature.
+"""Remaster post-processing gate (docs/remaster/post.md): hidden-window Vulkan readback per feature.
 
 For each shot the engine renders a fixed clock and saves the last frame. Checks:
   classic      every remaster option at its off value is bit-identical to no option at all;
@@ -162,7 +162,7 @@ def make_cache(dump: Path, cache: Path, tint: bool) -> int:
 
 
 def below_normal() -> None:
-    """Engine runs inherit a below-normal priority class (the lanes' CPU rule)."""
+    """Engine runs inherit a below-normal priority class."""
     if sys.platform == "win32":
         import ctypes
         kernel32 = ctypes.windll.kernel32
@@ -264,7 +264,7 @@ def fsr_checks(run: Runner, shot) -> None:
 
 
 def post_checks(run: Runner, shot, classic: Path) -> None:
-    """S16-04: AO, bloom and tonemap on the remaster frame's HDR target."""
+    """AO, bloom and tonemap on the remaster frame's HDR target."""
     name = shot[0]
     for extra in (["--remaster-ao"], ["--remaster-bloom"], ["--remaster-tonemap"]):
         alone, _ = run.run(shot, extra, "classic" + extra[0].replace("--remaster", ""))

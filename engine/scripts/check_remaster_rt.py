@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Remaster ray tracing gate (docs/remaster/raytracing.md): hidden-window Vulkan readbacks per feature.
 
-Ray tracing runs inside rm-frame's remaster frame (docs/remaster/frame.md), so every remaster run has
+Ray tracing runs inside the remaster frame (docs/remaster/frame.md), so every remaster run has
 --remaster. For each feature (shadows, ao, reflections, gi) on a shot that shows it:
   off       Classic frame (no remaster option).
   classic   --rt-<feature> without --remaster: ignored (logged), must equal off exactly.

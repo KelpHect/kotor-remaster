@@ -1,4 +1,4 @@
-"""Shared paths/imports for lane 05 tests."""
+"""Shared paths/imports for the tool tests."""
 from __future__ import annotations
 
 import os
@@ -6,7 +6,6 @@ import shutil
 import sys
 from pathlib import Path
 
-LANE_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TOOLS = REPO_ROOT / "tools" / "resources"
 FIXTURES = REPO_ROOT / "artifacts" / "tests" / "fixtures"

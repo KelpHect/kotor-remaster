@@ -93,8 +93,8 @@ public:
     // The instruction an action was called from, for a harness that looks at what follows it.
     std::uint32_t currentOffset() const { return static_cast<std::uint32_t>(errorIp_); }
     const std::vector<Instruction>& code() const { return *instructions_; }
-    // When set, every instruction run by any Vm lands here (the quest search). Off in play.
     static inline std::uint64_t totalSteps = 0; // Every instruction of every run: a measure of work that repeats.
+    // When set, every instruction run by any Vm lands here (the quest search). Off in play.
     static inline std::unordered_set<std::uint64_t>* coverage = nullptr;
     static std::uint64_t coverageKey(const std::string& script, std::uint32_t offset);
     // Names the running script so captured closures can be persisted.

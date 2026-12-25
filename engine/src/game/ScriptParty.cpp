@@ -101,8 +101,6 @@ std::int32_t clampI32(std::int64_t value)
 
 } // namespace
 
-// ---- identity and static data -------------------------------------------------
-
 int GameSession::npcIdForTag(const std::string& tag)
 {
     // The nwscript NPC_* order. The npc.2da `tag` column lists the same names
@@ -125,8 +123,7 @@ int GameSession::npcIdForTag(const std::string& tag)
 }
 
 // npc.2da (PercentXP per NPC) and the default template per NPC, found by scanning
-// the shipped p_* creature templates for the NPC's tag. This replaces the old
-// hard-coded tag -> template map.
+// the shipped p_* creature templates for the NPC's tag.
 void GameSession::loadPartyTables()
 {
     if (party_.tablesLoaded) {
@@ -390,8 +387,6 @@ bool GameSession::loadNpcSheet(int npc)
     }
 }
 
-// ---- entities -------------------------------------------------------------------
-
 // Finds or creates the live creature of an NPC and binds it to the NPC's script
 // object. An explicit object binding takes priority over matching a scene actor.
 // A stale party avatar of the same tag is retired when a new one is spawned.
@@ -606,8 +601,6 @@ std::size_t GameSession::ensureCompanionEntity(const CompanionState& companion)
     return ensureNpcEntity(npc, nullptr, yaw_);
 }
 
-// ---- available NPCs ---------------------------------------------------------------
-
 bool GameSession::isAvailableNpc(int npc) const
 {
     return validNpc(npc) && party_.npcs[static_cast<std::size_t>(npc)].available;
@@ -690,8 +683,6 @@ std::uint32_t GameSession::spawnAvailableNpc(int npc, kotor::Vec3 position, floa
     }
     return objectForEntity(index);
 }
-
-// ---- membership --------------------------------------------------------------------
 
 bool GameSession::isNpcPartyMember(int npc) const
 {
@@ -814,8 +805,6 @@ void GameSession::setNpcSelectability(int npc, int value)
         party_.npcs[static_cast<std::size_t>(npc)].select = value;
     }
 }
-
-// ---- leader, control and solo mode ---------------------------------------------------
 
 std::uint32_t GameSession::controlledObject() const
 {
@@ -960,8 +949,6 @@ void GameSession::applyNpcSoloVisibility()
     ++animationRevision_;
 }
 
-// ---- XP and levels -----------------------------------------------------------------
-
 void GameSession::grantMemberXp(CompanionState& companion, int npc, std::int32_t amount)
 {
     const std::int64_t share = static_cast<std::int64_t>(amount)
@@ -1077,8 +1064,6 @@ void GameSession::autoLevelCompanion(CharacterSheet& sheet, std::int32_t targetL
     logEvent("companion " + sheet.name + " level " + std::to_string(targetLevel));
 }
 
-// ---- state and death ------------------------------------------------------------------
-
 // Pulls an NPC's live health into its sheet and stores the sheet in its slot, so a
 // later spawn or rejoin resumes from it (retail SaveNPCState, ACT_734).
 void GameSession::saveNpcState(int npc)
@@ -1148,7 +1133,7 @@ bool GameSession::partyMemberDown(int npc) const
 }
 
 // Engine rule (the retail party-death handler was not found): the game is lost
-// when the controlled-party PC and every member are down. See the report.
+// when the controlled-party PC and every member are down.
 bool GameSession::partyAllDown() const
 {
     if (!playerDead_) {
@@ -1190,8 +1175,6 @@ bool GameSession::revivePartyMember(int npc, std::int32_t hp)
     slot.lastSheetHp = member->sheet.hp;
     return true;
 }
-
-// ---- party selection GUI ---------------------------------------------------------------
 
 // ShowPartySelectionGUI (ACT_712). Only the call signature is known from the
 // binary; the screen itself is the UI's. The state: forced NPCs are pre-selected
@@ -1367,8 +1350,6 @@ void GameSession::cancelPartySelection()
     }
 }
 
-// ---- legacy tag API --------------------------------------------------------------------
-
 bool GameSession::addPartyMember(const std::string& tag)
 {
     const int npc = npcIdForTag(tag);
@@ -1391,7 +1372,7 @@ bool GameSession::addPartyMember(const std::string& tag)
 }
 
 // Dismissal through the API (not the script): the member leaves and its avatar is
-// hidden, as before the party table existed.
+// hidden.
 bool GameSession::removePartyMember(const std::string& tag)
 {
     const int npc = npcIdForTag(tag);
@@ -1416,8 +1397,6 @@ bool GameSession::removePartyMember(const std::string& tag)
     }
     return true;
 }
-
-// ---- engine save ------------------------------------------------------------------------
 
 void GameSession::writePartyState(std::ostream& file) const
 {
@@ -1644,8 +1623,6 @@ bool GameSession::restorePartyTable(PartyLoad&& load)
     return true;
 }
 
-// ---- original save mapping -----------------------------------------------------------------
-
 // PARTYTABLE / AVAILNPC<n>: member ids are NPC ids with the PC at -1 and outside
 // the list; the slot arrays are indexed by NPC id.
 void GameSession::writePartyToOriginalSave(kotor::OriginalSave& save) const
@@ -1850,8 +1827,6 @@ void GameSession::readPartyFromOriginalSave(const kotor::OriginalSave& save)
     }
     syncPartyViews();
 }
-
-// ---- script handlers --------------------------------------------------------------------------
 
 namespace {
 
@@ -2094,7 +2069,7 @@ void registerPartyActions(HandlerTable& table)
     table.add(767, setAvailableNpcIdAction);
 }
 
-// ---- the family gate (--family-test party) ----------------------------------------------------
+// The family gate (--family-test party).
 
 namespace {
 
@@ -2218,7 +2193,7 @@ int runPartyFamilyTest(GameSession& game)
         logInfo(concat("party family: members ", where, ": ", listed));
     };
 
-    // ---- constants against the shipped nwscript.nss ---------------------------------------
+    // Constants against the shipped nwscript.nss
     std::string nwscript;
     if (auto data = install.find("nwscript", 2009); data.has_value()) {
         nwscript.assign(data->begin(), data->end());
@@ -2296,7 +2271,7 @@ int runPartyFamilyTest(GameSession& game)
         return 40;
     }
 
-    // ---- AddAvailableNPCByTemplate / IsAvailableCreature ----------------------------------
+    // AddAvailableNPCByTemplate / IsAvailableCreature
     check(ri(697, {I(nw("NPC_CARTH")), S("p_carth")}) == 1, "add_available_carth");
     check(ri(697, {I(nw("NPC_CARTH")), S("p_carth")}) == 0, "add_available_twice_refused");
     check(ri(697, {I(nw("NPC_BASTILA")), S("no_such_creature")}) == 0, "add_available_bad_template");
@@ -2314,7 +2289,7 @@ int runPartyFamilyTest(GameSession& game)
         check(carth.sheet.hp == 44 && carth.sheet.maxHp == 44, "carth_template_constitution_applied");
     }
 
-    // ---- SpawnAvailableNPC: a creature with the template's class and name ------------------
+    // SpawnAvailableNPC: a creature with the template's class and name
     const auto here = [&](float dx) {
         LocationData at;
         at.position = game.position();
@@ -2362,7 +2337,7 @@ int runPartyFamilyTest(GameSession& game)
         check(rows, "npc_2da_tags_match_ids");
     }
 
-    // ---- AddPartyMember / IsNPCPartyMember / counts ---------------------------------------
+    // AddPartyMember / IsNPCPartyMember / counts
     check(ri(699, {I(nw("NPC_CARTH"))}) == 0, "not_member_before");
     check(ri(574, {I(nw("NPC_CARTH")), O(carth)}) == 1, "add_member_carth");
     check(ri(574, {I(nw("NPC_CARTH")), O(carth)}) == 0, "add_member_twice_refused");
@@ -2379,7 +2354,7 @@ int runPartyFamilyTest(GameSession& game)
               && ro(577, {I(3)}) == invalid,
           "member_by_index");
 
-    // ---- XP: the pool, the PC and every member; a non-member gets none --------------------
+    // XP: the pool, the PC and every member; a non-member gets none
     const std::int32_t pcXp = game.character().xp;
     const std::int32_t carthXp = game.partySheet(kNpcCarth)->xp;
     const std::int32_t joleeXp = game.partySheet(kNpcJolee)->xp;
@@ -2394,7 +2369,7 @@ int runPartyFamilyTest(GameSession& game)
     check(game.partyTable().xpPool == poolBefore + 1000, "xp_pool");
     check(ri(395, {O(carth)}) == carthXp + 800, "get_xp_member");
 
-    // ---- RemovePartyMember removes; HP and XP survive leave and rejoin ----------------------
+    // RemovePartyMember removes; HP and XP survive leave and rejoin
     const std::size_t carthEntity = api.entityFor(carth);
     check(carthEntity != kNone, "carth_entity");
     if (carthEntity != kNone) {
@@ -2421,7 +2396,7 @@ int runPartyFamilyTest(GameSession& game)
     game.update(0.05f, InputState{});
     check(game.partySheet(kNpcCarth)->hp == 7, "rejoin_hp_stable");
 
-    // ---- leader / controlled character ------------------------------------------------------
+    // Leader / controlled character
     check(ri(13, {I(nw("NPC_JOLEE"))}) == 1, "set_leader_jolee");
     check(ro(577, {I(0)}) == jolee && ro(548, {}) == jolee && ro(577, {I(1)}) == pc,
           "leader_updates_index0_and_first_pc");
@@ -2432,7 +2407,7 @@ int runPartyFamilyTest(GameSession& game)
     check(ri(11, {I(nw("NPC_CARTH"))}) == 1 && ro(548, {}) == carthAgain, "switch_to_carth");
     check(ri(13, {I(nw("NPC_PLAYER"))}) == 1 && ro(548, {}) == pc, "leader_player");
 
-    // ---- solo mode, selectability, head-follow lock -----------------------------------------
+    // Solo mode, selectability, head-follow lock
     check(ri(462, {}) == 0, "solo_off");
     run(753, {I(1)});
     check(ri(462, {}) == 1 && game.soloMode(), "solo_on");
@@ -2445,7 +2420,7 @@ int runPartyFamilyTest(GameSession& game)
     run(506, {O(carthAgain), I(0)});
     check(!game.headFollowLocked(carthAgain), "head_follow_unlocked");
 
-    // ---- ShowPartySelectionGUI: forced NPC, toggles, accept, exit script ---------------------
+    // ShowPartySelectionGUI: forced NPC, toggles, accept, exit script
     game.declareGlobalForTest("PARTY_EXIT");
     game.addScriptForTest("party_exit",
                           PartyScript().constInt(1).constString("PARTY_EXIT").action(581, 2).bytes());
@@ -2480,7 +2455,7 @@ int runPartyFamilyTest(GameSession& game)
     check(bastilaObject != invalid && api.entityFor(bastilaObject) != kNone, "bastila_entity");
 
     logMembers("after selection");
-    // ---- death and revive (engine rule) -------------------------------------------------------
+    // Death and revive (engine rule)
     {
         const std::size_t joleeEntity = api.entityFor(jolee);
         if (joleeEntity != kNone) {
@@ -2496,7 +2471,7 @@ int runPartyFamilyTest(GameSession& game)
     }
 
     logMembers("before module");
-    // ---- module transition ----------------------------------------------------------------------
+    // Module transition
     run(13, {I(nw("NPC_JOLEE"))});
     const std::string startModule = game.module();
     const std::int32_t joleeXpBefore = game.partySheet(kNpcJolee) ? game.partySheet(kNpcJolee)->xp : -1;
@@ -2525,7 +2500,7 @@ int runPartyFamilyTest(GameSession& game)
     check(ro(548, {}) == jolee && ro(577, {I(0)}) == jolee && game.partyLeaderTag() != "PC",
           "leader_survives_module");
 
-    // ---- engine save / load -------------------------------------------------------------------
+    // Engine save / load
     const std::filesystem::path savePath =
         std::filesystem::temp_directory_path() / "kotor_family_party.save";
     check(game.save(savePath), "engine_save_written");
@@ -2580,7 +2555,7 @@ int runPartyFamilyTest(GameSession& game)
               "engine_roundtrip_leader_objects");
     }
 
-    // ---- original save: party table and AVAILNPC -----------------------------------------------
+    // Original save: party table and AVAILNPC
     const std::filesystem::path folder =
         std::filesystem::temp_directory_path() / "kotor_family_party_original";
     std::error_code removeError;
@@ -2723,7 +2698,7 @@ int runPartyFamilyTest(GameSession& game)
               "retail_leader_is_pc");
     }
 
-    // ---- a module-local template does not travel: the stored state does --------------------
+    // A module-local template does not travel: the stored state does
     {
         kotor::Install moduleInstall(game.installPath());
         moduleInstall.bindModule("end_m01aa");

@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the read-only install validator and external cache profile.
 
-Layout assumption (proposed integration): this file lives in
-``tools/tests/`` and the modules under test live in ``tools/install/``.
-
 Run::
 
     python -m unittest -v test_install_cache            # from tools/tests
@@ -16,8 +13,6 @@ key/BIF/TLK/RIM/ERF fixture in a temporary directory; no game data is copied.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import os
 import shutil
 import struct

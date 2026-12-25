@@ -59,7 +59,6 @@ struct GuiControl {
     bool isSelected = false;
     std::vector<GuiControl> children;
 
-    // ---- full control data (everything the shipped GUI files carry) ----
     GuiBorder border;
     GuiBorder hilight;
     GuiBorder selectedBorder;       // SELECTED: toggle buttons

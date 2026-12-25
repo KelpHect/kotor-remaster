@@ -1,11 +1,11 @@
-// Sprint 0 lane 07: rename the 125 pre-existing FUN_ NWScript action-handler targets
+// Renames the 125 pre-existing FUN_ NWScript action-handler targets
 // to ACT_<primary_id>_<sanitized_name>, attach a plate comment carrying every shared
 // action id/name, re-decompile the renamed targets and export metadata.
 //
 // Runs only against a PRIVATE COPY of the enhanced handler project.
 // Usage (analyzeHeadless, no analysis, JDK 21):
 //   analyzeHeadless <projectDir> kotor -process swkotor.exe -noanalysis \
-//     -scriptPath artifacts/lanes/07-ghidra-rename/scripts \
+//     -scriptPath tools/ghidra \
 //     -postScript RenameActionHandlers.java <action_table.json> <renamed_functions.jsonl> \
 //         <apply_summary.json>
 // @category KotOR

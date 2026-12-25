@@ -7,8 +7,8 @@ Executes the documented NWScript stack machine:
 * a separate JSR/RETN return stack (limit 128);
 * ``SAVEBP``/``RESTOREBP`` globals and ``CPTOPBP``/``CPDOWNBP``;
 * all ``0x01-0x2D`` opcodes, including ``DESTRUCT`` and ``STORESTATE``;
-* ACTION mediation: every action id resolves to a typed default, so no engine
-  code is entered and no game data is written.
+* ACTION mediation: every action id resolves to a typed default, or to the
+  optional runtime's result, so no engine code is entered and no game data is written.
 
 The VM is intentionally permissive about missing optional action arguments and
 extra arguments, matching the shipped compiler's observable convention.  It is
@@ -150,7 +150,7 @@ class VM:
         self.current_ins = None
         self.by_off = {i.offset: k for k, i in enumerate(instructions)}
 
-    # ---- stack helpers -------------------------------------------------
+    # stack helpers
     def _pop(self, n: int = 1) -> list[Value]:
         if n <= 0:
             return []
@@ -186,7 +186,7 @@ class VM:
             raise VMError(f"jump target 0x{off:X} is not an instruction")
         return idx
 
-    # ---- action mediation ---------------------------------------------
+    # action mediation
     def _action(self, ins: ncs.Instruction) -> None:
         aid, argc = ins.action
         spec = self.specs.get(aid)
@@ -227,7 +227,7 @@ class VM:
         if ret != "void":
             self._push_default(ret)
 
-    # ---- execution -----------------------------------------------------
+    # execution
     def _step(self, ins: ncs.Instruction) -> int | None:
         name = ins.name
         q = ins.qualifier

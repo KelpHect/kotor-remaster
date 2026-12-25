@@ -236,7 +236,6 @@ public:
     std::uint64_t traceHash() const { return trace_; }
     const std::vector<std::string>& scriptLog() const { return scriptLog_; }
 
-    // ---- script surface (ScriptMiniGame.cpp) ----
     MgObject* object(std::uint32_t id) const;
     MgFollower* follower(std::uint32_t id) const;
     MgObject* byName(const std::string& name) const;
@@ -256,7 +255,7 @@ public:
     void reseed(std::uint32_t value) { seed = value; rng_ = value; }
     void setMeshesHidden(bool hidden) { meshesHidden_ = hidden; }
 
-    // ---- public tuning state, read and written by the SWMG actions ----
+    // Public tuning state, read and written by the SWMG actions.
     kotor::MiniGameData data;
     float nearClip = 0.1f;
     float farClip = 100.0f;

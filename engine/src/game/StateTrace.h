@@ -1,12 +1,11 @@
 #pragma once
 
-// --state-trace <file>: the engine's side of the shared state trace (format and tolerances: TRACE_SPEC.md in the
-// scratchpad's trace folder, record by record notes: ENGINE_NOTES.md there). The retail recorder writes the same
-// TSV from the original game; compare.py reads both.
+// --state-trace <file>: the engine's side of the shared state trace. The retail recorder writes the same TSV from
+// the original game; engine/scripts/state_trace_compare.py reads both and holds the tolerances.
 //
 // The writer only READS game state (GameSession is a friend for that and nothing else): it never calls a
 // non-const game function that changes anything. The flag costs nothing when absent: the writer is not
-// created, GameSession::stateTrace_ stays null (one pointer test at three sites) and the mixer has no observer.
+// created, GameSession::stateTrace_ stays null (one pointer test per hook site) and the mixer has no observer.
 // The file holds numbers, resrefs, tags and strrefs only: no dialogue text, no asset bytes.
 
 #include "audio/Audio.h"

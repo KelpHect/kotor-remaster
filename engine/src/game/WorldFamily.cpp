@@ -88,7 +88,7 @@ int runWorldFamilyTest(GameSession& game)
     };
     kotor::Install& install = game.install();
 
-    // ---- Lightmaps: the second UV set reaches a shipped lightmap, in file row order.
+    // Lightmaps: the second UV set reaches a shipped lightmap, in file row order.
     kotor::Scene ship = kotor::loadModule(install, "end_m01aa");
     std::size_t lightmapped = 0;
     std::set<std::uint32_t> lightmaps;
@@ -125,7 +125,7 @@ int runWorldFamilyTest(GameSession& game)
     // Upright rows measured 184 on these rooms; file order 49.
     check(seam < 100.0f, "lightmap_seams_continuous");
 
-    // ---- ARE: fog and light come from the fields retail reads (00508c50).
+    // ARE: fog and light come from the fields retail reads (00508c50).
     check(!ship.fogOn, "ship_fog_off_as_authored");
     check(length(ship.dynamicAmbient) > 0.1f, "dynamic_ambient_read");
     kotor::Scene dantooine = kotor::loadModule(install, "danm13");
@@ -134,7 +134,7 @@ int runWorldFamilyTest(GameSession& game)
     check(std::abs(dantooine.fogColor.x - 214.0f / 255.0f) < 0.01f && std::abs(dantooine.fogColor.y - 171.0f / 255.0f) < 0.01f,
           "danm13_fog_colour");
 
-    // ---- Grass: only where the ARE and walkmesh ask for it, lit by the floor's lightmap.
+    // Grass: only where the ARE and walkmesh ask for it, lit by the floor's lightmap.
     const auto grassBatches = [](const kotor::Scene& scene) {
         std::size_t count = 0;
         std::size_t lit = 0;
@@ -152,7 +152,7 @@ int runWorldFamilyTest(GameSession& game)
     check(grassLit * 2u > grassCount, "grass_uses_floor_lightmap");
     check(grassBatches(ship).first == 0u, "ship_has_no_grass");
 
-    // ---- VIS: the camera's room and its list are drawn, and rooms outside it are not.
+    // VIS: the camera's room and its list are drawn, and rooms outside it are not.
     check(!ship.visibility.empty(), "vis_loaded");
     kotor::updateVisibleRooms(ship, ship.entry + kotor::Vec3{0.0f, 0.0f, 1.5f});
     const auto visible = std::count_if(ship.visibleRooms.begin(), ship.visibleRooms.end(),
@@ -160,7 +160,7 @@ int runWorldFamilyTest(GameSession& game)
     logInfo(concat("world3d: visible rooms ", visible, "/", ship.rooms.size()));
     check(visible > 0 && static_cast<std::size_t>(visible) < ship.rooms.size(), "vis_culls_some_rooms");
 
-    // ---- Materials: TXI state on the batch.
+    // Materials: TXI state on the batch.
     const kotor::TxiInfo additive = kotor::parseTxi("blending additive\r\nnumx 2\nnumy 4\nfps 8\nproceduretype cycle\n");
     check(additive.blending == kotor::TxiInfo::Blend::Additive && additive.numX == 2 && additive.numY == 4
               && additive.procedure == kotor::TxiInfo::Procedure::Cycle, "txi_parse");
@@ -185,14 +185,14 @@ int runWorldFamilyTest(GameSession& game)
     logInfo(concat("world3d: env batches ", env, " alpha tested ", alphaTested));
     check(env > 0u, "ship_floor_has_env_map");
 
-    // ---- Render=0 nodes stay out, and invented quads are gone.
+    // Render=0 nodes stay out, and invented quads are gone.
     bool noFakeTextures = true;
     for (const kotor::Texture& texture : ship.textures) {
         noFakeTextures = noFakeTextures && texture.name.rfind("__fx_", 0) != 0;
     }
     check(noFakeTextures, "no_generated_effect_textures");
 
-    // ---- Room loop clips: the moving meshes left the static batches and really move.
+    // Room loop clips: the moving meshes left the static batches and really move.
     std::size_t roomMeshes = 0;
     bool roomMoves = false;
     for (kotor::EntityMesh& mesh : ship.entityMeshes) {
@@ -212,7 +212,7 @@ int runWorldFamilyTest(GameSession& game)
     check(roomMeshes > 0u, "room_loop_meshes_found");
     check(roomMoves, "room_loop_meshes_change");
 
-    // ---- Emitters: nodes come from the MDL, spawn their shipped texture, and die.
+    // Emitters: nodes come from the MDL, spawn their shipped texture, and die.
     logInfo(concat("world3d: emitters ", ship.emitters.size()));
     check(!ship.emitters.empty(), "emitters_from_models");
     bool emitterTextures = true;
@@ -252,7 +252,7 @@ int runWorldFamilyTest(GameSession& game)
     kotor::buildParticleMesh(ship, focus, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f});
     check(!ship.particleMesh.vertices.empty() && !ship.particleMesh.batches.empty(), "particle_mesh_built");
 
-    // ---- Weapons: changing the worn model replaces the hand mesh in its slot.
+    // Weapons: changing the worn model replaces the hand mesh in its slot.
     std::size_t creature = ship.entities.size();
     std::size_t weaponSlot = ship.entityMeshes.size();
     for (std::size_t i = 0; i < ship.entityMeshes.size(); ++i) {
@@ -280,7 +280,7 @@ int runWorldFamilyTest(GameSession& game)
         kotor::rebuildEntityWeapons(ship, install, creature);
         check(!ship.entityMeshes[weaponSlot].visible, "unequip_hides_weapon");
     }
-    // ---- Doors and placeables rest in the clip of their state; meshes keep an identity.
+    // Doors and placeables rest in the clip of their state; meshes keep an identity.
     {
         bool loop = false;
         const char* activate = kotor::placeableScriptClip(200, loop);
@@ -315,7 +315,7 @@ int runWorldFamilyTest(GameSession& game)
         kotor::EntityMesh moved = std::move(first);
         check(moved.uid == uid, "mesh_id_survives_a_move");
     }
-    // ---- Creature light: at most three lights, in retail's order, with its attenuation.
+    // Creature light: at most three lights, in retail's order, with its attenuation.
     {
         kotor::Scene lit;
         lit.ambient = {};

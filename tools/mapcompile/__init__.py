@@ -1,9 +1,9 @@
-"""Lane s1-03: map compiler + hard-fail validator over all 117 KotOR areas.
+"""Map compiler + hard-fail validator over all 117 KotOR areas.
 
 Read-only against the game install (KOTOR_GAME_DIR). Consumes original
 module RIMs (ARE/GIT/IFO, PTH) and base BIFs (LYT/VIS/WOK/MDL/MDX) through
 tools/resources/kotor_archive.py and tools/formats/gff.py; the reusable
-binary/text parsers live in this package (tools/geometry is not modified).
+binary/text parsers live in this package.
 
 Modules:
   constants   resource type ids, rule/error codes, frozen tolerances

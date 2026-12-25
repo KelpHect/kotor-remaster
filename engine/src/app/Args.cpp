@@ -1074,7 +1074,7 @@ ParseResult parseArguments(int argc, char** argv)
             continue;
         }
         if (arg == "--perf-log") {
-            // An optional frame count follows (default 120).
+            // An optional frame count follows.
             result.options.perfLog = 120;
             if (i + 1 < argc && argv[i + 1][0] >= '0' && argv[i + 1][0] <= '9') {
                 if (!parseInteger(argv[++i], 1, result.options.perfLog)) {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Compare a lane 06 resource-lookup log against static VFS probes.
+"""Compare a resource-lookup hook log against static VFS probes.
 
-The log is produced by lane 06's hook.  Expected schema, one JSON object per
+The log is produced by the dynamic hook.  Expected schema, one JSON object per
 line (a JSON array or {"events": [...]} is also accepted):
 
   {"event":"GetResource","resref":"patch_vs_rim","type":2010,
@@ -23,7 +23,7 @@ for _p in (Path(__file__).resolve().parent, REPO_ROOT / "tools" / "inventory"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from kotor_vfs import normalize_resref, ext_to_type, type_label  # noqa: E402
+from kotor_vfs import normalize_resref, ext_to_type  # noqa: E402
 
 
 def _guard_out(path: Path) -> None:

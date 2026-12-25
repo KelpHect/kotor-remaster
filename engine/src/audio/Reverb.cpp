@@ -26,7 +26,7 @@ constexpr float kLn1e6 = 13.815511f;
 // The 24 EAX 3.0 environment presets that soundeax.2da indexes by row. Values
 // are the published EAX preset constants; swkotor.exe carries the same table.
 // NOTE: retail row 23 ("NOREVERB") holds the GENERIC parameters verbatim, so it
-// is not silent by itself (see docs/K1_PLAYABILITY.md).
+// is not silent by itself (see docs/recon/51_AUDIO.md).
 // clang-format off
 const EaxEnvironment kEnvironments[kEaxEnvironmentCount] = {
     // id label               size  diff  room roomHF decay  hfRat  refl   rdly   rvb   vdly   echoT  echoD  modT   modD  air  hfRef

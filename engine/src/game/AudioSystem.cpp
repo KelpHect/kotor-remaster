@@ -616,8 +616,6 @@ int AudioSystem::playCreatureFootstep(const FootstepRequest& request, std::strin
     return voice > 0 ? voice : 0;
 }
 
-// ---- PriorityGroups.2da -------------------------------------------------------------------
-
 // Retail 005d7bd0: every row is read cell by cell; a blank cell keeps the 005d6c10 default.
 void AudioSystem::loadPriorityGroups()
 {
@@ -750,7 +748,7 @@ float AudioSystem::voiceLevel(int group, int sourceVolume127, bool stream, bool 
     if (stream) {
         // 005dc930: a stream multiplies the two 1/127 fractions, linearly. A positional stream adds its
         // falloff in the mixer (Mixer::setVoiceStream3D); the pow(x, 0.6) Update3DStream 005dc560 hands to Miles
-        // is undone by Miles, so the rendered amplitude is linear (r6_steam_a / b / c).
+        // is undone by Miles, so the rendered amplitude is linear (retail recordings).
         return (static_cast<float>(priorityGroup(group).volume) / 127.0f)
             * (static_cast<float>(std::clamp(sourceVolume127, 0, 127)) / 127.0f);
     }

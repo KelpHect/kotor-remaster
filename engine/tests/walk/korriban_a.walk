@@ -1,7 +1,7 @@
 # Korriban A: from the landing save (korr_m33aa, "5. Korriban" save 000392) through Dreshdae: the Port Authority and
 # Shaardan scenes, the Academy gate guard (medallion talk), the Sith thugs and the murderer (the medallion), Yuthura Ban
-# in the cantina. The fights (thugs, murderer) are combat the lane does not prove yet (companions do not fight on this
-# branch): each is asserted with `expect dead`.
+# in the cantina. The fights (thugs, murderer) are asserted
+# with `expect dead`.
 autodialogue first
 idle 3
 goto 127.7,163 timeout=100

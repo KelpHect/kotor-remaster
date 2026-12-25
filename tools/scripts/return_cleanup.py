@@ -24,7 +24,7 @@ Usage:
         --specs artifacts/lanes/s2-01-engine-map/action_specs.json \
         --out-nss artifacts/lanes/s3-live/struct-nss-final \
         --out-json artifacts/lanes/s3-live/return_cleanup.json \
-        --out-doc docs/recon/37_RETURN_CLEANUP.md
+        --out-doc report.md
 """
 from __future__ import annotations
 

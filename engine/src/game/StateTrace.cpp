@@ -210,8 +210,6 @@ void StateTrace::detach()
     game_ = nullptr;
 }
 
-// ---- writing ---------------------------------------------------------------------------------------------------------
-
 void StateTrace::write(const char* kind, const std::vector<std::string>& fields)
 {
     const std::lock_guard<std::recursive_mutex> lock(mutex_);
@@ -301,8 +299,6 @@ void StateTrace::resetWorld()
     camMode_.clear();
 }
 
-// ---- hooks -----------------------------------------------------------------------------------------------------------
-
 void StateTrace::onModuleReady(GameSession& game)
 {
     if (!open_) {
@@ -391,7 +387,7 @@ void StateTrace::onDialogueLine(GameSession& game, std::uint32_t entry)
     // TRACE_SPEC 4.9: dlgResref reads empty in retail, so it is `-` here too and the anchor is dlg:-:n. The text is
     // only hashed (FNV-1a 32 over the first 96 bytes of the line as the UI holds it, after token substitution), never written.
     std::uint32_t hash = 2166136261u;
-    // The retail recorder reads at most 96 bytes of the entry text (trace.js exo()), so the hash covers the same prefix.
+    // The retail recorder reads at most 96 bytes of the entry text, so the hash covers the same prefix.
     const std::string& shown = game.dialogueView_.text;
     for (std::size_t i = 0; i < shown.size() && i < 96; ++i) {
         hash = (hash ^ static_cast<unsigned char>(shown[i])) * 16777619u;
@@ -437,8 +433,6 @@ void StateTrace::onDialogueControlEntry(GameSession& game, std::uint32_t entry, 
     schedule(kDialogueFrames, "dlg:-:" + std::to_string(dlgCount_));
     dlgcamDirty_ = true;
 }
-
-// ---- per frame -------------------------------------------------------------------------------------------------------
 
 void StateTrace::step(const StateTraceFrame& frame)
 {
@@ -750,7 +744,7 @@ void StateTrace::sampleState(const StateTraceFrame& frame)
     const std::uint32_t bits = (frame.userPause && !autoPause ? 1u : 0u) | ((scriptPause || frame.uiPause || autoPause) ? 2u : 0u);
     state("pause", "", {bits != 0 ? "1" : "0", hex(bits)});
 
-    // ---- objects ----
+    // Objects.
     std::vector<const kotor::EntityMesh*> bodyMesh(scene.entities.size(), nullptr);
     for (const kotor::EntityMesh& mesh : scene.entityMeshes) {
         if (mesh.entity < bodyMesh.size() && bodyMesh[mesh.entity] == nullptr) {
@@ -830,7 +824,7 @@ void StateTrace::sampleState(const StateTraceFrame& frame)
         objects_[id] = key;
     }
 
-    // ---- party: the PC first, then the companions in join order ----
+    // Party: the PC first, then the companions in join order.
     const auto keyOfTag = [&](const std::string& wanted) -> std::string {
         const std::string tag = lowered(wanted);
         if (tag == "pc") {
@@ -849,7 +843,7 @@ void StateTrace::sampleState(const StateTraceFrame& frame)
     }
     state("party", "", {keyOfTag(g.leaderTag_), clean(members)});
 
-    // ---- camera ----
+    // Camera.
     const SceneCamera camera = g.camera();
     state("cam", "", {f3(camera.eye.x), f3(camera.eye.y), f3(camera.eye.z), f3(camera.forward.x),
                       f3(camera.forward.y), f3(camera.forward.z), f3(camera.up.x), f3(camera.up.y),
@@ -869,7 +863,7 @@ void StateTrace::sampleState(const StateTraceFrame& frame)
     camMode_ = mode;
     state("camm", "", {mode});
 
-    // ---- selection ----
+    // Selection.
     const std::uint32_t selected = g.selectedEntity_;
     state("sel", "", {selected < entityKey_.size() && !entityKey_[selected].empty() ? entityKey_[selected] : "none",
                       "none", "0.000", "0.000", "0.000"});

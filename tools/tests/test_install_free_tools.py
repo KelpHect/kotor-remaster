@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install-free tests for tools that previously had no test at all.
+"""Install-free tests for tools.
 
 Everything here is synthetic: TLK tables, PE images, a ledger and a mini game
 tree are built in memory or under a temp dir.  No game data is read; where a
@@ -17,7 +17,6 @@ import hashlib
 import importlib.util
 import io
 import json
-import os
 import shutil
 import sqlite3
 import struct

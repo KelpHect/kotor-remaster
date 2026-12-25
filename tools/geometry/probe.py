@@ -10,7 +10,6 @@ import importlib.util
 import math
 import os
 import struct
-import sys
 from collections import defaultdict
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -116,10 +115,6 @@ def mm(a, b):
                  for i in range(3))
 
 
-def mv(m, v):
-    return tuple(sum(m[i][j] * v[j] for j in range(3)) for i in range(3))
-
-
 def node_world(mdl, node):
     chain = []
     cur = node
@@ -180,14 +175,6 @@ def pip(px, py, tri, eps=1e-7):
 def qyaw(q):
     w, x, y, z = q
     return math.degrees(2.0 * math.atan2(z, w))
-
-
-def norm_angle(a):
-    while a <= -180:
-        a += 360
-    while a > 180:
-        a -= 360
-    return a
 
 
 def main():

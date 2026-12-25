@@ -81,8 +81,6 @@ private:
 
 } // namespace
 
-// ---- who is controlled -------------------------------------------------------------
-
 bool GameSession::companionControlled() const
 {
     // controlledObject() falls back to the PC when the companion has no body in
@@ -148,8 +146,6 @@ bool GameSession::controlledDead() const
     return playerDead_;
 }
 
-// ---- choosing who to control -----------------------------------------------------------
-
 std::vector<int> GameSession::selectableLeaders() const
 {
     std::vector<int> out;
@@ -201,8 +197,6 @@ bool GameSession::cycleLeader()
         : static_cast<std::size_t>(here - choices.begin() + 1) % choices.size();
     return selectLeaderNpc(choices[next]);
 }
-
-// ---- the switch -------------------------------------------------------------------------
 
 void GameSession::showControlledBodies()
 {
@@ -358,8 +352,6 @@ void GameSession::controlPcDefence()
     api.enqueue(scriptWorld_.pc, std::move(attack));
 }
 
-// ---- the steered companion's body -----------------------------------------------------------
-
 // The keyboard drives the companion the way it drives the PC: the camera's yaw
 // gives the heading, a steer drops what was queued, the walkmesh slides it along
 // walls. The PC's body is not touched.
@@ -418,10 +410,8 @@ void GameSession::stepControlledCompanion(float dt, const InputState& input)
     syncEntityToScriptWorld(index);
 }
 
-// ---- the family gate (--family-test companion) --------------------------------------------
-//
-// Everything below goes through GameSession::update() with an InputState, the way the
-// window drives it, on the shipped Endar Spire module (and one module change).
+// The family gate (--family-test companion). Everything below goes through GameSession::update() with
+// an InputState, the way the window drives it, on the shipped Endar Spire module (and one module change).
 
 int runCompanionFamilyTest(GameSession& game)
 {

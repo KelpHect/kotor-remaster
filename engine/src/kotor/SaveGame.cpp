@@ -559,7 +559,7 @@ void readParty(const Gff& gff, OriginalSave& save)
     }
     save.gold = numberInt(gff, gff.rootIndex(), "PT_GOLD", save.gold);
     // LoadTableInfo 00565d20 reads 18 counts and 10 side cards. ENGINE CHOICE: a save with no list at
-    // all (engine saves written before the lists were kept) keeps the new-game defaults.
+    // all (older engine saves) keeps the new-game defaults.
     const auto pazaakCards = list(gff, gff.rootIndex(), "PT_PAZAAKCARDS");
     if (!pazaakCards.empty()) {
         for (std::size_t i = 0; i < save.pazaakCards.size(); ++i) {
@@ -955,8 +955,6 @@ void readNfo(const Gff& gff, OriginalSave& save)
         save.portrait = portrait;
     }
 }
-
-// --- mutable-node helpers -------------------------------------------------
 
 void patchInt(GffNode& node, const std::string& label, std::int64_t value)
 {

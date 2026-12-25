@@ -34,7 +34,7 @@ def build_mdl(nodes=1, name=b"testmodel", supermodel=b"NULL") -> bytes:
     struct.pack_into("<I", buf, 0x10, 0x405520)
     buf[0x14:0x14 + 32] = name.ljust(32, b"\x00")
     struct.pack_into("<2I", buf, 0x34, node0_off, nodes + 1)
-    struct.pack_into("<2I", buf, 0x70, 0, 0)         # no animations
+    struct.pack_into("<2I", buf, 0x70, 0, 0)
     buf[0x94:0x94 + 32] = supermodel.ljust(32, b"\x00")
     struct.pack_into("<6I", buf, 0xB8, 0, 4096, 0, name_tbl_off, 2, 2)
     struct.pack_into("<2I", buf, 12 + name_tbl_off, name0, name1)

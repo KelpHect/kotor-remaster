@@ -1,6 +1,6 @@
 #pragma once
 
-// View culling for the remaster's raster views (lane perf): the main view and its G-buffer and mirror layers, the
+// View culling for the remaster's raster views: the main view and its G-buffer and mirror layers, the
 // haze depth, and the shadow views (relight cascades, the atmosphere's sun map).
 //
 // Only the four side planes of a view-projection are tested, never its near or far plane: a perspective view's

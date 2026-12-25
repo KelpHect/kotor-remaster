@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """TLK (dialog.tlk) V3.0 writer support.
 
-The existing reader ``tools/formats/tlk.py`` (unchanged here) is path-based
+The reader ``tools/formats/tlk.py`` is path-based
 and decodes text; this module adds raw parse + two writers:
 
 * :func:`parse_tlk_bytes` -- strict parse of a TLK V3.0 file into raw
@@ -31,7 +31,6 @@ Build of record: SHA-256
 
 from __future__ import annotations
 
-import os
 import struct
 import sys
 from dataclasses import dataclass

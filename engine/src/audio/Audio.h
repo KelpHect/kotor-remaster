@@ -27,7 +27,7 @@ bool decodeMp3(const std::vector<std::uint8_t>& bytes, const std::string& name,
 bool decodeAudio(const std::vector<std::uint8_t>& bytes, const std::string& name,
                  SoundData& out, std::string& error);
 bool resample(SoundData& data, int sampleRate, int channels);
-// Test hook only: while on, IMA ADPCM decodes with the pre-fix bugs (stereo stride of 8 bytes
+// Test hook only: while on, IMA ADPCM decodes wrongly on purpose (stereo stride of 8 bytes
 // per channel, out-of-range step-index lookup for negative nibbles, block header sample
 // dropped). The audioquality gate flips it to prove it fails on that decoder.
 void setLegacyImaDecodeForTest(bool on);

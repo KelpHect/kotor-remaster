@@ -79,7 +79,6 @@ int memberInPortraitSlot(int slot, int members)
     return slot < members ? slot : -1;
 }
 
-// The feats GameSession::useFeat turns into a combat mode.
 // "BTN_ACTION2" -> 2 with the prefix "BTN_ACTION"; -1 when the tag is not that control.
 int slotOf(const std::string& tag, const char* prefix)
 {
@@ -472,7 +471,7 @@ void Hud::bindActionSlots()
     }
     int slot = -1;
     for (const char* prefix : {"BTN_ACTION", "LBL_ACTION", "BTN_ACTIONUP", "BTN_ACTIONDOWN"}) {
-        // The longest prefixes first would be needed if the digit check did not reject them.
+        // BTN_ACTION is also a prefix of BTN_ACTIONUP and BTN_ACTIONDOWN; slotOf's digit check rejects those.
         slot = std::max(slot, slotOf(hovered, prefix));
     }
     // The pointer on a slot's arrow lights the slot too (paired frame req_hud_slot_down_hover: the
@@ -536,7 +535,7 @@ const Hud::Option* Hud::currentTarget(int slot) const
 
 void Hud::bindTarget(double timeSeconds)
 {
-    // The block is on the combat target, else on the client's selected object (W46: the conversation
+    // The block is on the combat target, else on the client's selected object (the conversation
     // owner stays selected, 004cf490), a friend's block with the friend art (006859e0 SetFriend).
     targetShown_ = game_.hudTarget() != UINT32_MAX;
     const bool friendly = targetShown_ && !game_.hudTargetHostile();
@@ -563,7 +562,6 @@ void Hud::bindTarget(double timeSeconds)
             gui_.setEnabled("LBL_TARGET" + number, option->usable);
         }
         // 006859e0: lbl_miscroll_h on a hostile target's three slots, lbl_miscroll_f on a friend's.
-        // The engine's combat target is always an enemy (attackNearestHostile, cycleCombatTarget).
         gui_.setFill("BTN_TARGET" + number, friendly ? "lbl_miscroll_f" : "lbl_miscroll_h");
     }
     if (!targetShown_) {
@@ -696,8 +694,7 @@ void Hud::bindReticle(float dt)
     // CSWGuiMainInterface 0068a310 for a creature target (case 5). The art: friendlyreticle2 for a
     // friend; for a hostile, combatreticle while the client's +0x320 flag (005ede70) is set, else
     // hostilereticle2. NOT TRACED: what sets +0x320; the controlled creature's action queue stands in
-    // for it here (the same test that shows the Disengage bar). The engine's combat target is always
-    // an enemy (Hud::bindTarget), so the friendly art is not reached.
+    // for it here (the same test that shows the Disengage bar).
     const std::uint32_t target = game_.hudTarget();
     const bool friendly = target != UINT32_MAX && !game_.hudTargetHostile();
     if (target != reticleTarget_) {

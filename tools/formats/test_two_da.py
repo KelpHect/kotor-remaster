@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-"""Synthetic-byte tests for the lane 02 2DA parser.
+"""Synthetic-byte tests for the 2DA parser.
 
-No game data is used.  Run with:
-    python -m unittest -v artifacts/lanes/02-2da/test_two_da.py
-or from this directory:
+No game data is used.  Run from this directory:
     python -m unittest -v test_two_da
 """
 

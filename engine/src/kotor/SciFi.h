@@ -23,7 +23,7 @@ enum class EnergyKind : std::uint8_t {
                     // plc_starmap's projection, or any additive batch of a model named *holo*
     ForceField = 3, // an additive energy barrier: door_field / door_static (dor_lsi06), lun_door_*, dor_ukn01,
                     // plc_frcdist* (the force cage plc_fccage), or any additive batch of a *ffield* / *fccage* model
-    Screen = 4,     // a computer screen: lane/emissive's screen class (its surface flag 128), *screen* / *scrn* /
+    Screen = 4,     // a computer screen: the surface classifier's screen flag (128), *screen* / *scrn* /
                     // *monitor* names drawn opaque, or the scene file's list
 };
 
@@ -65,10 +65,10 @@ struct SciFiSettings {
 bool parseEnergyKind(std::string_view word, EnergyKind& out);
 
 // What a texture is by the retail rules alone. `texture` and `model` are lower case; `additive` is true when some
-// batch draws it additive (TXI blending additive); `screenFlag` when lane/emissive's classifier calls it a screen.
+// batch draws it additive (TXI blending additive); `screenFlag` when the surface classifier calls it a screen.
 EnergyKind energyKindOf(std::string_view texture, std::string_view model, bool additive, bool screenFlag);
 
-// The lane/emissive surface flag that marks a screen (kSurfaceEmitChroma in kotor/SurfaceMaterial.h there).
+// The surface flag that marks a screen (kSurfaceEmitChroma in kotor/SurfaceMaterial.h).
 inline constexpr std::uint32_t kSciFiScreenSurfaceFlag = 128u;
 
 // One entry per scene texture (Scene::textures order). `surfaceFlags` are the surface table's flags per texture

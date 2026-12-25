@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Lane s1-06-dynamic: build a synthetic 2-group MDL from the shipped plc_bed1
-(read-only from the install), for the P0-handoff multi-group runtime proof
+"""Build a synthetic 2-group MDL from the shipped plc_bed1
+(read-only from the install), for the multi-group runtime proof
 (docs/recon/23 #11-#13; layout per docs/recon/15).
 
 The shipped mesh node header (type 0x21) carries, per mesh:
@@ -12,7 +12,7 @@ appends a second copy of group 0's arrays/face indices at EOF and points the
 node at 2-entry arrays, setting every count field to 2.  The MDX is copied
 unchanged (both groups share the vertex block; they differ only in face lists).
 
-Output goes ONLY to the lane artifacts/profile (never the install, never tracked
+Output goes ONLY to artifacts and the profile (never the install, never tracked
 files).  Usage:
   python tools/harness/sprint1_fixture_2group.py --game-dir <install> \
       --out artifacts/lanes/s1-06-dynamic/fixtures/plc_bed1_2grp \
@@ -56,7 +56,6 @@ def read_key_resource(gd: Path, key, e) -> bytes:
 def find_mesh_node(mdl: bytes) -> int:
     import struct as st
     root_off, node_cnt = st.unpack_from("<2I", mdl, 0x34)
-    # walk nodes like mdl.parse_mdl does
     sys.path.insert(0, str(HERE.parent / "formats"))
     from mdl import parse_mdl
     m = parse_mdl(mdl, "scan")

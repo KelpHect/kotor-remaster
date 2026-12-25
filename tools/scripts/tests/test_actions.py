@@ -50,7 +50,7 @@ def ncs_with_actions(*pairs):
 class TestActionTable(unittest.TestCase):
     def test_split_params(self):
         # note: split is on top-level commas only; string literals with commas
-        # are not expected in nwscript prototypes (same rule as lane 04)
+        # are not expected in nwscript prototypes
         self.assertEqual(actions.split_params('int a, object o, string s = "xy"'),
                          ['int a', 'object o', 'string s = "xy"'])
         # nested parens protect the comma

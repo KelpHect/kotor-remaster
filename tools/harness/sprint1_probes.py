@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lane s1-06-dynamic (Sprint 1) probe harness: static preparation + consent-gated run plan.
+"""Dynamic probe harness: static preparation + consent-gated run plan.
 
 The game is NEVER launched by this script.  ``run`` refuses unless the integrator has
 placed a consent file (``artifacts/lanes/s1-06-dynamic/CONSENT``) AND passed
@@ -63,7 +63,7 @@ IMAGE_BASE = 0x00400000
 
 DEFAULT_INSTALL = Path("/e/SteamLibrary/steamapps/common/swkotor")
 
-# Read-only sentinel files at the install top level (verified 2026-10-26 against
+# Read-only sentinel files at the install top level (verified against
 # artifacts/lanes/01-manifest/manifest.jsonl and docs/recon/16_WINDOWED_1280.md).
 SENTINELS = {
     "swkotor.exe": BUILD_SHA256,
@@ -229,7 +229,7 @@ def cmd_preflight(args) -> int:
         if got != expected:
             report["ok"] = False
         report["sentinels"][name] = {"sha256": got, "expected": expected, "status": status}
-    # Cross-check top-level config files against the lane 01 manifest (read-only).
+    # Cross-check top-level config files against the manifest (read-only).
     manifest = REPO_ROOT / "artifacts" / "lanes" / "01-manifest" / "manifest.jsonl"
     if manifest.exists():
         with manifest.open(encoding="utf-8") as f:

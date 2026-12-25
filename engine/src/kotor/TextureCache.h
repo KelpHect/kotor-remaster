@@ -1,6 +1,6 @@
 #pragma once
 
-// Remaster S16-01: high-resolution replacements for shipped textures, read at runtime from a user
+// Remaster: high-resolution replacements for shipped textures, read at runtime from a user
 // folder outside the install. The Vulkan backend consults the cache when it uploads a scene texture
 // (GL and the data layer stay Classic). A replacement only swaps the texels of a texture the game
 // already ships; everything the material contract derives from the shipped texture stays the

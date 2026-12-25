@@ -1,20 +1,19 @@
 #!/usr/bin/env python3
 """Formatting and lint gate that only looks at lines you changed.
 
-    python engine/scripts/format.py --check            # changed lines vs the merge-base with lane/integration
+    python engine/scripts/format.py --check            # changed lines vs the merge-base (lane/integration, else master)
     python engine/scripts/format.py --check --base master
     python engine/scripts/format.py --fix              # reformat just those lines, in place
     python engine/scripts/format.py --check --only cpp # or: --only py
 
 C++ (engine/**/*.cpp, *.h) goes through `git clang-format --diff <base>`, so engine/.clang-format applies to the
-lines the branch touched and nothing else; the existing code is never reflowed, which keeps the unmerged lane
-branches mergeable. Python (tools/, engine/scripts/) goes through `ruff format --range` per changed hunk, and
+lines the branch touched and nothing else; the existing code is never reflowed. Python (tools/, engine/scripts/) goes through `ruff format --range` per changed hunk, and
 `ruff check` findings are reported only when they sit on a changed line. The config is ruff.toml at the repo root.
 
 Exit status: 0 clean, 1 something to fix, 2 a tool or the base ref is missing, 77 (with --skip-if-missing) when
 clang-format or ruff is not installed, which CTest reports as a skip.
 
-The one-time whole-tree reformat is engine/scripts/reformat_all.py, run after the lane merge train has landed.
+The one-time whole-tree reformat is engine/scripts/reformat_all.py.
 """
 
 from __future__ import annotations

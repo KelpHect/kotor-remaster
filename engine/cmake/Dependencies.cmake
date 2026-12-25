@@ -9,9 +9,7 @@ include(FetchContent)
 set(FETCHCONTENT_QUIET OFF)
 set(FETCHCONTENT_UPDATES_DISCONNECTED ON)
 
-# ---------------------------------------------------------------------------
 # SDL3 3.4.18 (commit 829a65d769d935c4852f8159e964312c0957260a)
-# ---------------------------------------------------------------------------
 if(NOT TARGET SDL3::SDL3)
     set(SDL_SHARED OFF CACHE BOOL "Build SDL3 shared library" FORCE)
     set(SDL_STATIC ON CACHE BOOL "Build SDL3 static library" FORCE)
@@ -29,9 +27,7 @@ if(NOT TARGET SDL3::SDL3)
     FetchContent_MakeAvailable(SDL3)
 endif()
 
-# ---------------------------------------------------------------------------
 # Vulkan-Headers 1.4.363.0 (commit 6802bb4733b63ed5efd3adb308a6c885ef180ea1)
-# ---------------------------------------------------------------------------
 if(NOT TARGET Vulkan::Headers)
     set(VULKAN_HEADERS_ENABLE_TESTS OFF CACHE BOOL "Vulkan-Headers tests" FORCE)
     set(VULKAN_HEADERS_ENABLE_INSTALL OFF CACHE BOOL "Vulkan-Headers install" FORCE)
@@ -44,9 +40,7 @@ if(NOT TARGET Vulkan::Headers)
     FetchContent_MakeAvailable(VulkanHeaders)
 endif()
 
-# ---------------------------------------------------------------------------
 # volk 1.4.363.0 (commit 54fc0d7a72887cbfc5b030d26897b2b40ac53fb8)
-# ---------------------------------------------------------------------------
 if(NOT TARGET volk::volk)
     set(VOLK_PULL_IN_VULKAN OFF CACHE BOOL "Let volk fetch Vulkan-Headers" FORCE)
     set(VOLK_HEADERS_ONLY OFF CACHE BOOL "volk headers only" FORCE)
@@ -70,10 +64,8 @@ if(TARGET volk_headers AND TARGET Vulkan::Headers)
     target_link_libraries(volk_headers INTERFACE Vulkan::Headers)
 endif()
 
-# ---------------------------------------------------------------------------
 # Dear ImGui 1.93.0 (commit c1aaac65e896a45f81f47a4d68f9959e0f86c859)
 # ImGui has no upstream CMakeLists; the engine target compiles it explicitly.
-# ---------------------------------------------------------------------------
 if(NOT DEFINED imgui_SOURCE_DIR)
     FetchContent_Declare(imgui
         URL https://github.com/ocornut/imgui/archive/c1aaac65e896a45f81f47a4d68f9959e0f86c859.tar.gz
@@ -87,12 +79,10 @@ if(NOT DEFINED imgui_SOURCE_DIR)
     message(FATAL_ERROR "ImGui source directory was not populated")
 endif()
 
-# ---------------------------------------------------------------------------
 # FFmpeg shared development build (libavcodec/libavformat/libswscale) for
 # Bink 1 video pixel decode. Optional: point KOTOR_FFMPEG_ROOT at an FFmpeg
 # shared build with include/ and lib/ (or set the environment variable).
 # The pixel oracle is the same FFmpeg 9.0.2 Bink decoder.
-# ---------------------------------------------------------------------------
 if(DEFINED ENV{KOTOR_FFMPEG_ROOT} AND NOT "$ENV{KOTOR_FFMPEG_ROOT}" STREQUAL "")
     set(KOTOR_FFMPEG_ROOT "$ENV{KOTOR_FFMPEG_ROOT}" CACHE PATH "FFmpeg shared development build")
 else()

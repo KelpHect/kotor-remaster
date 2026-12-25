@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synthetic-fixture tests for tools/inventory/resource_coverage.py (lane s1-01).
+"""Synthetic-fixture tests for tools/inventory/resource_coverage.py.
 
 No game data is used: every archive/file is built in a temp directory with the
 deterministic fixture writers from tools/resources/kotor_archive.py and the GFF
@@ -414,7 +414,7 @@ class ValidatorTests(unittest.TestCase):
         self.assertEqual(self.check("ltr", ltr_payload())[0], "ok")
 
     def test_probe_and_reserved(self):
-        # the probe bucket still exists as the fallback for unknown layouts
+        # the probe bucket is the fallback for unknown layouts
         status, _ = self.check("probe", b"\x01\x02\x03\x04xxxx")
         self.assertEqual(status, "open")
         self.assertEqual(self.check("reserved", b"\x00" * 8)[0], "failed")
@@ -430,7 +430,7 @@ class ValidatorTests(unittest.TestCase):
 
 class GateTests(unittest.TestCase):
     def test_every_kotor_type_has_a_bucket(self):
-        """Gate G1: zero unhandled type ids in kotor_types.py."""
+        """Zero unhandled type ids in kotor_types.py."""
         self.assertEqual(rc.unhandled_type_ids(), [])
         missing = [t for t in TYPE_INFO if t not in rc.TYPE_BUCKET]
         self.assertEqual(missing, [])

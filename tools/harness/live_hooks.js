@@ -106,7 +106,7 @@ try {
   emit({ f: 'hookerr', name: 'glGetString_shim', e: String(e) });
 }
 
-// ---- save-thumbnail shims (Mesa llvmpipe) ---------------------------------
+// save-thumbnail shims (Mesa llvmpipe)
 // FUN_00420f20 writes the save screenshot; under Mesa the resampler
 // FUN_0045dad0 faults.  Replace the writer with a synthetic 256x256 TGA and
 // the resampler with the same nearest-neighbour math as thumb_shim.py.
@@ -223,7 +223,7 @@ try {
 hookFile('CreateFileW', true);
 hookFile('CreateFileA', false);
 
-// ---- control: in-process focus + posted input on the identified game window ---
+// control: in-process focus + posted input on the identified game window
 const u32mod = Process.getModuleByName('user32.dll');
 function nf(m, n, ret, args) { return new NativeFunction(m.getExportByName(n), ret, args, 'stdcall'); }
 const postMessageA = nf(u32mod, 'PostMessageA', 'int', ['pointer', 'uint', 'pointer', 'pointer']);
@@ -399,7 +399,7 @@ try {
   emit({ f: 'hook', target: 'direct_play_0x6eff80' });
 } catch (e) { emit({ f: 'hookerr', name: 'direct_play', e: String(e) }); }
 
-// ---- quicksave: action 0xDA in the input action dispatcher FUN_00621210 ----
+// quicksave: action 0xDA in the input action dispatcher FUN_00621210
 // FUN_006227e0 runs the per-frame input update with ECX = the input object;
 // action 0xDA is Quick Save (FUN_005df4e0/FUN_005edba0/FUN_005f4b50).
 try {
@@ -437,7 +437,7 @@ try {
   emit({ f: 'hook', target: 'quicksave_0x621210' });
 } catch (e) { emit({ f: 'hookerr', name: 'quicksave', e: String(e) }); }
 
-// ---- live NCS VM differential probe --------------------------------------
+// live NCS VM differential probe
 // ExecuteCode (0x5d2bd0): thiscall(vm, int* ip, byte* program, int length).
 // VM fields: +0x1ac SP, +0x1b0 BP, +0x1b8 type array, +0x1bc value array.
 // The action dispatcher (0x52c0d0) is called from inside ExecuteCode; capture
@@ -695,7 +695,7 @@ try {
   emit({ f: 'hook', target: 'action_diff_0x52c0d0' });
 } catch (e) { emit({ f: 'hookerr', name: 'action_diff', e: String(e) }); }
 
-// ---- queued command (RunCommand) probe --------------------------------
+// queued command (RunCommand) probe
 // FUN_005d45d0 pushes a script frame, stores the command arguments at
 // situation+0x16c/+0x18c, and calls FUN_005d4270 -> ExecuteCode.  It is the
 // engine's queued-command runner; capture the command object and its slots.

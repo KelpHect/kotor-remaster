@@ -139,7 +139,7 @@ std::size_t soundSlot(std::int64_t sound)
 
 void registerMiniGameActions(HandlerTable& table)
 {
-    // ---- lateral tuning, 005ccc60 family ----
+    // Lateral tuning, 005ccc60 family.
     table.add(520, HANDLER {
         MG_WORLD(world);
         const float value = static_cast<float>(call.floatArg(0));
@@ -159,7 +159,7 @@ void registerMiniGameActions(HandlerTable& table)
         return ActionCall::none();
     });
 
-    // ---- events ----
+    // Events.
     table.add(583, HANDLER {
         MG_WORLD(world);
         const MgObject* self = selfObject(call);
@@ -195,7 +195,7 @@ void registerMiniGameActions(HandlerTable& table)
         return ActionCall::none();
     });
 
-    // ---- bullets and collisions ----
+    // Bullets and collisions.
     table.add(587, HANDLER {
         MG_WORLD(world);
         const MgObject* self = selfObject(call);
@@ -269,7 +269,7 @@ void registerMiniGameActions(HandlerTable& table)
         return ActionCall::none();
     });
 
-    // ---- classification ----
+    // Classification.
     table.add(599, HANDLER {
         MG_WORLD(world);
         return ActionCall::retInt(world->follower(call.objectArg(0)) != nullptr ? 1 : 0);
@@ -295,7 +295,7 @@ void registerMiniGameActions(HandlerTable& table)
         return ActionCall::retInt(target != nullptr && !target->isFollower ? 1 : 0);
     });
 
-    // ---- hit points ----
+    // Hit points.
     table.add(604, HANDLER { // 0066c900: only a positive value is taken.
         MG_WORLD(world);
         const std::int32_t value = static_cast<std::int32_t>(call.intArg(1));
@@ -324,7 +324,7 @@ void registerMiniGameActions(HandlerTable& table)
         return ActionCall::none();
     });
 
-    // ---- camera ----
+    // Camera.
     table.add(608, HANDLER {
         MG_WORLD(world);
         return ActionCall::retFloat(static_cast<double>(world->nearClip));
@@ -340,7 +340,7 @@ void registerMiniGameActions(HandlerTable& table)
         return ActionCall::none();
     });
 
-    // ---- rosters ----
+    // Rosters.
     table.add(611, HANDLER {
         MG_WORLD(world);
         return ActionCall::retObject(world->player() != nullptr ? world->player()->object : kInvalid);
@@ -370,7 +370,7 @@ void registerMiniGameActions(HandlerTable& table)
         return ActionCall::retObject(world->obstacles()[static_cast<std::size_t>(entry)]->object);
     });
 
-    // ---- follower fields ----
+    // Follower fields.
     table.add(616, HANDLER {
         MG_WORLD(world);
         const MgFollower* target = followerArg(call);
@@ -427,7 +427,7 @@ void registerMiniGameActions(HandlerTable& table)
         return ActionCall::retVector(target->models.front()->position);
     });
 
-    // ---- gun banks: the getters read, the setters keep retail's >= 0 validation ----
+    // Gun banks: the getters read, the setters keep retail's >= 0 validation.
     table.add(624, HANDLER {
         MG_WORLD(world);
         const MgFollower* target = followerArg(call);
@@ -542,7 +542,7 @@ void registerMiniGameActions(HandlerTable& table)
         return ActionCall::retInt(targeting);
     });
 
-    // ---- the player's track and tunnel ----
+    // The player's track and tunnel.
     table.add(641, HANDLER {
         MG_WORLD(world);
         return ActionCall::retVector(world->offset);
@@ -643,7 +643,7 @@ void registerMiniGameActions(HandlerTable& table)
         return ActionCall::none();
     });
 
-    // ---- enemy aim ----
+    // Enemy aim.
     table.add(657, HANDLER {
         MG_WORLD(world);
         const kotor::MgGunBankData* bank = bankArg(call);
@@ -721,7 +721,7 @@ void registerMiniGameActions(HandlerTable& table)
         return ActionCall::none();
     });
 
-    // ---- sound fields: kept and read back; the mixer plays fixed-frequency effects ----
+    // Sound fields: kept and read back; the mixer plays fixed-frequency effects.
     table.add(683, HANDLER {
         MG_WORLD(world);
         const MgFollower* target = followerArg(call);
@@ -792,8 +792,6 @@ void tickMiniGame(ScriptApi api, float dt)
         world->tick(api, dt);
     }
 }
-
-// ---- the gate -------------------------------------------------------------------
 
 namespace {
 
@@ -1162,7 +1160,7 @@ void checkMath(GateLog& log, const std::string& installPath)
     }
 }
 
-// The SWMG handlers that do not do what nwscript.nss says (s08 F6f).
+// The SWMG handlers that do not do what nwscript.nss says.
 void checkHandlerQuirks(GateLog& log, const std::string& installPath)
 {
     GameSession game(installPath, "tar_m03mg");
@@ -1479,7 +1477,7 @@ int runMiniGame3DFamilyTest(GameSession& game)
         log.check(fighter && !fighter->nodeFaces("hitbullet").empty(), "hit_mesh_read");
         // retail 004ab750 is one-sided: a path through a shipped swoop obstacle's closed hit box hits
         // once, entering, and a path that starts inside and leaves does not hit. Retail's speed log
-        // shows one x0.7 drop per obstacle; a two-sided test dropped it twice (entry and exit faces).
+        // shows one x0.7 drop per obstacle; a two-sided test would drop it twice (entry and exit faces).
         const std::shared_ptr<kotor::Mdl> gate = kotor::loadWorldModel(ScriptApi{game}.install(), "m03mg_mgo01");
         const std::vector<std::array<kotor::Vec3, 3>> bump =
             gate ? gate->nodeFaces("hitbump") : std::vector<std::array<kotor::Vec3, 3>>{};

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the Sprint 2 action-spec and engine-map generators."""
+"""Tests for the action-spec and engine-map generators."""
 from __future__ import annotations
 
 import os

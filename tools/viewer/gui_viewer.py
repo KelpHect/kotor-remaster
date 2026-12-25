@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lane s1-08 GUI viewer: render a shipped .gui screen to PNG.
+"""GUI viewer: render a shipped .gui screen to PNG.
 
 Parses the GUI GFF (type 2047) with the project reader (read-only), walks the
 flat ``CONTROLS`` list, and renders each control's EXTENT rect (640x480 GUI
@@ -9,7 +9,7 @@ fill.  Referenced textures (CORNER/EDGE/FILL/IMAGE/FONT resrefs) are resolved
 through the same read-only VFS-lite as the area viewer (TPC from the texture
 packs first, TGA from base BIFs).  Self-checks: rendered control count vs the
 GFF CONTROLS list count, and decoded texture dimensions vs each TPC/TGA
-header.  Text glyphs are not rasterized (no font renderer in this lane).
+header.  Text glyphs are not rasterized (no font renderer).
 
 Usage (Git Bash):
   KOTOR_GAME_DIR=/e/SteamLibrary/steamapps/common/swkotor \

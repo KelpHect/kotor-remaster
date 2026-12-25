@@ -2,7 +2,7 @@
 """Every key=value a walk step carries must be an option the walk driver parses.
 
 WalkDriver::isOptionKey (src/app/WalkTools.cpp) lists the keys; a key missing there stays a positional word, so
-`fight kills=3` once required one kill and `fight heal=50` never healed without any message. This check reads the key
+an unlisted `fight kills=3` requires one kill and `fight heal=50` never heals, without any message. This check reads the key
 list from the source and fails on any key=value word in tests/walk/*.walk (steps other than the dialogue policies and
 `expect`, whose words have their own grammar) that is not in it, and on a documented key missing from STEPS.md.
 """
@@ -29,7 +29,7 @@ for path in sorted((root / "tests" / "walk").glob("*.walk")):
         line = raw.split("#", 1)[0].strip()
         words = line.split()
         # The creature assertions use the same option parser as fight. An
-        # unrecognized count= used to silently allow a missing guard.
+        # unrecognized count= would silently allow a missing guard.
         creature_check = words[:2] in (["expect", "dead"], ["expect", "alive"])
         if not words or (words[0] in skip_verbs and not creature_check):
             continue

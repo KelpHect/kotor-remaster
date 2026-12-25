@@ -1,5 +1,5 @@
 @echo off
-rem Lane 08 build environment: Visual Studio 2026 Build Tools (MSVC 14.51),
+rem Build environment: Visual Studio 2026 Build Tools (MSVC 14.51),
 rem bundled CMake 4.3.1 and Ninja 1.13.2. This only affects the calling cmd
 rem process; use it via "call scripts\vs-env.bat" then run cmake.
 rem Override the toolchain location with KOTOR_VS_PATH if needed.

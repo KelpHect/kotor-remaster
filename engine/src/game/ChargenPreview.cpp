@@ -25,7 +25,7 @@ constexpr float kFacingCamera = 0.0f;
 // camera to its own position plus that offset (world axes when +0x48 is 1). h is the preview body's vtable +0xd8,
 // 0060f000 -> 006974d0: the z of the body model's CAMERAHOOK node (pmbbm 1.634, pfbam 1.593 at rest), or, with no
 // such node, 006973b0's HEAD_G height. The room and the body stand at the origin; only the camera is raised.
-// kSheetRaiseFallback is used only when the body has neither node (the value this file used to infer).
+// kSheetRaiseFallback (inferred) is used only when the body has neither node.
 constexpr float kSheetRaiseFallback = 1.767f;
 
 // Inferred: how far above the creature's headhook the middle of the face sits.
@@ -36,9 +36,9 @@ constexpr float kHeadCentreAboveHook = 0.13f;
 // on the left, 04 an ambient 0.15). A GUI scene has no area sun: gidy_sun is placed by the area load only
 // (00608edd), so the scene's sun colours are cleared. The room's clip keys the colours (charrec_light AuroraLight01:
 // 0.85,0.18,0 at rest and in evil, 0.95,0.90,0.84 in align11, 0.72,0.85,1 in good) and places (align11 lifts
-// AuroraLight01 by 0.76 to chest height), so colour and position are read in that clip. Measured on the level-up pair
-// with the bodies aligned: the vest at rest-pose lights was 0.78 of retail's, a scale, not an offset.
-// Paired: cgx\pairs\cg_main_pair.png and levelup_main_pair.png, retail body lit in full, neutral colour.
+// AuroraLight01 by 0.76 to chest height), so colour and position are read in that clip. With rest-pose lights the
+// level-up vest is 0.78 of retail's with the bodies aligned: a scale, not an offset. Retail's body is lit in
+// full, neutral colour.
 void lightFromRoom(kotor::Scene& scene, kotor::Install& install, const char* model, kotor::Vec3 origin,
                    const std::string& clip)
 {
@@ -451,7 +451,8 @@ void ChargenPreview::showSheet(std::int32_t appearance, kotor::BodyVariant body,
     sheetCamera_ = sheetHookCamera();
     // ENGINE CHOICE: retail builds this scene once with its panel (006eb420, 006e8ef0, the sheet's own panel) and
     // the smoke keeps running from then on, so every retail frame shows it full; a scene built just now would
-    // open on a black box while the emitters fill it. Four seconds of smoke (one 3.5 s gas life) at a frame rate near play, because births are per step (00496e40), are run here before the first frame.
+    // open on a black box while the emitters fill it. Four seconds of smoke (one 3.5 s gas life)
+    // are run here before the first frame, at a frame rate near play because births are per step (00496e40).
     for (int step = 0; step < 240; ++step) {
         kotor::stepParticles(scene_, 1.0f / 60.0f, sheetCamera_.eye);
     }

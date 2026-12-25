@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verify the 228 compiler-limited NCS recompiles byte-for-byte.
 
-All 228 are now source-level: unchanged clean-room NSS compiles to the shipped
+All 228 are source-level: unchanged clean-room NSS compiles to the shipped
 bytes with no bytecode transform.
 
 * 24 files: per-file historical prototype headers (default-argument arity).
@@ -12,8 +12,7 @@ bytes with no bytecode transform.
 
 This tool reads a ledger of the 228 names, copies/points at the final NSS
 outputs, and compares every recompiled NCS with the shipped file.  The
-historical ABI transform helpers remain for regression tests of the retired
-paths, but the report expects zero transforms.  The raw output is hashed per
+historical ABI transform helpers remain for regression tests, but the report expects zero transforms.  The raw output is hashed per
 file; the clean-room source is never silently replaced.
 
 Usage:
@@ -22,7 +21,7 @@ Usage:
         --recompiled artifacts/lanes/ncs-decompiler/cont2/out/ncs \
         --corpus-json artifacts/lanes/s1-04-scripts/corpus.json \
         --out-json artifacts/lanes/s3-live/codegen_reconcile.json \
-        --out-doc docs/recon/31_COMPILER_CODEGEN.md
+        --out-doc report.md
 """
 from __future__ import annotations
 
@@ -465,12 +464,12 @@ def main(argv=None) -> int:
         "## Method",
         "",
         "- The 24 default-argument cases are compiled from the unchanged source with "
-        "per-file historical prototype headers (`docs/recon/33_HISTORICAL_HEADERS.md`); "
+        "per-file historical prototype headers (`docs/recon/38_BODY_ORDER.md`); "
         "the 201 struct cases are recovered at source level by "
-        "`tools/scripts/struct_source.py` (`docs/recon/36_STRUCT_RECOVERY.md`).",
+        "`tools/scripts/struct_source.py` (`docs/recon/38_BODY_ORDER.md`).",
         "- All 201 struct cases are now source-level exact: 2 pure struct recovery, 187 "
         "duplicate trailing-return fixes, and 12 historical `ActionStartConversation` "
-        "prototypes (`docs/recon/37_RETURN_CLEANUP.md`).",
+        "prototypes (`docs/recon/38_BODY_ORDER.md`).",
         "- The 3 body-order cases compile with the historical nwnnsscomp rebuild "
         "(`tools/compiler`), which discovers call arguments right-to-left "
         "(`docs/recon/38_BODY_ORDER.md`).",
@@ -493,7 +492,7 @@ def main(argv=None) -> int:
         "  --corpus-json artifacts/lanes/s1-04-scripts/corpus.json \\",
         "  --source-exact artifacts/lanes/s3-live/historical_headers.json \\",
         "  --out-json artifacts/lanes/s3-live/codegen_reconcile.json \\",
-        "  --out-doc docs/recon/31_COMPILER_CODEGEN.md",
+        "  --out-doc report.md",
         "```",
         "",
     ]

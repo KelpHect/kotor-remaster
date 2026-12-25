@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Lane s1-06-dynamic: drive ONE owned instance of the windowed 1280x720 patched
-swkotor.exe copy in the lane profile, instrumented by sprint1_hooks.js, and execute
+"""Drive ONE owned instance of the windowed 1280x720 patched
+swkotor.exe copy in the profile, instrumented by sprint1_hooks.js, and execute
 a JSON scenario of UI steps over a loopback control socket.
 
 Safety envelope (enforced here):
@@ -27,7 +27,6 @@ import json
 import os
 import shutil
 import socket
-import subprocess
 import sys
 import threading
 import time
@@ -218,7 +217,7 @@ def struct_pack_bmp(cw: int, ch: int, img_size: int) -> bytes:
 
 
 
-# ---- SendInput (hardware-level) helpers ------------------------------------
+# SendInput (hardware-level) helpers
 class MOUSEINPUT(ctypes.Structure):
     _fields_ = [("dx", wt.LONG), ("dy", wt.LONG), ("mouseData", wt.DWORD),
                 ("dwFlags", wt.DWORD), ("time", wt.DWORD), ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong))]

@@ -207,7 +207,7 @@ int runQuestTrace(GameSession& game, const QuestTraceOptions& options)
         std::fflush(stdout);
     }
 
-    // ---- the report ---------------------------------------------------------------------
+    // The report
 
     const Baseline baseline = readBaseline(options.baseline);
     std::map<std::string, std::array<std::size_t, 4>> perPlanet;

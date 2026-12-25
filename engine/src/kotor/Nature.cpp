@@ -279,7 +279,7 @@ std::size_t buildNatureGrass(Scene& scene, const NatureSettings& settings)
             scene.batches.push_back(batch);
         }
     }
-    // The GPU sways the blades now (nature_wind.glsl): retail's CPU sway (stepGrassWind) has nothing left to move.
+    // The GPU sways these blades (nature_wind.glsl): retail's CPU sway (stepGrassWind) has nothing left to move.
     field.bins.clear();
     return built;
 }

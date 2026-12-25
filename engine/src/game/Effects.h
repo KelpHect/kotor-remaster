@@ -98,7 +98,6 @@ public:
     EffectDirector(const EffectDirector&) = delete;
     EffectDirector& operator=(const EffectDirector&) = delete;
 
-    // ---- visual effects ----------------------------------------------------------
     // The row for a VFX_* id, or null.
     const VisualEffectRow* row(std::int32_t id);
 
@@ -142,7 +141,7 @@ public:
     };
     const Shake& shake() const { return shake_; }
 
-    // ---- hard-coded camera and frame programs (retail 006a54d0 ranges) ------------
+    // Hard-coded camera and frame programs (retail 006a54d0 ranges).
     // ProgFX 1500 (ApplyFOV 006a4580, UpdateFOV 006a4e70, RemoveFOV 006a49a0): the follow camera's
     // view angle while the program drives it; `dolly` keeps the subject's size (stick +0x84).
     struct CameraZoom {
@@ -160,17 +159,14 @@ public:
     // The ring texture's phase for this frame (RingDistortTextureController +0x3c, 00460a90).
     float distortionPhase() const { return distortionPhaseShown_; }
 
-    // ---- per-frame --------------------------------------------------------------
     void update(float dt);
     // The scene was replaced (module load): drop instances, slots and pending sounds.
     void resetScene();
 
-    // ---- sound log (mixer-level proof) -------------------------------------------
     const std::vector<SfxRecord>& log() const { return log_; }
     void clearLog() { log_.clear(); }
     void setLogging(bool on) { logging_ = on; }
 
-    // ---- animation events ---------------------------------------------------------
     // `entity` played `clip` from `from` to `to` seconds (to < from: the clip wrapped).
     // Fires the MDL event table entries inside the interval.
     void animationAdvanced(std::size_t entity, const std::shared_ptr<kotor::Mdl>& model,
@@ -184,7 +180,6 @@ public:
     // Fires a named MDL event for an entity (what animationAdvanced calls).
     bool fireEvent(std::size_t entity, const std::string& eventName);
 
-    // ---- sounds ------------------------------------------------------------------
     // Footstep of a creature on the floor under it (footstepsounds.2da by appearance
     // footsteptype and surfacemat). Returns the voice or 0.
     int footstep(std::size_t entity);
@@ -199,7 +194,7 @@ public:
     // Ranged weapon: ammunitiontypes.2da shot sound at the shooter / impact sound at the target.
     int shot(std::size_t attacker, std::uint32_t attackerObject, bool power);
     int shotImpact(std::size_t attacker, std::uint32_t attackerObject, std::size_t target, bool power);
-    // The resolved attack of one creature on another (ScriptCombat performAttack).
+    // The resolved attack of one creature on another.
     // result: 0 hit, 1 miss, 2 critical, 3 deflected/reflected.
     void attackResolved(std::uint32_t attackerObject, std::uint32_t targetObject, int result,
                         bool offhand);

@@ -4,9 +4,9 @@
 // the gain and pan the mixer computes for the listener, plus the RMS/peak of a captured
 // Mixer::mix buffer. Nothing here has been listened to. Visual effects are driven through the
 // script VM (EffectVisualEffect then ApplyEffectToObject / ApplyEffectAtLocation /
-// RemoveEffect) on a shipped module; the pictures are checked by eye in the lane report, the
-// gate asserts the mesh/emitter bookkeeping (exists, positioned at the target, lives for its
-// clip or duration, removed). Every section has a negative control that must fail.
+// RemoveEffect) on a shipped module; the gate asserts the mesh/emitter bookkeeping (exists,
+// positioned at the target, lives for its clip or duration, removed), not the pictures. Every
+// section has a negative control that must fail.
 #include "game/ScriptHost.h"
 
 #include "audio/Audio.h"

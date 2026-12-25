@@ -30,7 +30,6 @@ class WavError(ValueError):
     pass
 
 MAX_PREFIX_PROBE = 512
-WAVE_FORMAT_PCM = 0x0001
 
 
 @dataclass

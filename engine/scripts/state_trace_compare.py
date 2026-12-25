@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare a retail state trace with an engine state trace (format: SC/trace/TRACE_SPEC.md).
 
-    python compare.py retail.tsv engine.tsv [--only obj,cam,...] [--json report.json] [--anchors settle,panel,dlg,round] [--verbose]
+    python state_trace_compare.py retail.tsv engine.tsv [--only obj,cam,...] [--json report.json] [--anchors settle,panel,dlg,round] [--verbose]
 
 Per record class prints PASS / FAIL / SKIP and, on FAIL, the first divergence: both frames, the key, the field, both values.
 Frames are never compared (the two programs run at different speeds); state is compared at the `shot` anchors both traces
@@ -14,7 +14,7 @@ import math
 import sys
 from collections import defaultdict
 
-# ------------------------------------------------------------------ tolerances (TRACE_SPEC.md section 6)
+# tolerances (TRACE_SPEC.md section 6)
 TOL = {
     "pos": 0.05,          # metres, per axis (obj position, camera eye, dialogue eye, 3D sound position 0.10 below)
     "snd_pos": 0.10,
@@ -27,7 +27,7 @@ TOL = {
 }
 
 CLASSES = ["mod", "area", "pause", "party", "obj", "cam", "camm", "sel", "gui_stack", "gui", "ctl", "dlg", "dlgcam", "snd", "act", "rnd", "shot"]
-CAMM_MAP = {"restore": "chase", "follow": "chase"}   # retail setter names -> engine mode names (extend in phase 2)
+CAMM_MAP = {"restore": "chase", "follow": "chase"}   # retail setter names -> engine mode names (incomplete)
 
 
 class Rec:
@@ -94,7 +94,7 @@ class Diff:
         return "FAIL" if self.n else "PASS"
 
 
-# ------------------------------------------------------------------ snapshots at shared anchors
+# snapshots at shared anchors
 def snapshots(recs, anchors):
     st = {"obj": {}, "cam": None, "party": None, "sel": None, "gui_stack": None, "area": None, "mod": None, "camm": None, "pause": None}
     snaps, seen = {}, defaultdict(int)

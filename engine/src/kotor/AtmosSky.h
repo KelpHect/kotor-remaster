@@ -1,7 +1,7 @@
 #pragma once
 
-// Remaster procedural sky (lane atmos, docs/remaster/atmosphere.md "Sky"). The look of the sky only: the sun and
-// the moon come from the one shared source, the time of day of lane relight (kotor/Relight.h: Scene::relight's
+// Remaster procedural sky (docs/remaster/atmosphere.md "Sky"). The look of the sky only: the sun and
+// the moon come from the one shared source, the time of day (kotor/Relight.h: Scene::relight's
 // SkyState, kotor::sunDirection). sharedSunAndMoon() reads it; the haze, the sky and the sun shadow map all
 // follow it, and the time steps (`time`, `timelapse`) move them together.
 
@@ -15,7 +15,7 @@
 
 namespace ke::kotor {
 
-// Lane worlds (docs/remaster/atmosphere.md "Worlds"): one of the scene's own sun discs ("sky": {"suns": [...]}).
+// One of the scene's own sun discs ("sky": {"suns": [...]}, docs/remaster/atmosphere.md "Worlds").
 // The first is the key light (the time of day's sun, or the file's or retail's); the others sit at an offset
 // from it on the sky, so they move with the hours. Drawn over the procedural or the painted sky; retail's
 // painted suns are hidden where the procedural sky replaces the painted one ("horizon": {"keep_below"}).
@@ -29,7 +29,7 @@ struct SunDisc {
     float light = 0.0f;           // a second sun's share of the key light it adds to the haze and far terrain
 };
 
-// Lane worlds: one of the planet's moons on the sky ("sky": {"moons": [...]}): a disc at its compass azimuth and
+// One of the planet's moons on the sky ("sky": {"moons": [...]}): a disc at its compass azimuth and
 // elevation at local time `atHours` (its phase), its phase lit by the key sun, pale against the day sky and brighter
 // at night. With a time of day it turns about the celestial pole with the sun, less its orbital drift (Relight.h
 // moonDirectionAt). Drawn behind the clouds, over the procedural or the painted sky.
@@ -49,7 +49,7 @@ struct MoonDisc {
     float earthshine = 0.04f;      // the dark side's faint light, x the lit side
 };
 
-// Lane worlds: raymarched volumetric clouds ("sky": {"volumetric_clouds": {...}}), weather-map driven, lit by the
+// Raymarched volumetric clouds ("sky": {"volumetric_clouds": {...}}), weather-map driven, lit by the
 // sun(s) with a multiple-scattering approximation; they shadow the ground through a cloud shadow map.
 struct VolumetricClouds {
     enum class Type : std::uint8_t { Cumulus, Stratus, Cirrus, Haze };
@@ -65,7 +65,6 @@ struct VolumetricClouds {
     float shadows = 0.8f;         // how much they darken the sunlit ground (0 = no cloud shadows)
     Vec3 colour{1.0f, 1.0f, 1.0f}; // albedo tint (dust-laden clouds are warmer)
     float seed = 0.0f;            // moves the weather map: another sky with the same settings
-    // Lane clouds.
     float cirrus = 0.0f;          // 0..1: a thin sheet of cirrus streaks above the layer (0 = none)
     float cirrusHeight = 8000.0f; // metres above the ground
     float moonLight = 1.0f;       // x the moons' light on the clouds by night (sky.moons)
@@ -73,7 +72,7 @@ struct VolumetricClouds {
     float skyLight = 1.0f;        // x the sky's light on the clouds (their shadowed sides)
 };
 
-// Lane worlds: the horizon ("horizon": {...}). The painted backdrop (the sky rooms) is taken into the same light
+// The horizon ("horizon": {...}). The painted backdrop (the sky rooms) is taken into the same light
 // as the remastered terrain: a colour match measured each frame between the walkable terrain's far edge and the
 // backdrop's ground, the scene's grade and the aerial perspective. Optionally a procedural far terrain carries
 // the walkable ground on to the horizon.
@@ -108,7 +107,7 @@ struct SkyParams {
     float brightness = 1.0f;       // scales the sky's radiance on the scene target
     float stars = 1.0f;            // star field brightness at full night
     float moonBrightness = 1.0f;
-    // Lane worlds: "moon_day_face": the sky.moons discs' full face by day, over the sun's glare (retail's painted
+    // "moon_day_face": the sky.moons discs' full face by day, over the sun's glare (retail's painted
     // dome shows its moons whatever the sun does); 0 = the phase and the glare decide (a moon near the sun vanishes).
     float moonDayFace = 0.0f;
     float cloudCoverage = 0.0f;    // 0 clear .. 1 overcast
@@ -120,14 +119,14 @@ struct SkyParams {
     // fog-free header flag is enough: Tatooine's and Korriban's walkable terrain rooms are fog-free and huge.
     std::vector<std::string> rooms;
     bool roomsSet = false;
-    // Lane worlds. A file may give "suns" or "volumetric_clouds" with "enabled": false (the painted sky kept).
+    // A file may give "suns" or "volumetric_clouds" with "enabled": false (the painted sky kept).
     std::vector<SunDisc> suns;
-    std::vector<MoonDisc> moons; // lane worlds: at most 4
-    // Lane worlds: the procedural sky's colour multiplied toward the zenith (1 at the horizon, this straight up):
+    std::vector<MoonDisc> moons; // at most 4
+    // The procedural sky's colour multiplied toward the zenith (1 at the horizon, this straight up):
     // the deep zenith blue of the painted sky it replaces. {1,1,1} = none.
     Vec3 zenithTint{1.0f, 1.0f, 1.0f};
     VolumetricClouds clouds;
-    // Lane worlds: "mode": "hybrid" keeps the painted dome (retail's, or a texture pack's) as the far layer, graded by
+    // "mode": "hybrid" keeps the painted dome (retail's, or a texture pack's) as the far layer, graded by
     // the time of day and crossfaded to the procedural night sky; our suns, moons, clouds and haze go over it.
     bool hybrid = false;
     bool paintedSunSet = false;    // "painted_sun": the painted sun masked out (ours is the only sun)

@@ -53,7 +53,7 @@ CLASSIC = {"scene.vert", "scene.frag", "effect.vert", "effect.frag", "shadow.ver
 CLASSIC_TARGET = ["--target-env=vulkan1.4", "--target-spv=spv1.5"]
 # The remaster's fragment shaders that discard (scene_rt.frag, gbuffer.frag) stay at SPIR-V 1.6: discard is a
 # demote, and the helper runs on so its quad's derivatives stay defined. No fragment or vertex shader may
-# declare RayQueryKHR (check_capabilities): rays run only from compute (lane rm-audit, 4 Dec: any frame drawn
+# declare RayQueryKHR (check_capabilities): rays run only from compute (any frame drawn
 # with a ray query in scene_rt.frag hung the RX 9070 XT, even with no query executed).
 
 
@@ -78,7 +78,7 @@ MODULES: list[tuple[str, str, list[str], tuple]] = [
     ("effect.frag", "effect.frag", [], ("file", "effect.frag.spv")),
     ("remaster_compose.frag", "remaster_compose.frag", [], ("file", "remaster_compose.frag.spv")),
     ("remaster_hdr.frag", "remaster_hdr.frag", [], ("file", "remaster_hdr.frag.spv")),
-    # Lane holo (docs/remaster/scifi.md): the sci-fi energy surfaces (saber blades, holograms, force fields, screens).
+    # Sci-fi energy surfaces: saber blades, holograms, force fields, screens (docs/remaster/scifi.md).
     ("energy.vert", "energy.vert", [], ("file", "energy.vert.spv")),
     ("energy.frag", "energy.frag", [], ("file", "energy.frag.spv")),
     ("energy_overlay.frag", "energy.frag", ["ENERGY_OVERLAY"], ("file", "energy_overlay.frag.spv")),
@@ -130,10 +130,10 @@ _RT = [
 for _symbol, _source, _defines in _RT:
     _name = "rt/" + _source + ("." + _defines[0].lower() if _defines else "")
     MODULES.append((_name, "rt/" + _source, _defines, ("header", "VulkanRemasterShaders.h", _symbol)))
-# Lane nature (docs/remaster/nature.md): the traced scene build with the grass and foliage light terms.
+# The traced scene build with the grass and foliage light terms (docs/remaster/nature.md).
 MODULES.append(("rt/scene_rt.frag.rm_traced_nature", "rt/scene_rt.frag", ["RM_TRACED", "NATURE"],
                 ("header", "VulkanRemasterShaders.h", "kRmSceneTracedNatureFragSpv")))
-# The remaster atmosphere (lane atmos, docs/remaster/atmosphere.md): the sun shadow map, the volumetric haze and
+# The remaster atmosphere (docs/remaster/atmosphere.md): the sun shadow map, the volumetric haze and
 # the per-scene lighting composite.
 MODULES += [
     ("atmos_shadow.vert", "atmos_shadow.vert", [], ("header", "VulkanAtmosShaders.h", "kAtmosShadowVertSpv")),
@@ -142,31 +142,31 @@ MODULES += [
     ("atmos_temporal.comp", "atmos_temporal.comp", [], ("header", "VulkanAtmosShaders.h", "kAtmosTemporalCompSpv")),
     ("atmos_skyview.comp", "atmos_skyview.comp", [], ("header", "VulkanAtmosShaders.h", "kAtmosSkyviewCompSpv")),
     ("atmos_composite.frag", "atmos_composite.frag", [], ("header", "VulkanAtmosShaders.h", "kAtmosCompositeFragSpv")),
-    # Lane worlds (docs/remaster/atmosphere.md "Worlds"): the colour-match measurements, the far terrain, the
+    # Worlds (docs/remaster/atmosphere.md "Worlds"): the colour-match measurements, the far terrain, the
     # volumetric clouds and their shadow map.
     ("atmos_measure.comp", "atmos_measure.comp", [], ("header", "VulkanAtmosShaders.h", "kAtmosMeasureCompSpv")),
     ("atmos_resolve.comp", "atmos_resolve.comp", [], ("header", "VulkanAtmosShaders.h", "kAtmosResolveCompSpv")),
     ("atmos_far.comp", "atmos_far.comp", [], ("header", "VulkanAtmosShaders.h", "kAtmosFarCompSpv")),
     ("atmos_clouds.comp", "atmos_clouds.comp", [], ("header", "VulkanAtmosShaders.h", "kAtmosCloudsCompSpv")),
     ("atmos_cloudshadow.comp", "atmos_cloudshadow.comp", [], ("header", "VulkanAtmosShaders.h", "kAtmosCloudshadowCompSpv")),
-    # Lane clouds: the tileable Perlin-Worley and Worley noise volumes the clouds sample (built once).
+    # The tileable Perlin-Worley and Worley noise volumes the clouds sample (built once).
     ("atmos_cloudnoise.comp", "atmos_cloudnoise.comp", [], ("header", "VulkanAtmosShaders.h", "kAtmosCloudnoiseCompSpv")),
 ]
-# Remaster relight mode (lane relight, docs/remaster/relight.md): the key light's cascaded shadow map. The lit scene
+# Remaster relight mode (docs/remaster/relight.md): the key light's cascaded shadow map. The lit scene
 # itself is scene_relight.frag above.
 MODULES += [
     ("relight_shadow.vert", "relight_shadow.vert", [], ("header", "VulkanRelightShaders.h", "kRelightShadowVertSpv")),
     ("relight_shadow.frag", "relight_shadow.frag", [], ("header", "VulkanRelightShaders.h", "kRelightShadowFragSpv")),
 ]
 
-# Remaster effects (lane vfx, docs/remaster/vfx.md): the heat haze pass and the particle fragment shader the scene
+# Remaster effects (docs/remaster/vfx.md): the heat haze pass and the particle fragment shader the scene
 # pipelines take for retail's emitters (soft, lit, billowing, emissive).
 MODULES += [
     ("heat_haze.frag", "heat_haze.frag", [], ("header", "VulkanVfxShaders.h", "kHeatHazeFragSpv")),
     ("vfx_particle.frag", "vfx_particle.frag", [], ("header", "VulkanVfxShaders.h", "kVfxParticleFragSpv")),
 ]
 
-# Remaster water (lane water, docs/remaster/water.md): the shaded surface, its depth, and its ray tracing G-buffer and
+# Remaster water (docs/remaster/water.md): the shaded surface, its depth, and its ray tracing G-buffer and
 # mirror layer records. The vertex stage is post_fullscreen.vert.
 MODULES += [
     ("water.frag", "water.frag", [], ("header", "VulkanWaterShaders.h", "kWaterFragSpv")),
@@ -188,7 +188,7 @@ HEADER_NOTES = {
 }
 
 
-# ---------------------------------------------------------------------------------------------------- tools
+# tools
 def tool(name: str) -> str:
     chosen = os.environ.get("KOTOR_TOOL_" + name.upper().replace("-", "_"))
     if chosen and Path(chosen).exists():
@@ -235,7 +235,7 @@ def module_file(name: str) -> str:
     return name.replace("/", "__") + ".spv"
 
 
-# ---------------------------------------------------------------------------------------------------- build
+# build
 def compile_all(out: Path) -> dict[str, bytes]:
     glslc = tool("glslc")
     spv_dir = out / "spv"
@@ -397,7 +397,7 @@ def cmd_generate(args) -> int:
     return 0
 
 
-# ---------------------------------------------------------------------------------------------------- validate
+# validate
 def extra_blobs() -> dict[str, bytes]:
     """SPIR-V we ship but do not compile: Dear ImGui's Vulkan backend arrays (fetched into the build tree)."""
     found: dict[str, bytes] = {}
@@ -446,7 +446,7 @@ def cmd_validate(args) -> int:
     return 1 if bad else 0
 
 
-# ---------------------------------------------------------------------------------------------------- reflect
+# reflect
 SCALAR = {"float": 4, "int": 4, "uint": 4, "bool": 4, "double": 8, "int64_t": 8, "uint64_t": 8}
 
 
@@ -637,7 +637,7 @@ def cmd_reflect(args) -> int:
     return 1 if bad else 0
 
 
-# ---------------------------------------------------------------------------------------------------- lint
+# lint
 OPAQUE = r"(?:sampler\w*|texture\w*|image\w*|uimage\w*|iimage\w*|usampler\w*|isampler\w*|accelerationStructureEXT)"
 LINT_ALLOW = re.compile(r"//\s*lint:\s*(\w+)\(([^)]+)\)")
 
@@ -765,7 +765,7 @@ def cmd_lint(args) -> int:
     return 1 if findings else 0
 
 
-# ---------------------------------------------------------------------------------------------------- format
+# format
 # clang-format reads GLSL as C++; an interface block (`layout(...) uniform Name { ... } name;`) parses as a
 # function and its instance name would be split off. The check hides each block opening behind a struct
 # (which C++ formats the same way) and puts it back after formatting.
@@ -813,7 +813,7 @@ def cmd_format(args) -> int:
     return 1 if bad and not args.fix else 0
 
 
-# ---------------------------------------------------------------------------------------------------- rga
+# rga
 # Passes that run every frame for every pixel: a scratch spill there is a stall (and on the scene pass, the
 # kind of thing that turns a heavy frame into a watchdog reset). VGPR budget: 128 keeps 8 waves per SIMD on RDNA.
 HOT = {"rt/scene_rt.frag.rm_traced", "rt/rt_shadows.comp", "rt/rt_reflections.comp", "rt/rt_ao.comp", "rt/rt_gi.comp", "rt/rt_gi.comp.gi_pool",
@@ -925,7 +925,7 @@ def cmd_rga(args) -> int:
     return 1 if bad else 0
 
 
-# ---------------------------------------------------------------------------------------------------- main
+# main
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)

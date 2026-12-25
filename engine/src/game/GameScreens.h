@@ -46,7 +46,7 @@ public:
     // Name, description and icon of an item as the inventory shows them (the HUD's item slot).
     const ItemInfo& itemDetails(const InventoryItem& item) { return itemInfo(item); }
 
-    // Audit 5: every icon the screens can ask for, resolved through the same code and the painter's
+    // Every icon the screens can ask for, resolved through the same code and the painter's
     // texture loader. `failures` lists "key icon" strings (first 24); rows with no name are not asked.
     struct IconGroup {
         std::string name;

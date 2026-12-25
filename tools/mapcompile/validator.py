@@ -1,4 +1,4 @@
-"""Hard-fail validator for one compiled area (lane s1-03).
+"""Hard-fail validator for one compiled area.
 
 Coordinate contract under test (frozen in docs/recon/19_MAP_COMPILE.md,
 citing docs/recon/03/04/11/12/15 and docs/adr/0002): source space is
@@ -9,8 +9,8 @@ ground point with a unit 2D direction.
 Rules (hard entries fail the build and produce a nonzero exit; triage
 entries are reported known-outlier classes and do not fail it):
 
-  R1_WINDING       every WOK type-1 face must satisfy
-                   cross(v1-v0, v2-v0) . normal < -WINDING_INVERT_EPS => inverted
+  R1_WINDING       a WOK type-1 face with
+                   cross(v1-v0, v2-v0) . normal < -WINDING_INVERT_EPS is inverted
                    (hard).  Zero-area faces (dot ~ 0) are triaged
                    (T_WINDING_DEGENERATE; 123 shipped corpus-wide, 0 inverted).
   R2_BOUNDS        ARE Rooms must exist in the LYT; area geometry bounds

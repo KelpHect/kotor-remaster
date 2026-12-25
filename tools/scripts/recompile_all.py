@@ -10,7 +10,7 @@ compiler-limited ledger.
 Classification:
   raw_exact        - recompiled bytes equal the shipped NCS
   compiler_limited - in the 228 class; still needs a compiler fix
-  header_limited   - one of the 5 anomalous-action files (needs a lane-local prototype)
+  header_limited   - one of the 5 anomalous-action files (needs its own prototype)
   reachable_only   - one of the unreachable-code files
   other            - unexpected (a gate failure)
 
@@ -30,7 +30,7 @@ Usage:
         --corpus-json artifacts/lanes/s1-04-scripts/corpus.json \
         --taxonomy artifacts/lanes/ncs-decompiler/cont2/out/residual-taxonomy.json \
         --out-json artifacts/lanes/s3-live/recompile_all.json \
-        --out-doc docs/recon/35_FULL_RECOMPILE.md
+        --out-doc report.md
 """
 from __future__ import annotations
 
@@ -48,7 +48,6 @@ from pathlib import Path
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(_HERE, ".."))
 from scripts import body_order, historical_headers  # noqa: E402
-from scripts import ncs  # noqa: E402
 
 EXPECTED = 8666
 
@@ -275,11 +274,11 @@ def main(argv=None) -> int:
         "shipped compiler did. Files without such calls use the full header.",
         "",
         "The raw_exact count includes the 24 default-argument cases "
-        "(`docs/recon/33_HISTORICAL_HEADERS.md`), the 5 header-limited overrides, all "
-        "201 struct recoveries (`docs/recon/36_STRUCT_RECOVERY.md`), the duplicate-return "
-        "fixes (`docs/recon/37_RETURN_CLEANUP.md`), the 3 body-order scripts "
+        "(`docs/recon/38_BODY_ORDER.md`), the 5 header-limited overrides, all "
+        "201 struct recoveries (`docs/recon/38_BODY_ORDER.md`), the duplicate-return "
+        "fixes (`docs/recon/38_BODY_ORDER.md`), the 3 body-order scripts "
         "(`docs/recon/38_BODY_ORDER.md`), and the 5 restored unreachable-statement "
-        "scripts (`docs/recon/39_UNREACHABLE.md`). Every file is source-level; no "
+        "scripts (`docs/recon/38_BODY_ORDER.md`). Every file is source-level; no "
         "compiler-limited or ABI-completed file remains.",
         "",
     ]

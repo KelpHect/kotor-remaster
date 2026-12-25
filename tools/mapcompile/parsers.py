@@ -1,4 +1,4 @@
-"""Reusable read-only parsers for the map compiler (lane s1-03).
+"""Reusable read-only parsers for the map compiler.
 
 Logic mirrors tools/geometry/probe.py (m01aa-verified) plus the MDL mesh
 header decode from docs/recon/15 (stride/vc/tex/MDX-offset fields) and the
@@ -9,8 +9,8 @@ tools/formats/gff.py via a scratch file because that parser takes a path.
 Layouts (all little-endian):
   BWM/WOK V1.0: "BWM V1.0" + u32 type; 16 u32 at +72 =
     vc,vo, fc,fo, mo,no, do,ac,ao, unk, adjc,adjoff, ec,eo, pc,po.
-    verts 3f at vo; faces 12 B at fo (3 u16 indices + 3 u16 aux, aux is 0 in
-    all 1,365 sampled m01aa faces); per-face u32 surface id at mo (mo ==
+    verts 3f at vo; faces 12 B at fo (read as 6 u16: indices are the 1st, 3rd
+    and 5th, the others (aux) are 0 in all 1,365 sampled m01aa faces); per-face u32 surface id at mo (mo ==
     fo + fc*12 in every sampled file); normals 3f per face at no when
     type==1.  Vertices are world-space (recon/04 T07).
   LYT: "#MAXLAYOUT" text; roomcount/doorhookcount blocks (probe.py logic).
@@ -245,30 +245,6 @@ class Mdl:
 
     def mesh_nodes(self):
         return [n for n in self.nodes.values() if "mesh" in n]
-
-
-def mdx_uv1(mdl: Mdl, mdx: bytes):
-    """Yield (node_name, vertex_index, u_bits, v_bits, u, v) for every
-    lightmap (uv1) coordinate of every mesh with tex_count >= 2.
-
-    uv1 lives at vertex-record offset +32 (recon/15 stride table:
-    stride 40 = pos,normal,uv0,uv1).
-    """
-    for nd in mdl.mesh_nodes():
-        m = nd["mesh"]
-        if m["tex_count"] < 2 or m["vertex_count"] == 0:
-            continue
-        base = m["mdx_offset"]
-        stride = m["stride"]
-        if stride < 40:
-            continue
-        for i in range(m["vertex_count"]):
-            off = base + i * stride + 32
-            if off + 8 > len(mdx):
-                raise ParseError(f"{mdl.name}: uv1 record {i} outside MDX")
-            ub, vb = struct.unpack_from("<2I", mdx, off)
-            u, v = struct.unpack_from("<2f", mdx, off)
-            yield nd["name"], i, ub, vb, u, v
 
 
 # small vector/geometry helpers (RH Z-up, metres)

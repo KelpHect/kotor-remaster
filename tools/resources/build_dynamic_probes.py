@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Build a static probe manifest for lane 06's dynamic VFS measurement.
+"""Build a static probe manifest for the dynamic VFS measurement.
 
 Read-only against the install.  It parses archive *tables* only: resrefs,
 types, entry indices, file offsets and sizes.  It never reads resource
 payloads and never writes to the install.
 
-The manifest tells lane 06 which (resref, type) keys are discriminating,
+The manifest tells the measurement which (resref, type) keys are discriminating,
 which archive/offset/size the static five-pass model expects, and which parts
-of that expectation are documented versus inferred.  Lane 06's hook log is
+of that expectation are documented versus inferred.  The hook log is
 compared by ``vfs_measure.py``.
 
 Usage:
@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 from collections import defaultdict
@@ -31,8 +30,7 @@ for _p in (Path(__file__).resolve().parent, REPO_ROOT / "tools" / "inventory"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from kotor_vfs import (Vfs, DirectoryTable, ArchiveTable, KeyTable,
-                       relative_label, type_label)  # noqa: E402
+from kotor_vfs import (Vfs, relative_label, type_label)  # noqa: E402
 
 
 def _guard_out(path: Path) -> None:

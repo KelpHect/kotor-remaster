@@ -34,11 +34,10 @@ import sys
 
 SCHEMA = "kotor-cache-profile/1"
 
-REQUIRED_NAMES = ("chitin.key", "dialog.tlk", "patch.erf")
 INSTALL_MARKERS = ("chitin.key", "swkotor.exe")
 
-# kind is derived from the install-relative POSIX path; mirrors the Sprint 0
-# manifest kinds so the two datasets can be reconciled row by row.
+# kind is derived from the install-relative POSIX path; mirrors the kinds of
+# docs/recon/06_MANIFEST.md so the two datasets can be reconciled row by row.
 def classify(rel: str) -> str:
     p = rel.lower()
     base = p.rsplit("/", 1)[-1]

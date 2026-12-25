@@ -1,7 +1,7 @@
-"""Byte-parity tests for the lane s1-05 save writer (tools/resources/kotor_save_parity.py).
+"""Byte-parity tests for the save writer (tools/resources/kotor_save_parity.py).
 
 Synthetic fixtures prove the encoder rules; the retail save slot produced by
-the windowed 1280x720 acceptance run (docs/recon/16, profile location
+the windowed 1280x720 run (docs/recon/16, profile location
 ``artifacts/lanes/06-dynamic/profile/saves/000000 - QUICKSAVE``) is analyzed
 read-only when present.  Every binary claim targets build SHA-256
 0290889e0cea6ebc00021c1bdb945704fc4c45afaf7fcebabb0e82ba674437e6.
@@ -247,7 +247,7 @@ class RetailSaveParityTests(unittest.TestCase):
         rep = kp.rewrite_save_parity(self.slot, dst, overwrite=True, mode="parity")
         self.assertEqual(rep["rewrite_validation"]["errors"], 0)
         # Fully from-scratch encoders (ERF align=1 repack + retail-layout GFF)
-        # now reproduce the complete retail slot, including the nested module
+        # reproduce the complete retail slot, including the nested module
         # and the PARTYTABLE orphaned fidx copies.
         self.assertEqual(rep["summary"]["files_byte_identical"],
                          rep["summary"]["files_total"])

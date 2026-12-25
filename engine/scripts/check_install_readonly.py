@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Read-only sentinel for the KotOR install used by the Sprint 6 gates.
+"""Read-only sentinel for the KotOR install.
 
 The engine opens the install read-only. This script snapshots every regular
 file (path, size, mtime, SHA-256) and later proves that no file was added,
-removed or modified. It also reports drift against the Sprint 0 manifest; that
-drift is informational because the original game may have updated its own
-settings before the sprint started.
+removed or modified. It also reports drift against the install manifest; that
+drift is informational because the original game may update its own settings.
 
     python engine/scripts/check_install_readonly.py \
       --install E:/SteamLibrary/steamapps/common/swkotor \

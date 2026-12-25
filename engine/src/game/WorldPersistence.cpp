@@ -1,6 +1,6 @@
 // Module snapshots: captured on leave, reapplied on return, written through
-// engine saves (schema kotor.engine.player/4). The mapping onto the original
-// SAVEGAME.sav is a later wave.
+// engine saves (schema kotor.engine.player/4). NOT YET: mapping them onto the
+// original SAVEGAME.sav.
 #include "game/GameSession.h"
 
 #include "kotor/Formats.h"
@@ -361,8 +361,6 @@ script::GameObject& objectIn(LoadedWorldState& out, const std::string& module, s
 
 } // namespace
 
-// ---- saving ----------------------------------------------------------------
-
 void GameSession::writeWorldState(std::ostream& file) const
 {
     file.precision(9);
@@ -401,8 +399,6 @@ void GameSession::writeWorldState(std::ostream& file) const
     }
     writeSnapshot(file, module_, captureModuleSnapshot(false));
 }
-
-// ---- loading ---------------------------------------------------------------
 
 bool parseWorldStateLine(const std::string& key, const std::string& value, LoadedWorldState& out)
 {
@@ -661,8 +657,6 @@ bool GameSession::restoreWorldFromSave(LoadedWorldState state, const std::string
     return ok;
 }
 
-// ---- capture and apply -----------------------------------------------------
-
 // Everything that travels with the player: the PC, the party, and what they hold.
 std::map<std::uint32_t, script::GameObject> GameSession::collectCarried() const
 {
@@ -827,7 +821,7 @@ void GameSession::applyModuleSnapshot(const ModuleSnapshot& snapshot)
         entity.hitPoints = record.hitPoints;
         entity.maxHitPoints = record.maxHitPoints;
         entity.faction = record.faction;
-        // Earlier engine saves wrote an empty conversation for every door.
+        // Some engine saves hold an empty conversation for every door.
         // Keep the installed door's dialogue when restoring those records.
         if (entity.kind != kotor::EntityKind::Door || !record.conversation.empty()) {
             entity.conversation = record.conversation;

@@ -1,4 +1,4 @@
-"""Lane s1-08: tools-side textured geometry + GUI viewer reading original data.
+"""Tools-side textured geometry + GUI viewer reading original data.
 
 Self-contained pure-Python (stdlib only) viewer package.  It reads the user's
 KotOR install strictly read-only through ``KOTOR_GAME_DIR`` and imports the
@@ -8,8 +8,7 @@ shared project parsers read-only:
 * ``tools/resources/kotor_archive.py`` (KEY/BIF/RIM/ERF containers)
 
 It owns its own minimal LYT / WOK(BWM) / MDL+MDX / TPC / TGA / GUI decoders
-(modules ``lyt``, ``wok``, ``mdl``, ``tpc``, ``gui``) and never edits
-``tools/formats`` or ``tools/geometry``.  Output is pure-Python PNG
+(modules ``lyt``, ``wok``, ``mdl``, ``tpc``, ``gui``).  Output is pure-Python PNG
 (zlib+struct) via ``pngwrite`` plus JSON scene summaries.  All bulk outputs go
 to ``artifacts/lanes/s1-08-viewer/`` (gitignored); nothing game-derived is
 written to tracked files.

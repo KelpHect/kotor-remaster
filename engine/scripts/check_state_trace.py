@@ -9,8 +9,7 @@ Runs the engine headless on end_m01aa (a short fixed-clock scenario) twice with 
   4. compare.py of the trace with itself has no FAIL, and a copy with the hit points of one creature edited
      FAILs the obj class on that creature (the tolerances bite).
 
-compare.py is the retail-side lane's script: STATE_TRACE_COMPARE names it, else the copy beside this file
-(state_trace_compare.py) is used.
+compare.py is the script STATE_TRACE_COMPARE names, else state_trace_compare.py beside this file.
 """
 from __future__ import annotations
 
@@ -24,7 +23,6 @@ from pathlib import Path
 FLOAT = re.compile(r"^-?\d+\.\d{3}$")
 INT = re.compile(r"^-?\d+$")
 HEXID = re.compile(r"^0x[0-9a-f]+$")
-RESREF = re.compile(r"^[A-Za-z0-9_.\-]+$")
 
 # kind -> (minimum field count, per-field checks {index: regex})
 GRAMMAR = {

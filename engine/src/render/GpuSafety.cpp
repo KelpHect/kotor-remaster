@@ -38,8 +38,6 @@ std::string gpuSafetyEnv(const char* name)
 #endif
 }
 
-// ---- feature groups ------------------------------------------------------------------------------------
-
 namespace {
 
 constexpr std::array<const char*, kGpuFeatureCount> kFeatureNames = {
@@ -188,8 +186,6 @@ void disableGpuFeatures(RemasterSettings& settings, std::uint32_t features)
         settings.hiresTextures.clear();
     }
 }
-
-// ---- crash sentinel ----------------------------------------------------------------------------------------
 
 namespace {
 
@@ -502,8 +498,6 @@ void GpuSentinel::fatal(const std::string& reason)
     }
 }
 
-// ---- driver blocklist -------------------------------------------------------------------------------------
-
 namespace {
 
 // Known-bad (vendor, driver, feature) combinations. Empty until a driver bug is proven; each entry names the
@@ -548,7 +542,7 @@ std::uint32_t gpuBlockedFeatures(const GpuDeviceIdentity& device, std::vector<st
     return gpuBlockedFeatures(device, table, log);
 }
 
-// ---- SHA-256 (FIPS 180-4) -------------------------------------------------------------------------------
+// SHA-256 (FIPS 180-4).
 
 namespace {
 
@@ -661,8 +655,6 @@ const ShaderManifestEntry* findShaderManifestEntry(std::span<const ShaderManifes
     }
     return nullptr;
 }
-
-// ---- geometry and light sanitising ------------------------------------------------------------------------
 
 bool saneValue(float value)
 {

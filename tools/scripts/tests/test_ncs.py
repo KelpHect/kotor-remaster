@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synthetic-fixture tests for the promoted NCS codec (tools/scripts/ncs.py).
+"""Synthetic-fixture tests for the NCS codec (tools/scripts/ncs.py).
 
 No game data is used; every fixture is built in-memory with the encoder
 itself plus raw byte edits. Run from the repo root:

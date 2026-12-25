@@ -76,7 +76,7 @@ class HarnessTests(unittest.TestCase):
         self.assertGreaterEqual(report["counts"].get("mismatch", 0), 1)
 
     def test_alias_log_fields(self):
-        # Lane 06 may emit PascalCase / archive_path aliases.
+        # The hook may emit PascalCase / archive_path aliases.
         raw = [{"Event": "GetResource", "ResRef": "tier_probe", "ResType": 3,
                 "found": True, "pass_no": 1, "archive_path": "Override",
                 "offset": None, "size": 13}]

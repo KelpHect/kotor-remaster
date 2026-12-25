@@ -1,6 +1,6 @@
 #pragma once
 
-// Remaster surface materials (lane materials, docs/remaster/materials.md): what each scene texture is
+// Remaster surface materials (docs/remaster/materials.md): what each scene texture is
 // (metal, water, glass, polished floor, stone, wood, fabric, skin, foliage, emissive, sky) and the
 // roughness / metalness / F0 a physically based lobe needs, without touching any texture image.
 //

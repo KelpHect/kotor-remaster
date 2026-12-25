@@ -57,8 +57,6 @@ std::string lowered(std::string text)
     return text;
 }
 
-// ---- symbolic values -------------------------------------------------------------------
-
 enum class SymKind : std::uint8_t { Unknown, Int, Str, Obj, Read, Call, Cmp, Not, And, Or };
 enum class ReadKind : std::int64_t { GlobalBool, GlobalNum, GlobalStr, Journal, LocalBool, LocalNum, Item, Exists };
 enum class CmpOp : std::int64_t { Eq, Ne, Gt, Ge, Lt, Le };
@@ -241,8 +239,6 @@ void requirementsOf(const Sym* sym, bool truth, ReqSet& out)
     }
 }
 
-// ---- interesting actions ---------------------------------------------------------------
-
 enum class Act : std::uint8_t {
     None, AddJournal, RemoveJournal, GetJournal, SetGlobalBool, SetGlobalNum, SetGlobalStr,
     GetGlobalBool, GetGlobalNum, GetGlobalStr, SetLocalBool, SetLocalNum, GetLocalBool,
@@ -313,8 +309,6 @@ const std::array<Act, 772>& actionClasses()
     }();
     return table;
 }
-
-// ---- a path's conditions, one way of meeting them ------------------------------------------
 
 bool holdsFor(std::int64_t value, const Req& req)
 {
@@ -398,8 +392,6 @@ std::vector<ReqSet> alternativesOf(const Sym* sym, bool truth)
     requirementsOf(sym, truth, single);
     return {std::move(single)};
 }
-
-// ---- the symbolic walk -----------------------------------------------------------------
 
 struct Guard {
     const Sym* condition = nullptr;
@@ -1643,8 +1635,6 @@ private:
     std::array<const Sym*, 772> calls_{};
 };
 
-// ---- resources -------------------------------------------------------------------------
-
 std::string fieldText(const kotor::Gff& gff, std::uint32_t structure, const char* label)
 {
     const kotor::GffField* field = gff.field(structure, label);
@@ -1952,8 +1942,6 @@ struct Walk {
     }
 };
 
-// ---- edges -----------------------------------------------------------------------------
-
 bool isTracked(const std::string& kind)
 {
     return kind == "journal_set" || kind == "journal_remove" || kind == "global_set" || kind == "xp"
@@ -1965,8 +1953,6 @@ bool isDebugScript(const std::string& resref)
     return resref.rfind("qa_", 0) == 0 || resref.rfind("k_qa", 0) == 0 || resref.rfind("test", 0) == 0
         || resref.rfind("k_test", 0) == 0;
 }
-
-// ---- a condition against its own node ----------------------------------------------------
 
 // A node's script runs straight after a link's condition passed. If every way into the node
 // wants a stored value that every path of the script to this call rules out, and no condition
@@ -2276,8 +2262,6 @@ void markLinkContradictions(Graph& graph)
         }
     }
 }
-
-// ---- what can ever exist ----------------------------------------------------------------
 
 // Whole-install reachability of objects, conversations and scripts. Starts from what the game
 // itself runs (module and area hooks, tables, the executable's own strings, GIT placements) and
@@ -2934,8 +2918,6 @@ private:
     std::set<std::string> unresolvedSeen_;
 };
 
-// ---- flags and the main plot -----------------------------------------------------------
-
 void computeFlags(Graph& graph)
 {
     std::map<std::string, const JournalQuest*> questByTag;
@@ -3218,8 +3200,6 @@ void computeChain(Graph& graph)
     graph.chainGatesNoSetter.assign(missing.begin(), missing.end());
     graph.chainResult = graph.chainMissingLegs.empty() ? "complete" : "missing_legs";
 }
-
-// ---- JSON ------------------------------------------------------------------------------
 
 std::string json(const std::string& text)
 {
@@ -4020,7 +4000,7 @@ Graph buildGraph(kotor::Install& install)
         }
     }
 
-    // The 117 module stems: every <stem>.rim beside a <stem>_s.rim.
+    // The module stems: every <stem>.rim beside a <stem>_s.rim.
     std::vector<std::string> stems;
     std::error_code error;
     for (const auto& entry : std::filesystem::directory_iterator(ke::kotor::caseResolve(install.root() / "modules"), error)) {
@@ -4068,8 +4048,8 @@ Graph buildGraph(kotor::Install& install)
         std::ifstream exe(ke::kotor::caseResolve(install.root() / "swkotor.exe"), std::ios::binary);
         walk.addRawNames(std::vector<std::uint8_t>(std::istreambuf_iterator<char>(exe), {}));
     }
-    // Creatures the game brings in by template are plot too: their conversations and hooks had no host
-    // while only module archives were looked at. A messenger a module's script spawns by name belongs to
+    // Creatures the game brings in by template are plot too: module archives alone give their conversations
+    // and hooks no host. A messenger a module's script spawns by name belongs to
     // that module; the nine companions, each named by AddAvailableNPCByTemplate, stand on the Ebon Hawk.
     {
         std::unordered_map<std::string, const ObjectInfo*> shipped;

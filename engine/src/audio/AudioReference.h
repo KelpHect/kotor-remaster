@@ -1,11 +1,11 @@
 #pragma once
 
-// Independent reference for the audio decoders and measurements for the quality gate.
+// Independent reference for the audio decoders and measurements for the audio quality test.
 //
 // The engine decodes WAV (PCM, IMA ADPCM), MP3 and BMU itself (Audio.cpp, dr_mp3). The
 // reference below decodes the same resources through libavformat/libavcodec, which share no
 // code with those decoders, so a layout or sample-format bug in the engine shows up as a
-// low correlation. Nothing here is used at run time by the game; it is gate and tooling code.
+// low correlation. Nothing here is used at run time by the game; it is test and tooling code.
 #include "audio/Audio.h"
 
 #include <cstdint>
@@ -32,8 +32,6 @@ AudioLayout locateAudio(const std::vector<std::uint8_t>& bytes);
 bool referenceDecode(const std::vector<std::uint8_t>& bytes, SoundData& out, std::string& error,
                      AudioLayout* layout = nullptr);
 bool referenceAvailable();
-
-// ---- measurements ------------------------------------------------------------------------------
 
 struct Correlation {
     double value = 0.0;       // normalised cross-correlation at `lag`

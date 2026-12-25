@@ -114,8 +114,6 @@ struct QuestFlowOps {
         return false;
     }
 
-    // ---- conversation flow ----------------------------------------------------------------
-
     struct FlowCounts {
         std::size_t dialogues = 0;
         std::size_t paths = 0;
@@ -340,8 +338,6 @@ struct QuestFlowOps {
         }
         (void)endsSeen;
     }
-
-    // ---- plot replay ----------------------------------------------------------------------
 
     struct Bypass {
         std::string kind;
@@ -1133,8 +1129,8 @@ struct QuestFlowOps {
         const bool arrived = lowered(g.module_) == lowered(to);
         if (arrived) {
             // What OnEnter deferred happens before anyone can talk: k_pebn_pophawk destroys the placed
-            // party member at 0.5 s and respawns them at 2 s. Left pending, it fired during the first
-            // pump of a reply, and a closure on the old object was dropped with it.
+            // party member at 0.5 s and respawns them at 2 s. Left pending, it would fire during the
+            // first pump of a reply, and a closure on the old object would be dropped with it.
             t.pump([]() { return false; });
         }
         return arrived;
@@ -1401,7 +1397,7 @@ struct QuestFlowOps {
         return takeTransition(leg.to);
     }
 
-    // ---- the route, chosen on the state as it stands ---------------------------------------
+    // The route, chosen on the state as it stands.
 
     const std::vector<quest::ModuleEdge>& hops() const { return graph.moduleEdges; }
 

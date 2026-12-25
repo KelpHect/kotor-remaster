@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 """Clean-room NCS V1.0 codec (KotOR 1 NWScript compiled script).
 
-Promoted from the lane-04 verification codec
-(``artifacts/lanes/04-ncs/cont/tools/ncs_encode.py``), which was written
-independently of the lane's validator so the encoder was not tested against
-the decoder it was derived from. Layout facts used here are the documented
+Layout facts used here are the documented
 big-endian NCS V1.0 form only:
 
     offset 0   char[8]  b'NCS V1.0'

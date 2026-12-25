@@ -78,7 +78,7 @@ void refresh(SceneRelight& state, Scene& scene)
     sky.moonRadiance = sky.moonRadiance * s.sunIntensity;
     sky.keyRadiance = sky.keyRadiance * s.sunIntensity;
     if (s.sunColour) {
-        // Lane worlds: the file's sun hue at the time of day's brightness (retail tints sand and stone through a
+        // The file's sun hue at the time of day's brightness (retail tints sand and stone through a
         // coloured sun, e.g. Tatooine's gold); the moon keeps its own.
         const float level = std::max({sky.sunRadiance.x, sky.sunRadiance.y, sky.sunRadiance.z});
         const Vec3 colour = toLinear(*s.sunColour);

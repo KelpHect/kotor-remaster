@@ -3,7 +3,7 @@
 # corridor and the wraid; the rancor trap (k39_trg_terentat closes and locks doors 3 and 4: the lever k_kor_openlever
 # opens them again, k_pkor_useopen); the cold grenade (k39_plc_coldpill) freezes the acid pool (k39_plc_acidpool); the
 # Star Map; the cerulean saber; Uthar and Yuthura turn on the player and both are killed (kor35_waysith 50).
-# Every fight is combat this branch does not prove (companions do not fight): kills are asserted one by one.
+# Kills are asserted one by one.
 autodialogue off
 idle 2
 goto kor35_utharwynn timeout=400

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lane s1-02-formats: full format validation + byte-identical round-trip suite.
+"""Full format validation and byte-identical round-trip suite.
 
 Usage:
     python tools/formats/validate_all.py --game-dir <KOTOR_INSTALL> \
@@ -41,7 +41,7 @@ import os
 import struct
 import sys
 import time
-from collections import Counter, defaultdict
+from collections import Counter
 from datetime import datetime, timezone
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -87,8 +87,6 @@ T = {
     "ssf": 2060, "lip": 3004, "lyt": 3000, "vis": 3001, "pth": 3003,
     "mdx": 3008, "tpc": 3007,
 }
-GFF_DECLARED = {2012, 2014, 2015, 2023, 2025, 2026, 2027, 2029, 2030, 2032, 2035,
-                2036, 2038, 2040, 2042, 2044, 2047, 2051, 2056, 2058, 3003, 2024}
 
 
 class Report:

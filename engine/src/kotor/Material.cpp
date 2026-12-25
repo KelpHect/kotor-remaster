@@ -35,7 +35,6 @@ bool imageHasAlpha(const Image& image)
     return false;
 }
 
-// Loads one shipped texture with its TXI. Returns false when absent or undecodable.
 // VRAM the textures read from extra override folders may take together in one scene (RGBA8 plus mips). The
 // shared-GPU cap is 3000 MB for the whole run; the rest is geometry, the remaster targets and ray tracing.
 constexpr std::uint64_t kPackTextureBudget = 1200ull * 1024u * 1024u;
@@ -45,6 +44,7 @@ std::uint64_t textureBytes(int width, int height)
     return static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height) * 4u * 4u / 3u;
 }
 
+// Loads one shipped texture with its TXI. Returns false when absent or undecodable.
 bool loadTexture(Install& install, const std::string& name, Texture& out, Scene* scene = nullptr)
 {
     std::uint32_t type = 0;
@@ -302,8 +302,8 @@ TextureBatch makeMaterialBatch(Scene& scene, Install& install, const MdlMeshTria
         // (+0x40 null, 00473a1c): a room part with white diffuse, alpha 1 and no self-illumination
         // leaves GL's material at white whatever the mesh's ambient says (00473af6). A part of a
         // placed object (+0x40 set) takes the mesh colours always (00473a15 sets the flag, 00473b55
-        // loads +0x8c ambient and +0x98 diffuse). RETAIL row 33: MGG_turret Shape01 and MGF_ebonhawk
-        // Shape02, white diffuse, draw with GL ambient 0.
+        // loads +0x8c ambient and +0x98 diffuse). Retail draws MGG_turret Shape01 and MGF_ebonhawk
+        // Shape02, white diffuse, with GL ambient 0.
         if (dynamicPart || !sameColour(material.diffuse, {1.0f, 1.0f, 1.0f}) || triangle.alpha != 1.0f
             || !sameColour(triangle.selfIllum, {})) {
             batch.materialDiffuse = material.diffuse;
@@ -499,7 +499,7 @@ Vec3 environmentComposite(Vec3 lit, Vec3 environment, float texelAlpha, bool add
     // Without a lightmap the retail captures take 0046ff70's route without fragment shaders (their AMD driver
     // faults in GL_ATI_fragment_shader): the cube map is drawn alone under the vertex lighting (texture env
     // MODULATE), then the texture over it with SRC_ALPHA / ONE_MINUS_SRC_ALPHA (0073f270). The reflection is lit.
-    // Paired on the swoop bike: every measured part within 2 levels (paired\minigame_swoop_env_pair.png).
+    // Paired on the swoop bike: every measured part within 2 levels (minigame_swoop_env_pair.png).
     const Vec3 added = environment * (1.0f - texelAlpha);
     if (adds) {
         return lit + added;
@@ -563,7 +563,7 @@ BumpCell bumpCellAt(const TextureBatch& batch, float clock)
 
 float batchAlphaRef(const TextureBatch& batch, Vec3 eye)
 {
-    if (batch.maxDistance <= 0.0f || batch.natureGrass) { // lane nature fades its blades in the vertex shader
+    if (batch.maxDistance <= 0.0f || batch.natureGrass) { // the dense grass fades its blades in the vertex shader
         return batch.alphaRef;
     }
     // Retail 004a6d30: a chunk's alpha is 1 - (d2 - 225) / (900 - 225), so it fades over 15 to 30 m
@@ -594,9 +594,9 @@ float matterAlphaRef(const TextureBatch& batch)
     }
     if (batch.envMask && batch.lightmap != kNoTexture) {
         // A lightmapped environment-masked surface (retail 0046ff70 / 830258): a floor or wall whose texel alpha only
-        // weighs the env map; the output alpha is the vertex's, so it is solid even when blended. Tested at half alpha,
-        // danm14aa's Enclave paths (lda_flr01/02 under cm_dantne, blended) lost every shiny texel from the haze depth:
-        // the composite took them for open sky and laid the sky's haze on the floor, a mirror of the dusk sky.
+        // weighs the env map; the output alpha is the vertex's, so it is solid even when blended. A test at half alpha
+        // drops every shiny texel of danm14aa's Enclave paths (lda_flr01/02 under cm_dantne, blended) from the haze
+        // depth: the composite takes them for open sky and lays the sky's haze on the floor, a mirror of the dusk sky.
         return -1.0f;
     }
     return blended ? 0.5f : -1.0f;
@@ -776,9 +776,9 @@ SampledLight sampleSceneLight(const Scene& scene, Vec3 position)
 // 3 x frame time (007a1940 x 0078e574, capped at 1), or goes straight to 1 when the light does not fade
 // (MDL light fadinglight, node +0xa8 == 0); a bound light no longer a candidate fades out the same way
 // (straight to 0 when it does not fade) and leaves the list at 0; a candidate not yet bound joins at
-// fade 0 while fewer than three are bound. GL gets colour x fade (004a43a9 onward, 004a2a00). RETAIL
-// row 40 (soldier_sheen.json): the Endar soldier draws with GL_LIGHT1..3 enabled and black, because his
-// lights joined while the game was paused and never faded in.
+// fade 0 while fewer than three are bound. GL gets colour x fade (004a43a9 onward, 004a2a00). In retail
+// (soldier_sheen.json) the Endar soldier draws with GL_LIGHT1..3 enabled and black, because his lights
+// joined while the game was paused and never faded in.
 SampledLight objectSceneLight(const Scene& scene, std::uint32_t entity, Vec3 position)
 {
     if (!scene.lightFades) {
@@ -851,7 +851,7 @@ SampledLight roomMeshLight(const Scene& scene, Vec3 position, bool blended, cons
     // the camera (0062ed30) while its +0xb4 mode is on; with no focus given, the part's own point. Paired frames: texel x self illumination alone on end_m01ab and
     // sw_m01aa_10_E lhr_wall01 (retail 72,73,73 from 214 x 0.31) and sw_m01aa_08a_E lhr_wall07 (47,39,39
     // from 93,79,79 x 0.47), whose nearby lights are type 2.
-    // RETAIL row 41 (palm_order_m41aa / m01aa): every frame runs 004a4580 once, then 00455710 draws every
+    // Retail (palm_order_m41aa, m01aa): every frame runs 004a4580 once, then 00455710 draws every
     // room part under those lights, then each object binds its own through 004a3f70 before its parts. In
     // m41aa 004a4580 finds only type 2 lights and disables GL_LIGHT1..3, so all 52 room parts draw under
     // the model ambient alone; the palms are objects (OR_SmallPalm01/02, drawn after their own

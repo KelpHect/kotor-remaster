@@ -556,7 +556,7 @@ int runAnimationFamilyTest(GameSession& game)
     checkCast("STUNT_54a", "m01aa_c04", 5);
     checkCast("STUNT_55a", "end_55a", 2);
 
-    // ---- lip sync: a shipped line through the real conversation path -------------------------
+    // Lip sync: a shipped line through the real conversation path
     const std::size_t trask = game.findEntity("end_trask");
     check(trask != kNone, "lip_fixture");
     check(trask != kNone && game.startDialogue(trask), "lip_dialogue");
@@ -750,7 +750,7 @@ int runAnimationFamilyTest(GameSession& game)
         game.endDialogue();
     }
 
-    // ---- head follow blend: the LookAtAnimation clip's orientation keys slerp (00481dc0 / 00486140) ----------
+    // Head follow blend: the LookAtAnimation clip's orientation keys slerp (00481dc0 / 00486140)
     if (trask != kNone && bodyMesh(scene, trask) != nullptr) {
         std::size_t other = kNone;
         for (std::size_t i = 0; i < scene.entities.size() && other == kNone; ++i) {
@@ -794,7 +794,7 @@ int runAnimationFamilyTest(GameSession& game)
         }
     }
 
-    // ---- the head follows its own clips and the body's blend ----------------------------------
+    // The head follows its own clips and the body's blend
     if (trask != kNone) {
         kotor::EntityMesh* mesh = bodyMesh(scene, trask);
         if (mesh != nullptr && mesh->headModel) {
@@ -847,7 +847,7 @@ int runAnimationFamilyTest(GameSession& game)
         }
     }
 
-    // ---- what the hands hold ------------------------------------------------------------------
+    // What the hands hold
     game.setPlayerAppearance(92, "Revan");
     game.setThirdPerson(true);
     check(game.addPartyMember("Carth"), "wield_companion_joined");
@@ -870,7 +870,7 @@ int runAnimationFamilyTest(GameSession& game)
     };
     const auto equipCase = [&](std::size_t entity, const WieldCase& c) {
         const std::uint32_t object = game.objectOfBody(entity);
-        grantWeaponFeats(game, object); // Whether the sheet may hold it is the items gate's matter.
+        grantWeaponFeats(game, object); // Whether the sheet may hold it is the items test's matter.
         for (const std::int32_t slot : {4, 5}) {
             const std::uint32_t worn = game.wornItemObject(object, slot);
             if (worn != script::kObjectInvalid) {
@@ -1111,7 +1111,7 @@ int runAnimationFamilyTest(GameSession& game)
         }
     }
 
-    // ---- the real paths: an equipped spawn, a queued walk, a combat swing, a control switch ----
+    // The real paths: an equipped spawn, a queued walk, a combat swing, a control switch
     {
         // A creature whose template holds a weapon arrives wielding it from the load.
         std::size_t armed = 0;
@@ -1206,7 +1206,7 @@ int runAnimationFamilyTest(GameSession& game)
         }
     }
 
-    // ---- the tables' clips exist on the shipped humanoid chain ----------------------------------
+    // The tables' clips exist on the shipped humanoid chain
     if (const kotor::EntityMesh* body = bodyMesh(scene, game.playerEntity())) {
         for (const WieldCase& c : kWields) {
             for (const char* clip : {c.ready, c.walk, c.run, c.walkDrawn, c.runDrawn, c.attack}) {
@@ -1218,7 +1218,7 @@ int runAnimationFamilyTest(GameSession& game)
         }
     }
 
-    // ---- a war droid attacks on its own rows, and a killed creature leaves a body ---------------
+    // A war droid attacks on its own rows, and a killed creature leaves a body
     {
         auto mdl = game.install_.find("c_drdwar", 2002);
         auto mdx = game.install_.find("c_drdwar", 3008);
@@ -1249,9 +1249,9 @@ int runAnimationFamilyTest(GameSession& game)
             check(clipOf(victim) == "dead", "killed_creature_rests_dead");
             check(scene.entities[victim].corpse(), "body_stays_after_ten_seconds");
             // Back from a temporary death the body rises with getupdead (animations.2da row 381)
-            // and stands after it. Old rule: the stance controller cut from dead straight to idle.
+            // and stands after it.
             resurrectCreature(ScriptApi{game}, game.objectOfBody(victim));
-            // Shots land as a ranged round starts now (005b4f30), so keep the risen body out of harm.
+            // Shots land as a ranged round starts (005b4f30), so keep the risen body out of harm.
             scene.entities[victim].plot = true;
             game.update(1.0f / 30.0f, InputState{});
             const std::string rising = clipOf(victim);
@@ -1269,7 +1269,7 @@ int runAnimationFamilyTest(GameSession& game)
         }
     }
 
-    // ---- a control entry that pauses the conversation holds its shot (k_ptar_shoot) -------------
+    // A control entry that pauses the conversation holds its shot (k_ptar_shoot)
     check(game.enterMiniGameModule("tar_m02aa"), "pause_fixture_module");
     {
         float held = 0.0f;

@@ -1,6 +1,6 @@
 #pragma once
 
-// Remaster effects (lane vfx, docs/remaster/vfx.md): heat haze and the modern rendering of retail's particle
+// Remaster effects (docs/remaster/vfx.md): heat haze and the modern rendering of retail's particle
 // emitters. Retail's emitters keep their data, spawn rules and timing (kotor/Particles.cpp); this only says how the
 // remaster frame draws them and what else they give the frame (short-range lights, density in the haze, heat that
 // distorts the air above them). Opt-in per scene through the scene light file's "heat_haze" and "particles" blocks
@@ -33,13 +33,13 @@ struct HeatHazeSettings {
     float nearDistance = 6.0f; // metres: no shimmer nearer the eye than this (the player stays crisp)
     std::optional<float> baseHeight; // world z of the hot ground; default the volumetrics' base, else the entry
     bool fires = true;       // fire emitters are heat sources too (with "particles")
-    // Lane worlds: the inferior mirage: hot ground far off and seen at a grazing angle mirrors the sky above the
+    // The inferior mirage: hot ground far off and seen at a grazing angle mirrors the sky above the
     // horizon as a shimmering, watery band (0 = off .. 1).
     float mirage = 0.0f;
     float mirageAngle = 1.2f;   // degrees below the horizon the band reaches
     float mirageStart = 120.0f; // metres: no mirage nearer (the characters and the near crawler stay crisp)
-    // Lane worlds: metres past which the shimmer no longer fades with the seen point's height above the hot ground
-    // (the painted backdrop's far ground lies at its own height); 0 = always fades (as before).
+    // Metres past which the shimmer no longer fades with the seen point's height above the hot ground
+    // (the painted backdrop's far ground lies at its own height); 0 = always fades.
     float farDistance = 0.0f;
     std::vector<HeatSource> sources;
 };
@@ -94,13 +94,13 @@ struct ParticleVfxSettings {
     // particle pipelines: "ambient": [{"type": ...}, ...].
     std::vector<AmbientEffect> ambient;
     // Not a file key: set on the defaults particleVfxForDraw gives a scene without a block, where only retail's
-    // fireflies and water spray take the particle pipelines and every other sprite draws as before.
+    // fireflies and water spray take the particle pipelines and every other sprite is left as it is.
     bool firefliesOnly = false;
 };
 
 // What kind of effect an emitter is, from its texture name and blend (retail has no such flag).
 enum class ParticleKind : std::uint8_t {
-    Other = 0, // drawn as before, soft only
+    Other = 0, // retail's sprite, soft only
     Smoke = 1, // smoke, dust, steam, mist: lit, billowing, volumetric when large
     Fire = 2,  // fire, flames, embers, plasma: emissive HDR, gives light and heat
     Spark = 3, // sparks: emissive HDR, short light

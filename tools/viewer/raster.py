@@ -1,6 +1,6 @@
 """Tiny software rasterizer: flat and affine-textured triangles with a
 z-buffer, rect fills, stretched blits and lines.  Pure Python; tuned to keep
-per-pixel work in local variables (this is the lane's only hot loop).
+per-pixel work in local variables (this is the hot loop).
 
 Coordinates: screen space, y down, pixel centers at integer coords.
 """

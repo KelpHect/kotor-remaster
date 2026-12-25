@@ -1,7 +1,7 @@
 #pragma once
 
 // World-simulation layer behind GameSession::action. docs/recon/63_WORLD_SIM.md
-// is the contract: a 772-entry handler table consulted before the legacy switch,
+// is the contract: a handler table consulted before the legacy switch,
 // one register function per action family, engine values behind EngineStore,
 // per-object action queues, a deferred event queue and per-module snapshots.
 
@@ -33,8 +33,6 @@ using ScriptArgs = script::ActionRuntime::Args;
 using ScriptContext = std::map<std::string, std::uint32_t>;
 
 constexpr std::size_t kScriptActionCount = 772;
-
-// ---- engine values ---------------------------------------------------------
 
 // Effect kinds with no public EFFECT_TYPE_* constant; they read back as 0.
 namespace effect {
@@ -107,7 +105,7 @@ using EngineRecord = std::variant<LocationData, EffectData, EventData, TalentDat
 // Backing store for Value::makeEngine ids; 0 is the invalid value. Ids start
 // above the range legacy ActionRuntime effect tags and small talents use, so an
 // old value can never read as a store record. Records are not collected: they
-// live for the session, which is a known limit until the effects wave.
+// live for the session, a known limit.
 class EngineStore {
 public:
     std::int64_t add(EngineRecord record);
@@ -125,8 +123,6 @@ private:
     std::map<std::int64_t, EngineRecord> records_;
     std::int64_t next_ = 0x10000;
 };
-
-// ---- actors ----------------------------------------------------------------
 
 enum class ActorActionKind {
     DoCommand,
@@ -285,15 +281,11 @@ struct ActorState {
 // action is over without arriving.
 enum class ActorStep { Arrived, Moving, Blocked, Aborted };
 
-// ---- events ----------------------------------------------------------------
-
 struct ScriptEvent {
     std::uint32_t target = script::kObjectInvalid;
     std::string hook;
     ScriptContext context;
 };
-
-// ---- journal ---------------------------------------------------------------
 
 struct JournalEntryRecord {
     bool end = false;
@@ -308,8 +300,6 @@ struct JournalCategory {
     std::uint32_t nameStrref = UINT32_MAX; // the quest's title in the journal screen
     std::map<std::int32_t, JournalEntryRecord> entries;
 };
-
-// ---- module persistence ----------------------------------------------------
 
 struct EntitySnapshot {
     std::size_t index = 0;
@@ -381,8 +371,6 @@ struct LoadedWorldState {
 // One key=value save line. Returns false when the key is not world state.
 bool parseWorldStateLine(const std::string& key, const std::string& value, LoadedWorldState& out);
 
-// ---- the action table ------------------------------------------------------
-
 struct ActionCall;
 using ActionHandler = std::optional<std::vector<script::Value>> (*)(ActionCall&);
 
@@ -403,8 +391,7 @@ private:
     std::array<ActionHandler, kScriptActionCount> handlers_{};
 };
 
-// One register function per family file. Each file is the only one its owner
-// edits, so adding a handler is a one-line add() in that file.
+// One register function per family file; adding a handler is a one-line add() in that file.
 void registerObjectActions(HandlerTable& table);
 void registerEffectActions(HandlerTable& table);
 void registerActorActions(HandlerTable& table);
@@ -558,7 +545,7 @@ struct ScriptApi {
     kotor::Install& install() const;
 };
 
-// ---- world state (ScriptWorldState.cpp) ------------------------------------
+// World state (ScriptWorldState.cpp).
 
 // SetGlobalFadeOut / SetGlobalFadeIn: the renderer reads opacity() each frame.
 struct FadeState {
@@ -620,11 +607,11 @@ int runMiniGame3DFamilyTest(GameSession& game);
 void tickActors(ScriptApi api, float dt);
 void tickEvents(ScriptApi api);
 void tickHeartbeats(ScriptApi api, float dt);
-// A save-game load: every creature starts its heartbeat and perception clocks now instead of acting at once.
+// A save-game load: every creature's heartbeat and perception clocks start here, so none acts at once.
 void primeLoadedCreatureClocks(ScriptApi api);
 void tickPerception(ScriptApi api, float dt);
 
-// ---- combat and effects (ScriptCombat.cpp, ScriptEffects.cpp) ---------------
+// Combat and effects (ScriptCombat.cpp, ScriptEffects.cpp).
 
 // ActorActionKind::Attack and CastSpell, run from the actor's queue. Both return
 // what runFrontAction returns: true when another action may run this tick.
@@ -685,14 +672,14 @@ struct AcEffectBonus {
 };
 AcEffectBonus acEffectBonus(ScriptApi api, std::uint32_t object, std::int32_t attackerRace,
                             std::int32_t attackerAlignment);
-// Retail 004dde40 / 004dde80 (EffectTemporaryForcePoints, type 91) add to and take from a second Force point
-// pool (stats +0x126) that counts in the current total and is spent first (005a55c0).
 // Retail +0x8ed (005b4880 IsDebilitated reads it): the highest SetState value among the held disabling
 // effects (004e1c20), 0 when none. 1 confused, 2 frightened, 3 droid stun, 4 stunned, 5 paralyzed, 6 asleep,
 // 7 choked, 8 horrified, 10 whirlwind.
 std::int32_t heldCreatureState(ScriptApi api, std::uint32_t object);
 // Does the creature (PC sheet or UTC feat list) know feat.2da row `feat`?
 bool creatureKnowsFeat(ScriptApi api, std::uint32_t object, std::int32_t feat);
+// Retail 004dde40 / 004dde80 (EffectTemporaryForcePoints, type 91) add to and take from a second Force point
+// pool (stats +0x126) that counts in the current total and is spent first (005a55c0).
 std::int32_t temporaryForce(ScriptApi api, std::uint32_t object);
 std::int32_t spendTemporaryForce(ScriptApi api, std::uint32_t object, std::int32_t amount);
 // A saving throw as CombatOps rolls it (ScriptCombat.cpp): nonzero on a pass or an immunity return.
@@ -705,7 +692,7 @@ void applyEffectRecord(ScriptApi api, std::int32_t durationType, std::int64_t id
 // The combat family gate, behind --family-test combat.
 int runCombatFamilyTest(GameSession& game);
 
-// ---- ending and presentation (ScriptWorldState.cpp) -------------------------
+// Ending and presentation (ScriptWorldState.cpp).
 
 // EndGame and the credits panel. retail client fields: +0x1a8 pending, +0x374
 // timer, +0x1ac show GUI; +0x4b8 credits active (00535570, 00602eb0, 005f4c60).
@@ -767,7 +754,7 @@ struct PresentationState {
 void tickEnding(ScriptApi api, float dt);
 // The ending gate, behind --family-test endgame.
 int runEndgameFamilyTest(GameSession& game);
-// The gate for the last shipped-script actions, behind --family-test actions.
+// The gate for the remaining shipped-script actions, behind --family-test actions.
 int runRemainingActionsFamilyTest(GameSession& game);
 // The UI-facing options and script actions (ScriptUi.cpp): --family-test ui.
 int runUiFamilyTest(GameSession& game);
@@ -781,8 +768,6 @@ int runEffectsFamilyTest(GameSession& game);
 // --action-coverage: per-action handler status. Returns 0 when every action a shipped
 // script uses has a handler or a documented no-op.
 int runActionCoverage(GameSession& game, const std::string& corpusDir, const std::string& outPath);
-
-// ---- session state ---------------------------------------------------------
 
 struct WorldSim {
     WorldSim();

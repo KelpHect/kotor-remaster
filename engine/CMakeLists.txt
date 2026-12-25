@@ -33,9 +33,7 @@ endif()
 
 include(cmake/Dependencies.cmake)
 
-# ---------------------------------------------------------------------------
 # First-party warning/toolchain interface
-# ---------------------------------------------------------------------------
 add_library(kotor_engine_options INTERFACE)
 target_compile_features(kotor_engine_options INTERFACE cxx_std_23)
 if(UNIX AND NOT APPLE)
@@ -58,9 +56,7 @@ else()
 endif()
 include(cmake/Strict.cmake)
 
-# ---------------------------------------------------------------------------
 # ImGui 1.93.0 (no upstream CMakeLists; compile the core and pinned backends)
-# ---------------------------------------------------------------------------
 add_library(kotor_imgui STATIC
     ${imgui_SOURCE_DIR}/imgui.cpp
     ${imgui_SOURCE_DIR}/imgui_draw.cpp
@@ -83,9 +79,7 @@ if(MSVC)
     target_compile_options(kotor_imgui PRIVATE /W3)
 endif()
 
-# ---------------------------------------------------------------------------
 # dr_mp3 (public domain/MIT-0): MP3 stream decode for KotOR audio.
-# ---------------------------------------------------------------------------
 add_library(kotor_dr_mp3 STATIC third_party/dr_libs/dr_mp3_impl.cpp)
 target_include_directories(kotor_dr_mp3 PUBLIC third_party/dr_libs)
 if(MSVC)
@@ -94,10 +88,7 @@ else()
     target_compile_options(kotor_dr_mp3 PRIVATE -w)
 endif()
 
-# ---------------------------------------------------------------------------
 # KotOR data layer: archives, GFF, geometry, textures, scene construction.
-# This is engine code, not a Python tool; the research tools remain oracles.
-# ---------------------------------------------------------------------------
 add_library(kotor_data STATIC
     src/kotor/MiniGameData.cpp
     src/kotor/Archive.cpp
@@ -138,9 +129,7 @@ if(TARGET kotor_ffmpeg)
     target_link_libraries(kotor_data PUBLIC kotor_ffmpeg)
 endif()
 
-# ---------------------------------------------------------------------------
 # Audio: WAV/MP3 decode, deterministic buses and EAX-style reverb.
-# ---------------------------------------------------------------------------
 add_library(kotor_audio STATIC
     src/audio/Audio.cpp
     src/audio/AudioReference.cpp
@@ -152,9 +141,7 @@ target_precompile_headers(kotor_audio PRIVATE ${KOTOR_PCH_STD} "${CMAKE_CURRENT_
 target_link_libraries(kotor_audio PUBLIC kotor_engine_options kotor_data kotor_dr_mp3
                                               SDL3::SDL3-static)
 
-# ---------------------------------------------------------------------------
 # Script runtime: native NCS VM, generated action table and action model.
-# ---------------------------------------------------------------------------
 add_library(kotor_script STATIC
     src/script/ActionTable.cpp
     src/script/ActionRuntime.cpp
@@ -167,9 +154,7 @@ target_include_directories(kotor_script PUBLIC src)
 target_precompile_headers(kotor_script PRIVATE ${KOTOR_PCH_STD})
 target_link_libraries(kotor_script PUBLIC kotor_engine_options)
 
-# ---------------------------------------------------------------------------
 # Engine executable: both GPU backends are built; selection is runtime.
-# ---------------------------------------------------------------------------
 add_executable(kotor_engine
     src/main.cpp
     src/app/Application.cpp
@@ -354,10 +339,8 @@ add_custom_command(TARGET kotor_engine POST_BUILD
             ${CMAKE_BINARY_DIR}/shaders
     COMMENT "Copying scene shaders")
 
-# ---------------------------------------------------------------------------
 # Launcher: install detection and validation (no SDL), options model, and the ImGui window.
 # Reads the user's install, never writes to it (ADR 0003).
-# ---------------------------------------------------------------------------
 add_library(kotor_launcher_core STATIC
     src/launcher/InstallDetect.cpp
     src/launcher/LauncherConfig.cpp)
@@ -374,9 +357,7 @@ if(WIN32)
     target_link_libraries(kotor_launcher PRIVATE opengl32)
 endif()
 
-# ---------------------------------------------------------------------------
 # Tests (headless; no GPU required)
-# ---------------------------------------------------------------------------
 if(KOTOR_ENGINE_BUILD_TESTS)
     enable_testing()
     add_executable(kotor_launcher_tests tests/test_launcher.cpp)
@@ -426,7 +407,7 @@ if(KOTOR_ENGINE_BUILD_TESTS)
     set_tests_properties(smoke_imgui_selftest PROPERTIES TIMEOUT 30)
 
     # Formatting and lint on the lines this branch changed (not the whole tree), against the merge-base with
-    # lane/integration. Skipped (exit 77) when clang-format or ruff is not installed. Run: ctest -L format
+    # lane/integration, else master. Skipped (exit 77) when clang-format or ruff is not installed. Run: ctest -L format
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         add_test(NAME format_changed_lines
@@ -567,14 +548,14 @@ if(KOTOR_ENGINE_BUILD_TESTS)
         kotor_add_save_walk(kotor_walk_taris_escape taris_escape.walk "K1_TarisSaves_2of2/000158 - Game157" 1200)
         # Manaan, save by save (My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin): each walk ends where the next save starts.
         kotor_add_save_walk(kotor_walk_manaan_a manaan_a.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000235 - Game234" 1200)
-        # Gap: saves 256-320 are Tatooine and Kashyyyk (other lanes). Save 321 is the return to Ahto City.
+        # Gap: saves 256-320 are Tatooine and Kashyyyk. Save 321 is the return to Ahto City.
         kotor_add_save_walk(kotor_walk_manaan_b manaan_b.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000321 - Game320" 1200)
         # Gap: save 321 to 325 enters the Sith base with no w_sithkey (retail needs it; the saves jump).
         kotor_add_save_walk(kotor_walk_manaan_c manaan_c.walk "My kotor saves 1.1/3. Manaan, tatooine, kashyyk and Yavin/000325 - Game324" 1200)
         # The same walk under null and under Vulkan (a hidden window) must leave equal state traces.
         find_package(Python3 COMPONENTS Interpreter QUIET)
-        # A key=value in a walk step that the driver does not parse as an option used to be dropped silently
-        # (fight kills=3 required one kill, fight heal=50 never healed).
+        # A key=value in a walk step that the driver does not parse as an option is silently ignored
+        # (an unparsed kills=3 requires one kill, an unparsed heal=50 never heals).
         if(Python3_Interpreter_FOUND)
             add_test(NAME kotor_walk_options
                      COMMAND ${Python3_EXECUTABLE} -I "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_walk_options.py")
@@ -718,7 +699,7 @@ if(KOTOR_ENGINE_BUILD_TESTS)
                                  PASS_REGULAR_EXPRESSION "shadow probe: frame [0-9]+ covered [1-9][0-9]* of"
                                  FAIL_REGULAR_EXPRESSION "\\[ERROR\\]")
         endforeach()
-        # The GL pixel format is fixed at window creation: asking later left a 16-bit depth buffer.
+        # The GL pixel format is fixed at window creation: asking later leaves a 16-bit depth buffer.
         add_test(NAME kotor_gl_depth_bits
                  COMMAND kotor_engine --opengl --no-fallback --module end_m01aa --frames 3 --no-movies)
         set_tests_properties(kotor_gl_depth_bits PROPERTIES TIMEOUT 120
@@ -968,9 +949,6 @@ if(KOTOR_ENGINE_BUILD_TESTS)
                          --saves-dir "${CMAKE_BINARY_DIR}/chargen_preview/vulkan/saves" --settings-file "${CMAKE_BINARY_DIR}/chargen_preview/vulkan/settings.ini")
         set_tests_properties(kotor_chargen_preview_vulkan
                              PROPERTIES ENVIRONMENT "KOTOR_INSTALL=${KOTOR_TEST_INSTALL}" TIMEOUT 300)
-        # Pixel gate for texture wrap: a shipped room triangle whose UVs run past 1 is drawn
-        # with a probe texture under each wrap setting and the frame is measured. Needs a
-        # real GL / Vulkan device; fails (never skips) when the backend cannot start.
         # Leak gate: sustained growth per cycle after warm-up, this process only (app/Soak.h).
         set(KOTOR_SOAK_ARGS --module tar_m03aa --fixed-dt 0.0166667 --no-audio
             --soak-modules danm13,kas_m25aa,sta_m45aa,end_m01aa
@@ -980,6 +958,9 @@ if(KOTOR_ENGINE_BUILD_TESTS)
         add_test(NAME kotor_soak_ui COMMAND kotor_engine ${KOTOR_SOAK_ARGS} --soak ui --gui-screen mainmenu --null --headless)
         set_tests_properties(kotor_soak_idle kotor_soak_modules kotor_soak_ui
                              PROPERTIES ENVIRONMENT "KOTOR_INSTALL=${KOTOR_TEST_INSTALL}" TIMEOUT 600)
+        # Pixel gate for texture wrap: a shipped room triangle whose UVs run past 1 is drawn
+        # with a probe texture under each wrap setting and the frame is measured. Needs a
+        # real GL / Vulkan device; fails (never skips) when the backend cannot start.
         foreach(backend gl vulkan)
             add_test(NAME kotor_texture_wrap_${backend}
                      COMMAND kotor_engine --saves-dir "${CMAKE_BINARY_DIR}/test_profile/kotor_texture_wrap_${backend}/saves" --settings-file "${CMAKE_BINARY_DIR}/test_profile/kotor_texture_wrap_${backend}/settings.ini"
@@ -1066,9 +1047,6 @@ if(KOTOR_ENGINE_BUILD_TESTS)
         if(EXISTS "${KOTOR2_TEST_INSTALL}/swkotor2.exe")
             set_tests_properties(kotor_profile_k2 PROPERTIES TIMEOUT 30)
         endif()
-        # Native VM parity against the verified Python oracle. The corpus and
-        # oracles live under artifacts/ (not shipped); skip the test when a
-        # checkout has no research artifacts.
         find_package(Python3 COMPONENTS Interpreter QUIET)
         if(Python3_Interpreter_FOUND)
             add_test(NAME kotor_original_save_validate_create
@@ -1091,6 +1069,9 @@ if(KOTOR_ENGINE_BUILD_TESTS)
                                      DEPENDS kotor_original_save_party_roundtrip TIMEOUT 120)
             endif()
         endif()
+        # Native VM parity against the verified Python oracle. The corpus and
+        # oracles live under artifacts/ (not shipped); skip the test when a
+        # checkout has no research artifacts.
         set(KOTOR_VM_CORPUS "${CMAKE_SOURCE_DIR}/../artifacts/lanes/04-ncs/extracted/unique")
         set(KOTOR_VM_DEFAULT_ORACLE "${CMAKE_SOURCE_DIR}/../artifacts/lanes/s6-01-vm/default_oracle_s6.json")
         if(EXISTS "${KOTOR_VM_CORPUS}")
@@ -1121,7 +1102,7 @@ if(KOTOR_ENGINE_BUILD_TESTS)
                              --saves-dir "${CMAKE_BINARY_DIR}/backend_parity/saves"
                              --settings-file "${CMAKE_BINARY_DIR}/backend_parity/settings.ini")
             set_tests_properties(kotor_backend_parity_vulkan PROPERTIES TIMEOUT 600)
-            # Remaster rm-post gate (S16-01, S16-03): per feature on/off/fallback/resize readback on a hidden
+            # Remaster post-processing gate: per feature on/off/fallback/resize readback on a hidden
             # Vulkan window, Classic bytes unchanged, validation clean. Fails when Vulkan cannot start.
             add_test(NAME kotor_remaster_post_vulkan
                      COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_remaster_post.py

@@ -85,8 +85,6 @@ float distance2(kotor::Vec3 a, kotor::Vec3 b)
 
 } // namespace
 
-// ---- GameSession: keys, skills, doors --------------------------------------
-
 bool GameSession::playerHasKey(const std::string& keyTag)
 {
     if (keyTag.empty()) {
@@ -341,8 +339,6 @@ bool GameSession::bashDoor(std::size_t index)
     }
     return true;
 }
-
-// ---- GameSession: traps -----------------------------------------------------
 
 void GameSession::springTrap(std::size_t index, std::uint32_t victim)
 {
@@ -628,8 +624,6 @@ bool GameSession::recoverTrap(std::size_t index)
     return true;
 }
 
-// ---- GameSession: click handling -------------------------------------------
-
 UseOutcome GameSession::useObject(std::size_t index)
 {
     return useObjectImpl(index, true);
@@ -741,8 +735,6 @@ UseOutcome GameSession::useObjectImpl(std::size_t index, bool checkReach)
     }
     return UseOutcome::Used;
 }
-
-// ---- GameSession: control, tokens, factions, galaxy map ---------------------
 
 bool GameSession::controlLocked() const
 {
@@ -1079,8 +1071,6 @@ bool GameSession::mapRevealed(kotor::Vec3 point) const
     }
     return false;
 }
-
-// ---- GameSession: encounters ------------------------------------------------
 
 namespace {
 
@@ -1538,8 +1528,6 @@ void GameSession::updateEncounterVolumes(float dt)
     }
 }
 
-// ---- action handlers --------------------------------------------------------
-
 namespace {
 
 int factionOf(const ScriptApi& api, std::uint32_t object)
@@ -1568,7 +1556,6 @@ kotor::Entity* entityOf(ActionCall& call, std::size_t arg, std::size_t* indexOut
     return index == kNone ? nullptr : &api.scene().entities[index];
 }
 
-// ---- listening and speech
 Cells setListening(ActionCall& call)
 {
     WorldSim& sim = call.api().sim();
@@ -1652,7 +1639,6 @@ Cells speakString(ActionCall& call)
     return ActionCall::none();
 }
 
-// ---- factions
 Cells changeToStandardFaction(ActionCall& call)
 {
     call.session.setObjectFaction(call.objectArg(0), static_cast<int>(call.intArg(1)));
@@ -1722,7 +1708,6 @@ Cells getIsNeutral(ActionCall& call)
     return ActionCall::retInt(!FactionSystem::hostileStanding(value) && value < 90 ? 1 : 0);
 }
 
-// ---- locks, doors, plot
 Cells setLocked(ActionCall& call)
 {
     // retail 00543240: stores the flag on the door (+0x2c4) or placeable (+0x260), nothing else.
@@ -1834,7 +1819,6 @@ Cells getTransitionTarget(ActionCall& call)
     return ActionCall::retObject(call.session.objectForTag(entity->linkedTo));
 }
 
-// ---- traps
 Cells isTrapped(ActionCall& call)
 {
     const kotor::Entity* entity = entityOf(call, 0);
@@ -1894,7 +1878,6 @@ Cells nearestTrap(ActionCall& call)
     return ActionCall::retObject(found == kNone ? script::kObjectInvalid : api.objectFor(found));
 }
 
-// ---- encounters
 std::size_t encounterOf(ActionCall& call, std::size_t arg)
 {
     ScriptApi api = call.api();
@@ -1973,7 +1956,6 @@ Cells getIsEncounterCreature(ActionCall& call)
     return ActionCall::retInt(0);
 }
 
-// ---- cinematic and UI state
 FadeState startFade(ActionCall& call, FadeState::Mode mode)
 {
     FadeState fade;
@@ -2091,7 +2073,6 @@ Cells faceObjectAwayFrom(ActionCall& call)
     return ActionCall::none();
 }
 
-// ---- map
 Cells revealMap(ActionCall& call)
 {
     ScriptApi api = call.api();
@@ -2124,7 +2105,6 @@ Cells setMapPinEnabled(ActionCall& call)
     return ActionCall::none();
 }
 
-// ---- galaxy map
 bool validPlanet(std::int64_t planet)
 {
     return planet >= 0 && static_cast<std::size_t>(planet) < kPlanetSlots;
@@ -2170,8 +2150,6 @@ Cells getSelectedPlanet(ActionCall& call)
 {
     return ActionCall::retInt(call.api().sim().galaxy.selected);
 }
-
-// ---- the ending ------------------------------------------------------------
 
 constexpr float kEndGamePanelSeconds = 5.0f;   // retail 00535570
 constexpr float kCreditFadeSeconds = 1.0f;     // retail 0068f790
@@ -2224,8 +2202,6 @@ Cells isCreditSequenceInProgress(ActionCall& call)
 {
     return ActionCall::retInt(call.api().sim().ending.credits ? 1 : 0);
 }
-
-// ---- cinematic and UI requests ----------------------------------------------
 
 // ACT_461 SetDialogPlaceableCamera 00546a80: only while a conversation runs.
 Cells setDialogPlaceableCamera(ActionCall& call)
@@ -2426,8 +2402,6 @@ Cells barkString(ActionCall& call)
     return ActionCall::none();
 }
 
-// ---- sound objects ----------------------------------------------------------
-
 constexpr std::size_t kNoEntity = static_cast<std::size_t>(-1);
 
 std::size_t soundEntity(ActionCall& call, std::size_t arg)
@@ -2451,8 +2425,8 @@ Cells soundObjectFadeAndStop(ActionCall& call)
     return ActionCall::none();
 }
 
-// ACT_124 SoundObjectSetFixedVariance 00543c30. Held: the mixer has no per-source
-// variance, so a read-back through 689 is all it changes.
+// ACT_124 SoundObjectSetFixedVariance 00543c30. Only records the value; registerAmbienceActions, which runs
+// later, replaces this handler with one that changes the sound.
 Cells soundObjectSetFixedVariance(ActionCall& call)
 {
     const std::size_t entity = soundEntity(call, 0);
@@ -2489,8 +2463,6 @@ Cells rumbleNoOp(ActionCall&)
 }
 
 } // namespace
-
-// ---- session accessors for the ending ---------------------------------------
 
 bool GameSession::gameEnded() const { return sim_->ending.ended; }
 bool GameSession::gameOverPanelVisible() const { return sim_->ending.gameOverPanel; }
@@ -2964,11 +2936,9 @@ void registerWorldStateActions(HandlerTable& table)
     table.add(759, noClicksFor);
 }
 
-// ---- per-tick ---------------------------------------------------------------
-
 // The global fade. Retail draws it from the in-game GUI's fade panel (CSWGuiFade::Draw 00624570), which takes
 // its step from the client's own clock every frame and stops only while the fade-override panel is up
-// (0062fad0), so a game pause (the autopause popup) does not freeze it: BLEND's paired retail frames under
+// (0062fad0), so a game pause (the autopause popup) does not freeze it: paired retail frames under
 // the Enemy Sighted popup are fully bright.
 void advanceFade(ScriptApi api, float dt)
 {
@@ -3022,7 +2992,7 @@ void tickWorldState(ScriptApi api, float dt)
 }
 
 
-// ---- family gate: --family-test worldstate ---------------------------------
+// --family-test worldstate.
 //
 // Every assertion is a before/after state check on shipped modules, driven
 // through the script VM (GameSession::action) or the public interaction API.
@@ -3113,7 +3083,7 @@ int runWorldStateFamilyTest(GameSession& game)
     const std::string installPath = game.installPath();
     constexpr std::size_t kMissing = static_cast<std::size_t>(-1);
 
-    // ---- the opening conversation, played the way a player would (module end_m01aa) ----
+    // The opening conversation, played the way a player would (module end_m01aa).
     // Every line is advanced with option 0 and the conversation is never aborted;
     // after it ends on its own it must not start again.
     {
@@ -3169,7 +3139,7 @@ int runWorldStateFamilyTest(GameSession& game)
               "intro_nag_stage_advances_with_progress");
     }
 
-    // ---- fades and control lock (module end_m01aa) ----
+    // Fades and control lock (module end_m01aa).
     {
         settleIntro(game); // the module's own cutscene and entry fade-in finish
         check(!game.fade().active() && game.fade().opacity == 0.0f, "fade_clear_at_start");
@@ -3230,7 +3200,7 @@ int runWorldStateFamilyTest(GameSession& game)
         check(!quiet.controlLocked(), "release_control");
     }
 
-    // ---- factions: a friendly creature becomes an enemy and fights ----
+    // Factions: a friendly creature becomes an enemy and fights.
     {
         const std::size_t trask = game.findEntity("end_bridgerep1");
         check(trask != kMissing, "fixture_creature_present");
@@ -3263,7 +3233,7 @@ int runWorldStateFamilyTest(GameSession& game)
         }
     }
 
-    // ---- locked door, skill and OnFailToOpen (end_m01aa) ----
+    // Locked door, skill and OnFailToOpen (end_m01aa).
     {
         const std::size_t door = game.findEntity("end_door02");
         check(door != kMissing && game.scene().entities[door].locked
@@ -3292,7 +3262,7 @@ int runWorldStateFamilyTest(GameSession& game)
         }
     }
 
-    // ---- galaxy map round trip ----
+    // Galaxy map round trip.
     {
         check(callAction(game, 743, {num(3)}) == 0 && callAction(game, 741, {num(3)}) == 0,
               "planet_off_at_start");
@@ -3311,7 +3281,7 @@ int runWorldStateFamilyTest(GameSession& game)
         check(!game.galaxyPlanetNames().empty(), "planetary_2da_names");
     }
 
-    // ---- map data ----
+    // Map data.
     {
         callAction(game, 515, {{script::Value::makeFloat(1.0), script::Value::makeFloat(2.0),
                                 script::Value::makeFloat(0.0)},
@@ -3320,7 +3290,7 @@ int runWorldStateFamilyTest(GameSession& game)
               "reveal_map_radius");
     }
 
-    // ---- locked transition door (module danm14ad) ----
+    // Locked transition door (module danm14ad).
     {
         GameSession other(installPath, "danm14ad");
         const std::size_t door = other.findEntity("dan14ad_door02");
@@ -3342,7 +3312,7 @@ int runWorldStateFamilyTest(GameSession& game)
         }
     }
 
-    // ---- key door (module korr_m35aa) ----
+    // Key door (module korr_m35aa).
     {
         GameSession other(installPath, "korr_m35aa");
         const std::size_t door = other.findEntity("k35_door_uthar");
@@ -3359,7 +3329,7 @@ int runWorldStateFamilyTest(GameSession& game)
         }
     }
 
-    // ---- skill door, bash and traps (module korr_m37aa) ----
+    // Skill door, bash and traps (module korr_m37aa).
     {
         GameSession other(installPath, "korr_m37aa");
         std::size_t first = kMissing;
@@ -3457,7 +3427,7 @@ int runWorldStateFamilyTest(GameSession& game)
         }
     }
 
-    // ---- encounter budget rules, hand-worked from the decompile (005919e0, 005931d0, 005935d0) ----
+    // Encounter budget rules, hand-worked from the decompile (005919e0, 005931d0, 005935d0).
     {
         const std::array<float, 4> fraction{0.40f, 0.30f, 0.20f, 0.15f};
         const auto approx = [](double a, double b) { return std::fabs(a - b) <= 1e-4 * std::max(1.0, std::fabs(b)); };
@@ -3516,7 +3486,7 @@ int runWorldStateFamilyTest(GameSession& game)
         check(names(capped.build()) == "a,", "encounter_alive_counts_against_max");
     }
 
-    // ---- encounters spawn on entry (module tar_m03ab) ----
+    // Encounters spawn on entry (module tar_m03ab).
     {
         GameSession other(installPath, "tar_m03ab");
         std::int32_t atLoad = 0;
@@ -3591,7 +3561,7 @@ int runWorldStateFamilyTest(GameSession& game)
         }
     }
 
-    // ---- custom tokens in a real dialogue (module lev_m40aa) ----
+    // Custom tokens in a real dialogue (module lev_m40aa).
     {
         GameSession other(installPath, "lev_m40aa");
         // The shipped conversation is bound to the first creature that has none of
@@ -3669,7 +3639,7 @@ int runWorldStateFamilyTest(GameSession& game)
     return ok ? 0 : 10;
 }
 
-// ---- the ending gate: --family-test endgame ---------------------------------
+// --family-test endgame.
 //
 // Runs the shipped ending scripts through the VM in their own modules. sta_m45ad and
 // sta_m45aa lead to STUNT_55a (dark) and STUNT_57 (light). Their areas' heartbeat script
@@ -3696,7 +3666,7 @@ int runEndgameFamilyTest(GameSession& game)
     // first so it cannot stand in front of them.
     const auto settle = [](GameSession& session) { session.endDialogue(); };
 
-    // ---- the light ending, played through its conversation (STUNT_57) ----
+    // The light ending, played through its conversation (STUNT_57).
     {
         GameSession light(installPath, "STUNT_57");
         check(!light.creditsActive() && !light.gameEnded(), "light_starts_clean");
@@ -3744,7 +3714,7 @@ int runEndgameFamilyTest(GameSession& game)
         check(light.elapsedSeconds() == clockAtEnd, "light_world_stopped");
     }
 
-    // ---- the dark ending: movie first, credits after (STUNT_55a) ----
+    // The dark ending: movie first, credits after (STUNT_55a).
     {
         GameSession dark(installPath, "STUNT_55a");
         settle(dark);
@@ -3767,7 +3737,7 @@ int runEndgameFamilyTest(GameSession& game)
         check(dark.gameEnded(), "dark_game_ended_by_heartbeat");
     }
 
-    // ---- a death ending: EndGame(1) shows the panel for five seconds (korr_m39aa) ----
+    // A death ending: EndGame(1) shows the panel for five seconds (korr_m39aa).
     {
         GameSession panel(installPath, "korr_m39aa");
         settle(panel);
@@ -3780,7 +3750,7 @@ int runEndgameFamilyTest(GameSession& game)
         check(panel.gameEnded() && !panel.gameOverPanelVisible(), "panel_then_ended");
     }
 
-    // ---- the party wipe's death sequence: the orbit camera and the game-speed ramp (005f7200, 005f7330, 0063a810) ----
+    // The party wipe's death sequence: the orbit camera and the game-speed ramp (005f7200, 005f7330, 0063a810).
     {
         settle(game);
         game.update(0.05f, InputState{});
@@ -3815,7 +3785,7 @@ int runEndgameFamilyTest(GameSession& game)
     return ok ? 0 : 20;
 }
 
-// ---- the last actions: --family-test actions --------------------------------
+// --family-test actions.
 
 int runRemainingActionsFamilyTest(GameSession& game)
 {
@@ -3948,7 +3918,7 @@ int runRemainingActionsFamilyTest(GameSession& game)
     {
         const kotor::Vec3 before = traskAt();
         as(trask, 20, {});
-        // 00515ac0: each leg waits 3 s first. Old rule: the first leg set off at once.
+        // 00515ac0: each leg waits 3 s first.
         tickFor(game, 2.5f);
         check(gapTo(before) < 0.05f, "random_walk_waits_3s_first_00515ac0");
         tickFor(game, 5.5f);
@@ -4050,8 +4020,6 @@ int runRemainingActionsFamilyTest(GameSession& game)
     logInfo(ok ? "actions family: PASS" : "actions family: FAIL");
     return ok ? 0 : 21;
 }
-
-// ---- --action-coverage ------------------------------------------------------
 
 namespace {
 

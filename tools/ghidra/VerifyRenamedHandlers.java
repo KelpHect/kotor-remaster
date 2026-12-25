@@ -1,11 +1,11 @@
-// Sprint 0 lane 07 independent verification of the FUN_ handler rename pass.
-// Opens the saved lane project read-only, validates every target/action mapping,
+// Independent verification of the FUN_ handler rename pass.
+// Opens the saved project read-only, validates every target/action mapping,
 // renamed comments, decompiled metadata hashes, dispatcher, and baseline retention.
 // Writes coverage.json and verification.json.
 //
 // Usage:
 //   analyzeHeadless <projectDir> kotor -process swkotor.exe -noanalysis -readOnly \
-//     -scriptPath artifacts/lanes/07-ghidra-rename/scripts \
+//     -scriptPath tools/ghidra \
 //     -postScript VerifyRenamedHandlers.java <action_table.json> <baseline_functions.jsonl> \
 //         <renamed_functions.jsonl> <coverage.json> <verification.json> [apply_summary.json]
 // @category KotOR

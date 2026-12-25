@@ -2,7 +2,7 @@
 """Deterministic Classic vs remaster captures, one image per option set, for side-by-side comparisons.
 
 Each shot is a fixed module (or save), a fixed camera, a fixed clock (--fixed-dt, --frames) and a hidden
-Vulkan window; the engine saves the last frame. The same command gives the same bytes (the rm-post gate
+Vulkan window; the engine saves the last frame. The same command gives the same bytes (check_remaster_post.py
 checks this per feature). For every shot the script writes, under --out (never inside the repository or
 the game install):
 

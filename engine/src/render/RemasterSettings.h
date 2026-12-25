@@ -1,6 +1,6 @@
 #pragma once
 
-// Remaster options (Sprint 16/17 and the FSR lanes). Every field defaults to off: with the default
+// Remaster options. Every field defaults to off: with the default
 // struct the renderers take the Classic path unchanged, which stays the bit-identical oracle.
 // Remaster features are Vulkan-only; GL and the null backend ignore these settings.
 //
@@ -46,7 +46,7 @@ enum class RemasterDebugView : std::uint8_t {
     Depth = 3,
 };
 
-// Ray tracing and its raster fallback (lane rm-rt, docs/remaster/raytracing.md). Every feature is off by
+// Ray tracing and its raster fallback (docs/remaster/raytracing.md). Every feature is off by
 // default and runs only inside the remaster frame (enabled). A feature asked for on a device without
 // ray queries falls back: shadows to shadow maps, the others to the Classic look.
 struct RayTracingSettings {
@@ -54,7 +54,7 @@ struct RayTracingSettings {
     bool ao = false;          // remaster.rt_ao / --rt-ao: ambient occlusion
     bool reflections = false; // remaster.rt_reflections / --rt-reflections: mirror rays on environment-mapped surfaces
     bool gi = false;          // remaster.rt_gi / --rt-gi: one-bounce diffuse GI through the radiance cache
-    bool shadowMaps = false;  // remaster.shadow_maps / --shadow-maps: the raster shadow path (S17-01)
+    bool shadowMaps = false;  // remaster.shadow_maps / --shadow-maps: the raster shadow path
     bool forceUnsupported = false; // --rt-unsupported: act as if the device had no ray queries (fallback tests)
     bool stats = false;       // --rt-stats: GPU timestamps of each pass, logged every 60 frames
     // --rt-full-workload (or KOTOR_RT_FULL_WORKLOAD=1): no canary ramp, the heavy features run their full workload
@@ -62,14 +62,14 @@ struct RayTracingSettings {
     bool fullWorkload = false;
     std::string denoiser = "auto"; // remaster.rt_denoiser 0 auto 1 svgf 2 none 3 amd / --rt-denoiser
     int aoRays = 2;           // remaster.rt_ao_rays / --rt-ao-rays: rays per pixel per frame
-    // Ray quality (lane perf, docs/remaster/raytracing.md "Ray quality"): the rays per pixel of GI, rough reflections
+    // Ray quality (docs/remaster/raytracing.md "Ray quality"): the rays per pixel of GI, rough reflections
     // and AO. remaster.rt_quality / --rt-quality base|medium|high|ultra (0..3) pins a level; auto (-1, the default)
     // starts at base and steps up while the measured GPU frame stays within remaster.rt_budget_ms / --rt-budget-ms
     // (default 16.7: 60 fps), and back down past it. Runs with --fixed-dt (deterministic captures, tests) stay at base
     // unless a level is pinned.
     int quality = -1;
     float budgetMs = 16.7f;
-    // GI ray pooling (lane perf, docs/remaster/raytracing.md "GI ray pooling"): from 4 GI rays a pixel up, each pixel
+    // GI ray pooling (docs/remaster/raytracing.md "GI ray pooling"): from 4 GI rays a pixel up, each pixel
     // traces a quarter and shares its 2x2 block's. remaster.rt_gi_pool / --rt-gi-pool: -1 auto (the default: pooled
     // while the GI pass takes over 42 % of the GPU frame, back once it would take under 38 %), 0 off, 1 on.
     int giPool = -1;
@@ -85,7 +85,7 @@ struct RayTracingSettings {
     // surface glows. KotOR also uses small values as a light floor on walls; those do not cast light.
     float emissiveThreshold = 0.5f;
 
-    // ---- path tracing and caustics (lane rm-pt, docs/remaster/pathtracing.md) ----------------------
+    // Path tracing and caustics (docs/remaster/pathtracing.md).
     bool pathTracing = false;  // remaster.pt / --pt: the path tracer replaces the raster lighting of the 3D scene
     bool ptReference = false;  // remaster.pt_reference / --pt-reference: offline reference, accumulates while still
     bool caustics = false;     // remaster.rt_caustics / --rt-caustics: caustics through and off water and glass
@@ -107,7 +107,6 @@ struct RemasterSettings {
     // Master switch. Off: Classic, nothing below applies.
     bool enabled = false;
 
-    // ---- frame foundation (rm-frame) ----------------------------------------------------------
     RemasterUpscaler upscaler = RemasterUpscaler::Fsr;
     RemasterQuality quality = RemasterQuality::Quality;
     float renderScale = 1.0f;  // Custom quality / Bilinear: render size = output size * scale (0.25..1)
@@ -115,7 +114,7 @@ struct RemasterSettings {
     // Sub-pixel camera jitter. Auto: on whenever a temporal upscaler runs.
     bool jitter = true;
     // Motion vectors for every moving thing. Written whenever the remaster path runs (FSR, frame
-    // generation and the later lanes read them); the flag exists to measure their cost.
+    // generation and later passes read them); the flag exists to measure their cost.
     bool motionVectors = true;
     // Frame generation (FSR FG through the FSR swapchain); presentation only, never the simulation.
     bool frameGeneration = false;
@@ -123,7 +122,6 @@ struct RemasterSettings {
     // and generated) go to this folder with their present timestamps (fg_frames.csv).
     std::filesystem::path fgRecord;
     int fgRecordFrames = 24;
-    // ---- presentation (S16-02) -------------------------------------------------------------------
     // Presentation frame cap that replaces the Classic default (60) when > 0; 0 keeps the default.
     // The simulation clock is untouched: see docs/remaster/frame.md "HFR".
     int presentFps = 0;
@@ -131,8 +129,7 @@ struct RemasterSettings {
     // pillarbox on, cutscene/dialogue cameras keep retail's 4:3 framing inside black side bars.
     bool cinematicPillarbox = false;
 
-    // ---- HDR display output (rm-frame) --------------------------------------------------------------
-    // Needs Windows HDR on for the monitor; without an HDR swapchain format the frame stays SDR.
+    // HDR display output. Needs Windows HDR on for the monitor; without an HDR swapchain format the frame stays SDR.
     RemasterHdr hdr = RemasterHdr::Off;
     float hdrPaperWhite = 200.0f; // nits: UI, HUD, movies and the scene's SDR white (never the peak)
     float hdrPeak = 0.0f;         // nits: 0 = the peak the monitor reports (IDXGIOutput6::GetDesc1)
@@ -143,16 +140,15 @@ struct RemasterSettings {
 
     RemasterDebugView debugView = RemasterDebugView::None;
 
-    // ---- surface materials (lane materials, docs/remaster/materials.md) ---------------------------
+    // Surface materials (docs/remaster/materials.md).
     // remaster.materials / --remaster-materials <file>: the user's per-texture overrides (JSON, kept outside
     // the install and the repository). The table itself is always built in the remaster frame.
     std::filesystem::path materials;
     // remaster.debug_materials / --remaster-debug-materials: colour the scene by surface class (tests).
     bool debugMaterials = false;
 
-    // ---- ray tracing (rm-rt) -----------------------------------------------------------------------
     RayTracingSettings rayTracing;
-    // ---- image quality (rm-post: S16-01, S16-03, S16-04; docs/evidence/s16) -----------------------
+    // Image quality (docs/evidence/s16).
     // These three change the world pass itself, so they also work in the Classic frame (enabled off);
     // each is opt-in on its own. MSAA applies to the Classic frame only: the remaster frame's
     // anti-aliasing is its upscaler (FSR native AA at scale 1).
@@ -180,7 +176,7 @@ struct RemasterSettings {
     // Tests: behave as a device without these features ("msaa,anisotropy,ao,bloom,tonemap").
     std::string postFallback;
 
-    // ---- per-scene lighting and atmosphere (lane atmos, docs/remaster/atmosphere.md) ------------------------
+    // Per-scene lighting and atmosphere (docs/remaster/atmosphere.md).
     // remaster.scene_light / --remaster-scene-light: a scene light file (kotor/SceneLight.h) for every module;
     // remaster.scene_light_dir / --remaster-scene-light-dir: <dir>/<module>.json, preferred when it exists.
     // Our own authored files, never game data. Applied only while the remaster frame runs.
@@ -190,7 +186,7 @@ struct RemasterSettings {
     // the sun shadow map, temporal accumulation, composite before the tone map and the upscaler). A scene light
     // file can turn it on or off for its scene.
     bool volumetrics = false;
-    // remaster.culling / --remaster-no-culling (lane perf): view culling of the remaster's raster views (render/Culling.h:
+    // remaster.culling / --remaster-no-culling: view culling of the remaster's raster views (render/Culling.h:
     // the main view, G-buffer and mirror layers, haze depth, relight cascades, sun shadow). On by default; it never
     // drops what could reach a pixel, so the frame is the same with it off (A/B timing).
     bool culling = true;

@@ -241,7 +241,7 @@ public:
     // Called with the destination module just before update() loads it: the application
     // shows the loading screen there (the load itself blocks the frame loop).
     void setModuleLoadHook(std::function<void(const std::string&)> hook) { moduleLoadHook_ = std::move(hook); }
-    // --state-trace: null (the default) costs one pointer test at each of the three hook sites.
+    // --state-trace: null (the default) costs one pointer test at each hook site.
     void setStateTrace(StateTrace* trace) { stateTrace_ = trace; }
     // A combat round started for `owner` (the attack-round entry of the combat system).
     void traceRound(std::int32_t number, std::uint32_t owner, bool ended = false);
@@ -251,7 +251,7 @@ public:
     // the saved player/party/inventory/globals and overlays the saved GIT
     // object state; the writer emits a complete original slot.
     // asPlayer: play the loaded game as the PC (avatar and follow camera) before the module start
-    // scripts run, so a conversation they start finds the PLAYER (WALK_DIFFS W29/W38).
+    // scripts run, so a conversation they start finds the PLAYER.
     bool loadOriginalSave(const std::filesystem::path& folder, bool asPlayer = false);
     bool saveOriginalSave(const std::filesystem::path& folder,
                           const std::string& saveName = "Engine Save");
@@ -584,7 +584,7 @@ public:
     // The creature the HUD's target block and reticle are on: the combat target, else the client's
     // selected object (CClientExoApp +0x188) while it is a live creature other than the controlled
     // one. 004cf490 (conversation start) writes the conversation owner to +0x188, so the speaker
-    // keeps the block after the conversation (W46). NOT TRACED: the other writers of +0x188
+    // keeps the block after the conversation. NOT TRACED: the other writers of +0x188
     // (mouse pick, Tab cycling) and what clears it.
     std::uint32_t hudTarget() const;
     // CSWCCreatureStats::GetCanUseSkill(6): Security is a trained-only skill, so it takes a rank.
@@ -592,8 +592,8 @@ public:
     // CSWSCreatureStats::GetCanUseSkill(1), the test 00691f00 makes before offering a mine's actions: Demolitions is trained only.
     bool canUseDemolitions() const { return skillRank("demolitions") > 0; }
     // The HUD's mine actions on a detected mine (CSWCTrigger target actions 00691f00): false Disable Mine (action 0x3f4,
-    // callback 00691900), true Recover Mine (action 0x402, callback 00691950). The recover path lands with the
-    // ActionUseSkill Demolitions subskill 101 of lane/fx-combatai (recoverTrap, 00518c40); until merged it is refused.
+    // callback 00691900), true Recover Mine (action 0x402, callback 00691950). Recover is refused here, although
+    // recoverTrap (ActionUseSkill Demolitions subskill 101, 00518c40) exists.
     bool useMineAction(std::size_t entityIndex, bool recover);
     std::string hudTargetName() const;
     float hudTargetHealthRatio() const;
@@ -713,7 +713,7 @@ public:
     void takeAllLoot();
     // Closing a container fires its OnClosed script; remaining loot stays in it.
     void closeLoot();
-    // W038: the destroy event a dead non-party creature gets (004e0e2e), and its body bag (004ce220).
+    // The destroy event a dead non-party creature gets (004e0e2e), and its body bag (004ce220).
     float destroyObjectDelay(const kotor::Entity& creature);
     float fadeDelayOnDeath(const kotor::Entity& creature);
     std::uint32_t spawnBodyBag(std::size_t creatureIndex);
@@ -987,8 +987,8 @@ public:
     void setDisguise(std::optional<std::uint32_t> appearance);
     std::uint32_t baseAppearance() const { return disguiseBase_.value_or(playerAppearance_); }
     std::uint32_t playerAppearance() const { return playerAppearance_; }
-    // The map's pins (retail 00692c70): waypoints with a note that is enabled, by entity index, in
-    // area order. Still different: retail also requires the pin's fog cell to be explored.
+    // The map's pins (retail 00692c70): waypoints with a note that is enabled, on an explored fog cell, by
+    // entity index, in area order.
     std::vector<std::size_t> mapPins() const;
     // The feedback options, by retail's bits of the options word (FrontEnd.h's FeedbackRow).
     std::uint32_t feedbackOptions() const { return feedbackOptions_; }
@@ -1458,7 +1458,7 @@ private:
     bool lastForcePowerSuccess_ = false;
     bool stealthActive_ = false;
     std::uint32_t animationRevision_ = 0;
-    std::vector<kotor::EntityMesh*> posePending_; // updateAnimations: the meshes to pose this frame (lane perf)
+    std::vector<kotor::EntityMesh*> posePending_; // updateAnimations: the meshes to pose this frame
     bool animationEnabled_ = true;
     float footstepTimer_ = 0.0f;
     std::int32_t forceJumpBonus_ = 0;

@@ -222,8 +222,7 @@ int runAudioQualityFamilyTest(GameSession& game)
         return text;
     };
     const std::string dumpDir = environment("KE_AUDIO_DIR");
-    // Proof run: with KE_AUDIO_LEGACY_IMA=1 the IMA ADPCM decoder is put back to its pre-fix
-    // behaviour and this gate is expected to FAIL.
+    // Proof run: KE_AUDIO_LEGACY_IMA=1 forces the legacy IMA ADPCM decoder and this gate is expected to FAIL.
     const bool legacyRun = environment("KE_AUDIO_LEGACY_IMA") == "1";
     audio::setLegacyImaDecodeForTest(legacyRun);
     if (legacyRun) {
@@ -238,7 +237,7 @@ int runAudioQualityFamilyTest(GameSession& game)
         return 31;
     }
 
-    // ---- A. every referenced resource decodes to what FFmpeg decodes -----------------------
+    // A. every referenced resource decodes to what FFmpeg decodes.
     std::map<std::string, std::string> origin;
     const std::set<std::string> names = referencedNames(game, origin);
     ResourceFiles files(game.installPath());
@@ -341,7 +340,7 @@ int runAudioQualityFamilyTest(GameSession& game)
     check(referencedCount >= 600 && decoded >= 2500, "inventory_covers_the_referenced_resources_and_the_install_sweep");
     check(badTotal == 0, "every_resource_decodes_like_the_reference");
 
-    // ---- B. a looped ambient voice through the mixer matches the expected signal ----------------
+    // B. a looped ambient voice through the mixer matches the expected signal.
     // One resource of each shipped format class; gain and pan are applied to the reference.
     const char* probes[] = {"al_en_cantinabed", "al_el_compbed_01", "al_en_rmmtarlrg", "as_an_dantext_01"};
     for (const char* probe : probes) {
@@ -416,7 +415,7 @@ int runAudioQualityFamilyTest(GameSession& game)
         }
     }
 
-    // ---- C. real sessions: the buses carry the source signal and the final mix is clean ----------
+    // C. real sessions: the buses carry the source signal and the final mix is clean.
     // Each module is entered through the game's own loader, ticked for a few seconds (the music and
     // ambient fades finish), then captured for 12 s. The music and ambient buses are read back and
     // compared with the looping source at the voice's own cursor, gain and the equal-power pan; the
@@ -449,9 +448,8 @@ int runAudioQualityFamilyTest(GameSession& game)
     }
     constexpr int kWarmTicks = 90;     // 3 s: the one-second fades are done
     constexpr int kCaptureSeconds = 12;
-    // Each module must hold one area track for the whole capture. tar_m02aa no longer can: its opening
-    // conversation now starts on entry and its node scripts change the music, as in retail, so the
-    // Taris session is the next street.
+    // Each module must hold one area track for the whole capture. Not tar_m02aa: its opening conversation
+    // starts on entry and its node scripts change the music, as in retail.
     for (const std::string module : {"end_m01aa", "tar_m03aa", "danm13"}) {
         if (!game.enterMiniGameModule(module)) {
             logInfo(concat("audioquality: could not enter ", module));
@@ -470,7 +468,7 @@ int runAudioQualityFamilyTest(GameSession& game)
         AreaAmbience& amb = audioSystem.ambience();
         // The world's own events may still be changing the music (end_m01aa: the opening duel starts the battle
         // track and its stinger, then the area track returns). The bus is compared against one voice, so run on
-        // until the music bus has held one voice, the same one, for a second; the checks themselves are unchanged.
+        // until the music bus has held one voice, the same one, for a second.
         {
             constexpr int kSettleTicks = 30;
             constexpr int kSettleLimit = 30 * 60;
@@ -572,7 +570,7 @@ int runAudioQualityFamilyTest(GameSession& game)
         }
     }
 
-    // ---- D. effects and bus: the reverb stays stable on real input, and the mixer survives a game thread ----
+    // D. effects and bus: the reverb stays stable on real input, and the mixer survives a game thread.
     {
         const std::string name = "al_en_rmmtarlrg";
         audio::SoundData decodedProbe;
@@ -683,7 +681,7 @@ int runAudioQualityFamilyTest(GameSession& game)
         }
     }
 
-    // ---- E. the metric itself: the pre-fix IMA decode must be rejected ---------------------------
+    // E. the metric itself: the legacy IMA decode must be rejected.
     if (!legacyRun) {
         const std::string name = "al_en_cantinabed";
         const std::vector<std::uint8_t> bytes = files.bytes(install, name);

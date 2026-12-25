@@ -89,7 +89,7 @@ public:
         // The folder's number ("000007 - Game6" is 7): retail's slot id (+0x1c8), 0 quick, 1 auto.
         int id = -1;
     };
-    // Real listing of the saves folder in directory order (ascending folder name), as retail's
+    // Listing of the saves folder in directory order (ascending folder name), as retail's
     // CSWGuiSaveLoad::PopulateGameList (006cc160) takes it from GetDirectoryList.
     static std::vector<SaveSlot> listSaves(const std::filesystem::path& root);
     const std::vector<SaveSlot>& slots() const { return slots_; }
@@ -137,7 +137,7 @@ private:
     std::string helpScreen_;  // the screen the description list was last filled for
     std::string helpControl_; // the control whose help it holds
     // The options screens open in this run, oldest first, with the control whose help each list
-    // holds: a screen revealed again keeps its text (W08).
+    // holds: a screen revealed again keeps its text.
     std::vector<std::pair<std::string, std::string>> helpStack_;
     std::vector<SaveSlot> slots_;
     bool saveMode_ = false;

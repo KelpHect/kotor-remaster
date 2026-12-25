@@ -17,7 +17,7 @@ Usage:
         --taxonomy artifacts/lanes/ncs-decompiler/cont2/out/residual-taxonomy.json \
         --out-nss artifacts/lanes/s3-live/struct-nss-final \
         --out-json artifacts/lanes/s3-live/unreachable.json \
-        --out-doc docs/recon/39_UNREACHABLE.md
+        --out-doc report.md
 """
 from __future__ import annotations
 

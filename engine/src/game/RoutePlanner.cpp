@@ -623,8 +623,6 @@ void RoomFaces::index()
     }
 }
 
-// ---- the line test -----------------------------------------------------------
-
 LineHit RouteTest::line(Vec3 from, Vec3 to, int fromTri, int* endTri) const
 {
     const int tri = fromTri >= 0 ? fromTri : mesh.locate(from);
@@ -773,8 +771,6 @@ bool RouteTest::stands(Vec3 point) const
     // Dark Jedi). Both go in together.
     return hit == LineHit::Clear || hit == LineHit::Creature;
 }
-
-// ---- the route ---------------------------------------------------------------
 
 void NavMesh::setPlanData(const kotor::Scene& scene, std::vector<SolidObject> solids, std::vector<Waypoint> waypoints)
 {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the lane 05 test suite and write a deterministic results JSON."""
+"""Run the test suite and write a deterministic results JSON."""
 from __future__ import annotations
 
 import json

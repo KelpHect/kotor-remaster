@@ -43,9 +43,7 @@
 
 namespace {
 
-// ---------------------------------------------------------------------------------------------------------------
 // Build-checked addresses (swkotor.exe 0290889e...74e6). `expect` bytes are verified before anything is hooked.
-// ---------------------------------------------------------------------------------------------------------------
 struct Pin {
     const char* name;
     std::uintptr_t address;
@@ -125,9 +123,7 @@ const IatSlot kIatGammaRamp = {0x73d020, "gdi32.dll", "SetDeviceGammaRamp"};
 const IatSlot kIatDrawElements = {0x73d258, "opengl32.dll", "glDrawElements"};
 const IatSlot kIatGetString = {0x73d290, "opengl32.dll", "glGetString"};
 
-// ---------------------------------------------------------------------------------------------------------------
 // Log
-// ---------------------------------------------------------------------------------------------------------------
 FILE* g_log = nullptr;
 volatile std::uint64_t g_frame = 0; // main-loop frames seen (the watchdog reads it from its own thread)
 
@@ -148,9 +144,7 @@ void logf(const char* fmt, ...)
     std::fflush(g_log);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Safe reads
-// ---------------------------------------------------------------------------------------------------------------
 bool readable(const void* p, std::size_t n)
 {
     if (!p) {
@@ -194,9 +188,7 @@ template <class T> bool readValue(std::uintptr_t a, T& out)
     return true;
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Config
-// ---------------------------------------------------------------------------------------------------------------
 struct Step {
     std::string op;
     std::vector<std::string> args;
@@ -344,9 +336,7 @@ bool parseConfig(const char* path)
     return ok;
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Address self-test
-// ---------------------------------------------------------------------------------------------------------------
 bool hexBytes(const char* hex, std::vector<unsigned char>& out)
 {
     out.clear();
@@ -383,9 +373,7 @@ bool selfTest()
     return ok;
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // IAT hooks
-// ---------------------------------------------------------------------------------------------------------------
 bool patchIat(const IatSlot& s, void* hook, void** original)
 {
     HMODULE m = GetModuleHandleA(s.dll); // static imports of swkotor.exe: loaded before this DLL
@@ -427,9 +415,7 @@ Pop_t g_realPop = nullptr;
 SetCursorPos_t g_realSetCursorPos = nullptr;
 GetCursorInfo_t g_realGetCursorInfo = nullptr;
 
-// ---------------------------------------------------------------------------------------------------------------
 // Virtual clock
-// ---------------------------------------------------------------------------------------------------------------
 volatile bool g_vclock = false;
 LARGE_INTEGER g_qpcFreq{};
 std::int64_t g_vQpcBase = 0;
@@ -484,9 +470,7 @@ void startVirtualClock()
     logf("virtual clock ON: qpc base %lld freq %lld, %d fps", now.QuadPart, g_qpcFreq.QuadPart, g_cfg.fps);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Camera
-// ---------------------------------------------------------------------------------------------------------------
 HWND g_hwnd = nullptr; // the game window (first SwapBuffers)
 volatile std::uint32_t g_hideGui = 0; // hide_gui step: skip the in-game GUI render (see redirectInGameGui)
 volatile std::uintptr_t g_perspEsi = 0;
@@ -562,7 +546,7 @@ void __stdcall hkPerspective(double fovy, double aspect, double zNear, double zF
         std::uint32_t vt = 0;
         // GUI 3D views use the same camera class: the main menu's model (fovy 22.7) renders with its own explicit
         // viewport (+492/+496, 0x45c540 `if (this+492 || this+496) sub_459170(...)`) or inside the GUI's 4:3 GL viewport
-        // (aspect 1.3333 with +492/+496 zero, retailcap log 8 Dec). The world camera has no explicit viewport and
+        // (aspect 1.3333 with +492/+496 zero, retailcap log). The world camera has no explicit viewport and
         // takes the whole window, so its aspect (width / height of GL_VIEWPORT, 0x45c540) is the window's.
         std::int32_t vpW = -1, vpH = -1;
         RECT client{};
@@ -612,9 +596,7 @@ __declspec(naked) void hkPerspectiveStub()
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Capture (ffmpeg pipe)
-// ---------------------------------------------------------------------------------------------------------------
 HANDLE g_ffIn = nullptr;
 PROCESS_INFORMATION g_ffProc{};
 std::vector<unsigned char> g_pixels;
@@ -733,11 +715,9 @@ void writeBmp(const std::string& path, const std::vector<unsigned char>& px, int
     std::fclose(f);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Display gamma: retail's brightness is a hardware gamma ramp (0x44d990: ramp[i] = pow(i / 255, g) * 255 per channel,
 // SetDeviceGammaRamp), which would change the screen but not the framebuffer. Logged only, passed through unchanged:
-// in our windowed runs the game never sets it (no log line, runs 8 Dec), so the readback is what the screen shows.
-// ---------------------------------------------------------------------------------------------------------------
+// in our windowed runs the game never sets it (no log line), so the readback is what the screen shows.
 using GammaRamp_t = BOOL(WINAPI*)(HDC, LPVOID);
 GammaRamp_t g_realGammaRamp = nullptr;
 
@@ -813,9 +793,7 @@ BOOL WINAPI hkSetCursorPos(int, int)
     return TRUE; // the game must never move the user's cursor
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Window: keep the game running unfocused, keep the user's input out, deliver synthetic clicks.
-// ---------------------------------------------------------------------------------------------------------------
 WNDPROC g_realWndProc = nullptr;
 POINT g_synthCursor = {8, 8}; // client coordinates of the synthetic mouse
 
@@ -881,9 +859,7 @@ LRESULT CALLBACK hkWndProc(HWND h, UINT m, WPARAM w, LPARAM l)
     return CallWindowProcA(g_realWndProc, h, m, w, l);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Engine calls (main thread only)
-// ---------------------------------------------------------------------------------------------------------------
 struct ExoString {
     char* text;
     std::uint32_t size;
@@ -944,9 +920,7 @@ void runScript(const std::string& resref)
     logf("script %s -> %d", resref.c_str(), rc);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Step machine (end of each main-loop frame)
-// ---------------------------------------------------------------------------------------------------------------
 std::size_t g_step = 0;
 std::uint64_t g_stepFrame = 0; // frames spent in the current step
 int g_ingameStreak = 0;
@@ -1006,7 +980,7 @@ void runSteps()
         nextStep();
     } else if (s.op == "click") {
         // move, press 150 ms later, release 150 ms after that: the menu runs at ~1000+ fps, and a click a few
-        // frames (~3 ms) long was missed now and then (runs manm26ac / end_m01ab 8 Dec: no load screen)
+        // frames (~3 ms) long was missed now and then (runs manm26ac / end_m01ab: no load screen)
         const LPARAM at = MAKELPARAM(static_cast<int>(num(0, 0)), static_cast<int>(num(1, 0)));
         static int phase = 0;
         if (n == 0) {
@@ -1031,7 +1005,7 @@ void runSteps()
     } else if (s.op == "click_until_changed") {
         // click x y and compare a 240x140 patch around the click point (taken after 300 ms of hover, so the hover
         // highlight is not a change) 1.5 s later; retry until it changed (the menu ignores clicks for a while after it
-        // appears, run unk_m41aa 8 Dec), up to N tries (default 20)
+        // appears, run unk_m41aa), up to N tries (default 20)
         static std::vector<unsigned char> before;
         static int tries = 0;
         static int phase = 0;
@@ -1215,7 +1189,7 @@ void runSteps()
 }
 
 // The game's swap call site. Called straight from the game, that is our return address; with another hook in the
-// chain (K1 Modern Driver Compatibility takes the SwapBuffers slot after us and forwards to us, its log 8 Dec:
+// chain (K1 Modern Driver Compatibility takes the SwapBuffers slot after us and forwards to us, its log:
 // "interpose swap_buffers=owned"), the game's return address sits higher up, so a bounded window of the stack is
 // searched for the two known call sites.
 std::uintptr_t gameSwapReturn(std::uintptr_t ret, const void* retSlot)
@@ -1284,9 +1258,7 @@ BOOL WINAPI hkSwap(HDC dc)
     return g_realSwap(dc);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Draw diagnostics (diag_draws=1): read-only GL state checks before each glDrawElements
-// ---------------------------------------------------------------------------------------------------------------
 using DrawElements_t = void(WINAPI*)(GLenum, GLsizei, GLenum, const void*);
 DrawElements_t g_realDrawElements = nullptr;
 using ClientActiveTexture_t = void(WINAPI*)(GLenum);
@@ -1371,9 +1343,7 @@ void WINAPI hkDrawElements(GLenum mode, GLsizei count, GLenum type, const void* 
     g_realDrawElements(mode, count, type, indices);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // GL_EXTENSIONS filter (hide_ext=...): retail picks its render paths from this string (0x436490, substring checks).
-// ---------------------------------------------------------------------------------------------------------------
 using GetString_t = const GLubyte*(WINAPI*)(GLenum);
 GetString_t g_realGetString = nullptr;
 std::string g_extensions;
@@ -1415,9 +1385,7 @@ const GLubyte* WINAPI hkGetString(GLenum name)
     return reinterpret_cast<const GLubyte*>(g_extensions.c_str());
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Display mode validator (in memory only; the exe on disk is never changed)
-// ---------------------------------------------------------------------------------------------------------------
 // Same answers as 0x5f0c60 for every shipped mode, plus the configured one. The window/renderer setup that follows
 // (0x5f1830 -> EnumDisplaySettingsA lookup, 0x403800) takes any size the desktop lists. The GUI constructors that
 // pick resources by size fall back to their 800x600/640x480 assets for widths they do not know (tooltip 0x6277c0
@@ -1432,7 +1400,7 @@ int __stdcall validMode(int w, int h)
 
 // The caller 0x5f0ce0 relies on the original clobbering only EAX: it loads ECX (its this) and EDX (the height
 // pointer) before `call 0x5f0c60` and uses both after it (0x5f0fb8 `mov [edx], 258h`, 0x5f0fd4 `mov eax, [ecx+4C0h]`).
-// A plain C replacement clobbered ECX and faulted at 0x5f0fd4 reading 0xc40 (retailcap log, 8 Dec), so the stub
+// A plain C replacement clobbered ECX and faulted at 0x5f0fd4 reading 0xc40 (retailcap log), so the stub
 // keeps ECX and EDX.
 __declspec(naked) void validModeStub()
 {
@@ -1498,9 +1466,7 @@ bool replaceValidator()
     return true;
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Crash report: log the first access violation in the game (registers and return addresses), never handle it.
-// ---------------------------------------------------------------------------------------------------------------
 LONG CALLBACK crashLogger(EXCEPTION_POINTERS* e)
 {
     static volatile LONG once = 0;
@@ -1537,10 +1503,8 @@ LONG CALLBACK crashLogger(EXCEPTION_POINTERS* e)
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Watchdog: when the main thread finishes no frame for 5 s, log where it is (suspend, read context and stack, resume).
 // Read-only; once per stall. Also logs exceptions other than access violations (first 8), which crashLogger skips.
-// ---------------------------------------------------------------------------------------------------------------
 void logThreadStack(const char* tag, HANDLE th)
 {
     if (SuspendThread(th) == static_cast<DWORD>(-1)) {
@@ -1629,9 +1593,7 @@ LONG CALLBACK exceptionLogger(EXCEPTION_POINTERS* e)
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Install
-// ---------------------------------------------------------------------------------------------------------------
 void install()
 {
     char cfgPath[MAX_PATH] = {};

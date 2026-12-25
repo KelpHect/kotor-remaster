@@ -1,9 +1,7 @@
 #pragma once
 
-// Mutable GFF V3.2 tree and canonical writer. The reader in Gff.cpp stays
-// read-only; SaveGame.cpp uses this tree to patch install templates (copy the
-// module IFO/GIT/ARE, replace the player list, add the save entry point) and
-// to build the PARTYTABLE/GLOBALVARS/savenfo/INVENTORY sidecars.
+// Mutable GFF V3.2 tree and canonical writer, for patching install templates and
+// building the save sidecars. The reader in Gff.cpp stays read-only.
 
 #include "kotor/Formats.h"
 

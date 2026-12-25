@@ -635,7 +635,7 @@ void bindChargenScreen(GuiSystem& gui, ChargenGuiState& state, GameSession& game
         return;
     }
     if (state.active && state.step == 0 && gui.screenName() == "classsel") {
-        // Paired frame cg_class: the slot under the pointer (the first at first) names gender and class,
+        // Paired frame cg_class: the slot under the pointer (the first one at open) names gender and class,
         // and LBL_DESC gives the class's line. dialog.tlk 32109..32111 by what they say (inferred, the
         // table that picks them was not found); the two genders are 32097 and 32099.
         for (int slot = 0; slot < Chargen::kSlotCount; ++slot) {

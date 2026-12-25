@@ -112,7 +112,7 @@ void applyGameplayFields(Entity& entity, const Gff& gff, std::uint32_t root)
 }
 
 // UTC sheet fields behind GetRacialType, GetGender, GetAbilityScore, the class and
-// skill queries. Data only; ScriptObjects.cpp reads it.
+// skill queries.
 void applyCreatureStats(Entity& entity, const Gff& utc, std::uint32_t root)
 {
     CreatureStats& stats = entity.stats;
@@ -404,7 +404,7 @@ std::vector<MdlMeshTriangle> posedHeadTriangles(const EntityMesh& mesh)
 // Retail 00697610 builds "%s%02d" from the row's tex<letter> and the armour's TextureVar (a variation
 // below 1 reads as 1, 0069768c), falling back to 01 when no TGA or TPC has that name; its caller
 // (006984a3 -> 0063c0a0) hands that one name to the whole body model. What retail binds per node
-// (paired/retail/raw/texnames_summary.tsv): a model-type B row draws the rebuilt map on every body
+// (from retail captures): a model-type B row draws the rebuilt map on every body
 // node whatever the model names (N_CommM as appearance 345 draws n_commmd01, N_TwilekM as 269
 // n_twilekmb01); a racetex row draws its racetex on every node (c_khounda02, c_ithorian03 on the eyes
 // too); any other whole-body row keeps the maps its model names (appearance 28 N_SithSoldier03, the
@@ -472,7 +472,7 @@ void buildMesh(Scene& scene, Install& install, std::uint32_t entityIndex,
     for (const auto& [materialName, list] : byTexture) {
         (void)materialName;
         MdlMeshTriangle look = list.front();
-        // A held item is its own model under attachModel and keeps its own maps (RETAIL texnames, tar_m02aa:
+        // A held item is its own model under attachModel and keeps its own maps (retail captures, tar_m02aa:
         // C_DrdWar's w_RptnBlstr_001 node RptBlstr draws w_RptnBlstr_001, not the body's C_DrdWar01).
         if (entityIndex < scene.entities.size() && !attachModel && headMaps.count(normalizeResref(look.texture)) == 0u) {
             applyBodyTexture(install, scene.entities[entityIndex], look.texture);
@@ -485,8 +485,8 @@ void buildMesh(Scene& scene, Install& install, std::uint32_t entityIndex,
         // Skinned draws: 0048d6c0 takes the vertex-program route 0048a520 when 0045fbd0 reports vertex programs, and
         // that route reaches 0046ff70's one-pass 0x14, program 830248: lerp(texel alpha, texel x primary, environment),
         // the reflection unlit. Retail never took it in the captures: 0045fbd0 returned 0 and every skinned draw went
-        // through the CPU route 0048a0d0 and 0046ff70's lit two-pass (RETAIL row 28, armour_state_end.json), so the
-        // reflection is lit like any other: the Endar soldier is matte black, not bronze. See ENGINE_CHOICES item 1.
+        // through the CPU route 0048a0d0 and 0046ff70's lit two-pass (retail captures), so the
+        // reflection is lit like any other: the Endar soldier is matte black, not bronze.
         batch.envReflectionUnlit = false;
         batch.firstIndex = static_cast<std::uint32_t>(mesh.indices.size());
         for (const MdlMeshTriangle& triangle : list) {
@@ -2002,7 +2002,7 @@ ObjectClip objectStateClip(const Entity& entity, const Mdl& model)
 {
     const auto steady = [&](const char* clip) {
         // A pose clip has length 0 and still carries keys (dor_lhr01 closed/opened1/opened2: 4 and 7 controllers), so it
-        // counts as present (doors only); retail shows the closed door in that pose, not the bind pose (retail row 27 frames).
+        // counts as present (doors only); retail shows the closed door in that pose, not the bind pose (retail frames).
         const bool present = entity.kind == EntityKind::Door ? model.animationIndex(clip) >= 0
                                                              : model.animationDuration(clip) > 0.0f;
         return present ? ObjectClip{clip} : ObjectClip{};
@@ -2034,7 +2034,7 @@ ObjectClip objectStateClip(const Entity& entity, const Mdl& model)
         return steady("open"); // retail 00585670: a set Open starts in the open state.
     }
     // Inferred: the state values are not spelled out in retail's reader. The clips the placeables
-    // in each state carry agree (see the worldposes survey): 1 open, 2 close, 3 dead, 4 on, 5 off.
+    // in each state carry agree: 1 open, 2 close, 3 dead, 4 on, 5 off.
     switch (entity.animationState) {
     case 1: return steady("open");
     case 2: return steady("close");

@@ -2,8 +2,8 @@
 """Compare the engine's native NCS VM corpus run with the verified oracle.
 
 This is a verification script only. The engine produces JSONL directly from its
-own decoder/VM; this script diffs it against the Sprint 2 typed-default oracle
-and (optionally) the Sprint 3 functional oracle.
+own decoder/VM; this script diffs it against the typed-default oracle
+and (optionally) the functional oracle.
 
     python engine/scripts/check_vm_corpus.py \
       --engine engine/build/msvc-release/kotor_engine.exe \

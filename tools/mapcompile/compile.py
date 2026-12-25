@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Map compiler CLI (lane s1-03): compile + validate all 117 module pairs.
+"""Map compiler CLI: compile + validate all 117 module pairs.
 
 Read-only against the install.  Verifies the swkotor.exe SHA-256 sentinel
 first and stops on drift.  Writes per-module JSON reports and a summary to
-the lane artifacts dir (gitignored).  Exit code 1 if any area hard-fails.
+the artifacts dir (gitignored).  Exit code 1 if any area hard-fails.
 
 Usage (Git Bash):
   python tools/mapcompile/compile.py [--game-dir E:/SteamLibrary/steamapps/common/swkotor]
@@ -29,7 +29,7 @@ for _p in (_ROOT, _TOOLS):
 
 from mapcompile import BUILD_SHA256, PACKAGE_VERSION  # noqa: E402
 from mapcompile import constants as C  # noqa: E402
-from mapcompile.loader import GameStore, LoadError, load_module  # noqa: E402
+from mapcompile.loader import GameStore, load_module  # noqa: E402
 from mapcompile.validator import validate_module  # noqa: E402
 
 

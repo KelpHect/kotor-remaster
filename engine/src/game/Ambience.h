@@ -31,7 +31,7 @@ std::int32_t gameDayState(GameSession& session, std::int32_t& hour);
 // state go to the audio system, then the audio system is ticked.
 void tickAmbience(GameSession& session, float dt);
 // Script handlers for the audio actions (ids 124, 188, 413-416, 425-436, 558, 559,
-// 567-569, 689-691, 745, 765); registered last so they override older stubs.
+// 567-569, 689-691, 745, 765); registered last so they override earlier handlers for the same ids.
 class HandlerTable;
 void registerAmbienceActions(HandlerTable& table);
 // --family-test ambience.
@@ -54,13 +54,11 @@ public:
     void setListenerRoomScale(float scale);
     void setSeed(std::uint64_t seed) { rngState_ = seed; }
 
-    // ---- time of day ------------------------------------------------------------
     void setTimeOfDay(std::int32_t dayState, std::int32_t hour);
     // Dawn counts as day and dusk as night (retail 0066ae90 and 0068d690 switch on the
     // state this way: 0, 1, 3 are one side, 2 and 4 the other).
     bool isDay() const;
 
-    // ---- music ------------------------------------------------------------------
     // The legacy "play this ambientmusic row now" call: becomes the area track until
     // the next area load.
     bool forceMusicRow(std::int32_t row);
@@ -92,7 +90,6 @@ public:
     // Chosen resref of an ambientmusic row ("resource" column), or empty.
     std::string musicRowResource(std::int32_t row) const;
 
-    // ---- ambient loop -----------------------------------------------------------
     bool forceAmbientRow(std::int32_t row);
     void setAmbientEnabled(bool on);
     bool ambientEnabled() const { return ambientOn_; }
@@ -105,7 +102,6 @@ public:
     int ambientVoice() const { return ambientVoice_; }
     const std::string& ambientResource() const { return ambientResource_; }
 
-    // ---- sound objects ----------------------------------------------------------
     struct SoundObjectInfo {
         bool found = false;
         bool active = false;
@@ -200,7 +196,6 @@ private:
     std::int32_t dayState_ = 1;
     std::int32_t hour_ = 12;
 
-    // music
     MusicState music_;
     bool areaMusicOn_ = true;
     bool battleOn_ = false;
@@ -227,7 +222,6 @@ private:
     int stingerVoice_ = 0;
     std::string stingerResource_;
 
-    // ambient
     bool ambientOn_ = true;
     std::int32_t forcedAmbientRow_ = -1;
     int ambientVoice_ = 0;

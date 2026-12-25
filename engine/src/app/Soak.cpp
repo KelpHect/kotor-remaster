@@ -38,7 +38,7 @@ constexpr int kDefaultModuleCycles = 12;
 constexpr int kDefaultUiCycles = 12;
 // The sound and script caches fill as game time passes and reach their ceiling only after a dozen rounds (the
 // sound cache then trades a few MB between tracks); judged over fewer rounds, that fill reads as a leak.
-// A run of 48 rounds stayed flat at 342 MB (slope 18 KiB per cycle against the unchanged 256 KiB limit).
+// A 48-round run stays flat at 342 MB (18 KiB per cycle, under kModuleHeapLimit).
 constexpr std::size_t kModuleLoadsInRounds = 120; // shared out over at least three rounds
 
 // Gate limits on sustained growth per cycle. Heap bytes are the strict leak measure and follow

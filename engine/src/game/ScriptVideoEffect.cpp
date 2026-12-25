@@ -37,8 +37,7 @@ Cells disableVideoEffect(ActionCall& call)
 
 void registerVideoEffectActions(HandlerTable& table)
 {
-    // Another family may already own a slot (the world-state work touches
-    // DisableVideoEffect); never override it silently.
+    // Another action file may already own a slot; never override it silently.
     if (table.get(508) == nullptr) {
         table.add(508, enableVideoEffect);
     }

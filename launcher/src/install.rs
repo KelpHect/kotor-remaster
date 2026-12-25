@@ -98,7 +98,7 @@ pub fn game_catalog() -> &'static [GameDef] {
                     language_id: 0,
                 }],
             },
-            // Listed so it is detected and named; the engine does not play it yet (Sprint 18).
+            // Listed so it is detected and named; the engine does not play it yet.
             GameDef {
                 id: "kotor2",
                 name: "Knights of the Old Republic II",

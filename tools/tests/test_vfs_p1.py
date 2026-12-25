@@ -1,20 +1,17 @@
-"""Sprint-1 VFS discriminating-asset fixtures (lane s1-05) closing the items
-still marked inferred/open in docs/recon/10_SAVE_VFS.md.
+"""VFS discriminating-asset fixtures for the items marked inferred/open in
+docs/recon/10_SAVE_VFS.md.
 
 Each test builds a synthetic discriminating tree with ``kotor_archive``
-writers and asserts the resolver rule.  Rules already measured in-process on
-2026-10-24 (docs/recon/08_VFS_DYNAMIC.md, ``artifacts/lanes/06-dynamic/
+writers and asserts the resolver rule.  Rules measured in-process
+(docs/recon/08_VFS_DYNAMIC.md, ``artifacts/lanes/06-dynamic/
 vfs-precedence/runs2/``) are pinned here synthetically.  The fresh-module
-area-RIM mount order is no longer open: the shipped mounter at
+area-RIM mount order is closed statically: the shipped mounter at
 ``FUN_004c44d0`` probes ``.mod`` first, then mounts ``MODULES:<mod>_s`` before
 LIPS and the optional ``_a``/``_adx`` RIMs (docs/recon/23 #23-#25).  Only real
-streamwaves audio requests still need lane s1-06 dynamic measurement; that item
+streamwaves audio requests still need dynamic measurement; that item
 is listed in ``OPEN_FOR_S1_06``.
 
-The two resolver defaults that contradicted the 2026-10-24 measurements
-(flat/OS-order directory scan; measured pass-4 order) were fixed in
-``kotor_vfs.py`` by the integrator; the tests below now pin the measured
-defaults:
+The tests below pin the measured ``kotor_vfs.py`` defaults:
 
 * ``DirectoryTable`` defaults to a flat, one-level, OS-order (unsorted) scan
   (08: "Loose directories are flat, one level", ``runs2/enum-dirs-1``).
@@ -31,10 +28,9 @@ from pathlib import Path
 
 import support
 import kotor_archive as ka
-from kotor_vfs import (Vfs, DirectoryTable, ArchiveTable, KeyTable, Pass,
-                       normalize_resref)
+from kotor_vfs import (Vfs, DirectoryTable, ArchiveTable, KeyTable)
 
-# Items that still need lane s1-06 dynamic measurement.  The fresh-module
+# Items that still need dynamic measurement.  The fresh-module
 # area-RIM order was closed statically (docs/recon/23 #23-#25), so only the
 # per-file streamwaves audio request remains.
 OPEN_FOR_S1_06 = [
@@ -148,7 +144,7 @@ class DuplicateKeyTests(VfsP1Fixture, unittest.TestCase):
 
 class ModRimSaveTests(VfsP1Fixture, unittest.TestCase):
     def test_rim_beats_mod(self):
-        # measured 2026-10-24 (08): a mounted RIM beats .mod because pass 3
+        # measured (08): a mounted RIM beats .mod because pass 3
         # precedes pass 4; on the loaded-save path the engine mounts .mod
         # INSTEAD of _s (no _s loader) - modeled here by dropping _s.
         v = self.vfs(active_module="active")
@@ -199,7 +195,7 @@ class ModRimSaveTests(VfsP1Fixture, unittest.TestCase):
         self.assertEqual(v.trace("shared", 2010).winner.table.name, "swpc_tex_tpa.erf")
 
     def test_pass4_default_order_matches_measurement(self):
-        # Integrator fix verified: the default pass-4 table order now IS the
+        # The default pass-4 table order is the
         # measured order save > .mod > LIPS:localization > players >
         # swpc_tex_gui > tier pack (08/10/22).
         v = self.vfs(active_module="active", loaded_save=self.save,
@@ -228,7 +224,7 @@ class LooseDirTests(VfsP1Fixture, unittest.TestCase):
         self.assertEqual(len([e for e in flat.entries if e.key == ("flat_probe", 4)]), 1)
 
     def test_flat_one_level_default_matches_measurement(self):
-        # Integrator fix verified: the default DirectoryTable is flat, one
+        # The default DirectoryTable is flat, one
         # level, unsorted (OS order) - subdirectory-only resources are NOT
         # indexed (08 runs2/enum-dirs-1).  recursive=True remains available
         # only as an explicit opt-in.
@@ -245,7 +241,7 @@ class LooseDirTests(VfsP1Fixture, unittest.TestCase):
         # measured (08): pass-1 tables are searched last-added-first; the
         # engine added Override, MOVIES, STREAMWAVES, STREAMMUSIC in that
         # order and STREAMMUSIC won the shared border2 key.  The resolver
-        # default now implements exactly this (integrator fix).
+        # default implements exactly this.
         (self.game / "streammusic" / "ov_probe.tga").write_bytes(b"MUSIC")
         try:
             v = self.vfs()
@@ -259,7 +255,7 @@ class LooseDirTests(VfsP1Fixture, unittest.TestCase):
 class OpenItemsTests(VfsP1Fixture, unittest.TestCase):
     def test_s1_06_open_items_are_explicit(self):
         # only the real streamwaves audio-request observation still needs
-        # lane s1-06; the fresh-module area-RIM order is statically closed.
+        # a dynamic run; the fresh-module area-RIM order is statically closed.
         self.assertEqual(len(OPEN_FOR_S1_06), 1)
         self.assertTrue(any("streamwaves audio" in s for s in OPEN_FOR_S1_06))
         self.assertFalse(any("area-RIM" in s for s in OPEN_FOR_S1_06))

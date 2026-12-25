@@ -93,8 +93,7 @@ void decodeDxt(const std::vector<std::uint8_t>& data, std::size_t offset, int w,
                 }
             } else {
                 // The three-colour DXT1 mode: index 3 is black. TPC encoding 2 is the RGB format (no
-                // alpha channel), so no texel is transparent. (This block used to clear texel 15's
-                // alpha whatever its index was, which punched a hole in the corner of every such block.)
+                // alpha channel), so no texel is transparent.
                 for (int ch = 0; ch < 3; ++ch) {
                     colors[2][ch] = static_cast<std::uint8_t>((colors[0][ch] + colors[1][ch]) / 2);
                     colors[3][ch] = 0;
@@ -374,7 +373,7 @@ std::string tpcEmbeddedTxi(const std::vector<std::uint8_t>& data)
     std::vector<std::size_t> candidates;
     if (h == w * 6) {
         // A cube map: six faces, each with its own mip chain, so `h` is not one image's height.
-        // Every shipped cm_* map ends in "cube 1" here; reading past it left them as flat strips.
+        // Every shipped cm_* map ends in "cube 1" here; reading past it leaves them as flat strips.
         const std::size_t perFace = tpcChainBytes(w, w, encoding, mips, dataSize != 0);
         candidates.push_back(perFace * 6u);
     }

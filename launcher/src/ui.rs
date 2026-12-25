@@ -406,7 +406,7 @@ fn status_of(install: Option<&DetectedInstall>) -> (&'static str, gpui::Rgba) {
     }
 }
 
-// ---- layout, measured from the mockup at its 1536x850 window ------------------------------------------------------------
+// Layout, measured from the mockup at its 1536x850 window.
 
 /// Rail width, gap to the main column and the main column's right margin.
 const RAIL_W: f32 = 335.0;

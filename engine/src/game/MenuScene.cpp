@@ -115,7 +115,7 @@ MenuScene::MenuScene(kotor::Install& install)
     // The Mist emitters under Dummy02 are the fog over the floor. ENGINE CHOICE, as for the character sheet: retail's
     // scene runs from when the panel is built, behind the legal screens and movies, so its first frame already shows
     // the mist full. Its particles live 10 s (Mist and Mist01, birthrate 7), so one full life is run here before
-    // the first frame; with less the mist near the camera is still missing (paired 0001_main: 1.4 against 16.5).
+    // the first frame; with less, the mist near the camera is still missing.
     for (int step = 0; step < 600; ++step) {
         kotor::stepParticles(scene_, 1.0f / 60.0f, camera_.eye);
     }

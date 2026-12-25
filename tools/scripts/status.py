@@ -8,12 +8,12 @@ Status classes follow docs/recon/09_SCRIPTS.md (clean-room decompiler,
     compiler-limited compiled, stream differs; cannot be byte-exact with the
                      shipped compiler (228, incl. 3 body-order layout files)
     header-limited   recompile fails only against the full 12-prototype header;
-                     byte-identical with the matching lane-local prototype
+                     byte-identical with the matching per-file prototype
                      header (5 -- exactly the 5 action-arity anomaly files)
     reachable-only   differs only in code unreachable from the entry/STORESTATE
                      continuations; not full-stream-equivalent (5)
 
-The status JSONL is produced by the lane-local clean-room decompiler and is
+The status JSONL is produced by the clean-room decompiler and is
 an artifact (gitignored); this module only reads it and merges by sha256.
 
 CLI:

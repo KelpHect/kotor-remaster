@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lane s1-08 viewer tests — synthetic fixtures only, no game data.
+"""Viewer tests — synthetic fixtures only, no game data.
 
 Covers the pure-Python building blocks of tools/viewer: PNG writer, software
 rasterizer (flat/textured/z-buffer/blit), TPC (DXT1/DXT5/RGBA/gray) and TGA
@@ -24,7 +24,7 @@ for _p in (str(TOOLS), str(REPO_ROOT / "tools" / "resources")):
         sys.path.insert(0, _p)
 
 from viewer import game_dir  # noqa: E402
-from viewer import gffx, gui, lyt, mdl, pngwrite, raster, tpc, wok  # noqa: E402
+from viewer import gffx, gui, lyt, mdl, raster, tpc, wok  # noqa: E402
 from viewer.pngwrite import Image, encode_png, write_png  # noqa: E402
 import kotor_gff_write as gw  # noqa: E402
 

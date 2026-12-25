@@ -106,7 +106,7 @@ class World:
         self.pc = self.add_object("PC", area=100)
         self.party.append(self.pc.id)
 
-    # ---- objects -------------------------------------------------------
+    # objects
     def add_object(self, tag: str, area: int = 100, base_item: int = 0,
                    valid: bool = True) -> GameObject:
         oid = self.next_id
@@ -136,7 +136,7 @@ class World:
     def by_area(self, area: int) -> list[int]:
         return [o.id for o in self.objects.values() if o.area == int(area) and o.valid]
 
-    # ---- locals / globals ---------------------------------------------
+    # locals / globals
     def get_local(self, oid: int, name: str, typ: str = "int") -> Value:
         obj = self.get(oid)
         if not obj:
@@ -162,14 +162,14 @@ class World:
         # __stricmp (005e58c0), so two spellings are one global.
         self.globals[(name or "").lower()] = value
 
-    # ---- cursors ------------------------------------------------------
+    # cursors
     def cursor(self, key: tuple) -> int:
         return self._cursors[key]
 
     def set_cursor(self, key: tuple, value: int) -> None:
         self._cursors[key] = value
 
-    # ---- queues / timers ----------------------------------------------
+    # queues / timers
     def queue_action(self, action_id: int, args: list, source: str = "Action") -> None:
         self.action_queue.append(QueuedAction(action_id, args, self.time, source))
 

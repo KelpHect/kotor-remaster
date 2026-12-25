@@ -1,6 +1,6 @@
 #pragma once
 
-// Capture tooling for the blog video (not a player feature): a scriptable cinematic camera driven by
+// Capture tooling (not a player feature): a scriptable cinematic camera driven by
 // --input-script lines (app/InputScript.h passes them through in order, see the grammar below), plus the
 // depth of field request that goes with a shot. Pure math and state: the application resolves creature
 // positions and hands the pose to the renderer. Everything is off until a script line turns it on.

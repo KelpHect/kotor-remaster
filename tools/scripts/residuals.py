@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Sprint-1 residual ledger: what G1 closed and what belongs to later phases.
+"""Residual ledger: closed data coverage and what belongs to later phases.
 
 The script reads the generated script-corpus artifacts (no game data) and emits
 a machine-readable disposition:
 
-* G1 data-completeness items must be empty (all 8,666 NCS are decoded and
+* Data-completeness items must be empty (all 8,666 NCS are decoded and
   classified; the shipped corpus has no open parser/coverage item).
-* ``compiler-limited`` recompiles and unused actions are P3-owned and are now
+* ``compiler-limited`` recompiles and unused actions are
   **closed**: the 228 recompiles are reconciled byte-identically by
   ``tools/scripts/codegen_reconcile.py``, and the 306 unused actions are
-  exercised by ``tools/vm/unused_actions.py``.  They remain distinct from G1
+  exercised by ``tools/vm/unused_actions.py``.  They remain distinct from
   data coverage.
-* Runtime/renderer items closed by the 2026-11-02 live pass are listed under
-  ``closed_live`` with their run evidence; statically closed renderer items are
-  listed under ``closed_static``. ``later_phase`` is empty for Sprint 1.
+* Runtime/renderer items closed by a live run are listed under ``closed_live``
+  with their run evidence; statically closed renderer items are listed under
+  ``closed_static``. ``later_phase`` is empty.
 
 Usage:
     python -m tools.scripts.residuals \
@@ -29,7 +29,6 @@ from pathlib import Path
 
 
 SCHEMA = "kotor-s1-residuals/1"
-G1_OWNED = {"exact", "header-limited", "reachable-only"}
 
 
 def build_residuals(corpus: dict, usage: dict) -> dict:
@@ -68,7 +67,7 @@ def build_residuals(corpus: dict, usage: dict) -> dict:
             "count": compiler_limited,
             "owner": "P3 VM conformance",
             "status": "closed",
-            "evidence": "docs/recon/31_COMPILER_CODEGEN.md",
+            "evidence": "docs/recon/38_BODY_ORDER.md",
             "reason": ("the 228 raw recompiles are reconciled byte-identically to the "
                        "shipped NCS by the three named compiler-ABI transforms; this is "
                        "not a G1 data gap"),

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Byte-parity analysis and retail-faithful re-encoders for KotOR saves (lane s1-05).
+"""Byte-parity analysis and retail-faithful re-encoders for KotOR saves.
 
-This module imports the lane-05 readers/writers read-only
+This module imports the readers/writers
 (``kotor_archive``, ``kotor_save``, ``kotor_gff_write``, ``tools/formats/gff``)
 and adds the byte-parity layer:
 
@@ -318,8 +318,6 @@ def analyze_erf_bytes(data: bytes, name: str) -> dict:
 
 # GFF layout + parity writer
 
-GFF_SECTION_NAMES = ("struct", "field", "label", "field_data", "field_index",
-                     "list_index")
 
 
 def gff_layout(data: bytes, name: str = "<mem>") -> dict:
@@ -908,7 +906,7 @@ def rewrite_save_parity(src: str | os.PathLike, dst: str | os.PathLike,
     ``mode="parity"`` uses the from-scratch retail-faithful encoders: ERF
     containers repacked with ``erf_bytes_repack(align=1)`` (retail layout) and
     GFF payloads with ``gff_bytes_retail`` (original row order, engine fidx
-    allocator, no fdata alignment).  On a parsed retail slot this now preserves
+    allocator, no fdata alignment).  On a parsed retail slot this preserves
     the sidecar and nested-module GFF bytes exactly, including PARTYTABLE's
     orphaned field-index copies.
     ``mode="verbatim"`` uses the layout-preserving re-encoders

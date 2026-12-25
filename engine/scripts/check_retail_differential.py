@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Retail-vs-engine semantic action differential.
 
-The recorded s4 retail traces are new-game/Endar Spire sessions. This checker
+The recorded retail traces (s4) are new-game/Endar Spire sessions. This checker
 compares their executed action IDs with the engine's deterministic Endar Spire
 trace, the engine's functional VM corpus (including drained delayed/queued
 closures), and the implemented action table. The comparison is restricted to

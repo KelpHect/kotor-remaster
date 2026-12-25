@@ -158,8 +158,6 @@ int factionOf(const ScriptApi& api, std::uint32_t object)
     return api.session.factionOfObject(object);
 }
 
-// ---- the area's object list ---------------------------------------------------
-
 struct AreaEntry {
     std::uint32_t id = 0;
     std::int64_t type = 0;
@@ -220,8 +218,6 @@ std::string tagOf(const ScriptApi& api, const AreaEntry& entry)
     const script::GameObject* object = api.world().get(entry.id);
     return object != nullptr ? object->tag : std::string{};
 }
-
-// ---- creature data -----------------------------------------------------------
 
 struct Sheet {
     std::int32_t race = 0;
@@ -322,8 +318,6 @@ std::int32_t totalLevels(const Sheet& sheet)
     }
     return total;
 }
-
-// ---- skills ------------------------------------------------------------------
 
 const kotor::TwoDa* skillsTable(const ScriptApi& api)
 {
@@ -464,8 +458,6 @@ Cells getHasSkill(ActionCall& call)
     return ActionCall::retInt(sheet->skills[static_cast<std::size_t>(skill)] > 0 ? 1 : 0);
 }
 
-// ---- per-creature getters ------------------------------------------------------
-
 // retail 0053cba0: the creature's race; 0 for anything else. (nwscript.nss says
 // RACIAL_TYPE_INVALID; the disassembly returns 0.)
 Cells getRacialType(ActionCall& call)
@@ -566,7 +558,7 @@ Cells getLevelByClass(ActionCall& call)
 }
 
 // GetAbilityScore(creature, ability): the base score plus the held ability effects (004f3fe0 case 4,
-// increases capped at 20, decreases at 30); item bonuses are not added (fx-items).
+// increases capped at 20, decreases at 30), item properties' effects among them.
 Cells getAbilityScore(ActionCall& call)
 {
     const std::optional<Sheet> sheet = sheetOf(call.api(), call.objectArg(0));
@@ -660,8 +652,6 @@ Cells getFoundEnemyCreature(ActionCall& call)
     return ActionCall::retObject(found != state.last.end() ? found->second
                                                            : script::kObjectInvalid);
 }
-
-// ---- tags, names, simple identity ------------------------------------------------
 
 Cells getModule(ActionCall& call)
 {
@@ -828,10 +818,7 @@ Cells getTrapBaseType(ActionCall& call)
     return ActionCall::retInt(index == kNone ? 0 : api.scene().entities[index].trapType);
 }
 
-// ---- distances and facing -----------------------------------------------------
-
-// GetDistanceToObject: -1.0 when either object is not in the area (the legacy
-// handler measured from the player instead of the running script's object).
+// GetDistanceToObject, from the running script's object: -1.0 when either object is not in the area.
 Cells distanceToObject(ActionCall& call)
 {
     ScriptApi api = call.api();
@@ -891,8 +878,6 @@ Cells getFacing(ActionCall& call)
     }
     return ActionCall::retFloat(static_cast<double>(degrees));
 }
-
-// ---- locations (Wave 1) --------------------------------------------------------
 
 Cells getLocation(ActionCall& call)
 {
@@ -996,9 +981,7 @@ Cells setGlobalLocation(ActionCall& call)
     return ActionCall::none();
 }
 
-// ---- area iteration (retail 0053c390) ---------------------------------------------
-
-// GetFirstObjectInArea / GetNextObjectInArea. One cursor per area, so a nested
+// GetFirstObjectInArea / GetNextObjectInArea (retail 0053c390). One cursor per area, so a nested
 // loop leaves the outer one exhausted, as in the original. An invalid area means
 // the caller's own; the module has none. Corpses and items on the floor are visited,
 // destroyed objects and held items are not.
@@ -1039,7 +1022,7 @@ Cells nextObjectInArea(ActionCall& call)
     return nextInArea(call, false);
 }
 
-// ---- nearest searches (retail 0054b550) --------------------------------------------
+// Nearest searches (retail 0054b550).
 
 struct Criterion {
     std::int64_t type = -1;
@@ -1254,8 +1237,6 @@ Cells nearestCreatureToLocation(ActionCall& call)
                                                 script::kObjectInvalid, call.self()));
 }
 
-// ---- shapes and persistent objects -----------------------------------------------
-
 float triangleEdge(kotor::Vec3 a, kotor::Vec3 b, float px, float py)
 {
     return (b.x - a.x) * (py - a.y) - (b.y - a.y) * (px - a.x);
@@ -1412,9 +1393,9 @@ bool insideShape(std::int64_t shape, float size, kotor::Vec3 centre, kotor::Vec3
 // box around its ends, where retail takes the rectangle's corners: an evidence-backed
 // simplification, as it only widens where a walk may stop.
 // An object GetIsObjectValid rejects (a dead creature: the sync clears its validity) is not returned:
-// the shipped loops end on the first invalid object, and one returned from the middle of the sorted
-// list ended a nested iteration early. The cursor then sat before the outer object, which the outer
-// Next found again without end, until k_ai_master hit the VM step budget (shape loops of
+// the shipped loops end on the first invalid object, so one returned from the middle of the sorted list
+// would end a nested iteration early. The cursor would then sit before the outer object, which the outer
+// Next would find again without end, until k_ai_master hit the VM step budget (shape loops of
 // k_inc_gensupport GN_CheckFriendlyFireOnTarget and GN_FindGrenadeTarget).
 Cells nextInShape(ActionCall& call, bool first)
 {
@@ -1469,8 +1450,6 @@ Cells nextObjectInShape(ActionCall& call)
 {
     return nextInShape(call, false);
 }
-
-// ---- the game clock ----------------------------------------------------------------
 
 // Retail counts a day as 24 * Mod_MinPerHour real minutes. The time of day is
 // `clockBaseMs` plus the world time in milliseconds, modulo that day. The hour is
@@ -1682,8 +1661,6 @@ Cells getIsDusk(ActionCall& call)
     return timeOfDayIs(call, 4);
 }
 
-// ---- debug output ---------------------------------------------------------------------
-
 // retail 005417c0 writes the string and a newline to the log; AurPostString
 // (005cb350) posts on-screen text. Both go to the script log here.
 Cells printString(ActionCall& call)
@@ -1760,7 +1737,7 @@ Cells hoursToSeconds(ActionCall& call)
 }
 
 // ACT_323 SetIsDestroyable(bDestroyable, bRaiseable, bSelectableWhenDead) 00542dc0, on
-// the caller. Corpses never fade in this engine, so bDestroyable is data only.
+// the caller. A corpse with bDestroyable clear is never taken into a body bag.
 Cells setIsDestroyable(ActionCall& call)
 {
     ActorState& state = call.api().actor(call.self());
@@ -2010,7 +1987,7 @@ void registerObjectActions(HandlerTable& table)
     table.add(758, setMaxHitPoints);
 }
 
-// ---- the family gate: --family-test objects -------------------------------------------
+// --family-test objects.
 //
 // Runs on module end_m01aa. Creature numbers are compared with the UTC read
 // straight from the install; object results are compared with a brute-force walk
@@ -2250,7 +2227,7 @@ int runObjectsFamilyTest(GameSession& game)
         return 41;
     }
 
-    // ---- per-creature numbers against the UTC ----
+    // Per-creature numbers against the UTC.
     const auto creatureChecks = [&](const char* name, std::uint32_t object, const UtcFacts& utc) {
         const std::string label = name;
         check(intOf(107, {obj(object)}) == utc.race, (label + "_race").c_str());
@@ -2285,7 +2262,7 @@ int runObjectsFamilyTest(GameSession& game)
               && intOf(166, {obj(objectA)}) != intOf(166, {obj(objectB)})
               && intOf(358, {obj(objectA)}) != intOf(358, {obj(objectB)}),
           "handlers_differ_between_creatures");
-    // The legacy switch answered for the player; each creature now answers for itself.
+    // Each creature answers for itself, not with the player's numbers.
     check(intOf(166, {obj(pc)}) == game.character().level
               && intOf(341, {num(1), obj(pc)}) == game.character().classId,
           "player_level_and_class_from_sheet");
@@ -2362,7 +2339,7 @@ int runObjectsFamilyTest(GameSession& game)
         check(typesOk && kindsSeen >= 3, "object_type_per_entity_kind");
     }
 
-    // ---- GetStringByStrRef against the TLK ----
+    // GetStringByStrRef against the TLK.
     {
         const kotor::Tlk& tlk = game.localization().tlk();
         bool same = true;
@@ -2388,7 +2365,7 @@ int runObjectsFamilyTest(GameSession& game)
         logInfo(concat("objects: strref ", firstNonEmpty, " = ", viaVm.substr(0, 40)));
     }
 
-    // ---- area iteration ----
+    // Area iteration.
     {
         std::vector<std::uint32_t> expectedCreatures{pc};
         std::vector<std::uint32_t> expectedDoors;
@@ -2447,7 +2424,7 @@ int runObjectsFamilyTest(GameSession& game)
         check(objOf(93, {obj(game.moduleObject()), num(1)}) == invalid, "area_iteration_of_module_is_invalid");
     }
 
-    // ---- nearest by tag, with the Nth parameter ----
+    // Nearest by tag, with the Nth parameter.
     const kotor::Vec3 origin = game.actorPosition(pc);
     const std::string cloneResref = entities[indexA].templateResref;
     const std::string cloneTag = entities[indexA].tag;
@@ -2511,7 +2488,7 @@ int runObjectsFamilyTest(GameSession& game)
         check(viaVm == fromPlayer[1], "nearest_by_tag_nth_through_the_vm");
     }
 
-    // ---- other nearest searches ----
+    // Other nearest searches.
     {
         std::vector<std::pair<float, std::uint32_t>> doors;
         for (std::size_t i = 0; i < entities.size(); ++i) {
@@ -2594,7 +2571,7 @@ int runObjectsFamilyTest(GameSession& game)
               "nearest_creature_to_location");
     }
 
-    // ---- distances, facing, identity ----
+    // Distances, facing, identity.
     // In compiled scripts CONSTO 0 is OBJECT_SELF and 1 is OBJECT_INVALID, so the
     // scripts below name other objects by their ids and run with a clone as self.
     {
@@ -2645,7 +2622,7 @@ int runObjectsFamilyTest(GameSession& game)
         check(intOf(445, {obj(pc)}) == 0, "not_in_conversation_outside_dialogue");
     }
 
-    // ---- shapes ----
+    // Shapes.
     {
         const kotor::Vec3 at = game.actorPosition(clones[1]);
         const std::vector<Value> spot = call(215, {{Value::makeFloat(static_cast<double>(at.x)), Value::makeFloat(static_cast<double>(at.y)),
@@ -2705,7 +2682,7 @@ int runObjectsFamilyTest(GameSession& game)
               "shape_wide_sphere_visits_each_creature_once");
     }
 
-    // ---- persistent objects: a trigger's occupants ----
+    // Persistent objects: a trigger's occupants.
     {
         const kotor::Scene& scene = game.scene();
         std::size_t triggerEntity = kNone;
@@ -2749,7 +2726,7 @@ int runObjectsFamilyTest(GameSession& game)
         }
     }
 
-    // ---- the clock ----
+    // The clock.
     {
         const ModuleClock ifo = readModuleClock(api);
         const std::int32_t perHour = ifo.minPerHour > 0 ? ifo.minPerHour : 2;
@@ -2825,7 +2802,7 @@ int runObjectsFamilyTest(GameSession& game)
         }
     }
 
-    // ---- perception criteria read the combat family's perception lists ----
+    // Perception criteria read the combat family's perception lists.
     {
         std::uint32_t observer = invalid;
         for (std::size_t i = 0; i < entities.size() && observer == invalid; ++i) {

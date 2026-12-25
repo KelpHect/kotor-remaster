@@ -7,9 +7,10 @@ ChargenVisuals* gVisuals = nullptr;
 GuiPainter* gGuiPainter = nullptr;
 
 // Retail 00688e10: fnt_d16x16 through 0040b360, which appends 'b' for the shipped Use Small Fonts=0 (GuiPainter::font
-// does that; the retail XP float is 59 px wide at 1024x768, paired burst cb2_003499 - 'a' drew it 33 px), centred in a 200 wide box on the
-// object's projected point, each older line one height up. Retail 00688ff0 counts the time left (+0x140) down and
-// sets the label's alpha (+0x110) to time left / lifetime (+0x144): a straight fade over the whole life.
+// does that; the retail XP float is 59 px wide at 1024x768, paired burst cb2_003499 - 'a' would
+// draw it 33 px), centred in a 200 wide box on the object's projected point, each older line one height up.
+// Retail 00688ff0 counts the time left (+0x140) down and sets the label's alpha (+0x110) to time left / lifetime (+0x144):
+// a straight fade over the whole life.
 void paintFloatingText(GameSession& game, ImDrawList* draw, float width, float height, float scale)
 {
     const GuiFont* font = gGuiPainter != nullptr ? gGuiPainter->font("fnt_d16x16") : nullptr;
@@ -51,7 +52,7 @@ void paintFloatingText(GameSession& game, ImDrawList* draw, float width, float h
         const unsigned black = channel(alpha) << 24;
         // Retail positions the label by a whole-number extent (00688e10 converts the projected point with ftol), and
         // the string draw 0045a850 lays its quads out on whole pixels, so the glyphs are crisp. A fractional anchor
-        // made ours bilinear-soft: snap the text block to whole pixels (the same centring, rounded).
+        // would be bilinear-soft: snap the text block to whole pixels (the same centring, rounded).
         const float block = (font->height + font->spacingB) * scale;
         const float textW = font->textWidth(line.text) * scale;
         const float left = std::round(x - 0.5f * textW);
@@ -219,8 +220,8 @@ void drawPcPortrait(GameSession& game, float size)
 // from another page and closes it on its own page. Refused on other shipped screens (chargen, menus).
 void pageKey(GameSession& game, GuiSystem* gui, GameScreens* screens, UiPanel panel)
 {
-    // The status summary holds the page keys until its OK (0062ef90 adds it with 0040bc70; paired
-    // walk W19: retail's equip..map steps leave it up and open nothing).
+    // The status summary holds the page keys until its OK (0062ef90 adds it with 0040bc70; retail's
+    // equip..map steps leave it up and open nothing).
     if (game.statusSummaryOpen()) {
         return;
     }
@@ -837,7 +838,7 @@ void drawGuiScreenOverlay(GuiSystem& gui, GameSession& game, bool& requestCharge
     } else if (visuals != nullptr && visuals->menuStaged) {
         visuals->menuStaged = false;
         visuals->uploadedRevision = UINT32_MAX; // the chargen stage uploads its own scene again
-        if (visuals->backend != nullptr) { // menuScreen required one; this branch did not check it
+        if (visuals->backend != nullptr) { // menuScreen implies a backend; this branch has to check
             visuals->backend->setPreviewViews({});
         }
     }

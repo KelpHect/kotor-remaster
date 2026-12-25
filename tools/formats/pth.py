@@ -10,10 +10,10 @@ version ``V3.2``) whose root struct carries two lists:
   ``Path_Conections``.
 * ``Path_Conections`` -- structs with ``Destination`` (u32 point index).
 
-This module also hosts two GFF-level helpers used across the lane:
+This module also hosts two GFF-level helpers:
 
 * :func:`load_gff_bytes` -- parse a GFF payload from memory with the
-  project reader ``tools/formats/gff.py`` (read-only import).
+  project reader ``tools/formats/gff.py``.
 * :func:`gff_reencode` -- layout-preserving re-serializer.  It rebuilds
   the 56-byte header and every table row from the *parsed* model while
   keeping the raw field-data / field-index / list-index arenas (shipped

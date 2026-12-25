@@ -19,8 +19,8 @@ Rules implemented:
 * the first-launch streamwaves/Override loose-WAV quirk is modeled as a
   directory-table special case.
 
-Intra-pass orders and the texture-quality mapping were measured in-process on
-2026-10-24/2026-11-01 (docs/recon/08, 10, 22); the pass-3 ``_a``/``_adx`` positions
+Intra-pass orders and the texture-quality mapping were measured in-process
+(docs/recon/08, 10, 22); the pass-3 ``_a``/``_adx`` positions
 are proven from the shipped mount code at ``FUN_004c44d0`` (docs/recon/23
 #23-#25; no such files ship in retail, so the order is static evidence).
 ``mounts`` and every Resolution carry notes.  The resolver never writes to the
@@ -171,7 +171,7 @@ class DirectoryTable(Table):
     kind = "directory"
 
     def __init__(self, name: str, path: Path, game_dir: Path, recursive: bool = False):
-        # Measured 2026-10-24 (docs/recon/08, runs2/enum-dirs-1): the engine
+        # Measured (docs/recon/08, runs2/enum-dirs-1): the engine
         # scans loose directories flat, one level, in OS enumeration order and
         # never sorts; child directories are never indexed.
         super().__init__(name, path, game_dir)

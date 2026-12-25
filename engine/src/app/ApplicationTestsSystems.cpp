@@ -12,8 +12,8 @@ int runMinigameTest(GameSession& game, const std::string& scriptPath)
         ok = ok && condition;
     };
 
-    // Pazaak (Minigames.h): the retail model. Each check names the routine it follows and fails on the
-    // engine's earlier rules (a nine-card win, the opponent opening a set, its own AI, a wager from 1).
+    // Pazaak (Minigames.h): the retail model. Each check names the routine it follows. Together they reject a
+    // nine-card win, the opponent opening a set, a non-retail AI and a wager that starts at 1.
     const auto mainCard = [](int value) { return PazaakCard{17 + value, 0}; }; // kinds 18..27 are 1..10
     const auto autoplay = [](PazaakGame& match) {
         std::string transcript;
@@ -213,7 +213,7 @@ int runMinigameTest(GameSession& game, const std::string& scriptPath)
         }
         check(setsSeen >= 2 && playerOpened, "pazaak_player_opens_every_set");
     }
-    // W178: PlayPazaak's bShowTutorial. CSWGuiTutorial ShowHelp 0067dfc0, ShowMultipleHelp 0067e0b0,
+    // PlayPazaak's bShowTutorial. CSWGuiTutorial ShowHelp 0067dfc0, ShowMultipleHelp 0067e0b0,
     // HandleInputEvent 0067d260, HandleTutorialClose 0067ea10, DoGameSequence 00680030, StartNewGame
     // 0067e770, HandleContinue 0067ec20, HandleStand 0067ed00, HandlePlayHandCard 0067ede0, HandleEndDialog
     // 0067e9a0.
@@ -532,10 +532,8 @@ int runMinigameTest(GameSession& game, const std::string& scriptPath)
         check(!left.empty() && left.find('<') == std::string::npos, "swoop_help_tokens_resolve");
     }
 
-    // The swoop and turret assertions that lived here encoded an invented 3 x 3000 m
-    // track and invented targets. Those are gone; kotor_family_minigame3d plays the shipped
-    // modules. What holds here: an ordinary module has no minigame, and SWMG getters there
-    // return defaults rather than constants from a fake game.
+    // kotor_family_minigame3d plays the shipped swoop and turret modules. What holds here: an ordinary module has no
+    // minigame, and SWMG getters there return defaults.
     check(!game.miniGameActive(), "no_minigame_in_normal_module");
     script::Vm bridgeVm({});
     const auto enemyCount = game.action(612, {}, game.scriptWorld(), bridgeVm);
@@ -1035,7 +1033,7 @@ int runAudioTest(GameSession& game, const std::string& scriptPath)
     check(audio.mixer().activeVoices(audio::Bus::Effects) > 0, "footstep_voices");
 
     // AUDIO: PriorityGroups.2da (005d7bd0) and the retail footstep rules (0061a2d0). Each check fails on
-    // the old model (a soundgain.2da level, footstep rows clamped to 0..3, a mute for movies).
+    // a soundgain.2da level, footstep rows clamped to 0..3 or a mute for movies.
     {
         const auto level = [&](int group) { return audio.groupLevel(group); };
         check(std::fabs(level(AudioSystem::kGroupMusic) - 64.0f / 127.0f) < 1e-5f, "group_music_level_64_of_127");
@@ -1078,7 +1076,7 @@ int runAudioTest(GameSession& game, const std::string& scriptPath)
         check(!audio.mixer().busPaused(audio::Bus::Music), "movie_end_resumes_the_world_buses");
 
         // Retail battle music rule (004f3580 / 004ed110): an excited creature starts it only with an enemy
-        // within 30 m and ExcitedDuration (10 s) later it stops. The old rule followed the combat flag.
+        // within 30 m and ExcitedDuration (10 s) later it stops. It does not follow the combat flag.
         AreaAmbience& ambience = audio.ambience();
         ambience.setBattle(false);
         ambience.exciteTick(990001u, true, 8.0f, false, 0.016f);
@@ -1877,8 +1875,7 @@ int runAnimationTest(GameSession& game, const std::string& scriptPath)
                           : angle == 2 ? "camera_preset_2" : "camera_preset_3");
             }
             // Angle 2, over the other's shoulder. Numbers logged at
-            // retail 006bb7b0 with Trask framed and the PC behind: eye 14.834, 20.540, 0.263. Fails
-            // on the old preset (no angle 0, side 1 for angle 1 and -30 degrees only for angle 2).
+            // retail 006bb7b0 with Trask framed and the PC behind: eye 14.834, 20.540, 0.263.
             {
                 const kotor::Vec3 trask{16.4923f, 20.2739f, 0.3589f};
                 const kotor::Vec3 pc{15.4447f, 20.1241f, 0.3122f};
@@ -2103,7 +2100,7 @@ int runCombatForceTest(GameSession& game, const std::string& scriptPath)
     passive.feats.insert(90); // FORCE_FOCUS_MASTERY
     check(game.rules().forcePowerSaveDC(passive) == baseDc + 4, "force_focus_4");
     {
-        // Retail 004ef6e0: levels + WIS mod + CHA mod + 5 + focus (old: 10 + level/2 + WIS + focus).
+        // Retail 004ef6e0: levels + WIS mod + CHA mod + 5 + focus.
         CharacterSheet dcSheet = passive;
         dcSheet.level = 1;
         dcSheet.secondClassId = -1;
@@ -2144,8 +2141,7 @@ int runCombatForceTest(GameSession& game, const std::string& scriptPath)
 
     // Force powers run through the cast action and the shipped impact script, as in
     // retail 00514af0 AIActionCastSpell: impact (and the Force point spend) at spells.2da
-    // conjtime, the action ends at conjtime + casttime. The old engine path spent the
-    // points, applied invented effects and shifted alignment +-2 on the spot.
+    // conjtime, the action ends at conjtime + casttime.
     const auto runFor = [&](float seconds) {
         InputState idle;
         for (float t = 0.0f; t < seconds; t += 0.02f) {
@@ -2282,7 +2278,7 @@ int runCombatForceTest(GameSession& game, const std::string& scriptPath)
     }
 
     {
-        // The save round trip of a Force effect on the sheet (the effect itself now comes
+        // The save round trip of a Force effect on the sheet (the effect itself comes
         // from the impact script; this only exercises persistence).
         kotor::ActiveEffect armor;
         armor.spellId = 17;
@@ -2346,7 +2342,7 @@ int runCombatForceTest(GameSession& game, const std::string& scriptPath)
     return ok ? 0 : 42;
 }
 
-// Assembles small NCS fixtures for the world-simulation gate, so the assertions
+// Assembles small NCS fixtures for the world-simulation test, so the assertions
 // run real bytecode through the real VM against shipped data.
 class NcsFixture {
 public:
@@ -2458,7 +2454,7 @@ private:
     std::vector<std::uint8_t> code_;
 };
 
-// --family-test <name>: one Wave 2 family gate per name. Each family adds one line.
+// --family-test <name>: one family test per name. Each family adds one line.
 int runFamilyTest(const std::string& name, GameSession& game)
 {
     if (name == "combat") {
@@ -2592,7 +2588,7 @@ int runWorldSimTest(GameSession& game)
         set(original);
     }
 
-    // ---- EngineStore: the proving family, called the way the VM calls it.
+    // ---- EngineStore, called the way the VM calls it.
     {
         std::vector<std::vector<script::Value>> args = {
             {script::Value::makeFloat(3.0), script::Value::makeFloat(4.0),
@@ -2807,8 +2803,8 @@ int runWorldSimTest(GameSession& game)
 
         // ActionForceMoveToObject(waypoint, 0, 2.5, 30) is how ambient walkers (k_pdan_path_9 and the other WP_<tag>_nn
         // spawn scripts) step along their route, and the script moves on only when GetDistanceToObject2D <= 2.5. A walk
-        // that stopped 0.02 short of its planned end left the walker outside the range (2.5168), the script re-issued the
-        // same move for ever and the NPC never reached its next waypoint: every ambient NPC stood or paced in place.
+        // that stops 0.02 short of its planned end leaves the walker outside the range (2.5168), the script re-issues
+        // the same move for ever and the NPC never reaches its next waypoint.
         {
             int tried = 0;
             int inside = 0;
@@ -2957,9 +2953,9 @@ int runWorldSimTest(GameSession& game)
         check(game.runScriptVar() == 77, "run_script_var_is_not_restored");
     }
 
-    // ---- Local variables as retail's CSWVarTable keeps them (vm_answers Q8): a boolean and a number of
+    // ---- Local variables as retail's CSWVarTable keeps them: a boolean and a number of
     // the same index are apart; SetLocalNumber drops a value outside -128..127 and reads -1 back as 255;
-    // GetLocalBoolean gives the raw bit (index 5 reads 32). Fails on the old single-key store.
+    // GetLocalBoolean gives the raw bit (index 5 reads 32). A single-key store fails this.
     {
         const auto vars = NcsFixture()
                               .constInt(-1).constInt(5).constObject(0).action(682, 3)  // SetLocalNumber(self, 5, -1)

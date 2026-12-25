@@ -21,7 +21,7 @@ from collections import Counter, defaultdict
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import probe  # noqa: E402  (local lane module; parses GFF/LYT/WOK/MDL)
+import probe  # noqa: E402  (parses GFF/LYT/WOK/MDL)
 
 BASE = probe.BASE
 OUT_DIR = os.environ.get("KOTOR_PREVIEW_OUT", HERE)
@@ -1268,7 +1268,7 @@ def build_svg(d, stats, values):
                     "scale %.2f px/m" % scale, "tick"))
     out.append("</g>")
 
-    # ---------------- Side panel ----------------
+    # Side panel
     out.append('<rect class="panel" x="%s" y="24" width="%s" height="%s" '
                'rx="6"/>'
                % (fmt(panel_x), fmt(panel_w), fmt(CANVAS_H - 48)))

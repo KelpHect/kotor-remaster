@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synthetic tests for the Sprint-1 residual disposition ledger."""
+"""Synthetic tests for the residual disposition ledger."""
 from __future__ import annotations
 
 import os

@@ -247,7 +247,7 @@ const std::vector<GameDef>& gameCatalog()
         one.known = {{"2029ec1ee3f0e78a951320a7d9e3cfd0c21fc7ad6ec875e5de59a75f1c62df98", "kotor1-pc-1.0.3.0-english", "1.0.3.0", 0}};
         games.push_back(std::move(one));
 
-        // Listed so it is detected and named; the engine does not play it yet (gameplay parity is Sprint 18).
+        // Listed so it is detected and named; the engine does not play it yet.
         GameDef two;
         two.id = "kotor2";
         two.name = "Knights of the Old Republic II";
@@ -439,8 +439,6 @@ std::string formatReport(const ValidationReport& report)
     }
     return out.str();
 }
-
-// ---- detection ---------------------------------------------------------------------------------------------------
 
 std::vector<fs::path> parseLibraryFolders(const std::string& text)
 {

@@ -884,7 +884,7 @@ bool FrontEnd::action(const std::string& tag)
                     bound_.clear();
                 }
             } else if (what == "overwrite") {
-                // handled below through outcome_.saveFolder, already set
+                // outcome_.saveFolder is already set
             }
             return true;
         }
@@ -956,7 +956,6 @@ bool FrontEnd::action(const std::string& tag)
         return false;
     }
     if (screen.rfind("opt", 0) == 0) {
-        // Option sub-screens.
         for (const SettingBinding& binding : bindings_) {
             if (binding.tag == tag && !binding.slider) {
                 settings_.set(binding.key, gui_.state(tag).selected ? 1.0f : 0.0f);

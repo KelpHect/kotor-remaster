@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Run the independent NCS VM over every unique shipped script.
 
-Emits a per-file JSON ledger and a tracked Markdown report
-(``docs/recon/27_VM_EXECUTION.md``).  Gate S2 requires 8,666/8,666 scripts to
+Emits a per-file JSON ledger and a Markdown report. All 8,666 scripts must
 decode and execute from their entry point with zero decode errors, zero VM
 faults, and zero unknown action ids.
 
@@ -11,7 +10,7 @@ Usage:
         --corpus artifacts/lanes/04-ncs/extracted/unique \
         --specs artifacts/lanes/s2-01-engine-map/action_specs.json \
         --out-json artifacts/lanes/s2-03-vm-corpus/vm_corpus.json \
-        --out-doc docs/recon/27_VM_EXECUTION.md
+        --out-doc report.md
 """
 from __future__ import annotations
 
@@ -241,7 +240,7 @@ def markdown(s: dict, specs: dict) -> str:
         "  --corpus artifacts/lanes/04-ncs/extracted/unique \\",
         "  --specs artifacts/lanes/s2-01-engine-map/action_specs.json \\",
         "  --out-json artifacts/lanes/s2-03-vm-corpus/vm_corpus.json \\",
-        "  --out-doc docs/recon/27_VM_EXECUTION.md",
+        "  --out-doc report.md",
         "```",
         "",
     ]

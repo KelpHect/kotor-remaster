@@ -3,8 +3,7 @@
 // Every assertion is a measurement on the shipped install: the Bink movies are decoded
 // frame by frame, the movie queue/skip/pause rules are driven through the script VM and
 // the session, and the dialogue/cutscene rules run on shipped DLGs. Nothing here has been
-// listened to or looked at: the picture checks are statistics, and the captures that were
-// viewed by eye are listed in the lane report, not asserted.
+// listened to or looked at: the picture checks are statistics.
 #include "kotor/CaseFs.h"
 #include "game/ScriptHost.h"
 

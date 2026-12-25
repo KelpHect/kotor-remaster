@@ -13,8 +13,8 @@ It establishes install identity from data files alone:
   KEY, and KEY entry counts reconciled against the BIFF resource tables
 * ``dialog.tlk`` header: version/language/string count and entry-table bounds
 * product version/language: TLK language id plus a content fingerprint
-  (chitin.key SHA-256) matched against the reference dataset captured in
-  docs/SPRINT0_REPORT.md. No executable is read.
+  (chitin.key SHA-256) matched against the reference dataset of
+  docs/recon/06_MANIFEST.md. No executable is read.
 
 Exit codes: 0 valid, 2 invalid, 3 usage/IO error.
 """
@@ -35,8 +35,7 @@ REQUIRED_FILES = ("chitin.key", "dialog.tlk", "patch.erf")
 REQUIRED_DIRS = ("data", "modules", "rims")
 EXE_NAMES = ("swkotor.exe",)
 
-# Reference install observed by Sprint 0 (docs/recon/06_MANIFEST.md,
-# docs/SPRINT0_REPORT.md). Matched by chitin.key SHA-256 so no install path is
+# Reference install (docs/recon/06_MANIFEST.md), matched by chitin.key SHA-256 so no install path is
 # embedded. The executable is deliberately not used for version detection.
 REFERENCE_DATASETS = {
     "2029ec1ee3f0e78a951320a7d9e3cfd0c21fc7ad6ec875e5de59a75f1c62df98": {
@@ -46,7 +45,7 @@ REFERENCE_DATASETS = {
         "language": "english",
         "language_id": 0,
         "app_id": 32370,
-        "provenance": "docs/SPRINT0_REPORT.md, docs/recon/06_MANIFEST.md",
+        "provenance": "docs/recon/06_MANIFEST.md",
     }
 }
 
@@ -287,7 +286,7 @@ def validate_install(game_dir: str, expect: dict[str, str] | None = None) -> dic
     if not bif_paths:
         issues.append(_issue("missing_bif_files", "error", "no data/*.bif files"))
 
-    # ---- KEY ----
+    # KEY
     key_path = os.path.join(root, "chitin.key")
     key = None
     if os.path.isfile(key_path):
@@ -299,7 +298,7 @@ def validate_install(game_dir: str, expect: dict[str, str] | None = None) -> dic
         except Exception as exc:
             issues.append(_issue("key_parse", "error", f"chitin.key unreadable: {exc}", "chitin.key"))
 
-    # ---- BIFFs declared by KEY (plus any unreferenced data/*.bif) ----
+    # BIFFs declared by KEY (plus any unreferenced data/*.bif)
     if key:
         declared = []
         for meta in key["bifs"]:
@@ -350,7 +349,7 @@ def validate_install(game_dir: str, expect: dict[str, str] | None = None) -> dic
                     "data/*.bif is not referenced by chitin.key", _rel(root, path),
                 ))
 
-    # ---- TLK ----
+    # TLK
     tlk_path = os.path.join(root, "dialog.tlk")
     if os.path.isfile(tlk_path):
         try:
@@ -360,7 +359,7 @@ def validate_install(game_dir: str, expect: dict[str, str] | None = None) -> dic
         except Exception as exc:
             issues.append(_issue("tlk_parse", "error", f"dialog.tlk unreadable: {exc}", "dialog.tlk"))
 
-    # ---- containers ----
+    # containers
     for name, pattern in (("modules", ".rim"), ("rims", ".rim")):
         d = os.path.join(root, name)
         rows = {"count": 0, "bytes": 0, "bad": 0}
@@ -403,7 +402,7 @@ def validate_install(game_dir: str, expect: dict[str, str] | None = None) -> dic
         except Exception as exc:
             issues.append(_issue("patch_erf_parse", "error", f"patch.erf unreadable: {exc}", "patch.erf"))
 
-    # ---- expected hashes ----
+    # expected hashes
     for rel, expected in sorted((expect or {}).items()):
         path = os.path.join(root, *rel.split("/"))
         if not os.path.isfile(path):
@@ -416,7 +415,7 @@ def validate_install(game_dir: str, expect: dict[str, str] | None = None) -> dic
                 f"SHA-256 {actual} != expected {expected}", rel,
             ))
 
-    # ---- dataset identity ----
+    # dataset identity
     dataset = {"scope": "required+data_bif+tlk+patch", "known_reference": False}
     if key and result["tlk"]:
         ref = REFERENCE_DATASETS.get(key["sha256"])

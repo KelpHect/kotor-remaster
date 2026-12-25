@@ -257,8 +257,6 @@ std::vector<kotor::MdlAnimLayer> MgInstance::layers() const
     return out;
 }
 
-// ---- construction -----------------------------------------------------------
-
 const MiniGameWorld::ModelEntry* MiniGameWorld::model(ScriptApi api, const std::string& name)
 {
     const std::string key = lowered(name);
@@ -506,8 +504,6 @@ void MiniGameWorld::start(ScriptApi api)
     dispatchEvents(api);
 }
 
-// ---- lookups ----------------------------------------------------------------
-
 MgObject* MiniGameWorld::object(std::uint32_t id) const
 {
     const auto found = objects_.find(id);
@@ -531,8 +527,6 @@ MgObject* MiniGameWorld::byName(const std::string& name) const
     }
     return nullptr;
 }
-
-// ---- animation --------------------------------------------------------------
 
 bool MiniGameWorld::playOn(MgInstance& target, const std::string& animation, float rate, unsigned flags)
 {
@@ -777,8 +771,6 @@ void MiniGameWorld::destroyInstance(MgInstance& target)
     target.alive = false;
 }
 
-// ---- scripts ----------------------------------------------------------------
-
 bool MiniGameWorld::runSlot(ScriptApi api, MgObject& target, std::size_t slot)
 {
     const std::string& resref = target.scripts[slot];
@@ -838,7 +830,7 @@ void MiniGameWorld::playSound(ScriptApi api, const std::string& resref, const ko
     if (AudioSystem* audio = api.session.audioOrNull()) {
         bool played = false;
         if (group >= 0) {
-            // A 3D source in a priority group at volume 127 (RETAIL row 38: mgs_sith_fire group 24,
+            // A 3D source in a priority group at volume 127 (retail: mgs_sith_fire group 24,
             // 100/300 m, from 006db3d0; mgs_ebon_hit group 23, 10/30 m, from 0066c190).
             AudioSystem::GroupSound request;
             request.group = group;
@@ -969,8 +961,6 @@ void MiniGameWorld::setBulletModel(MgFollower& target, std::size_t bank, const s
         target.banks[bank].bulletModel = lowered(name);
     }
 }
-
-// ---- movement ---------------------------------------------------------------
 
 // retail 00670fb0: axis conventions, then RK4 on (velocity, position) with
 // dv = accel * input - (accel / movementPerSec) * v, dp = v (00670a90). The state
@@ -1143,8 +1133,6 @@ void MiniGameWorld::placeGuns(MgFollower& target)
         gun->instance->rotation = mul(gun->parent->rotation, pose->rotation);
     }
 }
-
-// ---- guns and bullets ---------------------------------------------------------
 
 std::int32_t MiniGameWorld::nextRandom()
 {
@@ -1485,8 +1473,6 @@ void MiniGameWorld::updateFollower(ScriptApi api, MgFollower& target, float dt)
     }
 }
 
-// ---- the frame ----------------------------------------------------------------
-
 // Order follows retail: input at 006227e0, then the manager at 006735d0.
 void MiniGameWorld::tick(ScriptApi api, float dt)
 {
@@ -1563,8 +1549,6 @@ void MiniGameWorld::tick(ScriptApi api, float dt)
     mix(enemies_.size());
 }
 
-// ---- output -------------------------------------------------------------------
-
 std::size_t MiniGameWorld::bake(kotor::Scene& scene)
 {
     std::size_t changed = 0;
@@ -1593,7 +1577,7 @@ std::size_t MiniGameWorld::bake(kotor::Scene& scene)
         }
         std::fprintf(stderr, "[mg-light] flares %zu\n", scene.flareLights.size());
     }
-    // The area's room lights keep their flares: RETAIL row 34 (m12ab) draws AuroraLight02's sun
+    // The area's room lights keep their flares: retail (m12ab) draws AuroraLight02's sun
     // flare (00457ec0, ray test 0) at its scriptloop04 place (kotor::poseRoomScriptLights). Every
     // other flare shows only with a live model below.
     for (kotor::FlareLight& flare : scene.flareLights) {

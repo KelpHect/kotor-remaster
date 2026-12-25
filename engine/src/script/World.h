@@ -76,11 +76,10 @@ struct WorldEvent {
     std::string kind;
 };
 
-// Deterministic object/world model used by the script runtime. It mirrors the
-// verified Sprint 3 Python model; the engine binds its real entities to these
-// objects instead of inventing a second object system.
 enum class GlobalKind : std::uint8_t { Boolean, Number, String, Location };
 
+// Deterministic object/world model used by the script runtime. The engine binds its real
+// entities to these objects instead of inventing a second object system.
 class World {
 public:
     explicit World(std::uint64_t seed = 0x4B4F544F52ULL);

@@ -1,10 +1,10 @@
-"""Read-only access to the user's KotOR install for the s1-08 viewer.
+"""Read-only access to the user's KotOR install for the viewer.
 
 Wraps ``tools/resources/kotor_archive.py`` (imported read-only) with a small
 VFS-lite: module RIMs (``modules/<stem>.rim``, ``<stem>_s.rim``), ``patch.erf``,
 the texture-pack ERFs (``TexturePacks/swpc_tex_*.erf``) and the base
 ``chitin.key``/BIF index.  Lookup order follows the documented five-pass VFS
-(docs/recon/08_VFS_DYNAMIC.md) restricted to the sources this lane needs:
+(docs/recon/08_VFS_DYNAMIC.md) restricted to the sources the viewer needs:
 module RIMs -> patch.erf -> texture packs (gui, then quality tier tpa) ->
 base KEY/BIFs.  The install is only ever opened ``rb``; a read-only hash
 sentinel check on ``swkotor.exe`` is provided and stops on drift.
@@ -60,7 +60,7 @@ class Game:
         self.module_stem: str | None = None
         self.sources: list[tuple[str, object]] = []
 
-    # -- lazy archives ----------------------------------------------------
+    # lazy archives
     @property
     def key(self):
         if self._key is None:
@@ -102,7 +102,7 @@ class Game:
             if a is not None:
                 self.sources.append((rel, a))
 
-    # -- lookup -----------------------------------------------------------
+    # lookup
     def find(self, resref: str, res_type: int) -> tuple[bytes, str] | None:
         """First hit across bound sources, then base KEY/BIFs."""
         for src, arch in self.sources:

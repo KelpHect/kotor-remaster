@@ -223,10 +223,6 @@ std::int32_t tableInt(const kotor::TwoDa& table, std::size_t row, const char* co
     return text.empty() || text == "****" ? 0 : std::atoi(text.c_str());
 }
 
-// Retail OnApplyForceShield (004df540): row nShield of forceshields.2da yields a visual effect (the
-// Appearance_NN column that matches the wearer's appearance picks VisualEffect_NN, else VisualEffectDef)
-// and a damage-resistance style effect (type 2) with slots DamageFlags, Resistance, Amount, VulnerFlags.
-// It is held as the EffectDamageResistance record (flags, per-hit resistance, pool).
 // Effects retail derives from another one (Haste 004dba50 family, Entangle 004d9720): same duration, creator, spell.
 void applyDerived(ScriptApi api, std::int32_t durationType, float duration, std::uint32_t target,
                   std::uint32_t creator, std::int32_t spellId, std::int32_t type,
@@ -291,6 +287,10 @@ void poisonTick(ScriptApi api, std::uint32_t target, std::int32_t row, std::int3
     }
 }
 
+// Retail OnApplyForceShield (004df540): row nShield of forceshields.2da yields a visual effect (the
+// Appearance_NN column that matches the wearer's appearance picks VisualEffect_NN, else VisualEffectDef)
+// and a damage-resistance style effect (type 2) with slots DamageFlags, Resistance, Amount, VulnerFlags.
+// It is held as the EffectDamageResistance record (flags, per-hit resistance, pool).
 void applyForceShield(ScriptApi api, std::int32_t durationType, const EffectData& data, std::uint32_t target,
                       float duration, std::uint32_t creator, std::int32_t spellId)
 {
@@ -618,8 +618,8 @@ Cells applyEffectToObject(ActionCall& call)
     return ActionCall::none();
 }
 
-// ACT_216 ApplyEffectAtLocation. VFX are data only here; an area of effect would
-// need a persistent object, which is a stated gap.
+// ACT_216 ApplyEffectAtLocation. Only a visual effect does anything here; an area of effect
+// would need a persistent object, which is a stated gap.
 Cells applyEffectAtLocation(ActionCall& call)
 {
     const EffectData* data = call.api().sim().engine.get<EffectData>(call.engineArg(1));

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only GFF3 probe for KotOR coordinate research.
+"""Read-only GFF3 reader for KotOR files.
 
 Wire layout implemented (see docs/recon/03_GFF_COORDINATES.md for evidence):
 
@@ -18,20 +18,6 @@ Wire layout implemented (see docs/recon/03_GFF_COORDINATES.md for evidence):
   list    : at list-data[offset]: u32 count, then count x u32 struct index
 
 Read-only: opens paths 'rb' and never writes to them.
-
-LANE 03 PATCH (proposal only; public tools/formats/gff.py is unchanged):
-  * value(): explicit field-data bounds checks for types 6/7/9/10/11/12/13/16/17
-    with byte offsets in the error text instead of bare struct.error.
-  * CExoLocString: validates count/substring lengths and KotOR's
-    total == 8 + substring-bytes convention.
-  * list_of(): clean bounds errors.
-  * check(): field-index slots need only be disjoint and in range. Shipped
-    KotOR files order slots by creation, not struct index (root often last),
-    and may carry stale unreferenced slot entries, so the old exact
-    "packed in struct order / ends at field_rows" rule is a false positive.
-  * check(): added struct->field->label contiguity checks.
-  * check_values(): opt-in value resolution with per-field offsets.
-  * as_pairs(): preserves duplicate record labels (shipped DLG quirk).
 """
 from __future__ import annotations
 
@@ -46,7 +32,6 @@ TYPES = {
     14: "struct", 15: "list", 16: "vector4", 17: "vector3", 18: "strref",
 }
 
-INLINE = {0, 1, 2, 3, 4, 5, 8, 18}
 
 
 class Field:
@@ -135,7 +120,7 @@ class Gff:
                 single = False
             self.structs.append(Struct(i, type_id, slot, cnt, rows, single))
 
-    # ---------- primitives ----------
+    # primitives
     def _check_section(self, name, off, length):
         if off < 0 or length < 0 or off + length > len(self.buf):
             raise ValueError(f"{name} section {off}+{length} exceeds file {len(self.buf)}")
@@ -151,7 +136,7 @@ class Gff:
                 f"field-data length {len(self.fdata)}")
         return self.fdata
 
-    # ---------- value resolution ----------
+    # value resolution
     def value(self, f):
         t, d = f.type, f.data
         if t == 0:
@@ -227,9 +212,6 @@ class Gff:
         if t == 18:
             return d
         raise ValueError(f"unhandled type {t}")
-
-    def struct_type_id(self, sindex):
-        return self.structs[sindex].type_id
 
     def fields_of(self, sindex):
         s = self.structs[sindex]

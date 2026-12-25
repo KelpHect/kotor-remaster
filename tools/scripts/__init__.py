@@ -1,6 +1,6 @@
 """Public script-corpus toolset for the KotOR 1:1 interoperability program.
 
-Lane s1-04-scripts. Everything here is clean-room tooling: the NCS codec uses
+Everything here is clean-room tooling: the NCS codec uses
 only the documented big-endian NCS V1.0 bytecode layout (verified lossless on
 the shipped corpus), and the action table is consumed as data produced by
 ``tools/analysis/extract_actions.py`` from the pinned build

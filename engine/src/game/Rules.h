@@ -1,6 +1,6 @@
 #pragma once
 
-// P5 character sheet and d20 rules loaded from the shipped 2DA tables. The
+// Character sheet and d20 rules loaded from the shipped 2DA tables. The
 // formulas are engine-side and data-driven; script effects arrive through the
 // action runtime, not through copied game code.
 
@@ -154,9 +154,8 @@ public:
     std::string featName(std::int32_t featId) const;
     std::string powerName(std::int32_t powerId) const;
     std::string animationName(std::int32_t animationId) const;
-    // combatanimations.2da hit1 of an attack clip in ms (retail 005b4f30 GetWeaponImpactTime, row
-    // = the clip's animations.2da row), or -1 when the clip has no row or no hit.
-    // 005b4f30: column subAttack+1 of the clip's combatanimations row (hit1, hit2, hit3).
+    // Impact time of an attack clip in ms (retail 005b4f30 GetWeaponImpactTime): column subAttack+1 (hit1, hit2,
+    // hit3) of the combatanimations.2da row that is the clip's animations.2da row; -1 when there is no row or hit.
     std::int32_t attackImpactMs(const std::string& clip, int subAttack = 0) const;
     bool animationLooping(std::int32_t animationId) const;
     bool animationFireAndForget(std::int32_t animationId) const;
@@ -339,7 +338,7 @@ public:
     bool skillIsClassSkill(std::int32_t classId, std::int32_t skillIndex) const;
     bool featIsAvailable(std::int32_t classId, std::int32_t featId) const;
 
-    // ---- creature combat (retail attack, AC and XP tables) ------------------
+    // Creature combat (retail attack, AC and XP tables).
     // Fills entity.attackBonus, defense, saves, damage range, range and
     // stats.mainHand/offHand from the UTC sheet and the equipped items. Once only.
     void deriveCreatureCombat(kotor::Entity& entity) const;

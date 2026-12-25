@@ -10,7 +10,7 @@
 //   door_field, door_static                          blending additive, cycle, decal dor_lsi06 (force field door)
 //   lun_door_field, lun_door_static, dor_ukn01       blending additive, cycle, decal the Unknown World's doors
 //   plc_frcdist01 (water procedure), plc_frcdist02   blending additive               plc_fccage (force cages)
-// Screens are lane/emissive's: its classifier flags a self-illuminated screen texture (surface flag 128), and only
+// Screens: the emissive classifier flags a self-illuminated screen texture (kSciFiScreenSurfaceFlag), and only
 // opaque textures named like a screen are added here (lts_screen01, lda_screen01, plc_swscreen, leh_scre0n).
 
 #include "kotor/SciFi.h"

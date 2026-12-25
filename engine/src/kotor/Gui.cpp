@@ -146,7 +146,7 @@ GuiControl parseControl(const Gff& gff, std::uint32_t structure, int depth,
         const std::uint32_t ts = gff.structIndex(*t);
         if (const GffField* ref = field(gff, ts, "STRREF")) {
             // A DWORD held in the field: Gff::integer goes through a float and turns 0xFFFFFFFF (no strref)
-            // into 0x80000000, which then hid the file's own TEXT (CUSTPNL's LBL_NUMn "1".."6").
+            // into 0x80000000, which hides the file's own TEXT (CUSTPNL's LBL_NUMn "1".."6").
             control.strref = ref->type == GffType::UInt32 ? ref->data : static_cast<std::uint32_t>(gff.integer(*ref));
         }
         control.textAlign = number(gff, ts, "ALIGNMENT", 0);

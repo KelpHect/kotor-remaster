@@ -7,7 +7,7 @@
 //   savenfo.res       NFO GFF (module/area/name)
 //   Screen.tga        screenshot
 // The reader and writer below use the engine's own GFF/ERF code; the Python
-// save lane remains the independent validator and byte-parity oracle.
+// save tools are the independent validator and byte-parity oracle.
 
 #include "kotor/Formats.h"
 
@@ -317,12 +317,12 @@ struct OriginalSave {
     std::vector<SavedResource> preservedModules;
 };
 
-// Parse a save folder. Throws FormatError with a precise reason when the
-// container/GFF layout is invalid. Never writes to the source folder.
 // The saved state of one module kept in the outer SAVEGAME.sav beside the current one (retail keeps every visited
 // module there): its GIT bytes, the per-object states and the area's script locals. Other fields stay empty.
 OriginalSave readSavedModuleState(const SavedResource& module);
 
+// Parse a save folder. Throws FormatError with a precise reason when the
+// container/GFF layout is invalid. Never writes to the source folder.
 OriginalSave readOriginalSave(const std::filesystem::path& folder,
                               const std::filesystem::path& rsvRoot = {});
 
@@ -331,8 +331,8 @@ OriginalSave readOriginalSave(const std::filesystem::path& folder,
 bool writeOriginalSave(const std::filesystem::path& folder, const OriginalSave& save,
                        Install& install, bool overwrite = false);
 
-// Independent structural checks used by the gate (not a substitute for the
-// Python validator): every required sidecar/nested resource is present.
+// Independent structural checks (not a substitute for the Python validator):
+// every required sidecar/nested resource is present.
 struct OriginalSaveCheck {
     bool ok = false;
     std::vector<std::string> errors;
@@ -346,7 +346,7 @@ std::vector<std::uint8_t> makeSaveThumbnail();
 
 // A live frame (top-down RGBA8) as the save's Screen.tga: 256x256, 24-bit uncompressed,
 // top-left origin, the whole frame (HUD included) box-filtered to a square as retail's own
-// saves are (docs/evidence: a retail Screen.tga is 256x256 and shows the 4:3 frame squeezed).
+// saves are (a retail Screen.tga is 256x256 and shows the 4:3 frame squeezed).
 std::vector<std::uint8_t> encodeSaveScreenshot(const std::uint8_t* rgba, int width, int height);
 
 } // namespace ke::kotor

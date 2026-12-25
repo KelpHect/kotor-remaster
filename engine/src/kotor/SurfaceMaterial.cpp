@@ -161,7 +161,7 @@ void setEmitter(SurfaceMaterial& m, Emitter emitter)
     }
 }
 
-// ---- a small JSON reader (objects, arrays, strings, numbers, true / false / null) -----------------------
+// A small JSON reader (objects, arrays, strings, numbers, true / false / null).
 struct JsonValue {
     enum class Kind { Null, Bool, Number, String, Array, Object } kind = Kind::Null;
     bool boolean = false;
@@ -592,7 +592,8 @@ SurfaceMaterial classifySurface(const SurfaceEvidence& e)
         }
         // A retail-reflective surface is smoother than its class's default; skin and cloth are not: retail's
         // cm_specmap on a head or body is a faint sheen on its masked texels, and capping the whole texture at 0.15
-        // made hair, skin and bodysuits read as plastic, and Kashyyyk's planks as lacquer. They keep their class's roughness.
+        // would make hair, skin and bodysuits read as plastic, and Kashyyyk's planks as lacquer.
+        // They keep their class's roughness.
         if (m.surface != SurfaceClass::Skin && m.surface != SurfaceClass::Fabric && m.surface != SurfaceClass::Wood
             && m.surface != SurfaceClass::Stone && m.surface != SurfaceClass::Foliage && m.surface != SurfaceClass::Unknown) {
             m.roughness = std::min(m.roughness, m.surface == SurfaceClass::Metal ? 0.25f : 0.15f);
@@ -906,8 +907,8 @@ std::vector<SurfaceMaterial> classifySceneSurfaces(const Scene& scene, const Sur
                 e.walkVotes[*row] += 0.5f * area2;
             }
         }
-        // The mean strongest channel at 0.5 (rm-rt's emissive threshold) glows; small values are light floors,
-        // and a few lit vertices (a droid's lamp) do not make the whole texture glow.
+        // The mean strongest channel at 0.5 (the ray traced emissive pass's threshold) glows; small values are
+        // light floors, and a few lit vertices (a droid's lamp) do not make the whole texture glow.
         if (sampled > 0u) {
             e.selfIllum = std::max(e.selfIllum, selfLit / static_cast<float>(sampled));
         }

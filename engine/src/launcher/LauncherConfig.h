@@ -73,8 +73,6 @@ bool isFontFile(const std::filesystem::path& path);
 std::vector<std::filesystem::path> scanFonts(const std::vector<std::filesystem::path>& folders);
 std::vector<std::filesystem::path> systemFontFolders();
 
-// ---- options screen model ----------------------------------------------------------------------------------------
-
 enum class OptionKind { Toggle, Slider, Choice, Integer };
 
 struct OptionDef {

@@ -18,8 +18,6 @@ A display that is not in HDR mode may not offer an HDR swapchain format; the HDR
 from __future__ import annotations
 
 import argparse
-import math
-import os
 import struct
 import subprocess
 import sys
@@ -177,7 +175,7 @@ def main() -> int:
                     report(brightest <= args.peak * 1.01, f"scene max: {brightest:.1f} nits (peak {args.peak:.0f})")
                 else:
                     report(False, "scene: no HDR dump")
-                # rm-post on HDR output: the SDR tone map stays off (the output pass maps to the display), so
+                # Post effects on HDR output: the SDR tone map stays off (the output pass maps to the display), so
                 # --remaster-tonemap leaves the HDR frame bit-identical; AO and bloom still apply and stay <= peak.
                 fire = ["--module", "tar_m04aa", "--capture-camera", "emitter:smfire:0"]
                 tonemap = run(args, folder, "scene_hdr10_tonemap",

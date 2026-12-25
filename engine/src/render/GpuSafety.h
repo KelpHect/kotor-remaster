@@ -31,7 +31,6 @@ namespace ke {
 // An environment variable ("" when unset); the debug hooks and test overrides read theirs through it.
 std::string gpuSafetyEnv(const char* name);
 
-// ---- feature groups ------------------------------------------------------------------------------------
 enum GpuFeature : std::uint32_t {
     kGpuRemasterFrame = 1u << 0, // remaster.enabled: the remaster frame itself (offscreen HDR scene targets)
     kGpuRtShadows = 1u << 1,     // rt_shadows (+ rt_soft_shadows)
@@ -42,8 +41,8 @@ enum GpuFeature : std::uint32_t {
     kGpuPathTracing = 1u << 6,   // pt (+ pt_reference)
     kGpuCaustics = 1u << 7,      // rt_caustics
     kGpuShadowMaps = 1u << 8,    // shadow_maps
-    kGpuPostAo = 1u << 9,        // ao (screen-space, rm-post)
-    kGpuBloom = 1u << 10,        // bloom and tonemap (rm-post)
+    kGpuPostAo = 1u << 9,        // ao (screen-space)
+    kGpuBloom = 1u << 10,        // bloom and tonemap
     kGpuFrameGen = 1u << 11,     // frame_generation
     kGpuFsr = 1u << 12,          // upscaler=fsr
     kGpuHdr = 1u << 13,          // hdr output
@@ -69,7 +68,6 @@ std::uint32_t gpuFeaturesOf(const RemasterSettings& settings);
 // Classic: the frame and everything that needs it.
 void disableGpuFeatures(RemasterSettings& settings, std::uint32_t features);
 
-// ---- crash sentinel and safe mode -------------------------------------------------------------------------
 struct GpuSafetyStartup {
     bool safeMode = false;           // this run is Classic because the last one never finished
     std::uint32_t quarantined = 0;   // features off until the user re-enables them
@@ -128,7 +126,6 @@ private:
 };
 GpuSentinel& gpuSentinel();
 
-// ---- driver blocklist -----------------------------------------------------------------------------------
 struct GpuBlockEntry {
     std::uint32_t vendorId = 0;        // VkPhysicalDeviceProperties::vendorID (0x1002 AMD, 0x10DE NVIDIA, ...)
     std::uint32_t deviceId = 0;        // 0: any device of the vendor
@@ -153,7 +150,6 @@ std::uint32_t gpuBlockedFeatures(const GpuDeviceIdentity& device, std::vector<st
 std::uint32_t gpuBlockedFeatures(const GpuDeviceIdentity& device, std::span<const GpuBlockEntry> table,
                                  std::vector<std::string>& log);
 
-// ---- shader manifest --------------------------------------------------------------------------------------
 using Sha256 = std::array<std::uint8_t, 32>;
 Sha256 sha256(const void* data, std::size_t bytes);
 std::string sha256Hex(const Sha256& digest);
@@ -169,7 +165,6 @@ std::span<const ShaderManifestEntry> shaderManifest();
 const ShaderManifestEntry* findShaderManifestEntry(std::span<const ShaderManifestEntry> manifest, const Sha256& digest,
                                                    std::size_t bytes);
 
-// ---- geometry and light sanitising ------------------------------------------------------------------------
 // Positions beyond this (world units, metres) are not KotOR geometry: a BVH builder's precision breaks down.
 constexpr float kGeometryExtentLimit = 1.0e5f;
 

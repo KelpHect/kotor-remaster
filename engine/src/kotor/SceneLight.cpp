@@ -17,7 +17,7 @@ namespace ke::kotor {
 
 namespace {
 
-// ---- a small JSON reader: objects, arrays, numbers, strings, booleans, null --------------------------------
+// A small JSON reader: objects, arrays, numbers, strings, booleans, null.
 
 struct JsonValue;
 using JsonObject = std::vector<std::pair<std::string, JsonValue>>;
@@ -259,8 +259,6 @@ private:
     std::size_t at_ = 0;
     std::string error_;
 };
-
-// ---- the schema --------------------------------------------------------------------------------------------
 
 class Schema {
 public:
@@ -799,7 +797,7 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
             });
         }
         if (key == "relight") {
-            // Lane relight (kotor/Relight.h).
+            // kotor/Relight.h.
             RelightSettings& r = light.relight.emplace();
             return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
                 if (k == "lightmap_ao") {
@@ -995,7 +993,7 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
             });
         }
         if (key == "heat_haze") {
-            // Lane vfx (kotor/ParticleVfx.h, docs/remaster/vfx.md).
+            // kotor/ParticleVfx.h, docs/remaster/vfx.md.
             HeatHazeSettings& h = light.heatHaze.emplace();
             return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
                 if (k == "enabled") {
@@ -1076,7 +1074,7 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
             });
         }
         if (key == "particles") {
-            // Lane vfx (kotor/ParticleVfx.h, docs/remaster/vfx.md).
+            // kotor/ParticleVfx.h, docs/remaster/vfx.md.
             ParticleVfxSettings& pv = light.particles.emplace();
             return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
                 if (k == "enabled") {
@@ -1203,7 +1201,7 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
             });
         }
         if (key == "scifi") {
-            // Lane holo (kotor/SciFi.h): the energy surfaces. A sub-block is an object of its knobs or a boolean.
+            // The energy surfaces (kotor/SciFi.h). A sub-block is an object of its knobs or a boolean.
             SciFiSettings& sf = light.scifi;
             sf.enabled = true;
             const auto part = [&](const JsonValue& f, const std::string& p, bool& on, auto&& knob) {
@@ -1268,7 +1266,7 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
             });
         }
         if (key == "water") {
-            // Lane water (kotor/Water.h, docs/remaster/water.md).
+            // kotor/Water.h, docs/remaster/water.md.
             WaterSettings& w = light.water.emplace();
             const auto colour = [&](const JsonValue& f, const std::string& p, Vec3& out) {
                 return s.vec3(f, p, 0.0f, 4.0f, out);
@@ -1439,7 +1437,7 @@ bool parseSceneLight(std::string_view json, SceneLight& out, std::string& error)
             });
         }
         if (key == "nature") {
-            // Lane nature (kotor/Nature.h).
+            // kotor/Nature.h.
             NatureSettings& n = light.nature.emplace();
             return s.object(v, path, [&](const std::string& k, const JsonValue& f, const std::string& p, bool& kn) {
                 if (k == "wind") {
@@ -2087,7 +2085,7 @@ std::vector<std::string> applySceneLight(const std::shared_ptr<const SceneLight>
         log.push_back(line.str());
     }
     if (light.nature) {
-        // Lane nature: the dense grass replaces retail's blades (the renderer sways and shades it).
+        // The dense grass replaces retail's blades (the renderer sways and shades it).
         const NatureSettings& n = *light.nature;
         const NatureWind wind = natureWind(n, scene);
         const std::size_t blades = buildNatureGrass(scene, n);
@@ -2101,7 +2099,7 @@ std::vector<std::string> applySceneLight(const std::shared_ptr<const SceneLight>
         log.push_back(line.str());
     }
     scene.sceneLight = file;
-    // Lane relight: the relight / time of day state (kotor/Relight.h), after the file's lights are in.
+    // The relight / time of day state (kotor/Relight.h), after the file's lights are in.
     for (std::string& line : applyRelight(light, scene)) {
         log.push_back(std::move(line));
     }

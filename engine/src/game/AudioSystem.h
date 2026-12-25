@@ -55,7 +55,7 @@ public:
     bool playEffect(const std::string& resref, const kotor::Vec3* position = nullptr,
                     float volume = 1.0f, bool loop = false);
 
-    // ---- PriorityGroups.2da (retail 005d7bd0 loads the 27 rows; 005db800 / 005dc930 apply them) ----
+    // PriorityGroups.2da (retail 005d7bd0 loads the 27 rows; 005db800 / 005dc930 apply them)
     // swkotor.exe does not read soundgain.2da (the string is absent from the executable): the level,
     // the distances, the concurrency cap and the pitch variance of every sound come from the row of
     // the priority group its source was given.
@@ -136,9 +136,6 @@ public:
     kotor::Vec3 listenerPosition() const { return listener_; }
     // rand() stand-in shared by the footstep column and the playback variance (deterministic).
     std::uint32_t random();
-    // Sound objects (GIT SoundList): AreaAmbience runs them from area load on;
-    // these are the script-facing controls (volumes here are 0..1, the script
-    // actions use ambience() for the retail 0..127 scale).
     // Gameplay sound effect (effects bus) with an explicit distance model; returns the
     // mixer voice or -1 when the resource cannot be decoded. `volume` is 0..1.
     int playSfx(const std::string& resref, const kotor::Vec3* position, float volume,
@@ -153,6 +150,9 @@ public:
     // UI sound by guisounds.2da row (see kGui*): the screens call this on a click,
     // hover, error or panel open. Returns the mixer voice or -1.
     int playGuiSound(int row);
+    // Sound objects (GIT SoundList): AreaAmbience runs them from area load on;
+    // these are the script-facing controls (volumes here are 0..1, the script
+    // actions use ambience() for the retail 0..127 scale).
     bool playSoundObject(std::uint32_t entity);
     bool playCreatureSound(std::uint32_t entity, int slot);
     // The sound set (SSF resref) an entity speaks with; for entities that appear after loadScene.
@@ -179,7 +179,7 @@ public:
     }
     float musicScriptVolume() const { return musicScriptVolume_; }
 
-    // ---- area ambience (game/Ambience.h) ----------------------------------------
+    // Area ambience (game/Ambience.h)
     // Ticks fades, MusicDelay, the sound objects and the ambient room scale.
     void update(float dt);
     // Retail time-of-day state (1 day, 2 night, 3 dawn, 4 dusk) and the game hour.

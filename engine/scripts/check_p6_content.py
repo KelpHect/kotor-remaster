@@ -25,7 +25,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-KOTOR1_SHA256 = "0290889e0cea6ebc00021c1bdb945704fc4c45afaf7fcebabb0e82ba674437e6"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 NUMERIC = (
     "rooms", "vertices", "indices", "batches", "textures",

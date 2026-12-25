@@ -1,5 +1,5 @@
 // Gameplay sound effects and visual effects driven from the shipped 2DA tables and MDL
-// animation event tables. Retail evidence (swkotor.exe 1.0.3.0), short:
+// animation event tables. Retail evidence (swkotor.exe 1.0.3.0):
 //   006a1880  visual effect spawner: visualeffects.2da node columns pick the attach node
 //             (headconjure / impact / ground root by creature size).
 //   0060dc50  swing/clash/parry sound pick: weaponsounds.2da column + rand() % n variants,
@@ -7,7 +7,7 @@
 //   00617470  hit sound pick by the target's material; 0060b400 hitground (FallDirt/Hard/
 //             Metal/Water by surface); 0061ab40 the MDL event name registry.
 //   0057e8c0 / 006832a0  door and placeable sound loaders (placeableobjsnds.2da).
-// Anything not read off those addresses is labelled "inferred" at the line that uses it.
+// "inferred" marks, at the line that uses it, what was not read from the executable.
 #include "game/Effects.h"
 #include "core/Log.h"
 
@@ -73,7 +73,7 @@ float toFloat(const std::string& text, float fallback)
 int categoryGroup(const std::string& category)
 {
     if (category == "swing" || category == "parry" || category == "hit") return AudioSystem::kGroupCombat;
-    // Retail trace (Taris, SC/trace/runs/taris_final3): the blaster shot cb_sh_blast1 starts in group 15 (Combat) and
+    // Retail trace (Taris): the blaster shot cb_sh_blast1 starts in group 15 (Combat) and
     // its impact cb_ht_blastleth1 in group 14 (Projectile).
     if (category == "shot") return AudioSystem::kGroupCombat;
     if (category == "shotimpact") return AudioSystem::kGroupProjectile;
@@ -189,8 +189,6 @@ int EffectDirector::emit(const char* event, const std::string& resref, const std
     }
     return record.voice > 0 ? record.voice : 0;
 }
-
-// ---- creature facts ---------------------------------------------------------------
 
 bool EffectDirector::entityPlacement(std::size_t entity, kotor::Vec3& position, float& bearing) const
 {
@@ -332,8 +330,6 @@ int EffectDirector::playWeaponColumn(const char* event, int weaponRow, const std
     at.z += 1.5f; // 0060ddd8 / 00617979 start the sound 1.5 m above the creature
     return emit(event, resref, category, &at, entity);
 }
-
-// ---- sounds -----------------------------------------------------------------------
 
 int EffectDirector::footstep(std::size_t entity)
 {
@@ -695,8 +691,6 @@ bool EffectDirector::speak(std::size_t entity, int slot, VoiceKind kind)
     return played;
 }
 
-// ---- animation events -------------------------------------------------------------
-
 // A rolling or floating droid (footstepsounds.2da rows 8 and 9 carry a Rolling cell) has no footstep
 // events: while it plays a walk or run clip a looped sound follows it (CSWCCreature 006105b0 starts the
 // stream, 00610840 picks it from the animation id, 006107c0 plays it at rate 1.0 for the walk ids
@@ -847,8 +841,6 @@ bool EffectDirector::fireEvent(std::size_t entity, const std::string& rawName)
     }
     return false;
 }
-
-// ---- visual effects ---------------------------------------------------------------
 
 const VisualEffectRow* EffectDirector::row(std::int32_t id)
 {
@@ -1567,8 +1559,6 @@ void EffectDirector::resetScene()
     speedEntity_ = kNone;
     distortion_.clear();
 }
-
-// ---- hard-coded camera and frame programs ---------------------------------------------------
 
 std::optional<EffectDirector::CameraZoom> EffectDirector::cameraZoom() const
 {

@@ -39,8 +39,6 @@ std::optional<kotor::TwoDa> loadTwoDa(kotor::Install& install, const char* name)
 
 } // namespace
 
-// ---- message boxes -------------------------------------------------------------------------
-
 bool GameScreens::messageBoxWanted(const GameSession& game)
 {
     return game.gameOverMessage() || game.pendingTutorialWindow() >= 0;
@@ -361,8 +359,6 @@ bool GameScreens::actionMessageBox(const std::string& tag)
 }
 
 
-// ---- the upgrade bench ---------------------------------------------------------------------
-//
 // ShowUpgradeScreen (retail 00543990 -> 0062e760, constructor 006c78d0) opens three shipped screens:
 // upgradesel (the four item kinds), upgradeitems (the items of that kind in the pack) and upgrade (the
 // slots of one item and the upgrade items that fit). Which control does what is read from the .gui

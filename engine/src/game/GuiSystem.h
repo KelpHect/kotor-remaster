@@ -11,8 +11,6 @@
 
 namespace ke {
 
-// One row of a list box (inventory item, save slot, journal entry...). `icon` is a
-// texture resref drawn in the row; `tag` and `value` are the screen's own handle.
 // One icon of a feat row (retail 006cccc0 holds three; 006cda80 fills them). `status` is what 006ccfd0 takes:
 // 0 can be taken now, 1 owned, 2 granted, 3 out of reach, 4 picked on this screen.
 // Retail 006cda80 gives a row 242x40: the icons squares of its height at its left, middle and right.
@@ -26,6 +24,8 @@ struct GuiListCell {
     int status = 3;
 };
 
+// One row of a list box (inventory item, save slot, journal entry...). `icon` is a
+// texture resref drawn in the row; `tag` and `value` are the screen's own handle.
 struct GuiListItem {
     std::string text;
     std::string icon;

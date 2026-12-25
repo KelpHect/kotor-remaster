@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the P2 engine map and evaluate gate G2.
+"""Build the engine map and evaluate gate G2.
 
 Reads the v4 function inventory, the verified 772-entry action table, and the
 action specification JSON produced by ``tools/analysis/action_specs.py``.

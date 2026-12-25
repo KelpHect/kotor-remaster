@@ -21,7 +21,7 @@ Usage:
         --header artifacts/lanes/ncs-decompiler/cont2/runs/incwhile-v10/bin/nwscript.nss \
         --out-nss artifacts/lanes/s3-live/struct-nss \
         --out-json artifacts/lanes/s3-live/struct_source.json \
-        --out-doc docs/recon/36_STRUCT_RECOVERY.md
+        --out-doc report.md
 """
 from __future__ import annotations
 
@@ -30,10 +30,8 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
-from collections import Counter
 from pathlib import Path
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -218,7 +216,7 @@ def main(argv=None) -> int:
         "The remaining residuals compile to the same size but are short one "
         "five-instruction compiler cleanup block (`CPTOPSP; CPDOWNSP; MOVSP; JMP; "
         "MOVSP`); that is the decompiler-structuring/MOVSP residual described in "
-        "`docs/recon/31_COMPILER_CODEGEN.md`.",
+        "`docs/recon/38_BODY_ORDER.md`.",
         "",
     ]
     doc = Path(args.out_doc)

@@ -166,10 +166,8 @@ ActionRuntime::ActionRuntime(World* world, ActionHost* host)
     host_ = host;
 }
 
-// The runtime owns a World only when constructed without one. It lives for the
-// duration of the runtime (engine sessions and corpus runs), so a raw pointer
-// is intentional and never escapes.
-// (Destructor is implicit; the owned world is released with the runtime.)
+// The runtime owns a World only when constructed without one; it lives as long as
+// the runtime.
 
 ActionRuntime::~ActionRuntime()
 {
@@ -616,8 +614,7 @@ std::vector<Value> ActionRuntime::generic(const std::string& name, const Args& a
 std::vector<Value> ActionRuntime::swmg(const std::string& name, const Args& args,
                                        std::uint16_t actionId)
 {
-    // The minigame actions are state cells; they are not exercised by the
-    // slice, but the corpus uses the set/get/adjust subset.
+    // The minigame actions are state cells; the corpus uses the set/get/adjust subset.
     std::map<std::string, Value>& store = swmgStore_;
     if (startsWith(name, "SWMG_Set")) {
         if (!args.empty() && !args.back().empty()) {
@@ -1287,8 +1284,6 @@ RuntimeSummary ActionRuntime::summary() const
     out.world = world_->summary();
     return out;
 }
-
-// ---- behaviors -------------------------------------------------------------
 
 std::vector<Value> ActionRuntime::behaviorField(const std::string& name, const Args& args,
                                                std::uint16_t actionId)

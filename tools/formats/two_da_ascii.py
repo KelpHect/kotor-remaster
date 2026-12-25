@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """2DA writer support: byte-identical V2.b re-encode and V2.0 ASCII writer.
 
-Builds on the existing reader ``tools/formats/two_da.py`` (read-only import;
-that module is unchanged).  Two writers:
+Builds on the reader ``tools/formats/two_da.py``.  Two writers:
 
 * :func:`write_2da_v2b` -- re-encodes a parsed table to binary ``2DA V2.b``.
   The string table is rebuilt in row-major first-use order with duplicate
@@ -33,7 +32,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-import two_da  # noqa: E402  (existing reader, read-only import)
+import two_da  # noqa: E402
 
 TwoDAError = two_da.TwoDAError
 

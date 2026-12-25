@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression tests for tools/formats/gff.py (lane 03).
+"""Regression tests for tools/formats/gff.py.
 
 Run from this directory:  python -m unittest -v test_gff_types
 

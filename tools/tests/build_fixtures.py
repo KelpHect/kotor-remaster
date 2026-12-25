@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build lane-local synthetic save and VFS fixtures.
+"""Build synthetic save and VFS fixtures.
 
 Everything written here is fabricated; no bytes from the game install are
 copied.  The fixture tree is deterministic so tests can assert exact winners.
@@ -12,7 +12,6 @@ import struct
 import sys
 from pathlib import Path
 
-LANE_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = Path(__file__).resolve().parents[2]
 for _p in (REPO_ROOT / "tools" / "resources", REPO_ROOT / "tools" / "formats",
            REPO_ROOT / "tools" / "inventory"):

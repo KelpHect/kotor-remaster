@@ -13,7 +13,6 @@ sys.path.insert(0, os.path.join(_HERE, "..", ".."))
 
 from vm import ncs_vm  # noqa: E402
 from vm.actions_runtime import ActionRuntime  # noqa: E402
-from vm.state import World  # noqa: E402
 from scripts import ncs  # noqa: E402
 
 V = ncs_vm.Value

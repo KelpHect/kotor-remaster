@@ -1,7 +1,6 @@
 // MDL emitter nodes. Every value comes from the node's header or its controllers; nothing here
-// draws without shipped data. Retail's update loop has not been traced, so the integration
-// (below) follows the controller names: birth rate per second, life in seconds, velocity and
-// sizes in engine units, spread as a cone half angle about the node's Z axis.
+// draws without shipped data. Birth rate is per second, life in seconds, velocity and sizes in
+// engine units.
 
 #include "kotor/Formats.h"
 #include "kotor/ParticleVfx.h"
@@ -94,7 +93,7 @@ void updatePlacement(const Scene& scene, EmitterInstance& emitter)
         time = emitter.ownerTime;
     } else {
         // Room emitters follow the scriptloop clip a script started on the room (PlayRoomAnimation;
-        // RETAIL row 34, m12ab scriptloop04 moves AuroraLight02 and its OmenEmitter02 sun core),
+        // retail: m12ab scriptloop04 moves AuroraLight02 and its OmenEmitter02 sun core),
         // else the room's looping clip, when it has one.
         for (const EntityMesh& mesh : scene.entityMeshes) {
             if (mesh.scriptLoop && !mesh.animation.empty() && mesh.model.get() == emitter.model.get()) {
@@ -327,7 +326,7 @@ void spawn(EmitterInstance& emitter, const Placement& place, float dt)
     const float life = p.scalar(kLife, 1.0f);
     particle.life = life < 0.0f ? life : std::max(life, 0.01f);
     particle.seed = emitter.random;
-    // Particle init 004921d0, rand() calls in retail's order (RETAIL row 42, smoke_births.json: 10 per
+    // Particle init 004921d0, rand() calls in retail's order (retail capture: 10 per
     // birth on smoke01: 2 speed, 6 place, 2 angles). ftol truncates toward zero.
     // Speed: when randvel > 0.01 (double 00743310), k = rand % (int)(randvel x 100), negated when the next
     // rand is odd; speed = velocity + 0.01 k.
@@ -343,7 +342,7 @@ void spawn(EmitterInstance& emitter, const Placement& place, float dt)
     const float speed = p.scalar(kVelocity, 0.0f) + static_cast<float>(speedSteps) * 0.01f;
     // Place 0048d870: each axis (int)(size x 50) wide (the size is the whole width in cm, the offset
     // runs half of it either way), offset (rand x rand) % width, then one sign rand per axis, times
-    // 0.0001 along the emitter's X and Y. Skipped when both widths are 0. RETAIL row 57: 150 of 150
+    // 0.0001 along the emitter's X and Y. Skipped when both widths are 0. Retail capture: 150 of 150
     // smoke01 births (xsize 30, ysize 58) land within 3e-6 of this with widths 1500 and 2900.
     const int widthX = static_cast<int>(p.scalar(kXSize, 0.0f) * 50.0f);
     const int widthY = static_cast<int>(p.scalar(kYSize, 0.0f) * 50.0f);
@@ -1374,7 +1373,7 @@ void addModelEmitters(Scene& scene, Install& install, const std::shared_ptr<cons
         if (texture == kNoTexture) {
             const std::string missing = lowerName(node.header.texture);
             if (missing.empty() || missing == "null") {
-                emitter.textureMissing = true; // not established for a NULL name; kept as before
+                emitter.textureMissing = true; // retail's handling of a NULL name is not established
                 continue;
             }
             // Retail still draws it, untextured: a texture whose resource is missing keeps GL name 0
@@ -1666,7 +1665,7 @@ void stepParticles(Scene& scene, float dt, Vec3 focus)
         // Retail has no distance limit: AddEmitterToRooms 0046cd70 files each emitter in the room
         // buckets its box falls in (every room when none), and nothing in the fountain update
         // (00496e40) or the camera fade (0048dc90) tests the distance. m12ab's sun core
-        // (OmenEmitter02, fx_flare02, under AuroraLight02) runs 624 units out (RETAIL row 34).
+        // (OmenEmitter02, fx_flare02, under AuroraLight02) runs 624 units out (retail capture).
         const bool inRange = !emitter.hidden;
         const std::string update = lowerName(emitter.header.update);
         const FxNodeParameters& p = emitter.params;
@@ -1678,7 +1677,7 @@ void stepParticles(Scene& scene, float dt, Vec3 focus)
         // FountainEmitter::Update 00496e40 calls PartEmitter::chkParticleLife, then PartEmitter::MoveFunc
         // (the carry of flag 0x40 included), and only then births, so a newborn is neither moved nor carried in
         // its first frame. Births here run after the move below; carried first, a particle born while
-        // its emitter turns kept the frame's swing as an offset (mgf_turret OmenEmitter01 lamps).
+        // its emitter turns would keep the frame's swing as an offset (mgf_turret OmenEmitter01 lamps).
         const auto birthFountain = [&]() {
             if (update == "fountain" && emitter.header.spawnType == 0) {
                 // 00496e40 (00496fdc, 00497402..00497610): nothing while the whole part of the rate is 0.
@@ -1838,8 +1837,8 @@ void stepParticles(Scene& scene, float dt, Vec3 focus)
                 }
                 const Vec3 from = particle.position;
                 // Carry first: inheritStart turns the velocity too, and the step must use the turned
-                // one. In one expression the two operands are unsequenced, and MSVC read the old
-                // velocity, so a turning emitter's particles slid sideways each frame (mgf_turret lamps).
+                // one. In one expression the two operands are unsequenced, and MSVC reads the old
+                // velocity, so a turning emitter's particles slide sideways each frame (mgf_turret lamps).
                 const Vec3 carried = inheritStart(carry, particle);
                 Vec3 at = carried + particle.velocity * dt;
                 secondVelocity(particle, at, dt);
@@ -1869,7 +1868,7 @@ void stepParticles(Scene& scene, float dt, Vec3 focus)
             continue;
         }
         // 00457ec0 casts through the scene (00456b60: the area, then the objects 0044fe00) and fades
-        // by 3 a second (0078e3e8) either way. With 0078e3ec set, as RETAIL row 34 logs it, the ray
+        // by 3 a second (0078e3e8) either way. With 0078e3ec set, as a retail capture logs it, the ray
         // runs from the light to the camera, which matters to the one-sided object faces.
         const float change = kFlareFadeRate * dt;
         flare.visibility = segmentBlocked(scene, world, focus) || segmentHitsPlacedModel(scene, world, focus)
@@ -1921,7 +1920,7 @@ void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
                 std::fprintf(stderr, "emitter trace %s: particles %zu first %.3f,%.3f,%.3f emitter %.3f,%.3f,%.3f z %.4f,%.4f,%.4f\n",
                              emitter.node.c_str(), emitter.particles.size(), static_cast<double>(at.x), static_cast<double>(at.y), static_cast<double>(at.z), static_cast<double>(from.x), static_cast<double>(from.y), static_cast<double>(from.z),
                              static_cast<double>(axis.x), static_cast<double>(axis.y), static_cast<double>(axis.z));
-                // Every live particle, in the fields RETAIL row 35 logs (age +0x70, place, velocity).
+                // Every live particle, in the fields retail captures log (age +0x70, place, velocity).
                 std::vector<const Particle*> oldest;
                 for (const Particle& particle : emitter.particles) {
                     oldest.push_back(&particle);
@@ -2172,7 +2171,7 @@ void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
                                                  : std::clamp(particle.age / std::max(particle.life, 0.001f), 0.0f, 1.0f);
             // 0048f040 writes a quad for every particle in the list (0x60 bytes each); nothing compares
             // the alpha with the threshold controller (164), which only the point-to-point movers read.
-            // MGB_sithfighter's explode emitters (threshold 1) hid every particle when it did.
+            // Comparing would hide every particle of MGB_sithfighter's explode emitters (threshold 1).
             const float alpha = curve(alphaStart, alphaMid, alphaEnd, t);
             const float size = curve(sizeStart, sizeMid, sizeEnd, t);
             float sizeY = curve(sizeStartY, sizeMidY, sizeEndY, t);
@@ -2216,7 +2215,7 @@ void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up)
                 // X is column 0 and its Y column 2 of the particle's own quaternion (+0x2c), the frame
                 // it was born with (004921d0 / 0048de60), with no camera term and no spin. Unknown
                 // World's surf (m41aa_01d Wave_01..04, LUN_Waves) is born flying level, so it lies
-                // on the water; a camera-facing quad stood it up as sheets.
+                // on the water; a camera-facing quad would stand it up as sheets.
                 axisX = particle.frameX;
                 axisY = particle.frameZ;
             } else if (render == "motion_blur") {

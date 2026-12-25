@@ -4,7 +4,7 @@
     python engine/scripts/reformat_all.py --measure    # read-only: how many lines would change, per language
     python engine/scripts/reformat_all.py --apply      # format, commit, record the commit in .git-blame-ignore-revs
 
-Run `--apply` once, after the lane merge train has landed, on a branch cut from the merged tree. It rewrites about a
+Run `--apply` once, with every lane/* branch merged, on a branch cut from the merged tree. It rewrites about a
 tenth of all lines, so every branch still open will conflict with it; that is why it refuses to run
   - on master / main / lane/integration (use a branch and merge it),
   - with a dirty working tree,

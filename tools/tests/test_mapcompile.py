@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Synthetic tests for the lane s1-03 map compiler (tools/mapcompile).
+"""Synthetic tests for the map compiler (tools/mapcompile).
 
 All fixtures are synthetic: mini-areas are built in memory (validator
-tests) or in a synthetic game tree written with the lane-05 fixture
+tests) or in a synthetic game tree written with the fixture
 writers (loader test).  No game data is read or copied here; the read-only
 full-corpus run is `python tools/mapcompile/compile.py` (see
 docs/recon/19_MAP_COMPILE.md).
@@ -402,7 +402,7 @@ class ValidatorFixtureTests(unittest.TestCase):
                       {e["code"] for e in rep["entries"]})
 
 
-# loader test over a synthetic game tree (lane-05 fixture writers)
+# loader test over a synthetic game tree (fixture writers)
 
 def two_da_v2b(columns, rows):
     """Minimal V2.b 2DA: columns=[name], rows=[[cell,...]] (all strings)."""

@@ -34,7 +34,7 @@ bool applyRemasterKey(const std::string& key, float value, RemasterSettings& out
         out.enabled = on;
     } else if (key == "upscaler") {
         const int index = static_cast<int>(value);
-        out.upscaler = index == 0 ? RemasterUpscaler::Bilinear : RemasterUpscaler::Fsr; // 2 was fsr3: now FSR 4
+        out.upscaler = index == 0 ? RemasterUpscaler::Bilinear : RemasterUpscaler::Fsr; // 2: fsr3 in older files
     } else if (key == "quality") {
         out.quality = static_cast<RemasterQuality>(std::clamp(static_cast<int>(value), 0, 5));
     } else if (key == "render_scale") {

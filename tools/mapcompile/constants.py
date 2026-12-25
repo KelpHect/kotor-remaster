@@ -11,7 +11,7 @@ via artifacts/analysis/coordinates2/extract/manifest.json).
 
 from __future__ import annotations
 
-# --- resource type ids (verified by magic, see module docstring) ----------
+# resource type ids (verified by magic, see module docstring)
 T_ARE = 2012
 T_IFO = 2014
 T_BWM_WOK = 2016
@@ -25,7 +25,7 @@ T_MDX = 3008
 
 IFO_RESREF = "module"
 
-# --- GIT list labels (verified against shipped GIT roots) ----------------
+# GIT list labels (verified against shipped GIT roots)
 GIT_LISTS = (
     "Creature List",
     "Door List",
@@ -46,7 +46,7 @@ ANCHOR_LISTS = (
     "CameraList",
 )
 
-# --- validator rules / error codes ----------------------------------------
+# validator rules / error codes
 R_WINDING = "R1_WINDING"          # WOK face winding vs RH Z-up convention
 R_BOUNDS = "R2_BOUNDS"            # geometry vs ARE/IFO room/entry bounds
 R_WALKMESH = "R3_WALKMESH"        # walkmesh connectivity (shared-edge BFS)
@@ -55,7 +55,6 @@ R_LIGHTMAP_UV = "R5_LIGHTMAP_UV"  # MDL mesh lightmap (uv1) in [0,1]
 R_ANCHOR = "R6_ANCHOR"            # GIT anchors inside bounds / on walkmesh
 R_LOAD = "R0_LOAD"                # resource load/parse failure
 
-HARD_CODES = (R_WINDING, R_BOUNDS, R_WALKMESH, R_PTH, R_LIGHTMAP_UV, R_ANCHOR, R_LOAD)
 
 # triage codes (reported, do not fail the build; known shipped outliers)
 T_DOOR_HOOK_OFFSET = "T_DOOR_HOOK_OFFSET"   # GIT door vs LYT hook > 10 mm (known 51 mm outlier, recon/11)
@@ -75,7 +74,7 @@ UV_SENTINEL_BITS = 0xFEFFEEEE
 
 WINDING_INVERT_EPS = 1e-9      # dot below -eps = inverted face (hard); |dot|~0 = degenerate (triage)
 
-# --- frozen tolerances (coordinate contract; see docs/recon/19) -----------
+# frozen tolerances (coordinate contract; see docs/recon/19)
 # Source space is RH Z-up, 1 unit = 1 m (recon/04 T08/T10, ADR 0002 §4.2).
 WINDING_DOT_MIN = 1e-12        # cross(v1-v0,v2-v0).normal must exceed this
 DEGENERATE_AREA = 1e-12        # face area below this is degenerate

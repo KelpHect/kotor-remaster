@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only KotOR archive readers and small fixture writers (lane 05).
+"""Read-only KotOR archive readers and small fixture writers.
 
 Supported layouts (all little-endian):
 
@@ -19,7 +19,7 @@ builders, not claimed byte-compatible engine writers.  They preserve entry
 order and duplicate keys so the VFS tests can exercise first-match rules.
 
 No function in this module writes to a path supplied as a game install; the
-caller is responsible for choosing a lane-local output path.
+caller is responsible for choosing the output path.
 """
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ import os
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Sequence
 
 
 class ArchiveError(ValueError):

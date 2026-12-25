@@ -147,7 +147,7 @@ void addCameras(const Gff& git, std::uint32_t root, Scene& scene)
         if (const GffField* field = git.field(structure, "Orientation")) {
             const std::array<float, 4> orientation = git.vector4(*field);
             // The GFF stores W X Y Z (yaw only: X and Y are 0 in all 1,099 shipped cameras).
-            // Reading it as X Y Z W turned every camera into a roll about X; measured against
+            // Read as X Y Z W, every camera becomes a roll about X; measured against
             // 1,744 static-camera dialogue lines, W-first puts the speaker in view in 83% of them.
             camera.qw = orientation[0];
             camera.qx = orientation[1];
@@ -797,7 +797,7 @@ Vec3 turnBackBy(const Mat3& m, Vec3 v)
 // GetShadowLights 004a4b10 is not this: it is only called with modes 0 and 1 (00453982, 00453c1b,
 // 00456278), and its mode-2 rule (radius >= 1000 or type 0) has no caller.
 // Inferred: the point the candidates are sorted from is the scene focus (the scene gob's place is not
-// decoded); RETAIL row 47 asks for the live light. The sun's two lights never have the shadow flag in
+// decoded, and not checked against the live light). The sun's two lights never have the shadow flag in
 // K1 (no ARE sets SunShadows or MoonShadows), so only scene.lights can win.
 std::size_t shadowCandidate(const Scene& scene, Vec3 focus)
 {

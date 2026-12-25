@@ -1,6 +1,6 @@
 #pragma once
 
-// Remaster vegetation (lane nature, docs/remaster/nature.md): wind on foliage, dense area grass and the foliage
+// Remaster vegetation (docs/remaster/nature.md): wind on foliage, dense area grass and the foliage
 // light terms. Data only: the scene light file's "nature" block and the grass it builds from retail's own blades.
 // The renderer (render/VulkanScene.cpp, shaders/nature_wind.glsl, nature_shade.glsl) animates and shades it.
 // Remaster only, and only for a scene light file with the block: Classic never reads it.

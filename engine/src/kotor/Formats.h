@@ -167,8 +167,6 @@ enum class ResType : std::uint32_t {
 
 inline std::uint32_t resType(ResType type) { return static_cast<std::uint32_t>(type); }
 
-// ---- byte access ---------------------------------------------------------------------------------------------------------
-
 std::uint16_t readU16(const std::uint8_t* data, std::size_t size, std::size_t offset, const char* what);
 std::uint32_t readU32(const std::uint8_t* data, std::size_t size, std::size_t offset, const char* what);
 std::int32_t readI32(const std::uint8_t* data, std::size_t size, std::size_t offset, const char* what);
@@ -179,12 +177,8 @@ std::string normalizeResref(std::string text);
 std::vector<std::uint8_t> readBytes(const std::uint8_t* data, std::size_t size, std::size_t offset, std::size_t length, const char* what);
 void requireRange(std::size_t size, std::size_t offset, std::size_t length, const char* what);
 
-// ---- hashes --------------------------------------------------------------------------------------------------------------
-
 std::string sha256File(const std::filesystem::path& path);
 std::string sha256Bytes(const std::uint8_t* data, std::size_t size);
-
-// ---- archives ------------------------------------------------------------------------------------------------------------
 
 struct ArchiveEntry {
     std::string resref;
@@ -268,8 +262,6 @@ private:
     std::unordered_map<std::string, std::vector<std::size_t>> byKey_;
 };
 
-// ---- GFF -----------------------------------------------------------------------------------------------------------------
-
 enum class GffType : std::uint32_t {
     UInt8 = 0, Int8 = 1, UInt16 = 2, Int16 = 3, UInt32 = 4, Int32 = 5,
     UInt64 = 6, Int64 = 7, Float = 8, Double = 9, String = 10, ResRef = 11,
@@ -324,8 +316,6 @@ private:
     std::vector<std::uint32_t> listIndices_;
     std::vector<std::string> labels_;
 };
-
-// ---- area geometry -------------------------------------------------------------------------------------------------------
 
 struct WokFace {
     std::uint32_t a = 0;
@@ -520,10 +510,6 @@ struct MdlFacePose {
     float weight = 0.0f; // 0: no lip track. Fades out when the track ends.
 };
 
-// What to pose a model with: a clip (perhaps still blending out of an earlier one) and the lip
-// track over them. Clips always stay at the model's animation root and below (retail 00483d80;
-// see Mdl::headRootName), which is how a separate head follows its body's clips; headRootOnly
-// is kept for callers and no longer changes the pose.
 // Retail PartLightsaber swing trail state, one per blade node: ages at +0x98, world positions at
 // +0xfc, world orientations (w, x, y, z) at +0x228, all 25 slots wide (ctor 004478f0), used as a
 // ring of 20 (00740a4c); head +0x3b8, tail +0x3ba, count +0x3bc, last position +0x3c0.
@@ -574,6 +560,10 @@ struct DanglyFeed {
     const GrassField* wind = nullptr;
 };
 
+// What to pose a model with: a clip (perhaps still blending out of an earlier one) and the lip
+// track over them. Clips always stay at the model's animation root and below (retail 00483d80;
+// see Mdl::headRootName), which is how a separate head follows its body's clips; headRootOnly
+// does not change the pose.
 struct MdlPoseRequest {
     std::string animation;
     float time = 0.0f;
@@ -624,7 +614,7 @@ public:
     // Renderable triangles in world space for a room placed at `origin` (Render flag set).
     // gobParts false: the room's static parts. true: the parts under the room's "<model>a" node, which
     // retail draws as their own object after the static geometry, lit by the object binder 004a3f70
-    // (RETAIL row 41, palm_order_m41aa: every M41aa_*a palm part draws at 0047409f after a 004a3f70
+    // (palm_order_m41aa: every M41aa_*a palm part draws at 0047409f after a 004a3f70
     // ShadowAurora bind; every other part at 00455824 in the static pass).
     std::vector<MdlMeshTriangle> roomTriangles(Vec3 origin, bool gobParts = false) const;
     // The AABB (walkmesh) node's faces of a room placed at `origin`, with their surfaces, lightmap and
@@ -865,8 +855,6 @@ private:
     std::unordered_map<std::uint16_t, std::size_t> nodeById_;
 };
 
-// ---- 2DA -----------------------------------------------------------------------------------------------------------------
-
 // KotOR 2DA table (binary V2.b and ASCII V2.0). Column and row lookups are
 // case-insensitive because the shipped tables mix cases between releases.
 class TwoDa {
@@ -904,8 +892,6 @@ private:
     std::unordered_map<std::string, int> columnIndex_;
     std::unordered_map<std::string, int> rowIndex_;
 };
-
-// ---- TLK -----------------------------------------------------------------------------------------------------------------
 
 class Tlk {
 public:
@@ -960,8 +946,6 @@ private:
     std::string name_;
     std::vector<std::int32_t> strrefs_;
 };
-
-// ---- dialogue ------------------------------------------------------------------------------------------------------------
 
 // One AnimList item of a node: the participant tag (PLAYER for the PC) and the animation id
 // (>= 10000: dialoganimations.2da row + 10000; 1200..: the cutscene clip CUT0nnW).
@@ -1086,8 +1070,6 @@ struct Dlg {
                      int entryGender = 0, int replyGender = 0);
 };
 
-// ---- entity templates ---------------------------------------------------------------------------------------------------
-
 struct CreatureTemplate {
     std::string resref;
     std::string tag;
@@ -1145,7 +1127,7 @@ struct ItemTemplate {
     std::int32_t addCost = 0;
     std::int32_t modelVariation = 0;
     std::uint32_t upgrades = 0; // UTI Upgrades: bit N = upgrade.2da row N installed (retail 0055fcd0, item +0x294)
-    // UTI PropertiesList, in file order (ScriptItems.cpp reads these for item use).
+    // UTI PropertiesList, in file order.
     struct Property {
         std::int32_t name = 0;
         std::int32_t subtype = 0;
@@ -1242,8 +1224,6 @@ struct CameraDef {
     float fov = 60.0f;
 };
 
-// ---- textures ------------------------------------------------------------------------------------------------------------
-
 Image decodeTpc(const std::vector<std::uint8_t>& data, const std::string& name);
 Image decodeTga(const std::vector<std::uint8_t>& data, const std::string& name);
 Image decodeTexture(const std::vector<std::uint8_t>& data, std::uint32_t type, const std::string& name);
@@ -1257,8 +1237,6 @@ std::uint8_t txiClampFlags(const std::string& txi);
 // resource (`separateTxi`, may be null) that accompanies TGA art.
 std::uint8_t textureClampFlags(const std::vector<std::uint8_t>& data, std::uint32_t type,
                                const std::vector<std::uint8_t>* separateTxi);
-
-// ---- module scene --------------------------------------------------------------------------------------------------------
 
 struct CollisionFacet {
     std::uint32_t a = 0;
@@ -1564,8 +1542,8 @@ struct TextureBatch {
     std::int32_t room = -1;
     Vec3 center;            // back-to-front sort, grass chunk range
     float maxDistance = 0.0f; // > 0: not drawn when the camera is farther than this (grass)
-    bool natureGrass = false; // lane nature (kotor/Nature.h): the remaster's dense grass, never in Classic
-    float natureRadius = 0.0f; // lane nature: a sphere about `center` holding every blade (with its widest LOD)
+    bool natureGrass = false; // the remaster's dense grass (kotor/Nature.h), never in Classic
+    float natureRadius = 0.0f; // dense grass: a sphere about `center` holding every blade (with its widest LOD)
     // A room batch without a lightmap has no per-entity light to read: filled at load.
     bool bakedLight = false;
     // Part of a model retail draws as its own object after RenderShadows (a reference node's model, or
@@ -1587,7 +1565,7 @@ struct SceneVertex {
     float alpha = 1.0f;
 };
 
-// Per-draw shader values for a batch at scene time `clock` (both backends use this).
+// Per-draw shader values for a batch at scene time `clock`.
 struct BatchUv {
     float scaleU = 1.0f;
     float scaleV = 1.0f;
@@ -1596,16 +1574,16 @@ struct BatchUv {
 };
 BatchUv batchUvAt(const TextureBatch& batch, float clock);
 
-// Geometry for one GIT instance. Vertices are in model space; the entity's
-// position/bearing is applied by the renderer. Animated meshes keep their MDL
-// and bind triangles so a pose can refresh the vertex buffer without rebuilding
-// topology.
 inline std::uint64_t nextEntityMeshUid()
 {
     static std::atomic<std::uint64_t> next{1u};
     return next.fetch_add(1u, std::memory_order_relaxed);
 }
 
+// Geometry for one GIT instance. Vertices are in model space; the entity's
+// position/bearing is applied by the renderer. Animated meshes keep their MDL
+// and bind triangles so a pose can refresh the vertex buffer without rebuilding
+// topology.
 struct EntityMesh {
     // Follows the mesh through list changes, so a renderer keeps what it uploaded.
     std::uint64_t uid = nextEntityMeshUid();
@@ -2030,10 +2008,10 @@ struct FlareLight {
     std::vector<Sprite> sprites;
 };
 
-// Quads rebuilt every frame from Scene::emitters; six vertices per quad, no index buffer.
 Vec3 bouncedVelocity(Vec3 velocity, float bounce, float dt);
 int particleFrame(int first, int last, float fps, float age, bool random, std::uint32_t seed);
 
+// Quads rebuilt every frame from Scene::emitters; six vertices per quad, no index buffer.
 struct ParticleMesh {
     std::vector<SceneVertex> vertices;
     std::vector<TextureBatch> batches; // firstIndex/indexCount count vertices here
@@ -2100,10 +2078,8 @@ struct Scene {
     // art is drawn, so in the drawn image the row is fraction y * 256 (project below). The area's
     // objects land on drawn map content for 90 of 90 mapped areas at 99.7 percent with 440 by 256
     // and that orientation; 512 wide gives 77 percent, 380 and 480 wide 86 and 88 percent, so the
-    // peak is sharp and is not a compression effect (scratchpad tools modelscan.py). The first
-    // version here applied the (1 - y) to the already flipped art, so the arrow stood mirrored top
-    // to bottom for every area not symmetric about its middle row; the front end maps gate
-    // (--front-end-scenario maps) reads the minimap back from the frame and caught it.
+    // peak is sharp and is not a compression effect. Applying the (1 - y) to the flipped art
+    // mirrors the arrow top to bottom; the front end maps gate (--front-end-scenario maps) checks it.
     struct Minimap {
         static constexpr float kViewWidth = 440.0f;
         static constexpr float kViewHeight = 256.0f;
@@ -2313,7 +2289,7 @@ SampledLight roomMeshLight(const Scene& scene, Vec3 position, bool blended = fal
 // Re-picks the room parts' lights from the scene focus (scene +0xa8, Scene::SetSceneFocus 00458ba0), as retail
 // does once per frame.
 void relightRoomParts(Scene& scene, Vec3 focus);
-// The light a batch's material lets through (both backends draw with this).
+// The light a batch's material lets through.
 SampledLight materialLight(const TextureBatch& batch, const SampledLight& light);
 // The environment step of scene.frag and GlScene.cpp, for the checks. `lighting` is the vertex lighting the
 // lerp route draws the reflection under (0046ff70, the route without fragment shaders).
@@ -2344,7 +2320,7 @@ void updateProceduralTextures(Scene& scene, float dt);
 // A particle's colour, alpha or size at life fraction t (retail 0048f040): the percent values are
 // where its keys sit in time, and a percentStart of 255 means there is no middle key.
 float emitterCurve(float start, float mid, float end, float percentStart, float percentMid, float percentEnd, float t);
-// The colour a batch fogs to (both backends draw with this).
+// The colour a batch fogs to.
 Vec3 batchFogColour(const TextureBatch& batch, Vec3 sceneFog);
 // The shader's params.w: 0 lit, 1 unlit (vertex colour), 2 unlit with output alpha 1, 3 force shell.
 float batchShadeMode(const TextureBatch& batch);
@@ -2366,17 +2342,16 @@ Image decodeCubeLatLong(const std::vector<std::uint8_t>& data, const std::string
 // the emitters sit at the fixed placement (origin, orientation).
 void addModelEmitters(Scene& scene, Install& install, const std::shared_ptr<const Mdl>& model,
                       std::uint32_t entity, Vec3 origin, const Mat3& orientation);
-// One simulation step of every emitter near `focus`.
 // Marks an explosion emitter when its owner's clip passed a Detonate event in (from, to]: retail
 // 0049d688 registers that event for each Explosion emitter, 0048d770 sets +0x1f6, and 00497640
 // bursts once on it. A wrapped clip starts over.
 void noteDetonateEvents(EmitterInstance& emitter, const std::string& clip, float from, float to);
+// One simulation step of every emitter near `focus`.
 void stepParticles(Scene& scene, float dt, Vec3 focus);
 // Rebuilds Scene::particleMesh for this camera: call once per frame after the camera is final.
 void buildParticleMesh(Scene& scene, Vec3 eye, Vec3 forward, Vec3 up);
 // Marks Scene::visibleRooms for a camera at `eye` from the area's VIS lists.
 void updateVisibleRooms(Scene& scene, Vec3 eye);
-// Resolves a --capture-camera view against the scene; false when the spec names nothing.
 // ARE Grass_* fields (read by retail 00508c50).
 struct GrassParams {
     std::string texture;
@@ -2407,6 +2382,7 @@ std::pair<std::size_t, std::size_t> stepGrassWind(Scene& scene, float frameSecon
 // grass field. On by default.
 void setGrassEnabled(bool enabled);
 bool grassEnabled();
+// Resolves a --capture-camera view against the scene; false when the spec names nothing.
 bool captureCameraPose(const Scene& scene, const std::string& spec, Vec3& eye, Vec3& target, float& fov);
 // The scene cast 00456b60 (Scene vtable +0x38) with the chase camera's CHitInfo(0, 0xbfffffff, 0), +0x5c set
 // and the entity `ignoreEntity` on its ignore list (0063b050): rooms, then objects. Returns 0 for no hit, 1
@@ -2480,7 +2456,7 @@ const char* placeableScriptClip(std::int32_t animation, bool& loop);
 // returns it to the rest pose. Returns false when the room has no scriptloop geometry.
 bool setRoomClip(Scene& scene, const std::string& room, const std::string& clip);
 // Moves the room's own lights and light flares to their nodes' places under the room's scriptloop
-// clip at its time. Paired RETAIL row 33/34 (m12ab): the sun's light position (+0x94) is
+// clip at its time. Paired with retail (m12ab): the sun's light position (+0x94) is
 // AuroraLight02 posed by scriptloop04 (its position key adds 403, -298, 0.7 to the bind place) and
 // turned by spacedummy's rock, the same frame the room meshes are drawn in.
 void poseRoomScriptLights(Scene& scene, const EntityMesh& mesh);
@@ -2499,22 +2475,22 @@ void rebuildEntityWeapons(Scene& scene, Install& install, std::size_t entityInde
 // and head items on the new body. False when the body model does not load.
 bool rebuildCreatureBody(Scene& scene, Install& install, std::size_t entityIndex, BodyVariant body);
 
-// Create the player's rendered avatar (body + head) without a UTC template.
-// The avatar is a normal scene creature tagged `PC`, so scripts and the
-// renderer see the same entity the player controls.
 // The variant an item template (UTI) gives; zero when it has none or cannot be read.
 BodyVariant armorBodyVariant(Install& install, const std::string& itemResref);
 
+// Create the player's rendered avatar (body + head) without a UTC template.
+// The avatar is a normal scene creature tagged `PC`, so scripts and the
+// renderer see the same entity the player controls.
 std::size_t spawnPlayerAvatar(Scene& scene, Install& install, std::uint32_t appearance,
                               const std::string& name, Vec3 position, float bearing,
                               BodyVariant body = {});
 
-// One non-creature entity showing the model `modelName` at a position (a GUI scene prop).
-// Returns the entity index or -1 when the model cannot be loaded.
 // A cutscene stand-in: `body` and `head` posed by the clips of `clips`, placed by those clips.
 std::size_t spawnStuntBody(Scene& scene, Install& install, const std::string& body,
                            const std::shared_ptr<Mdl>& head, const std::string& headNode,
                            const Mdl& clips);
+// One non-creature entity showing the model `modelName` at a position (a GUI scene prop).
+// Returns the entity index or -1 when the model cannot be loaded.
 std::size_t spawnModelEntity(Scene& scene, Install& install, const std::string& modelName,
                              Vec3 position, float bearing);
 

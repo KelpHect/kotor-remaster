@@ -1,8 +1,8 @@
 'use strict';
-// Lane s1-06-dynamic (Sprint 1) in-process instrumentation.
+// In-process instrumentation.
 // Build SHA-256 0290889e0cea6ebc00021c1bdb945704fc4c45afaf7fcebabb0e82ba674437e6,
-// image base 0x400000. Read-only hooks plus two disclosed shims (screenshot ret at
-// 0x420f20, gluBuild2DMipmaps -> GL_GENERATE_MIPMAP) required under Mesa llvmpipe;
+// image base 0x400000. Read-only hooks plus disclosed shims required under Mesa llvmpipe
+// (glGetString, gluBuild2DMipmaps -> GL_GENERATE_MIPMAP, the screenshot writer 0x420f20 and resampler 0x45dad0);
 // engine state is otherwise never modified. Hook addresses cited in
 // docs/recon/08_VFS_DYNAMIC.md and docs/recon/12_COORDS_OPEN_ITEMS.md.
 
@@ -58,7 +58,7 @@ function slotResref(p) {
 }
 function wantResref(rr) { return rr !== null && CFG.targets.indexOf(rr) >= 0; }
 
-// ---- Mesa GL shim: glGetString(0x8874) must never return NULL -------------
+// Mesa GL shim: glGetString(0x8874) must never return NULL
 // The engine dereferences the result at 0x47a2ce without a null check; Mesa
 // returns NULL for GL_PROGRAM_ERROR_STRING_NV (0x8874).  Intercept the
 // opengl32 export (the engine's IAT points at it) and replace just that
@@ -90,7 +90,7 @@ try {
   emit({ f: 'hookerr', name: 'glGetString_shim', e: String(e) });
 }
 
-// ---- archive loaders ------------------------------------------------------
+// archive loaders
 function hookLoader(off, name) {
   try {
     Interceptor.attach(A(off), {
@@ -112,7 +112,7 @@ hookLoader(0x40f3c0, 'loader_erf');
 hookLoader(0x40f990, 'loader_rim');
 hookLoader(0x40fb80, 'loader_key');
 
-// ---- CExoKeyTable::AddKey -------------------------------------------------
+// CExoKeyTable::AddKey
 let addKeyN = 0;
 try {
   Interceptor.attach(A(0x40e990), {
@@ -142,7 +142,7 @@ try {
   emit({ f: 'hook', target: 'addkey', addr: '0x40e990' });
 } catch (e) { emit({ f: 'hookerr', name: 'addkey', e: String(e) }); }
 
-// ---- per-pass lookup + full resman lookup ---------------------------------
+// per-pass lookup + full resman lookup
 try {
   Interceptor.attach(A(0x4071a0), {
     onEnter(args) {
@@ -195,7 +195,7 @@ try {
   emit({ f: 'hook', target: 'resman', addr: '0x407230' });
 } catch (e) { emit({ f: 'hookerr', name: 'resman', e: String(e) }); }
 
-// ---- file opens / directory enumeration ------------------------------------
+// file opens / directory enumeration
 const k32 = Process.getModuleByName('kernel32.dll');
 const KEEP_EXTS = ['.erf','.rim','.mod','.sav','.nwm','.2da','.tpc','.tga','.ifo','.are','.git','.key','.bif','.wav','.bik','.mp3','.wma','.rsv','.ini','.mdl','.mdx','.pwk','.bwm','.lip','.ssf','.dlg','.ncs','.nss','.utc','.utt','.utp','.utd','.utm','.jrl','.bic']
 const KEEP_DIRS = ['saves','currentgame','gameinprogress','futuregame','override'];
@@ -294,7 +294,7 @@ try {
   });
 } catch (e) { emit({ f: 'hookerr', name: 'FindClose', e: String(e) }); }
 
-// ---- dialogue camera fields (docs/recon/12; VAs verified against the build) ----
+// dialogue camera fields (docs/recon/12; VAs verified against the build)
 // 0x6bb670 dialogue-camera ctor; write site 0x6bb6f8: mov [esi+0x38], ecx
 // 0x62fed0 dialogue-controller ctor; write site 0x630244: mov [esi+0xc4], ebx
 // camera-creation reads 0x62bf4e/0x6320c9/0x632127: mov ecx, [esi+0xc4]; mov ecx, eax; call 0x6412f0
@@ -350,8 +350,8 @@ for (const off of camReadSites) {
   });
 }
 
-// ---- disclosed shims: save-thumbnail ret + glu mipmap (Mesa llvmpipe) ------
-// ret-patch of 0x420f20 is applied in the synth block below (attach first)
+// disclosed shims: save-thumbnail + glu mipmap (Mesa llvmpipe)
+// 0x420f20 is replaced in the block below (attach first)
 
 try {
   Interceptor.attach(A(0x45dad0), {
@@ -379,7 +379,7 @@ try {
   }
 } catch (e) { emit({ f: 'hookerr', name: 'glu_shim', e: String(e) }); }
 
-// ---- control: in-process focus + posted input on the identified game window ---
+// control: in-process focus + posted input on the identified game window
 const u32mod = Process.getModuleByName('user32.dll');
 function nf(m, n, ret, args) { return new NativeFunction(m.getExportByName(n), ret, args, 'stdcall'); }
 const postMessageA = nf(u32mod, 'PostMessageA', 'int', ['pointer', 'uint', 'pointer', 'pointer']);
@@ -480,7 +480,7 @@ rpc.exports = {
 };
 emit({ f: 'agent_s1_06', base: BASE.toString(), pid: Process.id, cfg: CFG });
 
-// ---- Sprint-1 closure: N-group mesh processing (docs/recon/23 #11-#13) -------
+// N-group mesh processing (docs/recon/23 #11-#13)
 // build sha256 0290889e0cea6ebc00021c1bdb945704fc4c45afaf7fcebabb0e82ba674437e6
 // Mesh data header: +0x100 face-count array ptr (+0x104/+0x108 counts),
 // +0x10c handles ptr (+0x110/+0x114), +0x118 group-offsets ptr, +0x11c/+0x120 group count.
@@ -576,7 +576,7 @@ function pickName(args) {
   return null;
 }
 
-// ---- Sprint-1 closure: supermodel clip chain (docs/recon/23 #14-#16) ---------
+// supermodel clip chain (docs/recon/23 #14-#16)
 // FUN_004822a0 clip lookup: local array +0x58/+0x5c, super link +0x64.
 let clipN = 0;
 const clipDepth = {};
@@ -666,7 +666,7 @@ try {
   emit({ f: 'hook', target: 'clip_query_0x484d20', addr: '0x484d20' });
 } catch (e) { emit({ f: 'hookerr', name: 'clip_query', e: String(e) }); }
 
-// ---- Sprint-1 closure: replace the save-thumbnail writer 0x420f20 (cdecl, 1 arg) --
+// replace the save-thumbnail writer 0x420f20 (cdecl, 1 arg)
 // so the Mesa-faulting resampler FUN_0045dad0 (faults at 0x45db21) never runs; the
 // replacement writes a synthesized 256x256 24bpp TGA to the destination path instead.
 try {

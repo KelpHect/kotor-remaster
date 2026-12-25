@@ -86,8 +86,6 @@ AreaAmbience::AreaAmbience(AudioSystem& owner)
 {
 }
 
-// ---- lifecycle -----------------------------------------------------------------------
-
 void AreaAmbience::startArea()
 {
     music_ = {};
@@ -238,8 +236,6 @@ void AreaAmbience::update(float dt)
     }
 }
 
-// ---- time of day -----------------------------------------------------------------------
-
 bool AreaAmbience::isDay() const
 {
     return dayState_ != 2 && dayState_ != 4;
@@ -258,8 +254,6 @@ void AreaAmbience::setTimeOfDay(std::int32_t dayState, std::int32_t hour)
         refreshAmbient(!known);
     }
 }
-
-// ---- music -------------------------------------------------------------------------------
 
 std::string AreaAmbience::musicRowResource(std::int32_t row) const
 {
@@ -571,8 +565,6 @@ void AreaAmbience::stopAllMusic()
     refreshMusic(false);
 }
 
-// ---- ambient loop -----------------------------------------------------------------------
-
 float AreaAmbience::ambientLevel() const
 {
     const kotor::AreaAudio& area = owner_.areaAudio_;
@@ -687,8 +679,6 @@ void AreaAmbience::setAmbientVolume(bool night, std::int32_t volume127)
     (night ? area.ambientNightVolume : area.ambientDayVolume) = std::clamp(volume127, 0, 127);
     applyAmbientVolume();
 }
-
-// ---- sound objects -----------------------------------------------------------------------
 
 float AreaAmbience::distanceTo(const kotor::Vec3& at) const
 {

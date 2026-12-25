@@ -13,7 +13,7 @@ struct SceneCamera {
     float nearClip = 0.1f; // Measured on retail world and dialogue cameras: 0.1.
     // The area's world camera: 00641010 and 0063f660 call the camera's SetClip (vtable +0x40,
     // 0045bec0: near +0x1dc, far +0x1e0) with (0.1, 10000); the retail state trace logs 10000
-    // on every module (cam rows, SC trace diff rank 12).
+    // on every module.
     float farClip = 10000.0f;
 };
 

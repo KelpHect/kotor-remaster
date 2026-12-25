@@ -132,7 +132,7 @@ fs::path fromUtf8(const std::string& text)
     return fs::path(std::u8string(text.begin(), text.end()));
 }
 
-// ---- screenshot (stored-deflate PNG, no extra dependency) ---------------------------------------------------------
+// Screenshot: stored-deflate PNG, no extra dependency.
 
 std::uint32_t crc32(const std::uint8_t* data, std::size_t size, std::uint32_t crc = 0)
 {
@@ -218,8 +218,6 @@ bool writePng(const fs::path& path, int width, int height, const std::vector<std
     return static_cast<bool>(file);
 }
 
-// ---- launcher state ----------------------------------------------------------------------------------------------
-
 struct Dialog {
     std::mutex lock;
     std::optional<std::string> folder; // set by the file dialog callbacks
@@ -251,7 +249,6 @@ struct Launcher {
     bool configDirty = false;
     bool launched = false;
 
-    // fonts
     std::vector<fs::path> fonts;
     ImFont* previewFont = nullptr;
     fs::path previewLoaded;

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Remaster path tracing and caustics gate (docs/remaster/pathtracing.md): hidden-window Vulkan readbacks.
 
-Both run inside rm-frame's remaster frame on rm-rt's acceleration structures, so every remaster run has
+Both run inside the remaster frame on the ray tracing acceleration structures, so every remaster run has
 --remaster. Runs, on a shot per feature:
   off        Classic frame (no remaster option).
   classic    --pt --rt-caustics without --remaster: ignored, must equal off exactly.

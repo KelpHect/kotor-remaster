@@ -27,7 +27,7 @@ Usage:
         --corpus-json artifacts/lanes/s1-04-scripts/corpus.json \
         --taxonomy artifacts/lanes/ncs-decompiler/cont2/out/residual-taxonomy.json \
         --out-json artifacts/lanes/s3-live/historical_headers.json \
-        --out-doc docs/recon/33_HISTORICAL_HEADERS.md
+        --out-doc report.md
 """
 from __future__ import annotations
 
@@ -251,7 +251,7 @@ def main(argv=None) -> int:
         "  --corpus-json artifacts/lanes/s1-04-scripts/corpus.json \\",
         "  --taxonomy artifacts/lanes/ncs-decompiler/cont2/out/residual-taxonomy.json \\",
         "  --out-json artifacts/lanes/s3-live/historical_headers.json \\",
-        "  --out-doc docs/recon/33_HISTORICAL_HEADERS.md",
+        "  --out-doc report.md",
         "```",
         "",
     ]

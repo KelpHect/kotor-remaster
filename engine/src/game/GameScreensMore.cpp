@@ -73,8 +73,8 @@ struct EquipSlot {
     int index;
     std::uint32_t name;
     // What an empty slot shows: the slot's own silhouette from swpc_tex_gui.erf (the shipped
-    // LBL_INV_* labels carry no fill; behaviour confirmed by the art's names and the third-party
-    // note in the report: kotorJS/xoreos pick the same names).
+    // LBL_INV_* labels carry no fill; the names come from the art, and the third-party kotorJS and
+    // xoreos pick the same ones).
     const char* empty;
 };
 constexpr EquipSlot kEquipSlots[] = {
@@ -86,8 +86,6 @@ constexpr EquipSlot kEquipSlots[] = {
 constexpr std::size_t kMaxLogLines = 200;
 
 } // namespace
-
-// ---- helpers --------------------------------------------------------------------
 
 std::string GameScreens::listTag() const
 {
@@ -218,8 +216,6 @@ std::string GameScreens::moreStateKey() const
     return key;
 }
 
-// ---- equipment ------------------------------------------------------------------
-
 void GameScreens::refreshEquipment()
 {
     refreshMemberSwitch();
@@ -327,7 +323,7 @@ void GameScreens::refreshEquipment()
         gui_.setMarked(std::string("BTN_INV_") + slot.suffix, !selecting && slot.index == equipSlot_);
     }
     // ENGINE CHOICE (text): the shipped LBL_SELECTTITLE has no text and retail shows it only in the
-    // selection mode (0006b7680 sets the control after the nine slot labels); it names the slot.
+    // selection mode (006b7680 sets the control after the nine slot labels); it names the slot.
     for (const EquipSlot& slot : kEquipSlots) {
         if (slot.index == equipSlot_) {
             gui_.setText("LBL_SELECTTITLE", tlk(slot.name));
@@ -492,8 +488,6 @@ bool GameScreens::actionEquipment(const std::string& tag)
     return false;
 }
 
-// ---- abilities ------------------------------------------------------------------
-
 void GameScreens::refreshAbilities()
 {
     refreshMemberSwitch();
@@ -525,7 +519,7 @@ void GameScreens::refreshAbilities()
             add(spells, static_cast<std::size_t>(id), true, "iconresref");
         }
     }
-    // Retail 006abce0, 006ce0f0: the feat page is the chargen grid, of what the member has. Fails on the old names.
+    // Retail 006abce0, 006ce0f0: the feat page is the chargen grid, of what the member has.
     const bool featGrid = abilityTab_ == 2;
     int featPicked = -1;
     if (featGrid) {
@@ -628,8 +622,6 @@ bool GameScreens::actionAbilities(const std::string& tag)
     return tag == "LB_ABILITY";
 }
 
-// ---- messages -------------------------------------------------------------------
-
 void GameScreens::refreshMessages()
 {
     // The conversation history (Dialog) and the feedback the session told the player (Feedback).
@@ -679,8 +671,6 @@ bool GameScreens::actionMessages(const std::string& tag)
     }
     return false;
 }
-
-// ---- galaxy map -----------------------------------------------------------------
 
 std::string GameScreens::previewPlanetModel() const
 {
@@ -769,8 +759,6 @@ bool GameScreens::actionGalaxyMap(const std::string& tag)
 
 namespace ke {
 
-// ---- map ------------------------------------------------------------------------
-
 // The area map panel (retail 00693650). The area drawing is painted by the application
 // (the lbl_map<area> art fitted into LBL_Map with the leader's arrow); this binds the rest:
 // the area name, the Party Selection button and its refusal, and the script-set Return button.
@@ -854,8 +842,6 @@ bool GameScreens::actionMap(const std::string& tag)
     return false;
 }
 
-// ---- level up -------------------------------------------------------------------
-//
 // Retail opens the same ability, skill and feat screens it uses for character generation
 // (ABCHRGEN reads a mode flag, 006f7600: title strref 0x42f "Level Up" when set), with the
 // points the character has waiting, behind the LEVELUPPNL step list (006ee7d0). A point is spent

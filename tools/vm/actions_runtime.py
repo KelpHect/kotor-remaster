@@ -47,7 +47,7 @@ class ActionRuntime:
             if fn is not None:
                 self.handlers[a["name"]] = fn
 
-    # ---- argument helpers ---------------------------------------------
+    # argument helpers
     @staticmethod
     def _cell(args, i, typ="int") -> Value:
         if i < len(args) and args[i]:
@@ -76,7 +76,7 @@ class ActionRuntime:
         typ = self.ret_by_id.get(aid, "void")
         return [] if typ == "void" else default_cells(typ)
 
-    # ---- dispatch ------------------------------------------------------
+    # dispatch
     def call(self, aid: int, args: list, vm) -> list[Value]:
         name = self.name_by_id.get(aid)
         event = None
@@ -186,7 +186,7 @@ class ActionRuntime:
         self.default.add(name)
         return self._ret(aid)
 
-    # ---- core object / tag / area --------------------------------------
+    # core object / tag / area
     def h_GetTag(self, args, vm):
         obj = self.world.get(self._o(args, 0))
         return [Value("string", obj.tag if obj else "")]
@@ -230,7 +230,7 @@ class ActionRuntime:
         self.world.set_cursor(key, pos + 1)
         return [Value("object", ids[pos])]
 
-    # ---- inventory / items ---------------------------------------------
+    # inventory / items
     def h_GetNextItemInInventory(self, args, vm):
         oid = self._o(args, 0)
         if oid == OBJECT_INVALID:
@@ -261,7 +261,7 @@ class ActionRuntime:
     def h_GetGold(self, args, vm):
         return [Value("int", 0)]
 
-    # ---- globals -------------------------------------------------------
+    # globals
     def h_GetGlobalNumber(self, args, vm):
         return [self.world.get_global(self._s(args, 0), "int")]
 
@@ -289,7 +289,7 @@ class ActionRuntime:
     def h_SetGlobalLocation(self, args, vm):
         return []
 
-    # ---- locals (K1 numeric indexes) -----------------------------------
+    # locals (K1 numeric indexes)
     def _local_key(self, args, index):
         return str(self._i(args, index))
 
@@ -330,7 +330,7 @@ class ActionRuntime:
             self.world.set_local(oid, "b" + str(index), Value("int", 1 if self._i(args, 2) else 0))
         return []
 
-    # ---- math / strings / vectors --------------------------------------
+    # math / strings / vectors
     def h_Random(self, args, vm):
         n = self._i(args, 0)
         return [Value("int", self.world.rng.randrange(max(1, n)))]
@@ -345,7 +345,7 @@ class ActionRuntime:
             return [Value("float", 0.0) for _ in range(3)]
         return [Value("float", x / mag) for x in v]
 
-    # ---- math ----------------------------------------------------------
+    # math
     def h_fabs(self, args, vm):
         return [Value("float", abs(self._f(args, 0)))]
 
@@ -409,7 +409,7 @@ class ActionRuntime:
     def h_YardsToMeters(self, args, vm):
         return [Value("float", self._f(args, 0) * 0.9144)]
 
-    # ---- strings -------------------------------------------------------
+    # strings
     def h_InsertString(self, args, vm):
         dest = self._s(args, 0)
         text = self._s(args, 1)
@@ -441,7 +441,7 @@ class ActionRuntime:
         self.world.log.append((self.world.time, self._s(args, 0)))
         return []
 
-    # ---- effects / journal / UI ---------------------------------------
+    # effects / journal / UI
     def _effect(self, args, tag):
         return [Value("engine", tag)]
 
@@ -600,7 +600,7 @@ class ActionRuntime:
     def h_GetTime(self, args, vm):
         return [Value("float", self.world.time)]
 
-    # ---- action queue / timers / mediation -----------------------------
+    # action queue / timers / mediation
     def h_ActionWait(self, args, vm):
         vm.status = "blocked"
         vm.blocked_action = 202

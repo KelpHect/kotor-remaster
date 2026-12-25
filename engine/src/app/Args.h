@@ -104,7 +104,7 @@ struct Options {
     bool cameraNoClip = false;
     std::string startMinigame;
     int playerAppearance = 92;
-    std::string familyTest; // --family-test <name>: a Wave 2 family gate
+    std::string familyTest; // --family-test <name>: one family's gate
     std::string actionCoverage; // --action-coverage <out.tsv>: handler status per action
     std::string actionCorpus;   // --action-corpus <dir>: scripts whose use is checked
     std::string questTrace;     // --quest-trace <outdir>: the quest tracer and its gate
@@ -202,7 +202,7 @@ struct Options {
     bool vmJsonSummary = false;
     int vmLimit = 0;
     int vmBudget = 0x1FFFF; // Retail's instruction limit (005d2bd0).
-    // rm-post test tools (the rm-post settings themselves live in `remaster`).
+    // Remaster test tools (the settings themselves live in `remaster`).
     bool gpuTimes = false;   // --gpu-times: Vulkan timestamps around each frame, summary at exit
     int perfLog = 0;         // --perf-log [frames]: per-pass GPU times of the remaster frame, a summary every n frames
     std::string textureDump; // --texture-dump DIR: write the module's scene textures and exit (tests)

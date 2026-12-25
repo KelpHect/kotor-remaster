@@ -81,7 +81,7 @@ struct Gate {
             ++failures;
         }
     }
-    // The claim describes the OLD or a WRONG behaviour; the gate passes only when the
+    // The claim describes a wrong behaviour; the gate passes only when the
     // measurement refutes it.
     void refute(bool wrongClaim, const std::string& label)
     {
@@ -94,8 +94,6 @@ struct Gate {
         }
     }
 };
-
-// ---- measuring ---------------------------------------------------------------------------
 
 struct Meter {
     float peak[kBuses] = {};
@@ -338,8 +336,6 @@ std::vector<int> gapsTicks(const std::vector<PlayRecord>& plays)
     return gaps;
 }
 
-// ---- helpers over the session -------------------------------------------------------------
-
 std::optional<std::vector<script::Value>> act(GameSession& game, std::uint16_t id, const Args& args)
 {
     return game.actionAsForTest(game.scriptWorld().pc, id, args);
@@ -391,9 +387,7 @@ std::size_t trackVoices(AudioSystem& audio)
     return stinger != 0 && audio.mixer().voiceActive(stinger) ? all - 1 : all;
 }
 
-// ---- sections ------------------------------------------------------------------------------
-
-// End of a test run on shipped end_m01aa: the world at load.
+// Shipped end_m01aa: the world at load.
 void sectionLoad(Gate& g, GameSession& game, float& masterFactor)
 {
     AudioSystem& audio = game.audio();
@@ -439,7 +433,7 @@ void sectionLoad(Gate& g, GameSession& game, float& masterFactor)
 
     const kotor::Vec3 at = game.actorPosition(game.scriptWorld().pc);
     audio.setListener(at, 0.0f);
-    // Retail runs the first interval of a continuous one-shot before its first sound (r8 trace: nothing of
+    // Retail runs the first interval of a continuous one-shot before its first sound (retail trace: nothing of
     // ShipAttackSingle / ShipStrain / Alert starts before 8 s), so what plays at once is what loops or has no
     // interval; the rest waits a rolled Interval +- IntervalVrtn (0066b000).
     std::vector<double> startDelay(scene.soundEmitters.size(), 0.0);
@@ -522,8 +516,7 @@ void sectionLoad(Gate& g, GameSession& game, float& masterFactor)
     g.check(after == positionalPlaying + globalPlaying, "load_effects_voices_are_the_emitters");
     g.check(inactivePlaying == 0, "load_inactive_emitters_silent");
     g.check(gainsMatch, "load_positional_gain_matches_distance_formula");
-    // The old engine left Effects at 0 here (emitters were silent); the measured value is
-    // what the refutation below is about.
+    // The refutation below rejects silent area emitters (Effects at 0 here).
     g.refute(after == 0, "old_area_emitters_silent_at_load");
 
     // The load movie is still on at this point. Retail pauses the world sounds for a movie (sound mode 3,
@@ -564,7 +557,7 @@ void sectionLoad(Gate& g, GameSession& game, float& masterFactor)
                   " voice=", fx(meter.rms(Bus::Voice), 5), " movie=", fx(meter.rms(Bus::Movie), 5)));
     g.check(meter.pk(Bus::Music) > 0.0f && meter.rms(Bus::Music) > 0.0f, "mix_music_bus_nonzero");
     g.check(meter.pk(Bus::Ambient) > 0.0f && meter.rms(Bus::Ambient) > 0.0f, "mix_ambient_bus_nonzero");
-    // Retail's first one-shot of the area starts after its first interval (r8 trace: 6.2 s for the first
+    // Retail's first one-shot of the area starts after its first interval (retail trace: 6.2 s for the first
     // 2D one-shot), so the first two seconds may carry nothing on Effects; the one-shots do reach the bus
     // once their intervals have run.
     Meter later;
@@ -740,7 +733,7 @@ void sectionVolumeScale(Gate& g, GameSession& game, const Pool& pool)
     g.check(std::fabs(ratioHalf - group4 * 64.0f / 127.0f) < 0.003f
                 && std::fabs(half.first - group4 * 64.0f / 127.0f) < 1e-5f,
             "volume_64_renders_at_64_over_127_of_the_group_level");
-    // The old scale divided by 100: Volume 64 would have rendered at 0.64 (and 127 at 1.27).
+    // Rejects a scale of Volume / 100: Volume 64 at 0.64 (and 127 at 1.27).
     g.refute(std::fabs(ratioHalf - 0.64f) < 0.003f || std::fabs(half.first - 0.64f) < 1e-3f,
              "old_volume_over_100_scale");
     g.refute(ratioFull > 1.2f, "old_volume_127_over_100_is_1_27");
@@ -868,7 +861,6 @@ void sectionSequencing(Gate& g, GameSession& game, const Pool& pool)
                       "..", gaps.empty() ? 0 : gaps.back(), " sound_s=", fx(duration, 3)));
         g.check(exact, "interval_1500_gap_is_150_ticks");
         g.check(cadence, "interval_1500_start_to_start_is_duration_plus_interval");
-        // A gate that demanded zero tolerance on the variance case would fail; see below.
     }
     // Interval 500 with variance 250: gaps stay inside 250..750 ms and actually vary.
     {

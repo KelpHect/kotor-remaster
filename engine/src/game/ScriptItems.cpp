@@ -80,8 +80,6 @@ bool hasItemShape(const script::GameObject& object)
 
 } // namespace
 
-// ---- the model -------------------------------------------------------------
-
 struct ItemOps {
     enum class Kind { None, Party, Creature, Placeable, Store };
 
@@ -91,8 +89,6 @@ struct ItemOps {
     script::World& world() const { return s.scriptWorld_; }
     ScriptApi api() const { return ScriptApi{s}; }
     std::uint32_t pc() const { return s.scriptWorld_.pc; }
-
-    // ---- identity -----------------------------------------------------------
 
     script::GameObject* object(std::uint32_t id) const { return world().get(id); }
 
@@ -204,8 +200,6 @@ struct ItemOps {
             : static_cast<std::int32_t>(static_cast<float>(cost) * it->second);
     }
 
-    // ---- creating items -----------------------------------------------------
-
     // A new, unheld item object. `allowMissing` keeps the legacy behaviour of
     // items with no UTI; scripts get retail's refusal (invalid) instead.
     std::uint32_t makeItem(const std::string& resref, std::int32_t stack, bool allowMissing,
@@ -281,8 +275,6 @@ struct ItemOps {
         row.object = item.id;
         return row;
     }
-
-    // ---- the PC's rows <-> item objects ------------------------------------
 
     // Every row in character_.inventory has a live item object, and the PC's
     // object lists exactly those. Rows are the truth for the fields they hold
@@ -425,8 +417,6 @@ struct ItemOps {
         }
     }
 
-    // ---- stores -------------------------------------------------------------
-
     std::size_t merchantFor(std::uint32_t storeObject) const
     {
         const std::size_t entity = api().entityFor(storeObject);
@@ -472,8 +462,6 @@ struct ItemOps {
         }
         return out;
     }
-
-    // ---- reading inventories ------------------------------------------------
 
     // What GetFirstItemInInventory walks: carried items only, in order.
     std::vector<std::uint32_t> carried(std::uint32_t holderArg) const
@@ -548,7 +536,7 @@ struct ItemOps {
     // GetItemPossessedBy (0053a390): the holder's inventory by tag, then each of
     // its 18 slots. A party member's inventory is the party's. Retail compares
     // the tag as bytes; shipped scripts spell tags as authored, so a
-    // case-insensitive match is the safe superset (evidence gap, see report).
+    // case-insensitive match is the safe superset (evidence gap).
     std::uint32_t possessedBy(std::uint32_t holderArg, const std::string& tag) const
     {
         if (tag.empty()) {
@@ -583,8 +571,6 @@ struct ItemOps {
         }
         return kindOf(holder) == Kind::Party && owner == pc();
     }
-
-    // ---- moving items -------------------------------------------------------
 
     void fireAcquired(std::uint32_t item, std::uint32_t from) const
     {
@@ -849,8 +835,6 @@ struct ItemOps {
         return true;
     }
 
-    // ---- equipment ----------------------------------------------------------
-
     // Puts a worn item back into carried inventory.
     void unequipTo(std::uint32_t creature, std::uint32_t item) const
     {
@@ -1007,8 +991,6 @@ struct ItemOps {
     }
 
 
-    // ---- item properties as held effects --------------------------------------
-
     // What a creature wears turns into effects the combat readers already consume (ability, save, skill, AC,
     // regeneration, immunity, resistance, reduction, force resistance, true seeing, disguise, deflection, bonus feats).
     // Retail's stat paths (005aa570 GetSkillRank, 004f3fe0 GetTotalEffectBonus) read only creature effects and carry no
@@ -1108,9 +1090,9 @@ struct ItemOps {
         if (known != s.itemEffectState_.end() && known->second.hash == hash && known->second.count == present) {
             return;
         }
-        // NPCs attack with their derived weapon profiles. A scripted weapon
-        // change used to update only the model and effects, leaving the
-        // original UTC attack in place (e.g. the swoop platform rescue).
+        // NPCs attack with their derived weapon profiles, so a scripted weapon
+        // change must re-derive them, or the UTC attack stays in place (e.g. the
+        // swoop platform rescue).
         if (kind == Kind::Creature && entityIndex < s.scene_.entities.size()) {
             auto& npc = s.scene_.entities[entityIndex];
             const auto* holder = object(creature);
@@ -1257,8 +1239,6 @@ struct ItemOps {
         }
     }
 };
-
-// ---- GameSession: the item API ---------------------------------------------
 
 std::uint32_t GameSession::giveItem(const std::string& resref, std::uint32_t holder,
                                     std::int32_t stack, std::uint32_t from)
@@ -1541,7 +1521,7 @@ void GameSession::addCreatureGold(std::uint32_t creature, std::int32_t amount)
     }
 }
 
-// ---- legacy API, now views of the model -------------------------------------
+// Resref-based inventory calls over the item model.
 
 bool GameSession::addInventoryItem(const std::string& resref, std::int32_t baseItem,
                                    std::int32_t stack, std::int32_t cost)
@@ -1602,8 +1582,6 @@ bool GameSession::equipItem(const std::string& resref)
     return false;
 }
 
-// ---- stores ------------------------------------------------------------------
-
 void GameSession::closeStore()
 {
     activeMerchant_ = -1;
@@ -1631,8 +1609,6 @@ bool GameSession::openStoreFor(std::uint32_t store, std::uint32_t pc, std::int32
     setUiPanel(UiPanel::Merchant);
     return true;
 }
-
-// ---- containers ----------------------------------------------------------------
 
 bool GameSession::openLoot(std::size_t entityIndex)
 {
@@ -1784,8 +1760,6 @@ void GameSession::closeLoot()
     lootEntity_ = -1;
 }
 
-// ---- body bags (W038) -----------------------------------------------------------
-//
 // Death path (004e0e2e..004e0f8a): a dead creature outside the party gets a destroy event
 // (0x7441e0) after appearance.2da DestroyObjectDelay seconds, 3.0 (0x740c84) when the cell is
 // blank, x 1000 (0x73d6fc) into the game-time event queue. The creature event handler for it
@@ -2002,8 +1976,6 @@ void GameSession::updateCorpses(float dt)
     }
 }
 
-// ---- item use --------------------------------------------------------------------
-
 namespace {
 
 constexpr std::int32_t kItemPropertyActivateItem = 10; // ITEM_PROPERTY_ACTIVATE_ITEM
@@ -2031,9 +2003,7 @@ const kotor::TwoDa* tableFor(kotor::Install& install, const std::string& name)
 // and using the item runs that spell's impact script with the user as caster, the
 // target and the item in context, as a cast does. The module's activation event
 // is raised too (EventActivateItem, ACT_424), which is how shipped scripts see
-// unique items. Charges, then the stack, are spent. The spell's effects only
-// land once the effects family applies them; this call is the only entry the
-// quest bot and the UI need.
+// unique items. Charges, then the stack, are spent.
 // 0057d9d0 AIActionUnlockObject with a kit (the 4th argument of ActionUseSkill, 0052d9b0): the first entry of the
 // kit's active-property list (GetActiveProperty 00553960, index 0) adds its cost value (+6) to the Security rank
 // when its upgrade type is 0xff (always on) or an installed upgrade (4eada0 tests item +0x294; installed upgrades
@@ -2220,8 +2190,6 @@ std::vector<GameSession::ItemPower> GameSession::itemPowers(std::uint32_t creatu
     }
     return out;
 }
-
-// ---- handlers ------------------------------------------------------------------
 
 namespace {
 
@@ -2675,7 +2643,7 @@ void registerItemActions(HandlerTable& table)
     table.add(766, createItemOnFloor);
 }
 
-// ---- the family gate: --family-test items --------------------------------------
+// --family-test items.
 
 namespace {
 
@@ -2773,7 +2741,7 @@ int runItemsFamilyTest(GameSession& game)
     const std::string startModule = game.module();
     constexpr std::size_t kMissing = static_cast<std::size_t>(-1);
 
-    // ---- fixtures: a named NPC, a container with loot, and a plot item from the
+    // Fixtures: a named NPC, a container with loot, and a plot item from the
     // shipped templates (a medpac when the module carries none).
     const std::size_t npcIndex = game.findEntity("end_trask");
     const std::size_t locker = game.findEntity("end_locker01");
@@ -2833,7 +2801,7 @@ int runItemsFamilyTest(GameSession& game)
         tag = templ->tag;
     }
 
-    // ---- creation on an NPC leaves the PC's inventory alone.
+    // Creation on an NPC leaves the PC's inventory alone.
     check(game.itemPossessedBy(npc, tag) == script::kObjectInvalid
               && game.itemPossessedBy(pc, tag) == script::kObjectInvalid,
           "not_possessed_before");
@@ -2875,7 +2843,7 @@ int runItemsFamilyTest(GameSession& game)
               "action_30_misses_on_pc");
     }
 
-    // ---- the PC takes it from the NPC: the acquire event fires, the row appears.
+    // The PC takes it from the NPC: the acquire event fires, the row appears.
     {
         // ActionTakeItem(GetItemPossessedBy(npc, tag), npc) run by the PC.
         GateScript take;
@@ -2891,7 +2859,7 @@ int runItemsFamilyTest(GameSession& game)
     check(game.scriptWorld().getGlobal("ITEMS_ACQ", script::ValueType::Int).asInt() == 1,
           "acquire_script_body_ran");
 
-    // ---- the NPC takes it back from the PC: character_.inventory loses the row.
+    // The NPC takes it back from the PC: character_.inventory loses the row.
     {
         // ActionTakeItem(GetItemPossessedBy(GetFirstPC(), tag), GetFirstPC()) run by the NPC.
         GateScript take;
@@ -2908,7 +2876,7 @@ int runItemsFamilyTest(GameSession& game)
     check(game.scriptWorld().getGlobal("ITEMS_LOST", script::ValueType::Int).asInt() == 1,
           "unacquire_script_body_ran");
 
-    // ---- container loot stays gone across leaving and returning to the module.
+    // Container loot stays gone across leaving and returning to the module.
     const std::size_t lootBefore = game.scene().entities[locker].lootItems.size();
     check(lootBefore > 0, "container_has_loot");
     const std::uint32_t lockerObject = game.objectForEntityIndex(locker);
@@ -2957,7 +2925,7 @@ int runItemsFamilyTest(GameSession& game)
         game.update(1.0f / 30.0f, InputState{});
     };
 
-    // ---- a store opened by a real script call, in the Taris module that has stores.
+    // A store opened by a real script call, in the Taris module that has stores.
     travel("tar_m02ac");
     check(game.module() == "tar_m02ac", "store_module_loaded");
     if (game.module() == "tar_m02ac" && !game.merchants().empty()) {
@@ -3037,7 +3005,7 @@ int runItemsFamilyTest(GameSession& game)
         }
     }
 
-    // ---- back in the first module the looted item is still gone.
+    // Back in the first module the looted item is still gone.
     travel(startModule);
     check(game.module() == startModule, "returned_to_module");
     {
@@ -3050,7 +3018,7 @@ int runItemsFamilyTest(GameSession& game)
         }
     }
 
-    // ---- using a medpac casts the spell its ActivateItem subtype names (spells.2da row, 004f8c70) and heals.
+    // Using a medpac casts the spell its ActivateItem subtype names (spells.2da row, 004f8c70) and heals.
     {
         CharacterSheet hurt = game.character();
         hurt.maxHp = std::max<std::int32_t>(hurt.maxHp, 40);
@@ -3094,7 +3062,7 @@ int runItemsFamilyTest(GameSession& game)
                   && !game.useItem(pack, pcNow, pcNow), "last_medpac_cannot_be_reused");
     }
 
-    // ---- retail: the medpac heals its user whoever it was aimed at (005b6210 case 10, 004cdf50 event 8).
+    // Retail: the medpac heals its user whoever it was aimed at (005b6210 case 10, 004cdf50 event 8).
     {
         std::size_t other = kMissing;
         for (std::size_t i = 0; i < game.scene().entities.size() && other == kMissing; ++i) {
@@ -3122,7 +3090,7 @@ int runItemsFamilyTest(GameSession& game)
         }
     }
 
-    // ---- HP on load: retail never reads MaxHitPoints (005afce0), the player's maximum is the sum over the level
+    // HP on load: retail never reads MaxHitPoints (005afce0), the player's maximum is the sum over the level
     // entries and the current value is CurrentHitPoints + (maximum - HitPoints). Skipped without the retail saves.
     {
         std::filesystem::path saves = "E:/Projects/kotor-remaster/kotor-remaster/saves/My kotor saves 1.1/2. Dantooine";
@@ -3140,7 +3108,7 @@ int runItemsFamilyTest(GameSession& game)
         }
     }
 
-    // ---- retail maximum hit points: the sum over the level entries of max(1, hit die + CON modifier + Toughness)
+    // Retail maximum hit points: the sum over the level entries of max(1, hit die + CON modifier + Toughness)
     // (004ed310). Values are those of the retail saves "2. Dantooine" 000135 (2 levels, Toughness, CON 12: 16),
     // 000143 (9 levels: 100) and 000171 (11 levels: 124).
     {

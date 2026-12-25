@@ -1,4 +1,4 @@
-# kotor_walk_opening: the part of the opening route that plays through today.
+# kotor_walk_opening: the part of the opening route that plays through.
 # New game -> locker -> equip -> recruit -> switch leaders -> cross the first bulkhead.
 # Grow it as each stop in the route is fixed (see opening_full.walk).
 autodialogue first

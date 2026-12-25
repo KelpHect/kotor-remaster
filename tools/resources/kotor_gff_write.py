@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GFF V3.2 writer and semantic re-serializer for lane 05 fixtures.
+"""GFF V3.2 writer and semantic re-serializer for fixtures.
 
 The reader is the project's verified ``tools/formats/gff.py``.  This module
 does not modify it; it imports it read-only and produces bytes that satisfy
@@ -34,7 +34,6 @@ import gff  # noqa: E402  (project parser, read-only import)
 
 TYPE_IDS = {name: tid for tid, name in gff.TYPES.items()}
 INLINE_TYPES = {0, 1, 2, 3, 4, 5, 8, 18}
-FDATA_TYPES = {6, 7, 9, 10, 11, 12, 13, 16, 17}
 
 
 class GffWriteError(ValueError):

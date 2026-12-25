@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """Segment-aligned divergence report between a retail state trace and an engine state trace (TRACE_SPEC.md).
 
-    python tdiff.py retail.tsv engine.tsv --sample NAME [--out DIR] [--top 25]
+    python state_trace_diff.py retail.tsv engine.tsv --sample NAME [--out DIR] [--top 25]
 
-Writes <out>/DIFF.tsv (default out = SC/trace/diff/<NAME>/) and prints a one-screen summary.
+Writes <out>/DIFF.tsv (default out = diff/<NAME>/ beside this script) and prints a one-screen summary.
 
-How the traces are aligned (compare.py matched anchors by name and occurrence from the file start, which compared
-different moments):
+How the traces are aligned:
   * Rows before the first `mod ready` (menu, fade, save/load screens, loading screen) are the "load" segment and are
     not compared; they are only listed as a count.
   * Each `mod ready <module>` starts a segment that runs to the next `mod ready`. Segments are paired by module name
@@ -88,7 +87,7 @@ def angle(a, b):
     return math.degrees(math.acos(max(-1.0, min(1.0, (a[0] * b[0] + a[1] * b[1]) / (na * nb)))))
 
 
-# ----------------------------------------------------------------------------------------------- segments
+# segments
 class Seg:
     def __init__(self, module, index, recs, ready, carry):
         self.module, self.index, self.recs, self.ready = module, index, recs, ready
@@ -152,7 +151,7 @@ def state_at(recs, upto, carry=None):
     return st
 
 
-# ----------------------------------------------------------------------------------------------- findings
+# findings
 class Findings:
     def __init__(self):
         self.rows = {}
@@ -178,7 +177,7 @@ def clip(s, n=90):
     return s if len(s) <= n else s[:n - 3] + "..."
 
 
-# ----------------------------------------------------------------------------------------------- objects
+# objects
 def first_sight(seg):
     """key -> first obj row with a real position (retail writes a row at 0,0,0 before an object is placed)."""
     out, zero = {}, {}
@@ -293,7 +292,7 @@ def cmp_objects(sr, se, F, seg):
     return len(pairs)
 
 
-# ----------------------------------------------------------------------------------------------- state at the HUD anchor
+# state at the HUD anchor
 def vec(row, lo, n=3):
     return [fl(v) for v in row.f[lo:lo + n]]
 
@@ -351,7 +350,7 @@ def cmp_state(sr, se, F, seg):
         F.add("sel", "target", "selected target differs at the HUD anchor", x, y, x.f[0], y.f[0], "-", seg)
 
 
-# ----------------------------------------------------------------------------------------------- event classes
+# event classes
 def multiset_findings(F, cls, field, ca, cb, label, sr, se, seg, kind="engine", ratio=3.0, floor=10):
     """Rule-level rows from two count tables: keys on one side only, and keys one side uses `ratio` times more often."""
     only_r = sorted(((ca[k], k) for k in ca if k not in cb and ca[k] >= 1), reverse=True)
@@ -538,7 +537,7 @@ def cmp_events(sr, se, F, seg):
                   "-", "-", "-", seg)
 
 
-# ----------------------------------------------------------------------------------------------- driver
+# driver
 def run(retail, engine, sample, out, top):
     rr, mr = load(retail)
     ee, me = load(engine)

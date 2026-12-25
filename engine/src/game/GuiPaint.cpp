@@ -429,7 +429,7 @@ const GuiFont* GuiPainter::font(const std::string& resref)
     std::string name = lowerCase(resref);
     // OPEN: retail 00415d60 -> 0040b360 asks for "<font>a" below 1280 wide and "<font>b" from 1280, but
     // drawing the shipped dialogfont16x16a by its own TXI shrinks the main menu's text well below the
-    // retail frame (paired\walk\out_fe, 2026-11-06), so the glyph sizing for those variants is not
+    // retail frame (paired walk frames), so the glyph sizing for those variants is not
     // understood yet. The base fonts stay in use until it is.
     // fnt_d16x16's embedded TXI does not describe its own image: it lists 32x8 cells of 16 px
     // ('A' is 3 px wide in a 10 px line) while the pixels are a 16-column grid of 32 px cells
@@ -437,7 +437,7 @@ const GuiFont* GuiPainter::font(const std::string& resref)
     // from the wrong place and the text is specks. dialogfont16x16 carries the same 256
     // glyphs with a TXI that matches its image; text in this font uses it instead.
     // OPEN: retail draws fnt_d16x16a here (0040b360, below 1280 wide): mixed case, 18.75 px line
-    // pitch in the retail options description (paired\walk\out_fe2 0003_options_gameplay), while
+    // pitch in the retail options description (paired walk 0003_options_gameplay), while
     // its TXI gives 14 px at 100 px per unit (the console path 0044cca0 / 004a1770 uses 100). The
     // GUI text scale that makes 14 into 18.75 is not found yet; drawn 1:1 it is far too small.
     // RETAIL-PROVEN: 0040b360 appends 'b' to every font but fnt_console when the option byte +0x80 is 2, and
@@ -1226,7 +1226,7 @@ void GuiPainter::paintListBox(Painting& p, const kotor::GuiControl& control, con
     }
     if (entries) {
         // The list starts at its first shown entry (scrollTop, an entry index; at the end it is the first
-        // entry from which all the rest fit, paired walk out_ig6 0036_menus_messages).
+        // entry from which all the rest fit, paired walk 0036_menus_messages).
         const float offset = scrollTop < entryBoxes.size() ? entryBoxes[scrollTop].top : 0.0f;
         // RETAIL-PROVEN (CSWGuiListBox::OrganizeUnequal 00419ee0): the scrollbar of a list of unequal entries counts
         // entries: visible = the whole entries shown (first to last), max = count - visible + 1, cur = the first shown.
@@ -1331,7 +1331,7 @@ void GuiPainter::paintListBox(Painting& p, const kotor::GuiControl& control, con
         }
         // The save and load entries are buttons (CSWGuiSaveLoadEntry): a lit one takes the highlight
         // constant 0078d3c0 (0.98, 1, 0) for its frame and its text, whatever the file's HILIGHT colour
-        // (white in saveload.gui); paired walk out_ig6 0000_load_list.
+        // (white in saveload.gui); paired walk 0000_load_list.
         // An idle entry's frame takes the text colour (0, 0.66, 0.98), not the file's white.
         const bool saveEntry = control.tag == "LB_GAMES";
         const bool litEntry = saveEntry && (hovered || selected) && proto.hilight.present;
@@ -1675,9 +1675,8 @@ void GuiPainter::paintControl(Painting& p, const kotor::GuiControl& control)
             }
             // RETAIL-PROVEN (CSWGuiLabel text through CSWGuiText::SetExtent 00416280): a label's text sits
             // in its border's inner extent (00415240), inset by DIMENSION or the edge art, nothing more;
-            // skillinfo's LBL_MESSAGE (DIMENSION 0, no edge) wraps at its full 310 (walk 0070_cg17). The
-            // old fixed 2 px made it wrap a word early. Buttons keep their full rectangle (not yet
-            // checked against the button path).
+            // skillinfo's LBL_MESSAGE (DIMENSION 0, no edge) wraps at its full 310 (walk 0070_cg17). Buttons keep their full
+            // rectangle (not yet checked against the button path).
             const float inset = control.type == 6 ? 0.0f : borderInnerInset(control.border) * v.scale;
             const int textAlign = state.textAlign != 0 ? state.textAlign : control.textAlign != 0 ? control.textAlign : 18;
             // computercamera.gui's LBL_RETURN is the third CSWGuiBlackenedLabel (vtable 00753cc0 in its constructor
@@ -1803,7 +1802,7 @@ void GuiPainter::drawWindowBackdrop(ImDrawList* draw, float windowWidth, float w
         // every panel there), and some of it carries that panel's surround (1280x960pazaak, the store,
         // the galaxy map). Scaling it to fit a window of another shape moves that surround off the
         // panel: at 1280x720 a 0.75 fit left the 640x480 lbl_pazaak fill as a grey square over a smaller
-        // painted frame (MINIGAME pair mg_pairs\pazaak_table_pair_new.png). Unscaled and centred, it lines
+        // painted frame. Unscaled and centred, it lines
         // up with the panel and is cropped at the window edge.
         const ImTextureID id = static_cast<ImTextureID>(tex->id);
         const float x0 = std::floor(0.5f * (windowWidth - chosen->width));

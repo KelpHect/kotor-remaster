@@ -194,8 +194,6 @@ std::string sha256File(const std::filesystem::path& path)
     return sha256(bytes.data(), bytes.size());
 }
 
-// ---- Archive -------------------------------------------------------------------------------------------------------------
-
 Archive Archive::open(const std::filesystem::path& path)
 {
     std::ifstream file(path, std::ios::binary);
@@ -306,8 +304,6 @@ std::vector<std::uint8_t> Archive::read(const ArchiveEntry& entry) const
     return readRange(path_, entry.offset, entry.size);
 }
 
-// ---- BIF -----------------------------------------------------------------------------------------------------------------
-
 BifFile BifFile::open(const std::filesystem::path& path)
 {
     std::ifstream file(path, std::ios::binary);
@@ -376,8 +372,6 @@ std::vector<std::uint8_t> BifFile::read(const BifRecord& record) const
 {
     return readRange(path_, record.offset, record.size);
 }
-
-// ---- KEY -----------------------------------------------------------------------------------------------------------------
 
 KeyFile KeyFile::open(const std::filesystem::path& path)
 {

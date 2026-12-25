@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lane s1-08 area viewer: render an area from its module RIM read-only.
+"""Area viewer: render an area from its module RIM read-only.
 
 Loads ARE/GIT/IFO (+PTH) from ``modules/<stem>.rim`` / ``<stem>_s.rim`` and
 LYT/WOK + room MDL/MDX via ``chitin.key`` BIFs, decodes room textures (TPC

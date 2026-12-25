@@ -43,12 +43,12 @@ struct RuntimeSummary {
     std::map<std::string, double> world;
 };
 
-// Stateful action runtime for the 772 NWScript actions. The 344 ids used by
-// the shipped corpus have functional handlers; every other id resolves to a
-// typed default or a mediated effect. No original executable is involved.
 // True when the environment variable KOTOR_AITRACE is set: the party AI traces (AICALL, PARTYAI, AIMASTER) print.
 bool aiTraceEnabled();
 
+// Stateful action runtime for the 772 NWScript actions. The 344 ids used by
+// the shipped corpus have functional handlers; every other id resolves to a
+// typed default or a mediated effect. No original executable is involved.
 class ActionRuntime : public ActionSink {
 public:
     using Args = std::vector<std::vector<Value>>;
@@ -115,7 +115,7 @@ public:
     // Whether a global of this name and kind exists in the catalogue (00529030 and the
     // kind checks in 00529240, 00529680); anything else reads as empty and drops writes.
     bool globalDeclared(const std::string& name, GlobalKind kind) const;
-    // A gate's own read-out global: not in the shipped catalog, full width, never shipped data.
+    // A test's own read-out global: not in the shipped catalog, full width, never shipped data.
     void declareGlobalForTest(const std::string& name) { testGlobals_[name] = GlobalKind::Number; }
     // What this runtime does for an action when the host declines it, for
     // --action-coverage. Runs the handler with no arguments: use a scratch instance.
@@ -151,7 +151,7 @@ private:
     std::vector<Value> fieldValue(ValueType type, std::int64_t integer, double real,
                                   const std::string& text) const;
 
-    // Specific handlers (ported one-for-one from the verified Python model).
+    // Specific handlers, one for one with the verified Python model.
     std::vector<Value> hGetTag(const Args&);
     std::vector<Value> hGetObjectByTag(const Args&);
     std::vector<Value> hGetWaypointByTag(const Args&);

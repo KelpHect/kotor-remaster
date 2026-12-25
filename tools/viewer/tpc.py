@@ -1,4 +1,4 @@
-"""Minimal TPC and TGA decoders (stdlib only) for the s1-08 viewer.
+"""Minimal TPC and TGA decoders (stdlib only) for the viewer.
 
 TPC layout (verified against this install; docs/recon/02_TECHNICAL_NOTES.md
 §2 and header probes of TexturePacks/*.erf + patch.erf, build SHA-256

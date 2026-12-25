@@ -152,7 +152,7 @@ private:
     bool deadScanned_ = false;
     std::vector<std::string> carriedKills_; // tags of nearby enemies killed between fights, including duplicates
     std::set<std::string> fightTargets_;   // empty means every hostile
-    std::set<std::string> fightEver_; // every hostile this fight step has met (the audit count)
+    std::set<std::string> fightEver_; // every hostile this fight step has met
     int fightKilled_ = 0;
     // race
     bool raceSeen_ = false;

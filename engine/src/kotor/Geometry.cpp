@@ -1364,7 +1364,7 @@ std::vector<Mdl::Pose> Mdl::poseWorld(const Animation* animation, float time,
                     // A bezier key is value, in tangent, out tangent; the tangents are offsets
                     // from the key's value. RETAIL row 38 (m12ab_mgt02 modelhook, track 0.3904)
                     // places the fighter at -14.57,-24.17,-5.30 from the hook: this curve gives
-                    // -14.56,-24.15; taking the tangents as points flew it back and forth.
+                    // -14.56,-24.15; taking the tangents as points would fly it back and forth.
                     const float g = 1.0f - t;
                     for (int c = 0; c < 3; ++c) {
                         const float p0 = a.data[static_cast<std::size_t>(c)];
@@ -2088,7 +2088,7 @@ std::vector<MdlMeshTriangle> Mdl::trianglesFromPose(const std::vector<Pose>& wor
                                                     const std::vector<std::pair<const Animation*, float>>* tintLayers,
                                                     DanglyFeed* danglyFeed) const
 {
-    (void)danglyTime; // the old time-based droop; the simulation runs from danglyFeed
+    (void)danglyTime; // unused: the simulation runs from danglyFeed
     std::size_t saberOrdinal = 0;
     std::vector<MdlMeshTriangle> out;
     std::size_t faceTotal = 0;
@@ -2096,7 +2096,7 @@ std::vector<MdlMeshTriangle> Mdl::trianglesFromPose(const std::vector<Pose>& wor
         faceTotal += node.trimesh ? node.faceCount : 0u;
     }
     out.reserve(faceTotal);
-    // The bounds check stays on every read; only its call goes, on the path that passes.
+    // readF32's bounds check inline: it is only called when the read would fail.
     const auto mdxFloat = [&](std::size_t offset, const char* what) {
         if (offset + 4u > mdx_.size() || offset + 4u < offset) {
             return readF32(mdx_.data(), mdx_.size(), offset, what);

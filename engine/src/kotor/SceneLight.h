@@ -71,7 +71,7 @@ struct SceneLight {
         float softness = 0.25f;          // spot: the fraction of the cone that fades out
         bool volumetric = true;          // scatters in the haze
         bool relight = false;            // also lights the visible surfaces in screen space (lightmapped rooms)
-        bool onAtNight = false;          // lane relight: a lamp, lit as the time of day's night falls (kotor/Relight.h)
+        bool onAtNight = false;          // a lamp, lit as the time of day's night falls (kotor/Relight.h)
         // Lamp switching (kotor/Relight.h lampLevel; docs/remaster/relight.md "Lamps"). on_at: the sun elevation
         // (degrees) below which the lamp is on; spread: a random offset per lamp (degrees, +-), so lamps come on one
         // by one; warmup: how it comes on over warmup_span degrees of the sun's travel (a ramp, or a fluorescent
@@ -91,7 +91,7 @@ struct SceneLight {
         float emissiveStrength = 0.0f;   // 0: the table's strength, else 4 (docs/remaster/materials.md "Emission")
         float emissiveThreshold = -1.0f; // < 0: the table's threshold, else 0.3
         bool emissiveChroma = false;     // only saturated texels glow
-        // Lane headlights (docs/remaster/relight.md "Lamp sources"): the lamp's visible source, drawn by the atmosphere
+        // The lamp's visible source (docs/remaster/relight.md "Lamp sources"), drawn by the atmosphere
         // composite at the lamp's switched level, so the light comes from something: an emissive lens (a rounded
         // rectangle width x height metres on the plane facing `direction`, `offset` in front of the position; a point
         // light's lens is a disc facing the eye), a glare around it and an optional horizontal streak. A spot's lens,
@@ -124,19 +124,19 @@ struct SceneLight {
         float sunShafts = 1.0f;          // share of the sun (0 = haze lit by ambient and lights only)
         float clearDistance = 0.0f;      // metres: no haze nearer than this, full density from twice it
         float skyVeil = 1.0f;            // share of the haze in front of the sky (0 = clear sky)
-        // Lane worlds: light-shaft control. The sun's phase peak is capped (looking into a low sun stays a glow,
+        // Light-shaft control. The sun's phase peak is capped (looking into a low sun stays a glow,
         // not a white wall), and the scattered light is soft-limited to this many times the scene's measured
-        // mean luminance, after the exposure (0 = off; then the haze is not scaled by the exposure, as before).
+        // mean luminance, after the exposure (0 = off, and the haze is then not scaled by the exposure).
         float shaftLimit = 0.0f;
         float shaftPhaseMax = 0.0f;      // cap of the Henyey-Greenstein peak (isotropic = 1; 0 = none)
         float forwardDistance = 0.0f;    // m: the phase's forward peak fades in from a quarter of it to it (0 = off)
-        // Lane worlds: point and spot lights in the haze (a lantern's halo in the mist). light_scatter scales them (the
+        // Point and spot lights in the haze (a lantern's halo in the mist). light_scatter scales them (the
         // file's lamps at their switched level, and with a relight block the area's own lights too); light_glow_limit
         // soft-limits their scattered light to this share of the brightest light's linear luminance, so a halo
         // never blooms into a white blob.
         float lightScatter = 1.0f;
         float lightGlowLimit = 0.3f;
-        // Lane worlds: a low ground-hugging dust layer, textured by wind-advected noise ("ground_dust").
+        // A low ground-hugging dust layer, textured by wind-advected noise ("ground_dust").
         struct GroundDust {
             bool enabled = false;
             float density = 0.02f;       // extinction per metre at the ground, where the noise is thickest
@@ -161,22 +161,22 @@ struct SceneLight {
     Grade grade;
     std::vector<Light> lights;
     Volumetrics volumetrics;
-    // Lane relight (kotor/Relight.h): "relight" lights the world live instead of the lightmaps; "time_of_day"
+    // kotor/Relight.h: "relight" lights the world live instead of the lightmaps; "time_of_day"
     // moves the sun with the hours (then "sun" may not give a direction).
     std::optional<RelightSettings> relight;
     std::optional<TimeOfDaySettings> timeOfDay;
     SkyParams sky;
-    HorizonParams horizon;               // lane worlds: the painted backdrop matched, the far terrain
-    // Lane vfx (kotor/ParticleVfx.h): the heat haze pass and the modern particle rendering; absent = off.
+    HorizonParams horizon;               // the painted backdrop matched, the far terrain
+    // kotor/ParticleVfx.h: the heat haze pass and the modern particle rendering; absent = off.
     std::optional<HeatHazeSettings> heatHaze;
     std::optional<ParticleVfxSettings> particles;
-    // Lane holo (kotor/SciFi.h, docs/remaster/scifi.md): the modern energy surfaces, on with a "scifi" block.
+    // kotor/SciFi.h, docs/remaster/scifi.md: the modern energy surfaces, on with a "scifi" block.
     SciFiSettings scifi;
-    // Lane water (kotor/Water.h): our own water surface in place of retail's water and surf planes.
+    // kotor/Water.h: our own water surface in place of retail's water and surf planes.
     std::optional<WaterSettings> water;
-    // Lane nature (kotor/Nature.h): wind on foliage, the dense grass, the foliage light terms.
+    // kotor/Nature.h: wind on foliage, the dense grass, the foliage light terms.
     std::optional<NatureSettings> nature;
-    // Lane pbr (docs/remaster/pbr.md): "pbr": {"enabled", "dir", "normal", "parallax", "ao"}: the generated
+    // docs/remaster/pbr.md: "pbr": {"enabled", "dir", "normal", "parallax", "ao"}: the generated
     // material maps for this scene (dir replaces --remaster-pbr-dir; the scales multiply the maps' strengths).
     struct Pbr {
         bool enabled = true;

@@ -17,7 +17,7 @@ backend, pass or fail, image size and the measured screen statistics. A pass her
 means "the engine exited 0, wrote an image and the image is not blank"; it is NOT a
 statement that the screen looks right. View the PNGs.
 
-Other agents add shots by appending to SHOTS below (one line each).
+Add shots by appending to SHOTS below (one line each).
 """
 from __future__ import annotations
 
@@ -80,7 +80,7 @@ def sfx(name: str, vfx: int, *, frames: int = 45, note: str = "") -> Shot:
                        "--fixed-dt", "0.0333"], frames=frames, group="effects", note=note)
 
 
-# --- the shot list ---------------------------------------------------------------------
+# the shot list
 # name, screen resref, optional --gui-action chain (comma separated tags, activated
 # in order as real pointer clicks), window size.
 SHOTS: list[Shot] = [
@@ -203,7 +203,7 @@ def lookup(shots: list[Shot], names: str | None) -> list[Shot]:
     return chosen
 
 
-# --- BMP -> PNG, no dependencies -----------------------------------------------------------
+# BMP -> PNG, no dependencies
 def read_bmp(path: Path) -> tuple[int, int, bytes]:
     """Returns width, height, tightly packed RGB rows top to bottom."""
     d = path.read_bytes()
@@ -254,7 +254,7 @@ def image_stats(w: int, h: int, rgb: bytes) -> dict:
     return {"colours": len(colours), "mean": round(total / (3 * max(n, 1)), 1)}
 
 
-# --- running ------------------------------------------------------------------------------
+# running
 BACKEND_FLAG = {"gl": "--gl", "opengl": "--gl", "vulkan": "--vulkan", "vk": "--vulkan"}
 
 

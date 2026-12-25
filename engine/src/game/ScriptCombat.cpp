@@ -1191,8 +1191,6 @@ struct CombatOps {
         return std::hypot(from.x - to.x, from.y - to.y) <= reach(self, target) + 0.5f;
     }
 
-    // ---- damage, healing, death ------------------------------------------------
-
     void damage(std::uint32_t target, std::int32_t amount, std::int32_t type,
                 std::uint32_t attacker)
     {
@@ -1581,8 +1579,6 @@ struct CombatOps {
         points = std::clamp(points + delta, 0, std::max(top, points));
     }
 
-    // ---- saves -----------------------------------------------------------------
-
     std::int32_t saveBase(std::uint32_t object, std::int32_t which) const
     {
         std::int32_t total = 0;
@@ -1604,8 +1600,8 @@ struct CombatOps {
         return total;
     }
 
-    // retail 005b92b0: d20 + save + effects (capped at +20) >= DC. nSave 1 fort, 2 reflex, 3 will.
-    // retail 005b92b0 SavingThrowRoll: d20 + base + effect bonus (capped at 20) >= DC is 1.
+    // retail 005b92b0 SavingThrowRoll: d20 + base + effect bonus (capped at +20) >= DC is 1.
+    // nSave 1 fort, 2 reflex, 3 will.
     // A failed save against a save type the creature is immune to returns 2: type 10
     // (mind) -> immunity 1, 12 (poison) -> 2, 5 (disease) -> 3, 8 (fear) -> 4, 14 (trap) -> 5.
     // Type 4 (death): immunity 0x20 (DAT_00746974) when the casting spell's +0x140 byte
@@ -1648,8 +1644,6 @@ struct CombatOps {
         return immunity >= 0 && holdsImmunity(a, object, immunity) ? 2 : 0;
     }
 
-    // ---- perception ------------------------------------------------------------
-
     // Stable for 20 s per pair, as retail re-rolls its values on that period (00502ac0).
     std::int32_t pairRoll(std::uint32_t a, std::uint32_t b, std::int32_t salt, std::int32_t sides) const
     {
@@ -1664,7 +1658,7 @@ struct CombatOps {
 
     // Skill rank as retail GetSkillRank totals it: ranks + key ability modifier (Stealth DEX,
     // Awareness WIS, skills.2da keyability) + the skill feats. Rules::skillBonus is only the
-    // feat part; it used to be the whole PC value here, so the PC's ranks never counted.
+    // feat part.
     std::int32_t skillOf(std::uint32_t object, int skill) const
     {
         const char* name = skill == 2 ? "stealth" : "awareness";
@@ -1907,8 +1901,6 @@ struct CombatOps {
         }
     }
 
-    // ---- talents -----------------------------------------------------------------
-
     const std::vector<std::int32_t>* npcList(std::uint32_t object, bool power) const
     {
         const kotor::Entity* found = entity(object);
@@ -1979,12 +1971,11 @@ struct CombatOps {
 
     // Best: closest maxcr to the limit without going over. Random: any. Retail
     // 005b23a0 flips a coin between the two talent groups, and falls back to the
-    // other when one finds nothing. The power group is the known powers, then the powers
-    // of items (005abd00: the carried items of the creature's repository, which is the
-    // party's for a party member). The power group starts with the special abilities
-    // (005ab9e0: ready entries whose spell matches the category and has no Exclusion; Best takes
-    // the highest maxcr with no limit, ties and Random draw at random). NOT YET: the
-    // equipped-item pass of 005abd00.
+    // other when one finds nothing. The power group is the special abilities (005ab9e0: ready
+    // entries whose spell matches the category and has no Exclusion; Best takes the highest maxcr
+    // with no limit, ties and Random draw at random), then the known powers, then the powers of
+    // items (005abd00: the carried items of the creature's repository, which is the party's for a
+    // party member). NOT YET: the equipped-item pass of 005abd00.
     TalentPick pickTalent(std::uint32_t object, std::int32_t category, std::int32_t crMax, bool random,
                           std::int32_t excludeType, std::int32_t excludeId) const
     {
@@ -2092,8 +2083,6 @@ struct CombatOps {
         return record;
     }
 
-    // ---- casting -----------------------------------------------------------------
-
     void finishCast(std::uint32_t self, const ActorAction& action)
     {
         ScriptApi a = api();
@@ -2130,8 +2119,6 @@ struct CombatOps {
         a.runScript(script, self, context);
     }
 };
-
-// ---- entry points ------------------------------------------------------------
 
 void GameSession::attackPlayerForTest(std::size_t index)
 {
@@ -2437,12 +2424,7 @@ bool runCastAction(ScriptApi api, std::uint32_t self, float dt)
     return true;
 }
 
-// ---- handlers ----------------------------------------------------------------
-
 namespace {
-
-// ACT_37 ActionAttack 0052e7f0
-// ---- cutscene attacks and immunity queries ----------------------------------
 
 // ACT_503 CutsceneAttack(oTarget, nAnimation, nAttackResult, nDamage) 0052e890: plays the
 // animation with no attack roll and applies the damage on a hit result.
@@ -2581,6 +2563,7 @@ Cells displayFeedBackText(ActionCall& call)
     return ActionCall::none();
 }
 
+// ACT_37 ActionAttack 0052e7f0
 Cells actionAttack(ActionCall& call)
 {
     ActorAction action;
@@ -2782,8 +2765,6 @@ Cells setNpcAiStyle(ActionCall& call)
     return ActionCall::none();
 }
 
-// ---- talents -----------------------------------------------------------------
-
 Cells talentOf(ActionCall& call)
 {
     const std::int32_t type = call.id == 301 ? 0 : call.id == 302 ? 1 : 2;
@@ -2961,8 +2942,6 @@ Cells getMaxForcePoints(ActionCall& call)
     return ActionCall::retInt(index != kNone ? api.scene().entities[index].stats.maxForcePoints : 0);
 }
 
-// ---- spell context -----------------------------------------------------------
-
 Cells getSpellId(ActionCall& call)
 {
     const ScriptContext& context = call.api().context();
@@ -3017,8 +2996,6 @@ Cells getSpellSaveDc(ActionCall& call)
     }
     return ActionCall::retInt(levels + modifier(stats.abilities[4]) + modifier(stats.abilities[5]) + 5 + focus);
 }
-
-// ---- saves -------------------------------------------------------------------
 
 Cells savingThrow(ActionCall& call)
 {
@@ -3076,8 +3053,6 @@ Cells getReflexAdjustedDamage(ActionCall& call)
     return ActionCall::retInt(saved != 0 ? damage / 2 : damage);
 }
 
-// ---- damage reads ------------------------------------------------------------
-
 Cells getTotalDamageDealt(ActionCall& call)
 {
     return ActionCall::retInt(call.api().actor(call.self()).combat.lastDamage);
@@ -3089,8 +3064,6 @@ Cells getDamageDealtByType(ActionCall& call)
     const auto it = types.find(static_cast<std::int32_t>(call.intArg(0)));
     return ActionCall::retInt(it != types.end() ? it->second : 0);
 }
-
-// ---- surrender ---------------------------------------------------------------
 
 // ACT_736 00546340: every creature of the faction moves to another and stops.
 Cells surrenderByFaction(ActionCall& call)
@@ -3143,8 +3116,6 @@ Cells surrenderToEnemies(ActionCall& call)
     return ActionCall::none();
 }
 
-// ---- stealth XP --------------------------------------------------------------
-
 Cells getStealthXp(ActionCall& call)
 {
     const WorldSim& sim = call.api().sim();
@@ -3195,8 +3166,6 @@ Cells awardStealthXp(ActionCall& call)
 }
 
 } // namespace
-
-// ---- the family gate ----------------------------------------------------------
 
 int CombatOps::gate()
 {
@@ -3304,7 +3273,7 @@ int CombatOps::gate()
     logInfo(concat("combat family: fixture ", s.scene_.entities[hostileIndex].tag, " resref=", resref,
                    " notice=", s.scene_.entities[hostileIndex].scripts["ScriptOnNotice"]));
 
-    // ---- stats come from the sheet -----------------------------------------
+    // Stats come from the sheet
     {
         const kotor::Entity& e = s.scene_.entities[hostileIndex];
         std::int32_t bab = 0;
@@ -3323,7 +3292,7 @@ int CombatOps::gate()
               "ac_from_sheet");
     }
 
-    // ---- shipped AI: perception -> k_ai_master -> ActionAttack -> damage ----
+    // Shipped AI: perception -> k_ai_master -> ActionAttack -> damage
     {
         s.setPositionForTest(openSpot(s.scene_.entities[hostileIndex].position, 4.0f));
         s.syncPlayerToScriptWorld();
@@ -3362,7 +3331,7 @@ int CombatOps::gate()
     apply(pc, kPermanent, invisibility, pc, 0.0);
     standDown();
 
-    // ---- two NPC factions fight ---------------------------------------------
+    // Two NPC factions fight
     const kotor::Vec3 arena = s.scene_.entities[hostileIndex].position;
     s.setPositionForTest({arena.x + 60.0f, arena.y, arena.z});
     s.syncPlayerToScriptWorld();
@@ -3432,9 +3401,8 @@ int CombatOps::gate()
     const std::uint32_t corpse = a.isAlive(red) ? blue : red;
     standDown();
 
-    // ---- W038: the dead creature is destroyed after DestroyObjectDelay (004e0e2e / 004ff1a4) -----
+    // The dead creature is destroyed after DestroyObjectDelay (004e0e2e / 004ff1a4)
     {
-        // Old rule: bodies stayed valid objects for ever and dropped nothing.
         const std::size_t corpseIndex = a.entityFor(corpse);
         const float delay = corpseIndex != kNone ? s.destroyObjectDelay(s.scene_.entities[corpseIndex]) : -1.0f;
         const auto valid = [&] {
@@ -3487,9 +3455,8 @@ int CombatOps::gate()
         }
     }
 
-    // ---- FadeDelayOnDeath 0 (appearance rows 65, 353, 437): the body leaves with the destroy -------
+    // FadeDelayOnDeath 0 (appearance rows 65, 353, 437): the body leaves with the destroy
     {
-        // Old rule: every body stayed on screen after its destroy event.
         std::uint32_t spider = script::kObjectInvalid;
         for (std::size_t i = 0; i < s.scene_.entities.size(); ++i) {
             const kotor::Entity& e = s.scene_.entities[i];
@@ -3548,7 +3515,7 @@ int CombatOps::gate()
     }
 
 
-    // ---- plot and Min1HP -----------------------------------------------------
+    // Plot and Min1HP
     {
         const std::int32_t hp = hpOf(survivor);
         call(pc, 456, {obj(survivor), num(1)});
@@ -3565,11 +3532,11 @@ int CombatOps::gate()
         call(pc, 716, {obj(survivor), num(0)});
     }
 
-    // ---- multi-class sheets and the level-up maximum --------------------------
+    // Multi-class sheets and the level-up maximum
     {
         // A saved Scoundrel 2 / Sentinel 7 holds nine levels: the XP level of its 55730 XP is compared with
-        // those, and gaining one must not drop a saved maximum below what it held (the single-class recomputation
-        // took a 124 hit point maximum down to 77 on the first kill).
+        // those, and gaining one must not drop a saved maximum below what it held (a single-class recomputation
+        // takes a 124 hit point maximum down to 77).
         const CharacterSheet saved = s.character_;
         const std::int32_t savedMax = s.playerMaxHp_;
         const std::int32_t savedHp = s.playerHp_;
@@ -3609,7 +3576,7 @@ int CombatOps::gate()
         s.playerHp_ = savedHp;
     }
 
-    // ---- one source of truth for the PC's hit points ----------------------------
+    // One source of truth for the PC's hit points
     {
         // The PC's body entity is a 30/30 placeholder; it must mirror playerHp_/playerMaxHp_ so every entity reader
         // (walk heal, death checks, HUD ratios) sees the session's values (script GetCurrentHitPoints reads them too).
@@ -3629,7 +3596,7 @@ int CombatOps::gate()
         }
     }
 
-    // ---- effects apply and expire ---------------------------------------------
+    // Effects apply and expire
     {
         const std::int32_t ac = armorClass(survivor);
         const std::int32_t attack = profile(survivor, false, -1).attack;
@@ -3678,11 +3645,11 @@ int CombatOps::gate()
         call(survivor, 710, {});
     }
 
-    // ---- saving throws --------------------------------------------------------
+    // Saving throws
     check(callInt(survivor, 108, {obj(survivor), num(-1000), num(0), obj(survivor)}) == 1, "save_low_dc");
     check(callInt(survivor, 108, {obj(survivor), num(1000), num(0), obj(survivor)}) == 0, "save_high_dc");
 
-    // ---- XP from retail's table ------------------------------------------------
+    // XP from retail's table
     {
         // A fresh enemy; the expected award comes straight from the shipped 2DAs.
         const std::uint32_t mark = a.spawnCreature(resref, {arena.x, arena.y + 2.0f, arena.z}, 0.0f);
@@ -3720,7 +3687,7 @@ int CombatOps::gate()
     }
     (void)corpse;
 
-    // ---- the PC's own attack command --------------------------------------------
+    // The PC's own attack command
     {
         call(pc, 87, {obj(pc), eng(invisibility)});
         s.scene_.entities[hostileIndex].position = {arena.x, arena.y, arena.z};
@@ -3763,10 +3730,9 @@ int CombatOps::gate()
         s.scene_.entities[hostileIndex].plot = false;
     }
 
-    // ---- special attacks, coup de grace (retail tables) ---------------------------
+    // Special attacks, coup de grace (retail tables)
     {
-        // 005a4ec0 / 005a4fb0 / 005a5130 / 004d2a10. The old table had Whirlwind at -4
-        // hitting every hostile in reach, Critical Strike at -2 with +1 threat per rank.
+        // 005a4ec0 / 005a4fb0 / 005a5130 / 004d2a10.
         check(specialAttack(53).attack == -1 && specialAttack(53).extraAttack
                   && specialAttack(53).selfPenalty == 1,
               "whirlwind_is_master_flurry_005a4ec0");
@@ -3785,7 +3751,7 @@ int CombatOps::gate()
         // 005b4880 / 004e1c20: SetState effects debilitate; Entangle is not one, WhirlWind is.
         check(!isDisablingEffect(11) && isDisablingEffect(effect::kWhirlwind),
               "debilitated_set_states_004e1c20");
-        // Effect readers (fx-effects): speed 004da910/004da990 clamped by 004ec3b0, AC 005ad0e0 typing,
+        // Effect readers: speed 004da910/004da990 clamped by 004ec3b0, AC 005ad0e0 typing,
         // ability caps 004f3fe0, force shield resistance with a limit (OnApplyForceShield 004df540).
         {
             const auto holdTemp = [&](std::uint32_t who, std::int32_t type, std::vector<std::int64_t> values) {
@@ -3907,7 +3873,7 @@ int CombatOps::gate()
         std::erase_if(a.actor(pc).effects, [](const AppliedEffect& held) { return held.type == 47; });
     }
 
-    // ---- stealth detection terms (004f1fd0) ---------------------------------------
+    // Stealth detection terms (004f1fd0)
     {
         kotor::Entity& e = s.scene_.entities[hostileIndex];
         const std::vector<std::int32_t> savedSkills = e.stats.skills;
@@ -3925,8 +3891,7 @@ int CombatOps::gate()
         a.actor(hostile).combat.inCombat = true;
         a.actor(hostile).stationary = false;
         a.actor(pc).stationary = false;
-        // Old rule: in combat counted full Awareness and had no combat or distance
-        // penalty, so 40 Awareness always saw Stealth 10. Retail: 20 + d10 - (11..20) - Stealth
+        // In combat at 30 m, Awareness 20 never sees Stealth 10: 20 + d10 - (11..20) - Stealth
         // - 10 (combat) - 10 (30 m / 3) never reaches 1.
         {
             const kotor::Vec3 from = a.position(hostile);
@@ -3942,23 +3907,21 @@ int CombatOps::gate()
         s.character_.skills = savedPcSkills;
     }
 
-    // ---- faction 5 never enters combat (004f2610) -------------------------------
+    // Faction 5 never enters combat (004f2610)
     {
         const int savedFaction = factionOf(hostile);
         const bool savedCombat = a.actor(hostile).combat.inCombat;
         a.actor(hostile).combat.inCombat = false;
         s.setObjectFaction(hostile, 5);
         enterCombat(hostile);
-        // Old rule: any creature entered combat when attacked.
         check(factionOf(hostile) == 5 && !a.actor(hostile).combat.inCombat,
               "neutral_faction_no_combat_004f2610");
         s.setObjectFaction(hostile, savedFaction);
         a.actor(hostile).combat.inCombat = savedCombat;
     }
 
-    // ---- AdjustReputation within one faction changes nothing (0052e1a0 / 00514070) -------
+    // AdjustReputation within one faction changes nothing (0052e1a0 / 00514070)
     {
-        // Old rule: the target faction's row moved even toward itself.
         const int own = s.factionOfObject(hostile);
         const int before = s.factions_.reputation(own, own);
         call(hostile, 209, {obj(hostile), obj(hostile), num(-50)});
@@ -3968,7 +3931,7 @@ int CombatOps::gate()
         s.factions_.setReputation(own, own, before);
     }
 
-    // ---- Defense and the equip screen's hand numbers (004ed1d0, 005a7770, 005a9e10) -----------
+    // Defense and the equip screen's hand numbers (004ed1d0, 005a7770, 005a9e10)
     {
         // The walk's recommended Scoundrel: level 1, Dexterity 16, Strength 10, bare hands.
         CharacterSheet scoundrel;
@@ -3984,15 +3947,15 @@ int CombatOps::gate()
         const std::int32_t hit = s.rules_.handAttackBonus(scoundrel, false);
         logInfo(concat("combat family: scoundrel defense ", defense, " hit ", hit, " bare ", low, "-", high,
                        " acbonus L6 ", s.rules_.classArmorBonus(2, 6)));
-        // Old rules: 17 (Scoundrel's Luck added again), +1 (any Weapon Focus), 1-3.
+        // Scoundrel's Luck adds no AC of its own, and bare hands get no Weapon Focus.
         check(defense == 15, "defense_scoundrel_15_004ed1d0");
         check(hit == 0 && low == 1 && high == 1, "bare_hands_1_1_to_hit_0_005a9e10");
         // 005be770 reads row 6 at level 6 (4), not row 5 (2).
         check(s.rules_.classArmorBonus(2, 6) == 4, "acbonus_indexed_by_level_005be770");
         // A double-bladed sword (base item 6, weaponwield 3, 2d6) in the right hand: both columns
         // read that weapon and each takes its two-weapon penalty (005a7770 param 5: main -4 for a
-        // double weapon, off -10 without Two-Weapon Fighting; 005a9e10). Old rule: the left column
-        // stayed blank, then both penalties were skipped (retail reads -2 / 0 with the feat).
+        // double weapon, off -10 without Two-Weapon Fighting; 005a9e10). Retail reads -2 / 0 with
+        // the feat.
         InventoryItem staff;
         staff.baseItem = 6;
         staff.slot = 4;
@@ -4011,8 +3974,6 @@ int CombatOps::gate()
 
         // A blaster pistol with Enhancement +3 (g_w_blstrpstl004: property 5, iprp_meleecost row 3)
         // against the plain one: 004f3fe0 adds its attack and damage effects to 005a7b60 / 005a9e10.
-        // Old rule: item properties were read for creatures only; a party member's weapon showed the
-        // base item's numbers.
         CharacterSheet gunner = scoundrel;
         gunner.inventory.clear();
         InventoryItem pistol;
@@ -4035,7 +3996,7 @@ int CombatOps::gate()
         check(enchHit == plainHit + 3 && enchLow == plainLow + 3 && enchHigh == plainHigh + 3,
               "weapon_item_properties_add_to_hit_and_damage_004f3fe0");
 
-        // The five weapons RETAIL's equip screen showed (SC\paired\retail\raw\req_eq_a..e) on the
+        // The five weapons RETAIL's equip screen showed (paired frames req_eq_a..e) on the
         // Taris save: Strength 14 (+2), base attack +2, Two-Weapon Fighting only. Upgrade-slot
         // properties (Mission's Vibroblade 38 and 11/12) count only once the upgrade is installed.
         {
@@ -4120,9 +4081,8 @@ int CombatOps::gate()
         }
     }
 
-    // ---- 004f3fe0 stacking: one spell's attack bonus counts once, the largest ---------------------
+    // 004f3fe0 stacking: one spell's attack bonus counts once, the largest
     {
-        // Old rule: every attack-increase effect added up, uncapped.
         const std::uint32_t target = hostile;
         const std::int32_t before = attackEffectNet(target, 1);
         const auto add = [&](std::int32_t amount, std::int32_t spell) {
@@ -4149,7 +4109,7 @@ int CombatOps::gate()
               "attack_effects_stack_per_spell_and_cap_at_20_004f3fe0");
     }
 
-    // ---- Force resistance: the largest increase minus the largest penalty, floor 0 (004db180) -----
+    // Force resistance: the largest increase minus the largest penalty, floor 0 (004db180)
     {
         const std::uint32_t target = hostile;
         const std::size_t effectsBefore = a.actor(target).effects.size();
@@ -4177,7 +4137,7 @@ int CombatOps::gate()
               "force_resistance_is_largest_increase_minus_penalty_005a5a60");
     }
 
-    // ---- item properties: the effects worn items make, damage types, Massive Criticals ------------------
+    // Item properties: the effects worn items make, damage types, Massive Criticals
     {
         const auto specsOf = [&](const char* itemResref, bool player) {
             std::vector<Rules::ItemEffectSpec> out;
@@ -4195,8 +4155,8 @@ int CombatOps::gate()
                 return spec.type == type && spec.args == args;
             });
         };
-        // Old rule: only weapon attack/damage and a companion's armor were read; a belt's Fortitude, a hide's
-        // regeneration and force resistance, a mask's true seeing and an armor's resistance did nothing.
+        // A belt's Fortitude, a hide's regeneration and force resistance, a mask's true seeing and an
+        // armor's resistance become effects.
         const auto belt = specsOf("g_i_belt001", true);
         const auto hide = specsOf("g_i_crhide004", true);
         const auto mask = specsOf("g_i_mask13", true);
@@ -4272,7 +4232,7 @@ int CombatOps::gate()
         check(s.rules_.baseItemDamageFlags(12) == 4096 && s.rules_.baseItemDamageFlags(15) == 2048
                   && s.rules_.baseItemDamageFlags(6) == 4 && s.rules_.baseItemDamageFlags(25) == 8,
               "weapon_damage_type_from_baseitems_damageflags_00554050");
-        // Old rule: a universal blow matched every typed immunity. Now the effect's bits meet the blow's bits.
+        // A typed immunity matches a blow only where the effect's bits meet the blow's bits.
         {
             const std::size_t effectsBefore = a.actor(hostile).effects.size();
             EffectData data;
@@ -4351,7 +4311,7 @@ int CombatOps::gate()
         }
     }
 
-    // ---- AdjustReputation reads [source][target], writes [target][source] (0052b420/0052b3d0) --
+    // AdjustReputation reads [source][target], writes [target][source] (0052b420/0052b3d0)
     {
         std::size_t otherIndex = kNone;
         for (std::size_t i = 0; i < s.scene_.entities.size(); ++i) {
@@ -4379,7 +4339,6 @@ int CombatOps::gate()
             const int afterDead = s.factions_.reputation(2, 4);
             s.scene_.entities[otherIndex].dead = false;
             logInfo(concat("combat family: adjust 2<-4 30/60 +5 -> ", moved, " dead source -> ", afterDead));
-            // Old rule: 30 + 5 = 35.
             check(moved == 65 && s.factions_.reputation(4, 2) == 60, "adjust_reputation_reads_source_row_0052b420");
             check(afterDead == 65, "adjust_reputation_dead_source_noop_0052e1a0");
             s.setReputation(2, 4, saved24);
@@ -4389,9 +4348,9 @@ int CombatOps::gate()
         }
     }
 
-    // ---- perception schedule (004eb6e0) -------------------------------------------
+    // Perception schedule (004eb6e0)
     {
-        // Old rule: every creature re-perceived together once a second. Retail: the PC every
+        // Retail: the PC every
         // 300..699 ms, any other creature 4000 ms after its own previous pass.
         kotor::Entity& e = s.scene_.entities[hostileIndex];
         const kotor::Vec3 savedAt = e.position;
@@ -4422,9 +4381,8 @@ int CombatOps::gate()
         s.update(1.0f / 30.0f, InputState{});
     }
 
-    // ---- melee hit at the swing's impact frame (005bb890 / 005b4f30 / 004faf20) ------------
+    // Melee hit at the swing's impact frame (005bb890 / 005b4f30 / 004faf20)
     {
-        // Old rule: a one-attack round struck at 1.5 s with the swing starting at the hit.
         // Retail: the swing starts with the round and the hit lands at combatanimations hit1.
         // The hostile fights unarmed here (wield class 8: g8a1/g8a2, rows 247/248, hit1 500 ms).
         kotor::Entity& body = s.scene_.entities[hostileIndex];
@@ -4445,7 +4403,6 @@ int CombatOps::gate()
               "melee_hit_at_impact_time_005b4f30");
         // Sub-attack i reads column i+1 by index (005bb890 -> 005b4f30 -> 00414260): hit2 is blank in
         // every shipped row, so a second attack lands with the first; the fourth reads parry0.
-        // Old rule: several attacks were spaced evenly over the round.
         {
             const bool readsColumns = s.rules_.attackImpactMs("g8a1", 1) == 0
                 && s.rules_.attackImpactMs("g8a1", 3) == 278;
@@ -4476,7 +4433,6 @@ int CombatOps::gate()
             const ActorCombat& ranged = a.actor(hostile).combat;
             logInfo(concat("combat family: ranged impact ", shot, " scheduled ",
                            ranged.attackTimes.empty() ? -1.0f : ranged.attackTimes.front()));
-            // Old rule: 1.5 s into the round.
             check(shot == 0.0f && ranged.attackTimes.size() == 1 && ranged.attackTimes.front() == 0.0f,
                   "ranged_hit_at_attack_start_005b4f30");
             a.actor(hostile).combat = saved;
@@ -4487,9 +4443,8 @@ int CombatOps::gate()
         }
     }
 
-    // ---- steering in combat shows 42476, letting go puts 48208 back (006227e0) ----------
+    // Steering in combat shows 42476, letting go puts 48208 back (006227e0)
     {
-        // Old rule: steering raised no combat message.
         ActorCombat& combat = a.actor(pc).combat;
         const bool savedCombat = combat.inCombat;
         const float savedTimer = combat.combatTimer;
@@ -4511,17 +4466,16 @@ int CombatOps::gate()
         s.syncPlayerToScriptWorld();
     }
 
-    // ---- melee reach from CREPERSPACE (004f1310 / 004fb0f0) -------------------------
+    // Melee reach from CREPERSPACE (004f1310 / 004fb0f0)
     {
         const float expected = s.creatureApproachRange(pc, hostile, 0.0f) - 0.3f + 0.7f + 0.5f;
         const float got = reach(pc, hostile);
         logInfo(concat("combat family: melee reach ", got, " (creperspace sum + 1.2)"));
-        // Old rule: a fixed 2.4 m for every pair.
         check(profile(pc, false, -1).ranged || std::fabs(got - expected) < 1e-4f,
               "melee_reach_creperspace_004fb0f0");
     }
 
-    // ---- an unseen attacker takes the defender's Dex bonus away (005ad0e0) ---------
+    // An unseen attacker takes the defender's Dex bonus away (005ad0e0)
     {
         kotor::Entity& e = s.scene_.entities[hostileIndex];
         const std::int32_t savedDex = e.stats.abilities[1];
@@ -4531,16 +4485,15 @@ int CombatOps::gate()
         const std::int32_t seenAc = armorClass(hostile, pc);
         a.actor(hostile).perceived.erase(pc);
         const std::int32_t unseenAc = armorClass(hostile, pc);
-        // Old rule: AC did not depend on whether the defender saw the attacker.
         check(seenAc - unseenAc == 3, "unseen_attacker_drops_dex_005ad0e0");
         e.stats.abilities[1] = savedDex;
         a.actor(hostile).perceived = savedPerceived;
     }
 
-    // ---- a failed save against an immune save type returns 2 (005b92b0) -----------
+    // A failed save against an immune save type returns 2 (005b92b0)
     {
         applyEngineEffect(hostile, 15, {script::Value::makeInt(4)}, 6.0f, pc); // IMMUNITY_TYPE_FEAR
-        // Old rule: 0 or 1 only. DC 500 always fails the roll.
+        // DC 500 always fails the roll.
         check(savingThrow(hostile, 3, 500, 8) == 2 && savingThrow(hostile, 3, 500, 0) == 0
                   && savingThrow(hostile, 3, -500, 8) == 1,
               "save_immune_returns_2_005b92b0");
@@ -4553,7 +4506,7 @@ int CombatOps::gate()
         std::erase_if(a.actor(hostile).effects, [](const AppliedEffect& held) { return held.type == 15; });
     }
 
-    // ---- Force push (004e3800, 0051c0d0): the target slides away from the creator --------------
+    // Force push (004e3800, 0051c0d0): the target slides away from the creator
     {
         const kotor::Vec3 before = a.position(hostile);
         const kotor::Vec3 from = a.position(pc);
@@ -4571,7 +4524,7 @@ int CombatOps::gate()
         std::erase_if(a.actor(hostile).effects, [](const AppliedEffect& held) { return held.type == effect::kForcePushed; });
     }
 
-    // ---- NPC sneak attack dice come from the Sneak Attack feats 60..69 (005b8820) -----------------
+    // NPC sneak attack dice come from the Sneak Attack feats 60..69 (005b8820)
     {
         kotor::Entity& creature = *entity(hostile);
         const std::vector<std::int32_t> savedFeats = creature.stats.feats;
@@ -4580,14 +4533,14 @@ int CombatOps::gate()
         creature.stats.feats = savedFeats;
     }
 
-    // ---- max Force points, 004fd490: stored MaxForcePoints of the Jedi companions of a retail save ----
+    // Max Force points, 004fd490: stored MaxForcePoints of the Jedi companions of a retail save
     check(kotor::retailMaxForcePoints(60, 10, 13, 16, false, true) == 100
               && kotor::retailMaxForcePoints(44, 11, 12, 13, false, true) == 66
               && kotor::retailMaxForcePoints(90, 3, 10, 10, true, true) == 130
               && kotor::retailMaxForcePoints(90, 3, 10, 10, true, false) == 0,
           "max_force_points_004fd490");
 
-    // ---- special abilities in the talent pick (005ab9e0) and Body Fuel (004d4620) -------------
+    // Special abilities in the talent pick (005ab9e0) and Body Fuel (004d4620)
     {
         kotor::Entity& creature = *entity(hostile);
         const auto savedAbilities = creature.stats.specialAbilities;
@@ -4623,7 +4576,7 @@ int CombatOps::gate()
         creature.stats.maxForcePoints = savedMaxFp;
     }
 
-    // ---- the leader picks the next enemy after a kill (004d4620 -> 005b6980) -------
+    // The leader picks the next enemy after a kill (004d4620 -> 005b6980)
     {
         std::size_t secondIndex = kNone;
         for (std::size_t i = 0; i < s.scene_.entities.size(); ++i) {
@@ -4658,7 +4611,7 @@ int CombatOps::gate()
         }
     }
 
-    // ---- companions fight through the same path -----------------------------------
+    // Companions fight through the same path
     // A party member is an ordinary target of the damage path (the party family
     // covers forming a party; a shipped module without one has no avatar to test).
     for (std::size_t i = 0; i < s.scene_.entities.size(); ++i) {
@@ -4682,7 +4635,7 @@ int CombatOps::gate()
             check(a.isAlive(member), "companion_recovers_after_5s_004b6da0");
             // 004babb0 runs TempDeathUpdate on the real clock while the world is paused, so the
             // 5 s can pass during a pause (retail capture: Carth stood up 1.3 s after an unpause
-            // that followed a ~6 s pause). Old rule: the clock only ran with the world.
+            // that followed a ~6 s pause).
             apply(hostile, kInstant, makeEffect(79, {num(1000000), num(8), num(0)}), member, 0.0);
             for (int step = 0; step < 12; ++step) {
                 s.tickWhilePaused(0.5f);

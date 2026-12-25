@@ -17,7 +17,7 @@ docs/recon/12):
     0x94  char[32] supermodel name ("NULL" = none)
     0xB8  6 x u32: unknown3, mdx_size, mdx_offset, name_offsets_off,
           name_offsets_count, name_offsets_count2  (name offsets rel. to 12)
-    0x70  2 x u32: animation table offset/count (relative to byte 12)
+    0x64  2 x u32: animation table offset/count (relative to byte 12)
 
 Node record (at 12 + node_offset):
     +0  u16 node type, u16 node index, u16 name index, u16 pad

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only KotOR save-folder parser and structural writer skeleton (lane 05).
+"""Read-only KotOR save-folder parser and structural writer skeleton.
 
 Layout implemented from docs/recon/02_TECHNICAL_NOTES.md section 7:
 
@@ -15,16 +15,13 @@ Layout implemented from docs/recon/02_TECHNICAL_NOTES.md section 7:
 Each nested module ERF contains Module.ifo (IFO), Module.are (ARE; NWM modules
 may omit it) and Module.git (GIT).  GFF parsing uses the verified project
 parser ``tools/formats/gff.py``.  Embedded GFFs are written to short-lived
-files under this lane's ``tmp/`` because that parser accepts paths, not bytes;
+files under ``artifacts/tmp/`` because that parser accepts paths, not bytes;
 the save folder itself is opened read-only.
 
 The writer skeleton (SaveWriter / SaveFolder.rewrite_to) re-serializes GFF
-trees semantically and rebuilds ERF tables.  It is not byte-identical and has
-not been accepted by the retail engine.  Output is refused inside a game
+trees semantically and rebuilds ERF tables.  It is not byte-identical and its
+output has not been accepted by the retail engine.  Output is refused inside a game
 install (a directory containing chitin.key or swkotor.exe).
-
-No real save exists in the reference install at the time of writing; the
-synthetic fixtures are the only validated inputs.  See README/RESULTS.
 """
 from __future__ import annotations
 
@@ -33,7 +30,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import struct
 import sys
 import tempfile
@@ -65,8 +61,6 @@ SIDECARS = {
     "corrupt.res": "corrupt",
 }
 MODULE_GFF_TYPES = {2014: "ifo", 2012: "are", 2023: "git"}
-GFF_MAGIC = {b"NFO ", b"PT  ", b"GVT ", b"IFO ", b"ARE ", b"GIT ", b"FAC ",
-             b"INV ", b"BIC ", b"UTC ", b"UTI "}
 GIT_LISTS = {
     "creaturelist": "creatures",
     "doorlist": "doors",
@@ -857,7 +851,7 @@ class SaveFolder:
 
         Non-GFF resources (screenshots, unknown files, FAC/INV payloads) are
         copied byte-for-byte.  GFF payloads are decoded and re-encoded by the
-        lane writer.  The result is parsed again and returned.
+        GFF writer.  The result is parsed again and returned.
         """
         self.parse()
         target = Path(dst)
@@ -1096,10 +1090,6 @@ class SaveWriter:
     def add_outer_gff(self, resref: str, res_type: int, file_type: bytes,
                       root: gw.GffStruct) -> "SaveWriter":
         self.outer_entries.append((resref, res_type, gw.gff_bytes(file_type, root)))
-        return self
-
-    def add_outer_bytes(self, resref: str, res_type: int, data: bytes) -> "SaveWriter":
-        self.outer_entries.append((resref, res_type, data))
         return self
 
     def add_sidecar_gff(self, filename: str, file_type: bytes,

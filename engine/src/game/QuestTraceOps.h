@@ -122,8 +122,6 @@ struct QuestTraceOps {
     // A constructor, not aggregate initialisation: every other member starts value-initialised.
     QuestTraceOps(GameSession& game, const Graph& built) : g(game), graph(built) {}
 
-    // ---- the pristine module ------------------------------------------------------------
-
     struct Pristine {
         script::World world{0x4B4F544F52ULL};
         std::vector<kotor::Entity> entities;
@@ -169,11 +167,11 @@ struct QuestTraceOps {
         settle();
         // What OnEnter deferred happens before anyone can talk: k_pebn_pophawk destroys the
         // placed Carth at 0.5 s and respawns him at 2 s, and a closure on the old object would
-        // be dropped with it. Left pending, it fired during the first pump of every run.
+        // be dropped with it. Left pending, it would fire during the first pump of every run.
         pump([]() { return false; });
         settle();
         // A conversation or hook owner the module only knows as a template, once per
-        // template: spawning one per run cost gigabytes of model data on large modules.
+        // template: spawning one per run costs gigabytes of model data on large modules.
         std::set<std::string> spawned;
         for (const Edge* edge : edges) {
             const quest::Host& host = edge->host;
@@ -276,8 +274,6 @@ struct QuestTraceOps {
         }
     }
 
-    // ---- preconditions ------------------------------------------------------------------
-
     struct Established {
         std::vector<std::string> opaque;      // Conditions no state write can establish.
         std::vector<std::string> unsatisfied; // Conditions this harness could not meet.
@@ -346,8 +342,6 @@ struct QuestTraceOps {
         }
         return script::kObjectInvalid;
     }
-
-    // ---- answers to engine queries --------------------------------------------------------
 
     // A script looping until a query changes must still end: past this many calls in a
     // run, the query goes to its real handler.
@@ -702,8 +696,6 @@ struct QuestTraceOps {
         }
     }
 
-    // ---- running a host -----------------------------------------------------------------
-
     bool looksUpAsWaypoint(const std::string& tag)
     {
         if (waypointLookups.empty()) {
@@ -901,8 +893,6 @@ struct QuestTraceOps {
             tickActors(ScriptApi{g}, dt);
         }
     }
-
-    // ---- effects ------------------------------------------------------------------------
 
     struct Before {
         std::map<std::string, std::int64_t> globals;
@@ -1106,8 +1096,6 @@ struct QuestTraceOps {
         return {};
     }
 
-    // ---- one edge group -----------------------------------------------------------------
-
     void runGroup(const std::vector<const Edge*>& group, std::size_t alternative,
                   std::map<std::string, EdgeResult>& results)
     {
@@ -1298,8 +1286,6 @@ struct QuestTraceOps {
             }
         }
     }
-
-    // ---- directed search -------------------------------------------------------------------
 
     // A function of its arguments alone. Its answer is never invented: if it comes out wrong
     // for a path, what has to change is the state its argument came from.
@@ -1793,7 +1779,7 @@ struct QuestTraceOps {
                 continue;
             }
             // A phase runs at most kMostRuns trials, so nothing queued past that many is ever reached.
-            // Keeping it cost 5 GB on one treasure table: 128 Random answers at each of 64 queries.
+            // Keeping it costs 5 GB on one treasure table: 128 Random answers at each of 64 queries.
             const std::size_t kMostQueued = static_cast<std::size_t>(runLimit) * 2;
             const auto expand = [&](const SearchQuery& query) {
                 if (thorough) {
@@ -2028,8 +2014,6 @@ struct QuestTraceOps {
         }
         return out;
     }
-
-    // ---- edges one run could not settle ---------------------------------------------------
 
     static std::string familyOf(const std::string& reason) { return reason.substr(0, reason.find(':')); }
 
@@ -2275,8 +2259,6 @@ struct QuestTraceOps {
     {
         g.activeDialogue_.reset();
     }
-
-    // ---- stage 3 ------------------------------------------------------------------------
 
     static std::string doorHow(const kotor::Entity& door, const Graph& graph)
     {

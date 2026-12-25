@@ -214,7 +214,7 @@ FrontEndGate::FrontEndGate(std::string outDir, std::filesystem::path savesDir, S
     }
 }
 
-// The HUD minimap in the running engine for modules of every planet (audit 4). Each module is
+// The HUD minimap in the running engine for modules of every planet. Each module is
 // entered through the session's own module change, then the frame is read back: the map window
 // must hold drawn map art around the leader and the leader's arrow must sit at its centre. The
 // data-side sweep over all 117 modules is engine/scripts/audit_map_modules.py.
@@ -824,7 +824,7 @@ void FrontEndGate::layoutChecks(const std::string& screen)
         return scalesMatch(sx, sy);
     }));
     // RETAIL (0040ba20, paired frames ui_inventory, menu_main): a panel is drawn 1:1, centred on the
-    // window by integer halves. Replaces the old legibility rule, which demanded the 1.6 stretch.
+    // window by integer halves.
     ops_.push_back(expect(screen + "_true_size_centred", [](Context& context) {
         const GuiPainter::Stats& stats = context.painter->stats();
         const GuiView& v = context.painter->view();
@@ -917,7 +917,7 @@ void FrontEndGate::widgetChecks(const std::string& screen)
                 ok = false;
                 continue;
             }
-            const float ew = kCheckboxEdge * v.scale; // fails on the old ring, 32 across
+            const float ew = kCheckboxEdge * v.scale;
             const float eh = ew;
             // Fails on the art's own white: the ring wears the label's colour or the highlight's.
             const auto rgba = [](kotor::Vec3 c) {
@@ -1023,9 +1023,9 @@ void FrontEndGate::widgetChecks(const std::string& screen)
     }));
 }
 
-// Each widget check must reject the old behaviour: a checkbox ring stretched over its control, a
-// label drawn through the ring, the same art for both states, white arrows, and the inset that
-// made the left arrow a different size from the right.
+// Each widget check must reject the fault it exists for: a checkbox ring stretched over its control, a
+// label drawn through the ring, the same art for both states, white arrows, and an inset that
+// makes the left arrow a different size from the right.
 void FrontEndGate::widgetProofs()
 {
     ops_.push_back(expect("proof_stretched_checkbox_is_rejected", [this](Context& context) {
@@ -1036,7 +1036,7 @@ void FrontEndGate::widgetProofs()
         }
         const GuiView& v = lastView_;
         const Placed& real = lastStats_.indicators.front();
-        Placed old = real; // what the painter did before: the 32x32 ring over the whole 240x40 control
+        Placed old = real; // rejected: a 32x32 ring over the whole 240x40 control
         old.x0 = v.pxX(static_cast<float>(box->extent.left));
         old.y0 = v.pxY(static_cast<float>(box->extent.top));
         old.x1 = v.pxX(static_cast<float>(box->extent.left + box->extent.width));
@@ -1053,7 +1053,7 @@ void FrontEndGate::widgetProofs()
         const Placed& indicator = lastStats_.indicators.front();
         Placed label = lastStats_.labels.front();
         const float width = label.x1 - label.x0;
-        label.x0 = indicator.x0 + 2.0f; // the label drawn through the ring, as the centred text was
+        label.x0 = indicator.x0 + 2.0f; // rejected: the label drawn through the ring
         label.x1 = label.x0 + width;
         return !labelClear(label, indicator, indicator.x0, indicator.x1 + 400.0f);
     }));
@@ -1073,7 +1073,7 @@ void FrontEndGate::widgetProofs()
         if (right == nullptr) {
             return false;
         }
-        // The left arrow before: inset by DIMENSION 32 on a 24-wide control.
+        // Rejected: the left arrow inset by DIMENSION 32 on a 24-wide control.
         const float oldWidth = (24.0f - 2.0f * 32.0f) * lastView_.scale;
         return !closeTo(oldWidth, right->x1 - right->x0, 1.5f);
     }));
@@ -1088,14 +1088,14 @@ void FrontEndGate::layoutProofs()
         const float sx = v.windowWidth / v.baseWidth;
         const float sy = v.windowHeight / v.baseHeight;
         if (scalesMatch(sx, sy) && std::fabs(v.windowWidth / v.windowHeight - v.baseWidth / v.baseHeight) > 0.01f) {
-            return false; // old behaviour would have passed
+            return false; // the rejected layout would have passed
         }
         logInfo(concat("front_end: stretch proof ", scalesMatch(sx, sy) ? "n/a (window aspect equals the design's)"
                                                                        : "rejected"));
         return true;
     }));
     ops_.push_back(expect("proof_stretched_panel_is_rejected", [](Context& context) {
-        // The old layout scaled a 640x480 panel to fit (1.6 at 1024x768); retail draws it 1:1.
+        // Rejected: a 640x480 panel scaled to fit (1.6 at 1024x768); retail draws it 1:1.
         GuiView stretched = context.painter->view();
         if (stretched.windowWidth < stretched.baseWidth || stretched.windowHeight < stretched.baseHeight) {
             return true;
@@ -1232,7 +1232,7 @@ FrontEndGate::Op FrontEndGate::screenIs(const std::string& name)
 
 namespace {
 
-// Audit findings that are not defects, each with the evidence. Keep this short.
+// Layout findings that are not defects, each with the evidence. Keep this short.
 struct ExpectedIssue {
     const char* screen; // "" matches any
     const char* kind;
@@ -1391,7 +1391,7 @@ void FrontEndGate::build()
     const auto saves = savesDir_;
     const auto layout = [this](const std::string& screen) { layoutChecks(screen); };
     const auto widgets = [this](const std::string& screen) { widgetChecks(screen); };
-    // Audit 5: every item, feat, power, skill and class icon resolves to a texture. What does not is
+    // Every item, feat, power, skill and class icon resolves to a texture. What does not is
     // listed with its evidence: creature natural weapons and test items carry no icon (no ii_* art
     // for item classes w_cr*, and no UTI template icon), special/item/monster abilities have no
     // iconresref in spells.2da and are not asked, the class icons IR_* ship in no archive (all five passes scanned).
@@ -1405,7 +1405,7 @@ void FrontEndGate::build()
         for (const GameScreens::IconGroup& group : context.screens->iconAudit()) {
             int groupUnexpected = 0;
             for (const std::string& failure : group.failures) {
-                // The exact 25 items (evidence per item: scratchpad icon_gaps.tsv): each one's baseitems row
+                // The exact 25 items: each one's baseitems row
                 // names an item class with no art in any archive, or has no item class at all.
                 bool itemGap = false;
                 for (const char* resref : kIconlessItems) {
@@ -1703,11 +1703,11 @@ void FrontEndGate::build()
     ops_.push_back(wait(4));
     // The HUD over the world, once the module's opening conversation is out of the way. It is let play to its
     // first reply list first: entry 54 holds the talk while Trask crosses the room (ActionPauseConversation,
-    // ActionMoveToObject, ActionResumeConversation), so ending it at a fixed frame cut it before any line was said
-    // on a slow backend and left the Messages list empty and the later conversation at its first entry.
+    // ActionMoveToObject, ActionResumeConversation), so ending it at a fixed frame cuts it before any line is said
+    // on a slow backend and leaves the Messages list empty and the later conversation at its first entry.
     // The module starts with a blank cutscene entry (m01aa_c01), and end_trask01 begins only after it ends, so
     // an inactive conversation is the end only once a line with text has been said; otherwise the later talk
-    // began after this wait and was ended before any line was logged.
+    // begins after this wait and is ended before any line is logged.
     auto saidALine = std::make_shared<bool>(false);
     ops_.push_back(waitUntil("opening_conversation_reaches_the_replies", [saidALine](Context& context) {
         const DialogueView& view = context.game->dialogue();
@@ -1781,7 +1781,7 @@ void FrontEndGate::build()
         float bright = 0.0f;
         mapShares(lastFrame_, x0, y0, x1, y1, dark, bright);
         // The same measurement over world-only pixels (the same-sized box at the left of the
-        // frame, nothing of the HUD there) must be rejected: that is what the empty box looked like.
+        // frame, nothing of the HUD there) must be rejected: that is what an empty box looks like.
         float worldDark = 0.0f;
         float worldBright = 0.0f;
         const int wx = static_cast<int>(0.12f * v.windowWidth);
@@ -1933,7 +1933,7 @@ void FrontEndGate::build()
 
         // The action bar as retail's 0068b9d0 numbers it: 0 Force powers, 1 medical, 2 other items,
         // 3 mines; Attack sits in the target's left slot. Retail keeps an empty slot's frame and drops
-        // only its icon (paired/hud_sword_retail.png). Fails on the old bar, whose first slot was Attack.
+        // only its icon (paired retail frame hud_sword_retail).
         ops_.push_back(expect("proof_hud_power_slot_is_the_first", [](Context& context) {
             const GuiControlState icon = context.hudGui->state("LBL_ACTION0");
             return context.hudGui->state("BTN_ACTION0").visible && icon.fill != "i_attack"
@@ -1977,7 +1977,6 @@ void FrontEndGate::build()
         ops_.push_back(expect("proof_hud_up_arrow_returns_to_the_first", [firstIcon](Context& context) {
             return context.hudGui->state("LBL_ACTION0").fill == *firstIcon;
         }));
-        // Fails on the old slot, which listed every known power in id order (Cure first, Slow in it).
         ops_.push_back(expect("proof_hud_power_slot_keeps_the_best_friendly_power_per_value", [](Context& context) {
             return context.hudGui->state("LBL_ACTION0").fill == "ip_heal";
         }));
@@ -2059,8 +2058,7 @@ void FrontEndGate::build()
         ops_.push_back(wait(3));
         // 005fa5a0 (005faa6d..005faaa5): the first hostile that comes into sight becomes the selected
         // object, with no attack ordered, so its nameplate and reticle are up in the Enemy Sighted frame
-        // (retail paired/retail/raw/armour_end_from_taris.png). Fails on the old engine, which selected
-        // only what the player clicked or attacked.
+        // (paired retail frame armour_end_from_taris).
         ops_.push_back(expect("proof_enemy_sighted_selects_the_hostile", [](Context& context) {
             return context.game->combatTarget() == UINT32_MAX && context.game->hudTarget() != UINT32_MAX
                 && context.game->hudTargetHostile();
@@ -2072,13 +2070,13 @@ void FrontEndGate::build()
         }));
         ops_.push_back(wait(24));
         // 005fa5a0 -> 005f3f10 reason 1 with the Enemy Sighted option (on by default): the pause panel
-        // says 48212 with the pause key named. Fails on the old engine, which never paused for it.
+        // says 48212 with the pause key named.
         ops_.push_back(expect("proof_enemy_sighted_autopauses", [](Context& context) {
             return context.hudGui->state("TB_PAUSE").selected;
         }));
         ops_.push_back(capture("hud_enemy_sighted", 6));
         // 0068a310 marks the selected hostile: combatreticle in combat, hostilereticle2 out of it, or
-        // hostilearrow at the edge it is past. Fails on the old engine, which drew no reticle.
+        // hostilearrow at the edge it is past.
         ops_.push_back(expect("proof_hud_target_reticle_marks_the_target", [](Context& context) {
             logInfo(concat("front_end: target reticle '", context.hudReticle, "'"));
             return context.hudReticle == "combatreticle" || context.hudReticle == "hostilereticle2"
@@ -2096,7 +2094,7 @@ void FrontEndGate::build()
                 && context.hudGui->state("BTN_TARGET1").visible && context.hudGui->state("BTN_TARGET2").visible;
         }));
         // GetTargetActions 00619c20: the middle slot the hostile powers (006191f0), the right one the
-        // grenades (006198e0). Fails on the old block, whose middle and right slots stayed empty.
+        // grenades (006198e0).
         ops_.push_back(expect("proof_hud_target_middle_and_right_slots_filled", [addedGrenade](Context& context) {
             const GuiControlState power = context.hudGui->state("LBL_TARGET1");
             const GuiControlState item = context.hudGui->state("LBL_TARGET2");
@@ -2105,15 +2103,14 @@ void FrontEndGate::build()
             return power.visible && power.fill == "ip_slow" && item.visible && !item.fill.empty()
                 && *addedGrenade != script::kObjectInvalid;
         }));
-        // 006859e0: a hostile target's bar is ENEMY_BAR and its slot frames lbl_miscroll_h. Fails on
-        // the old block, which drew the file's own bar and frames.
+        // 006859e0: a hostile target's bar is ENEMY_BAR and its slot frames lbl_miscroll_h.
         ops_.push_back(expect("proof_hud_target_block_is_hostile_red", [](Context& context) {
             return context.hudGui->state("PB_HEALTH").fill == "enemy_bar"
                 && context.hudGui->state("BTN_TARGET0").fill == "lbl_miscroll_h"
                 && context.hudGui->state("BTN_TARGET2").fill == "lbl_miscroll_h";
         }));
         // 00686090: the block is centred on the target's projected point and sits above it, kept
-        // inside the window. Fails on the old block, which stayed at the top centre.
+        // inside the window.
         ops_.push_back(expect("proof_hud_target_block_floats_on_the_target", [](Context& context) {
             GameSession& game = *context.game;
             const kotor::GuiControl* nameBg = context.hudGui->control("LBL_NAMEBG");
@@ -2148,8 +2145,7 @@ void FrontEndGate::build()
             return placed && box.y0 >= 0.0f && box.y1 <= view->windowHeight;
         }));
         ops_.push_back(capture("hud_target", 60));
-        // 00619950 lists the combat modes first and 00619b10 adds Attack after them. Fails on the old
-        // list, which started on Attack.
+        // 00619950 lists the combat modes first and 00619b10 adds Attack after them.
         ops_.push_back(expect("proof_hud_target_slot_starts_on_a_combat_mode", [firstMode](Context& context) {
             *firstMode = context.hudGui->state("LBL_TARGET0").fill;
             logInfo(concat("front_end: target slot 0 first icon ", *firstMode));
@@ -2161,7 +2157,6 @@ void FrontEndGate::build()
         ops_.push_back(hover("BTN_TARGETDOWN0"));
         ops_.push_back(click("BTN_TARGETDOWN0"));
         ops_.push_back(wait(6));
-        // Fails on the old arrows, which changed the target and left the slot on Attack.
         ops_.push_back(expect("proof_hud_target_down_arrow_shows_the_next_action", [firstTarget, firstMode](Context& context) {
             const std::string fill = context.hudGui->state("LBL_TARGET0").fill;
             return !fill.empty() && fill != *firstMode && context.game->combatTarget() == *firstTarget;
@@ -2179,7 +2174,6 @@ void FrontEndGate::build()
         // handler of E and Q) only moves the selected object along the angular list; it orders no attack, so the
         // checks read the selection (the target block) and not the attack target.
         // 00687700: 47859 is a transient message, 2.5 s, after which Update 00686ba0 puts 48208 back.
-        // Fails on the old line, which always said 48208.
         ops_.push_back(expect("hud_combat_message_fixture", [](Context& context) {
             context.game->raiseCombatMessage(47859);
             return context.game->controlledQueueSize() > 0;
@@ -2190,7 +2184,6 @@ void FrontEndGate::build()
             return line.visible && line.text == context.game->localization().tlk().text(47859);
         }));
         // 00686ba0 fades the transient line through the label's alpha (+0x746c), not its colour.
-        // Fails on the old line, which darkened the colour at full alpha.
         ops_.push_back(waitUntil("proof_hud_combat_line_fades_by_alpha", [](Context& context) {
             const GuiControlState line = context.hudGui->state("LBL_CMBTMODEMSG");
             return line.text == context.game->localization().tlk().text(47859) && line.alpha > 0.0f && line.alpha < 0.9f
@@ -2310,7 +2303,6 @@ void FrontEndGate::build()
         ops_.push_back(wait(24));
 
         // Option 0x10, retail 006027c0: experience floats as "XP n" for 3 s, and not at all with the option off.
-        // Fails on the old engine, which had no floating text.
         ops_.push_back(expect("floating_xp_line_on", [](Context& context) {
             context.game->giveXp(1);
             const std::vector<FloatingText>& lines = context.game->floatingTexts();
@@ -2377,7 +2369,7 @@ void FrontEndGate::build()
         }));
         // BarkString(OBJECT_INVALID, 37107) as k_pebo_skybox calls it: the state ACT_671 leaves
         // (ScriptWorldState barkString), then the bark bubble across the top of the screen. Paired
-        // with retail's turret burst raw/burst/tur_003091_0084865 ("Incoming fighters!").
+        // with retail's turret burst frame ("Incoming fighters!").
         ops_.push_back(expect("bark_banner_fixture", [](Context& context) {
             PresentationState& shown = ScriptApi{*context.game}.sim().presentation;
             shown.lastBarkSpeaker = script::kObjectInvalid;
@@ -2461,7 +2453,7 @@ void FrontEndGate::build()
         // when it is not.
         ops_.push_back(hudOn(true));
         // Retail 004b4e80, 00579210, 00578fa0: walking uncovers the cells round the leader and the rest stay covered
-        // until RevealMap. Fails on the old engine, which had no explored cells.
+        // until RevealMap.
         ops_.push_back(expect("map_fog_uncovers_only_near_the_leader", [](Context& context) {
             const MapFog* fog = context.game->mapFog();
             if (fog == nullptr) {
@@ -2503,7 +2495,7 @@ void FrontEndGate::build()
         // The Return button: hidden until a script shows it (SetReturnStrref, action 152); its click asks the
         // script's question in a popup (retail 00694d50 -> 00693bc0 -> 00692bc0), Cancel leaves the map as it was.
         // OK would run k_sup_gohawk (00692b00), which is not driven here: it moves the party.
-        // Paired frame ui_map: without a script the button stays up, dim; a click gets the reason (00692bc0). Fails on the old hidden one.
+        // Paired frame ui_map: without a script the button stays up, dim; a click gets the reason (00692bc0).
         ops_.push_back(expect("map_return_dim_until_a_script_shows_it", [](Context& context) {
             const GuiControlState button = context.gui->state("BTN_RETURN");
             return button.visible && button.hasColor && !context.game->presentation().returnOption
@@ -2582,7 +2574,7 @@ void FrontEndGate::build()
         }));
         ops_.push_back(click("BTN_PRTYSLCT"));
         ops_.push_back(wait(4));
-        // Retail 00692bc0: a message box with the reason. Fails on the old line on the map's note.
+        // Retail 00692bc0: a message box with the reason.
         ops_.push_back(expect("map_party_selection_refused_when_unescapable", [](Context& context) {
             const std::vector<GuiListItem> message = context.gui->state("LB_MESSAGE").items;
             return !context.game->partySelection().active && context.game->activePanel() == UiPanel::Map
@@ -2719,8 +2711,7 @@ void FrontEndGate::build()
                         return clickRow("LB_ITEMS", *pickRow).run(context); // equips it
                     }});
     ops_.push_back(wait(3));
-    // Paired frame ui_inventory: the worn belt stays listed, first and marked. Fails on the old list,
-    // which dropped worn rows, on the old title and on the old button.
+    // Paired frame ui_inventory: the worn belt stays listed, first and marked.
     ops_.push_back(expect("inventory_equip_marks_item", [rowCount](Context& context) {
         const std::string mark = "(" + context.game->localization().tlk().text(32346) + ")";
         const GuiControlState list = context.gui->state("LB_ITEMS");
@@ -2745,7 +2736,7 @@ void FrontEndGate::build()
         return context.gui->state("LBL_INV").text == tlk.text(32171) + " - " + tlk.text(41822)
             && context.gui->state("BTN_QUESTITEMS").text == tlk.text(42359) + " " + tlk.text(42165);
     }));
-    // Retail 006b2c90 case 1, 0055d330: the New list holds what just arrived. Fails on the old engine's empty list.
+    // Retail 006b2c90 case 1, 0055d330: the New list holds what just arrived.
     auto newArrival = std::make_shared<std::uint32_t>(0);
     ops_.push_back(expect("inventory_new_item_fixture", [newArrival](Context& context) {
         context.game->clearNewItems();
@@ -2808,7 +2799,7 @@ void FrontEndGate::build()
         return !context.gui->active() && context.game->activePanel() == UiPanel::None;
     }));
     // 006b4430 -> 00556050 clears NewItem only on the items whose description showed (006b3d10 adds
-    // them to +0x1dcc). Fails on the old close, which cleared every item.
+    // them to +0x1dcc).
     ops_.push_back(expect("proof_inventory_close_clears_only_seen_new_items", [newArrival, unseenArrival](Context& context) {
         const bool seenCleared = !context.game->isNewItem(*newArrival);
         const bool unseenKept = context.game->isNewItem(*unseenArrival);
@@ -2894,7 +2885,7 @@ void FrontEndGate::build()
                 && context.gui->state("LBL_SLOTNAME").text == context.game->localization().tlk().text(31380);
         }));
         // Option 1, retail 006b9470: off (retail's default), what this member cannot wear is listed red; on, it is
-        // gone. Taking the feats away makes the fixture's armour unwearable. Fails on the old list, never red or filtered.
+        // gone. Taking the feats away makes the fixture's armour unwearable.
         auto keptFeats = std::make_shared<std::set<std::int32_t>>();
         auto rowsAll = std::make_shared<std::size_t>(0);
         ops_.push_back(expect("equip_unwearable_fixture", [keptFeats](Context& context) {
@@ -3021,8 +3012,8 @@ void FrontEndGate::build()
             *firstSkill = list.items.empty() ? std::string{} : list.items[0].text;
             return !list.items.empty() && !firstSkill->empty();
         }));
-        // Retail 006ad560 and paired frame ui_abilities: the skill page's own heads and the skill icons.
-        // Fails on the file's power-page strrefs and on rows with no icon.
+        // Retail 006ad560 and paired frame ui_abilities: the skill page's own heads and the skill icons,
+        // not the file's power-page strrefs.
         ops_.push_back(expect("abilities_skill_heads_and_icons", [](Context& context) {
             const auto& tlk = context.game->localization().tlk();
             const GuiControlState list = context.gui->state("LB_ABILITY");
@@ -3035,7 +3026,7 @@ void FrontEndGate::build()
         ops_.push_back(hover("BTN_SKILLS"));
         ops_.push_back(wait(2));
         ops_.push_back(capture("abilities", 40));
-        // Paired frame ui_abilities: the page's own tab is the lit one. Fails on the old selected-only state.
+        // Paired frame ui_abilities: the page's own tab is the lit one.
         ops_.push_back(expect("abilities_skills_tab_is_the_lit_one", [](Context& context) {
             return context.gui->state("BTN_SKILLS").marked && !context.gui->state("BTN_FEATS").marked;
         }));
@@ -3150,7 +3141,7 @@ void FrontEndGate::build()
         ops_.push_back(painted("messages"));
         layout("messages");
         auto feedbackShown = std::make_shared<bool>(false);
-        // Paired frame ui_messages, retail 00624df0. Fails on the old screen, which opened on the feedback.
+        // Paired frame ui_messages, retail 00624df0.
         ops_.push_back(expect("messages_opens_on_the_dialog_log", [](Context& context) {
             const auto& tlk = context.game->localization().tlk();
             return context.gui->state("LB_DIALOG").visible && !context.gui->state("LB_MESSAGES").visible
@@ -3257,8 +3248,8 @@ void FrontEndGate::build()
         }));
         ops_.push_back(varied("3D_PlanetDisplay", "galaxy_display_draws_the_model"));
         ops_.push_back(varied("3D_PlanetModel", "galaxy_planet_draws_the_model"));
-        // The panel art is clipped around the 3D rectangles: no seam of world along their edges. Fails on the
-        // fractional edges, where a scissor lost one row and the world showed through it.
+        // The panel art is clipped around the 3D rectangles: no seam of world along their edges. On
+        // fractional edges a scissor can lose one row and the world shows through it.
         ops_.push_back(expect("galaxy_no_seam_at_the_3d_edges", [this](Context& context) {
             const kotor::GuiControl* control = context.gui->control("3D_PlanetDisplay");
             if (control == nullptr || lastFrame_.rgba.empty()) {
@@ -3289,7 +3280,7 @@ void FrontEndGate::build()
             return total > 0 && odd * 4 < total;
         }));
         // Shipped planet models: zoomin ends 1.47 from a planet of diameter 1, and with retail's field of view that
-        // fills the box. Fails where the camera went back to its start when rotate took over: about 1 percent lit.
+        // fills the box. A camera that returns to its start when rotate takes over leaves about 1 percent lit.
         auto zoomStart = std::make_shared<std::uint64_t>(0);
         ops_.push_back(expect("galaxy_zoom_timer", [zoomStart](Context&) {
             *zoomStart = SDL_GetTicks();
@@ -3439,8 +3430,8 @@ void FrontEndGate::build()
     ops_.push_back(wait(3));
     ops_.push_back(painted("character"));
     layout("character");
-    // Retail 006afda0: both buttons show only with a level to take (005a6810). What was on them in the older frames
-    // was this gate's own fixture: logged here, then taken away so the frame shows a sheet with nothing to spend.
+    // Retail 006afda0: both buttons show only with a level to take (005a6810). Points still waiting here are this
+    // gate's own fixture: logged, then taken away so the frame shows a sheet with nothing to spend.
     ops_.push_back(expect("character_level_buttons_show_with_points", [](Context& context) {
         const CharacterSheet& sheet = context.game->character();
         logInfo(concat("front_end: character points attr ", sheet.attributePoints, " skill ", sheet.skillPoints, " feat ",
@@ -3818,7 +3809,6 @@ void FrontEndGate::build()
     // ---- level up: the character screen's Level Up button opens MAINCG with LEVELUPPNL laid in (retail
     // 006e8ef0, 006ee7d0): name, class, level, portrait, scores and the numbered rows for what is waiting.
     // Each row opens its shipped screen, whose Accept comes back with the next row lit; Accept ends it.
-    // Fails on the old flow, which went straight to abchrgen and stepped through the screens by itself.
     {
         auto levelBefore = std::make_shared<std::array<std::int32_t, 6>>();
         const auto hubLit = [](Context& context, int row) {
@@ -3977,7 +3967,7 @@ void FrontEndGate::build()
         ops_.push_back(painted("ftchrgen"));
         layout("ftchrgen");
         // Retail 006ce570, 006cda80: rows of three icons, not lines of text; a base feat's followers sit in its
-        // row. Fails on the old list of names, whose items had no cells.
+        // row.
         ops_.push_back(expect("levelup_feats_are_rows_of_icons", [](Context& context) {
             const std::vector<GuiListItem> items = context.gui->state("LB_FEATS").items;
             std::size_t withFollower = 0;
@@ -4161,7 +4151,7 @@ void FrontEndGate::build()
 
     // ---- the granted-feats box on level-up (006ee7d0: FUN_00649950 gives every feat whose <class>_list is 3 and
     // <class>_granted is the new level, then skillinfo opens with 0xa512 over the hub). A level 2 Scoundrel given the
-    // experience for level 3 is granted Sneak Attack 2d6 (feat.2da scd_granted 3). RETAIL_REQUESTS: levelup_granted.
+    // experience for level 3 is granted Sneak Attack 2d6 (feat.2da scd_granted 3).
     {
         auto grantSaved = std::make_shared<CharacterSheet>();
         auto grantFeat = std::make_shared<std::int32_t>(-1);
@@ -4211,7 +4201,7 @@ void FrontEndGate::build()
         ops_.push_back(click("BTN_STEPNAME2"));
         ops_.push_back(wait(4));
         ops_.push_back(screenIs("skchrgen"));
-        // Retail took the Skills step with Recommended, then OK (RETAIL_REQUESTS row 22).
+        // Retail took the Skills step with Recommended, then OK.
         ops_.push_back(click("BTN_RECOMMENDED"));
         ops_.push_back(wait(4));
         ops_.push_back(click("BTN_ACCEPT"));
@@ -4296,7 +4286,7 @@ void FrontEndGate::build()
     }));
     ops_.push_back(capture("dialogue", 40));
     // Option 4, retail 00631d80, 006a70a0: off, a voiced line shows no text; the replies stay. The gate has no audio,
-    // so the voice is told. Fails on the old screen, which always showed the line.
+    // so the voice is told.
     ops_.push_back(expect("subtitles_off_fixture", [](Context& context) {
         context.settings->set("feedback.subtitles", 0.0f);
         context.game->setDialogueVoicedForTest(true);
@@ -4322,8 +4312,8 @@ void FrontEndGate::build()
         return !context.game->dialogue().active || !context.game->dialoguePaused();
     }));
     // The click answers a reply, so it waits until the reply list is up, the spoken line over: a click while it is spoken only skips it
-    // (006a7230 input 0x27). Without the wait the click raced the entries' hold times, which run on real frame time
-    // (the Vulkan run, whose frames are slower, reached entry 45 before the click and only skipped its line).
+    // (006a7230 input 0x27). Without the wait the click races the entries' hold times, which run on real frame time
+    // (on Vulkan, whose frames are slower, entry 45 is reached before the click, which then only skips its line).
     ops_.push_back(waitUntil("dialogue_replies_up", [](Context& context) {
         return !context.game->dialogue().active
             || (context.dialogueGui != nullptr && context.dialogueGui->state("LB_REPLIES").visible
@@ -4841,7 +4831,7 @@ void FrontEndGate::build()
         *clock = context.game->elapsedSeconds();
         return true;
     }));
-    // Frames are not seconds: 12 frames were 90 ms at the usual pace and under the 50 ms below when frames ran fast.
+    // Frames are not seconds: a fixed frame count can take under the 50 ms below when frames run fast.
     auto clockStart = std::make_shared<std::uint64_t>(0);
     ops_.push_back(expect("world_clock_timer", [clockStart](Context&) {
         *clockStart = SDL_GetTicks();
@@ -5409,7 +5399,7 @@ void FrontEndGate::build()
     }));
 
     // ---- game over: the whole party down. After kPartyWipeSeconds of play a message box says so
-    // (ENGINE CHOICE for text and timing, see GameSession::updatePartyWipe); its OK ends the game as
+    // (ENGINE CHOICE for the text); its OK ends the game as
     // EndGame does and the UI is back at the main menu, where Load Game is.
     ops_.push_back(expect("party_wipe_fixture", [](Context& context) {
         context.game->killPartyForTest();

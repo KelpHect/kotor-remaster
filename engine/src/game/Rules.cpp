@@ -278,7 +278,7 @@ std::string Rules::classColumnPrefix(std::int32_t classId) const
 std::int32_t Rules::featsForLevel(std::int32_t classId, std::int32_t level) const
 {
     // The columns follow the class's own FeatGain prefix, not class id order: ids 4
-    // and 5 are Consular (JCN) and Sentinel (JSN); the old table had them swapped.
+    // and 5 are Consular (JCN) and Sentinel (JSN).
     if (!featgain_) {
         return 0;
     }
@@ -651,9 +651,7 @@ std::int32_t Rules::maxForcePoints(std::int32_t classId, std::int32_t level,
     // the levels of max(1, the level's Force die + WIS modifier + CHA modifier), a level of a class with
     // no Force die adding nothing, plus 40 with Force Sensitive (feat 116). Reproduces the stored
     // MaxForcePoints of a player with LvlStatForce 4 per Guardian level (WIS 12, CHA 12: 100).
-    // classes.2da ForceDie per level plus the WIS and CHA modifiers per level, at
-    // least 1 per level; ForceDie 0 classes have no Force points. The die is applied
-    // flat (not rolled), the same way hit points are awarded here.
+    // The die is classes.2da ForceDie, applied flat (not rolled) as hit points are here.
     const std::int32_t die = classForceDie(classId);
     if (die <= 0) {
         return 0;
@@ -1240,7 +1238,6 @@ std::int32_t Rules::classArmorBonus(std::int32_t classId, std::int32_t level) co
     return cellInt(*acbonus_, std::to_string(std::clamp(level, 0, 20)), column, 0);
 }
 
-// Item property cost value: the row's `value` column, else its numeric label.
 const kotor::TwoDa* Rules::propertyCostTable(const kotor::ItemTemplate::Property& property) const
 {
     if (!costTables_ || install_ == nullptr) {
@@ -1530,7 +1527,6 @@ std::int32_t immunityTypeFor(std::int32_t row)
 void Rules::itemPropertyEffects(const kotor::ItemTemplate::Property& property, bool playerSheet,
                                 std::vector<ItemEffectSpec>& out, std::int32_t& bonusFeat) const
 {
-    // The cost value of a property's own table; the amount rows carry it in `value` (or `label`).
     const std::int32_t value = propertyCostValue(property);
     const auto add = [&](std::int32_t type, std::vector<std::int32_t> args, float interval = 0.0f) {
         ItemEffectSpec spec;

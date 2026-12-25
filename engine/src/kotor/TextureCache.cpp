@@ -1,4 +1,4 @@
-// Remaster S16-01: the external high-resolution texture cache (see TextureCache.h).
+// Remaster: the external high-resolution texture cache (see TextureCache.h).
 
 #include "kotor/TextureCache.h"
 

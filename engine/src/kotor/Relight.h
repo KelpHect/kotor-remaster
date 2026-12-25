@@ -1,6 +1,6 @@
 #pragma once
 
-// Remaster relight mode and time of day (lane relight, docs/remaster/relight.md). Data only: the scene light
+// Remaster relight mode and time of day (docs/remaster/relight.md). Data only: the scene light
 // file's "relight" and "time_of_day" blocks, the solar model, and the sky state the renderer reads. The
 // renderer (render/VulkanRelight.h) lights the world from this state instead of the baked lightmaps.
 //
@@ -27,10 +27,10 @@ struct RelightSettings {
     float lightmapAo = 0.25f;        // share of the baked lightmap kept as an occlusion / detail term (0..1)
     float sunIntensity = 1.0f;       // scales the sun (and the moon)
     float skyIntensity = 1.0f;       // scales the sky / ground hemisphere
-    float giFill = 1.0f;             // lane worlds: scales the traced bounce that replaces the hemisphere under RT GI
-    float lightmapTint = 0.0f;       // lane worlds: share of the lightmap's chroma kept on the albedo (retail tints sand, rock by the bake)
+    float giFill = 1.0f;             // scales the traced bounce that replaces the hemisphere under RT GI
+    float lightmapTint = 0.0f;       // share of the lightmap's chroma kept on the albedo (retail tints sand, rock by the bake)
     std::optional<Vec3> skyColour;   // replaces the time of day's sky colour (display-referred)
-    std::optional<Vec3> sunColour;   // lane worlds: replaces the sun's hue at the time of day's brightness (retail's tinted sun)
+    std::optional<Vec3> sunColour;   // replaces the sun's hue at the time of day's brightness (retail's tinted sun)
     std::optional<Vec3> groundColour; // replaces the ground bounce colour
     float retailLights = 1.0f;       // scales the area's own (retail) lights; 0 leaves them out
     float retailLightRadius = 20.0f; // area lights reaching further than this (fill lights for the bake) are left out
@@ -40,10 +40,10 @@ struct RelightSettings {
     float shadowDistance = 80.0f;    // metres covered by the sun's cascades
     float shadowSoftness = 1.0f;     // scales the sun's angular size (PCSS penumbra)
     bool creatures = true;           // creatures, doors and placeables take the same light
-    // Lane worlds: the second of the file's sky.suns discs as a second key light on relit surfaces, this share of the
+    // The second of the file's sky.suns discs as a second key light on relit surfaces, this share of the
     // key sun (its colour relative to the first disc's), with its own shadow map. 0 (default): one key light.
     float secondSun = 0.0f;
-    // Lane worlds: "sand": {...}: wind-sorted sand grains on the listed textures. Rough diffuse with a back-scatter
+    // "sand": {...}: wind-sorted sand grains on the listed textures. Rough diffuse with a back-scatter
     // (opposition) lobe toward the sun behind the eye, and sparse grain glints of the key lights.
     struct Sand {
         std::vector<std::string> textures; // resrefs, lower case
@@ -60,7 +60,7 @@ struct TimeOfDaySettings {
     float latitude = 35.0f;          // degrees north
     float northAzimuth = 0.0f;       // where true north lies on the area's compass (0 = +Y, 90 = +X)
     float dayOfYear = 172.0f;        // 1..365 (172: the June solstice)
-    // Lane worlds: the planet's day in standard hours. The game's 24 hours are one day, so the sun turns 15 degrees a
+    // The planet's day in standard hours. The game's 24 hours are one day, so the sun turns 15 degrees a
     // game hour whatever the planet's day; the day sets the drift of a moon whose orbit is given in standard days
     // (MoonDisc::periodDays).
     float dayHours = 24.0f;
@@ -71,7 +71,7 @@ struct TimeOfDaySettings {
     bool moonKeyFromSky = false;
     std::optional<MoonDisc> moonKeyDisc;
     // "night": { ... }: the look at full night (SkyState::night 1), blended in by the night factor. A file without
-    // it keeps the day look all night (the old behaviour).
+    // it keeps the day look all night.
     struct Night {
         float exposure = 0.0f;       // stops added to the file's exposure
         float saturation = 1.0f;     // multiplies the grade's saturation
@@ -81,7 +81,7 @@ struct TimeOfDaySettings {
         float skyGain = 2.5f;        // cap of the procedural sky's night adaptation gain (AtmosSky::skyAdaptation)
         float haze = 1.0f;           // multiplies the haze's key light (the moon's shafts and forward glow)
         // Creatures, doors and placeables a "creatures": false file keeps in Classic's light are relit once the sun
-        // is low (SkyState::night > 0): Classic's object light is the area's daytime level, so at night it lit
+        // is low (SkyState::night > 0): Classic's object light is the area's daytime level, so at night it would light
         // danm14aa's speeders and people as by day over a moonlit meadow.
         bool objects = true;
         // Classic's object light as the relit objects' floor (scene.frag relightObjectFill) at full night, blended
@@ -116,7 +116,7 @@ Vec3 solarDirection(float hours, float latitudeDegrees, float northAzimuthDegree
 // The moon: the sun's path half a day later, mirrored in declination (up by night, a game's moon).
 Vec3 lunarDirection(float hours, float latitudeDegrees, float northAzimuthDegrees, float dayOfYear,
                     float* elevationDegrees = nullptr);
-// Lane worlds: a sky.moons disc at local time `hours` (toward the moon, z up). It stands at its azimuth and elevation
+// A sky.moons disc at local time `hours` (toward the moon, z up). It stands at its azimuth and elevation
 // at MoonDisc::atHours and turns about the celestial pole with the sun, at the sun's rate (15 degrees a game hour) less
 // its orbital drift (0.625 x dayHours / periodDays degrees an hour at night; the day balances it, so each day ends where it
 // began). Elevation in degrees through `elevationDegrees`.

@@ -41,10 +41,8 @@ WorldSim::WorldSim()
     registerVideoEffectActions(handlers);
     registerMiniGameActions(handlers);
     registerUiActions(handlers);
-    registerAmbienceActions(handlers); // last: replaces the older audio stubs
+    registerAmbienceActions(handlers); // last: replaces earlier audio stubs
 }
-
-// ---- ActionCall ------------------------------------------------------------
 
 ScriptApi ActionCall::api() const
 {
@@ -112,8 +110,6 @@ std::int64_t ActionCall::functorArg(std::size_t index) const
     }
     return args[index].front().integer;
 }
-
-// ---- ScriptApi -------------------------------------------------------------
 
 WorldSim& ScriptApi::sim() const
 {
