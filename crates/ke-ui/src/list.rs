@@ -21,6 +21,10 @@ pub(crate) struct ListBox {
     pub padding: i32,
     /// Moving on from the last row selects the first.
     pub looping: bool,
+    /// Whether a row is chosen by a click. In most lists it is enough to point at it.
+    pub needs_click: bool,
+    /// Whether a row that is too tall is scrolled by pixels instead of lines.
+    pub scrolls_by_pixel: bool,
     pub selected: Option<usize>,
     /// The first row that is seen, or the first line when a single row is taller than the box.
     first: i32,
@@ -39,6 +43,13 @@ impl ListBox {
     /// An empty list.
     pub(crate) fn new(border: Border, color: Option<Vec3>, bar: ScrollBar) -> Self {
         Self { border, color, bar, ..Self::default() }
+    }
+
+    /// Puts the parts into place with another width for the bar.
+    pub(crate) fn place_with_bar(&mut self, extent: Extent, bar_width: i32) {
+        self.outside = Extent::default();
+        self.bar.extent.width = bar_width;
+        self.place(extent);
     }
 
     /// Puts the parts into place (K1 0x0041bf80, 0x004181f0).
@@ -82,7 +93,7 @@ impl ListBox {
         self.rows.clear();
         self.rows.extend(heights.map(|height| Extent { height, ..Extent::default() }));
         self.row_height = self.rows.iter().map(|row| row.height).max().unwrap_or(0);
-        self.line_height = line_height;
+        self.line_height = if self.scrolls_by_pixel { 1 } else { line_height };
         self.first = 0;
         self.select(self.selected);
     }
@@ -92,7 +103,7 @@ impl ListBox {
     }
 
     /// Whether one row is too tall for the box and is scrolled line by line (K1 0x0041a290).
-    fn is_oversized(&self) -> bool {
+    pub(crate) fn is_oversized(&self) -> bool {
         self.step() > self.inside.height && !self.rows.is_empty()
     }
 
@@ -234,6 +245,11 @@ impl ListBox {
     /// The place the list is scrolled to.
     pub(crate) fn first(&self) -> i32 {
         self.first
+    }
+
+    /// How tall the tallest row wants to be.
+    pub(crate) fn row_height(&self) -> i32 {
+        self.row_height
     }
 
     /// Does what a click on a part of the scroll bar asks for.

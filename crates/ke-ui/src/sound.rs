@@ -11,4 +11,6 @@ impl Sound {
     pub const ERROR: Self = Self(2);
     /// A toggle was switched.
     pub const CHECK: Self = Self(3);
+    /// The game asks something.
+    pub const PROMPT: Self = Self(15);
 }

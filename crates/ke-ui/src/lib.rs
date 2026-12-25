@@ -12,6 +12,7 @@
 
 #![forbid(unsafe_code)]
 
+mod backdrop;
 mod border;
 mod canvas;
 pub mod color;
@@ -25,8 +26,10 @@ pub mod front;
 mod image;
 mod input;
 mod interface;
+pub mod keys;
 mod layout;
 mod list;
+mod message_box;
 mod panel;
 mod pulse;
 mod row;
@@ -45,8 +48,8 @@ pub use input::Input;
 pub use interface::Interface;
 pub use panel::Direction;
 pub use pulse::Pulse;
-pub use row::Row;
-pub use screen::{Look, Output, Screen, Ui};
+pub use row::{Row, RowHeight, RowLook};
+pub use screen::{Adjust, Answer, Look, Output, Screen, Ui};
 pub use sound::Sound;
 pub use source::Source;
 pub use text::{Across, Alignment, Down};

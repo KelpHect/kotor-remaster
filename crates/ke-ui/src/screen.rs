@@ -1,12 +1,15 @@
 use std::sync::Arc;
 
+use ke_formats::TwoDa;
 use ke_frame::{ProgramCommand, ProgramView, Stage};
-use ke_math::Vec3;
+use ke_math::{Vec2, Vec3};
 
-use crate::control::Kind;
+use crate::control::{Control, Kind};
+use crate::face::FaceKind;
+use crate::message_box::MessageBox;
 use crate::panel::{Event, Outcome, Panel};
 use crate::source::Library;
-use crate::{Row, Sound};
+use crate::{Alignment, Extent, Row, Sound};
 
 /// One screen of a game: a layout, what its controls show, and what they do.
 ///
@@ -15,6 +18,9 @@ use crate::{Row, Sound};
 pub trait Screen {
     /// The fixed facts about the screen.
     fn look(&self) -> Look;
+
+    /// Changes the layout before it is shown for the first time, where the original does so in its program.
+    fn adjust(&self, _layout: &mut Adjust) {}
 
     /// Fills the controls and answers the player. It runs after every input and before every frame.
     ///
@@ -31,14 +37,79 @@ pub struct Look {
     pub first: &'static str,
     /// Controls of the layout that the original never shows.
     pub unused: &'static [&'static str],
-    /// Whether it covers the whole display, so that nothing below it is seen.
-    pub covers: bool,
+    /// Buttons that are lit only while the pointer is over them. The control that the keys act on stays as it is then.
+    pub fleeting: &'static [&'static str],
+    /// The art around it, for a screen that covers the whole display: `back` for most of them. A screen without it leaves
+    /// the ones below in sight.
+    pub backdrop: Option<&'static str>,
+    /// Whether it is made as large as the display.
+    pub fills_display: bool,
+}
+
+/// Changes to a layout, for [`Screen::adjust`].
+pub struct Adjust<'a> {
+    pub(crate) panel: &'a mut Panel,
+    pub(crate) library: &'a mut Library,
+}
+
+impl Adjust<'_> {
+    fn control(&mut self, tag: &str) -> Option<&mut Control> {
+        let control = self.panel.find(tag)?;
+        Some(&mut self.panel.controls[control])
+    }
+
+    /// Moves a control to the right and down.
+    pub fn move_by(&mut self, tag: &str, way: [i32; 2]) {
+        if let Some(control) = self.control(tag) {
+            control.home = control.home.moved(way);
+        }
+    }
+
+    /// Lets the frame of a button pulse while it is lit.
+    pub fn pulse_frame(&mut self, tag: &str) {
+        if let Some(Control { kind: Kind::Face(face), .. }) = self.control(tag) {
+            face.lit.frame_pulses = true;
+        }
+    }
+
+    /// Lets the rows of a list be chosen by a click only, not by pointing at them.
+    pub fn choose_by_click(&mut self, tag: &str) {
+        if let Some(list) = self.control(tag).and_then(Control::as_list_mut) {
+            list.list.needs_click = true;
+        }
+    }
+
+    /// Lets a list with one tall row be scrolled by single pixels instead of lines.
+    pub fn scroll_by_pixel(&mut self, tag: &str) {
+        if let Some(list) = self.control(tag).and_then(Control::as_list_mut) {
+            list.list.scrolls_by_pixel = true;
+        }
+    }
+
+    /// Gives the texts in a list another font and another place in their rows.
+    pub fn row_text(&mut self, tag: &str, font: &str, alignment: Alignment) {
+        let font = self.library.font(font);
+        if let Some(list) = self.control(tag).and_then(Control::as_list_mut) {
+            (list.face.text.font, list.face.text.alignment) = (font, alignment);
+        }
+    }
 }
 
 /// What a screen does to the stack of open screens.
 pub(crate) enum Change {
     Open(Box<dyn Screen>),
-    Close,
+    Close(Option<Answer>),
+}
+
+/// What a screen that was opened to ask something has found out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// The player agreed.
+    Yes,
+    /// The player declined.
+    No,
+    /// The player typed this.
+    Text(String),
 }
 
 /// What the screens have to say to the program.
@@ -48,6 +119,8 @@ pub struct Output {
     pub commands: Vec<ProgramCommand>,
     /// Sounds to play now.
     pub sounds: Vec<Sound>,
+    /// Where on the display the pointer has to go. The original puts it on a button of every question it asks.
+    pub pointer: Option<Vec2>,
 }
 
 /// What a screen works with while it is updated: the values to show, its controls, and what the player just did.
@@ -56,11 +129,15 @@ pub struct Output {
 pub struct Ui<'a> {
     /// The values the program shows.
     pub view: &'a ProgramView,
+    /// How much time has passed since the frame before, in seconds. It is 0 when the screen only answers an input.
+    pub seconds: f32,
+    /// Whether the screen has just been opened and is filled for the first time.
+    pub is_first: bool,
     pub(crate) panel: &'a mut Panel,
     pub(crate) library: &'a mut Library,
     pub(crate) outcome: &'a Outcome,
-    /// The player wants to go back.
-    pub(crate) goes_back: bool,
+    /// What the screen above has answered.
+    pub(crate) answer: Option<Answer>,
     pub(crate) changes: &'a mut Vec<Change>,
     pub(crate) output: &'a mut Output,
     pub(crate) unknown: &'a mut Vec<String>,
@@ -76,6 +153,7 @@ impl Ui<'_> {
         control
     }
 
+    /// Something the player did to a control.
     fn event(&mut self, tag: &str) -> Option<Event> {
         let control = self.control(tag)?;
         self.outcome.events.iter().find(|(index, _)| *index == control).map(|(_, event)| *event)
@@ -91,9 +169,19 @@ impl Ui<'_> {
         self.event(tag) == Some(Event::Pressed)
     }
 
+    /// Whether the player pressed the key that leads back.
+    pub fn wants_back(&self) -> bool {
+        self.outcome.goes_back
+    }
+
     /// Whether the player pressed a button that leads back, or the key for it.
     pub fn goes_back(&mut self, tag: &str) -> bool {
-        self.pressed(tag) || self.goes_back
+        self.pressed(tag) || self.wants_back()
+    }
+
+    /// The key that just went down, by its scan code.
+    pub fn key(&self) -> Option<u8> {
+        self.outcome.key
     }
 
     /// Hides a control.
@@ -110,6 +198,13 @@ impl Ui<'_> {
         }
     }
 
+    /// Puts a control somewhere else.
+    pub fn place(&mut self, tag: &str, place: Extent) {
+        if let Some(wish) = self.wish(tag) {
+            wish.place = Some(place);
+        }
+    }
+
     /// Gives a control another text.
     pub fn text(&mut self, tag: &str, text: impl Into<Arc<str>>) {
         if let Some(wish) = self.wish(tag) {
@@ -122,10 +217,47 @@ impl Ui<'_> {
         self.library.text(strref)
     }
 
+    /// An entry of the table of all texts with values in the places it has for them.
+    pub fn phrase(&mut self, strref: u32, values: &[&str]) -> String {
+        let mut text = self.library.text(strref).to_string();
+        for (number, value) in values.iter().enumerate() {
+            text = text.replace(&format!("<CUSTOM{number}>"), value);
+        }
+        text
+    }
+
+    /// One of the games' tables.
+    pub fn table(&mut self, name: &'static str) -> Option<Arc<TwoDa>> {
+        self.library.table(name)
+    }
+
     /// Gives the text of a control another color.
     pub fn color(&mut self, tag: &str, color: Vec3) {
         if let Some(wish) = self.wish(tag) {
             wish.color = Some(color);
+        }
+    }
+
+    /// Makes a control more or less visible, from 0 to 1.
+    pub fn alpha(&mut self, tag: &str, alpha: f32) {
+        if let Some(wish) = self.wish(tag) {
+            wish.alpha = Some(alpha);
+        }
+    }
+
+    /// Fills the whole screen with another picture than its layout says. A picture that doesn't exist changes nothing.
+    pub fn background(&mut self, name: &str) {
+        if let Some(image) = self.library.image(name) {
+            self.panel.border.fill = Some(image);
+        }
+    }
+
+    /// Shows how full something is.
+    pub fn progress(&mut self, tag: &str, value: i32, max: i32) {
+        if let Some(control) = self.control(tag)
+            && let Kind::Progress(progress) = &mut self.panel.controls[control].kind
+        {
+            (progress.value, progress.max) = (value, max);
         }
     }
 
@@ -143,8 +275,50 @@ impl Ui<'_> {
         self.pressed(tag).then_some(!is_on)
     }
 
+    /// Shows whether something is on, with a ring as in the options. Returns the new state when the player switches it.
+    pub fn check(&mut self, tag: &str, is_on: bool) -> Option<bool> {
+        let control = self.control(tag)?;
+        if let Kind::Face(face) = &mut self.panel.controls[control].kind {
+            face.kind = FaceKind::Check;
+        }
+        self.toggle(tag, is_on)
+    }
+
+    /// Shows one of several values on a button, with another button at each side to go through them. Returns the number of
+    /// the new value when the player chooses one. The button for a direction hides at the end of the values.
+    pub fn choice(&mut self, [left, middle, right]: [&str; 3], names: &[u32], value: usize) -> Option<usize> {
+        if let Some(name) = names.get(value) {
+            let name = self.library.text(*name);
+            self.text(middle, name);
+        }
+        for (arrow, other) in [(left, value.checked_sub(1)), (right, value.checked_add(1))] {
+            match other.and_then(|other| names.get(other)) {
+                // Whoever can't see the arrow hears the value it leads to.
+                Some(name) => {
+                    let name = self.string(*name);
+                    self.name(arrow, name);
+                }
+                None => self.hide(arrow),
+            }
+        }
+        let step = match self.event(middle) {
+            Some(Event::Stepped(step)) => step,
+            _ => i32::from(self.pressed(right)) - i32::from(self.pressed(left)),
+        };
+        let new = value.checked_add_signed(step as isize).filter(|new| *new < names.len() && *new != value)?;
+        // K1 0x006e68e0.
+        self.play(Sound::ENTER);
+        Some(new)
+    }
+
     /// Shows a value on a slider. Returns the new one when the player moves it.
+    ///
+    /// Its name for players who can't see it is the text of its label: that of `SLI_MUSIC` is `LBL_MUSIC`.
     pub fn slider(&mut self, tag: &str, value: i32) -> Option<i32> {
+        if let Some(label) = tag.strip_prefix("SLI_").and_then(|name| self.panel.find(&format!("LBL_{name}"))) {
+            let name = self.panel.controls[label].own_text.clone();
+            self.name(tag, name);
+        }
         let control = self.control(tag)?;
         if let Kind::Slider(slider) = &mut self.panel.controls[control].kind
             && slider.given.replace(value) != Some(value)
@@ -166,6 +340,29 @@ impl Ui<'_> {
         if let Some(Event::Row(row)) = self.event(tag) { Some(row) } else { None }
     }
 
+    /// Chooses a row of a list.
+    pub fn choose(&mut self, tag: &str, row: usize) {
+        if let Some(control) = self.control(tag)
+            && let Some(list) = self.panel.controls[control].as_list_mut()
+        {
+            list.list.select(Some(row));
+        }
+    }
+
+    /// Scrolls a list to a place. Says whether the list has it.
+    pub fn scroll_to(&mut self, tag: &str, place: i32) -> bool {
+        let list = self.control(tag).and_then(|control| self.panel.controls[control].as_list_mut());
+        let Some(list) = list else { return false };
+        list.list.scroll(place - list.list.first());
+        list.list.first() == place
+    }
+
+    /// How tall the tallest row of a list wants to be.
+    pub fn row_height(&mut self, tag: &str) -> i32 {
+        let list = self.control(tag).and_then(|control| self.panel.controls[control].as_list());
+        list.map_or(0, |list| list.list.row_height())
+    }
+
     /// The row of a list that is chosen now.
     pub fn chosen(&mut self, tag: &str) -> Option<usize> {
         let control = self.control(tag)?;
@@ -177,14 +374,13 @@ impl Ui<'_> {
         self.list(tag, &[Row::fitting(text)]);
     }
 
-    /// Lets the player type a text of up to `limit` letters in the place of a label. [`Ui::pressed`] says when it was
-    /// accepted.
-    pub fn edit(&mut self, tag: &str, text: &mut String, limit: usize) {
+    /// Lets the player type a text of up to `limit` letters in the place of a label, but none of the `refused` ones.
+    /// [`Ui::pressed`] says when it was accepted.
+    pub fn edit(&mut self, tag: &str, text: &mut String, limit: usize, refused: &str) {
         let Some(control) = self.control(tag) else { return };
         for (_, event) in self.outcome.events.iter().filter(|(index, _)| *index == control) {
             match event {
-                // These letters could not be part of a file name (K1 0x004184f0).
-                Event::Typed('_' | '/' | '\\' | '\0'..' ') => {}
+                Event::Typed(letter) if letter.is_control() || refused.contains(*letter) => {}
                 Event::Typed(letter) if text.chars().count() < limit => text.push(*letter),
                 Event::Erased => drop(text.pop()),
                 _ => {}
@@ -217,9 +413,9 @@ impl Ui<'_> {
         }
     }
 
-    /// The tag of the control that is lit: the one under the pointer or chosen with the keys.
-    pub fn lit(&self) -> Option<&str> {
-        self.panel.controls.iter().find(|control| control.lit).map(|control| &*control.tag)
+    /// The tag of the control that was lit just now, by the pointer, with the keys or because the screen opened.
+    pub fn entered(&self) -> Option<&str> {
+        self.panel.entered.map(|control| &*self.panel.controls[control].tag)
     }
 
     /// Asks the program for something.
@@ -239,6 +435,31 @@ impl Ui<'_> {
 
     /// Closes this screen.
     pub fn close(&mut self) {
-        self.changes.push(Change::Close);
+        self.changes.push(Change::Close(None));
+    }
+
+    /// Closes this screen and gives the one below an answer.
+    pub fn close_with(&mut self, answer: Answer) {
+        self.changes.push(Change::Close(Some(answer)));
+    }
+
+    /// Tells the player something in a box with one button.
+    pub fn tell(&mut self, text: impl Into<Arc<str>>) {
+        self.open(MessageBox::new(text.into(), false));
+    }
+
+    /// Asks the player something in a box with two buttons. [`Ui::answer`] has the answer later.
+    pub fn ask(&mut self, text: impl Into<Arc<str>>) {
+        self.open(MessageBox::new(text.into(), true));
+    }
+
+    /// The answer that a screen opened by this one has just given.
+    pub fn answer(&mut self) -> Option<Answer> {
+        self.answer.take()
+    }
+
+    /// Puts the pointer into the middle of a control.
+    pub(crate) fn point_at(&mut self, tag: &str) {
+        self.panel.pointer_target = self.control(tag);
     }
 }

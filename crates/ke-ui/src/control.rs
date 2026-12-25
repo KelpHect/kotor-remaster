@@ -26,6 +26,8 @@ pub(crate) struct Control {
     pub kind: Kind,
     /// Whether the layout has it on.
     pub own_on: bool,
+    /// Lit only while the pointer is over it.
+    pub is_fleeting: bool,
     /// Under the pointer, or chosen with the keys.
     pub lit: bool,
     pub wish: Wish,
@@ -165,7 +167,7 @@ impl Control {
     /// Whether the keys can reach it (the original's navigable controls).
     pub(crate) fn is_navigable(&self) -> bool {
         match &self.kind {
-            Kind::Face(face) => matches!(face.kind, FaceKind::Button | FaceKind::Toggle),
+            Kind::Face(face) => matches!(face.kind, FaceKind::Button | FaceKind::Toggle | FaceKind::Check),
             Kind::Slider(_) | Kind::List(_) | Kind::Edit(_) => true,
             Kind::Progress(_) | Kind::Stage(..) => false,
         }
@@ -223,6 +225,8 @@ impl Control {
                 let border = if self.lit { &slider.lit } else { &slider.plain };
                 border.draw(canvas, place, alpha, pulse);
                 if let Some(thumb) = &slider.thumb {
+                    // K1 0x006dfaa0.
+                    let alpha = if self.lit { pulse.lit } else { alpha };
                     canvas.image(thumb, slider.thumb(place), Turn::default(), Vec3::ONE, alpha);
                 }
             }
@@ -254,7 +258,7 @@ impl Control {
             }
             Kind::List(list) => {
                 list.list.draw(canvas, pulse);
-                let mut inside = canvas.within(list.list.inside(), 1.0);
+                let mut inside = canvas.within(list.list.inside(), alpha);
                 for row in list.list.seen() {
                     let lit = list.list.selected == Some(row);
                     let place = list.list.rows()[row];

@@ -7,6 +7,8 @@ use crate::face::FaceKind;
 /// A control in words, for screen readers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node {
+    /// Its tag in the layout, by which tests and tools find it. Rows have that of their list.
+    pub tag: String,
     /// What it is.
     pub role: Role,
     /// What it is called.
@@ -52,7 +54,7 @@ impl Control {
             Kind::Face(face) => match face.kind {
                 FaceKind::Label | FaceKind::LabelHilight => Role::Text,
                 FaceKind::Button => Role::Button,
-                FaceKind::Toggle => Role::Toggle,
+                FaceKind::Toggle | FaceKind::Check => Role::Toggle,
             },
             Kind::Slider(slider) => {
                 value = Some(format!("{} / {}", slider.value, slider.max));
@@ -64,7 +66,8 @@ impl Control {
             }
             Kind::List(_) => Role::List,
             Kind::Edit(_) => {
-                value = Some(text.to_string());
+                // The caret isn't part of the text.
+                value = Some(text.strip_suffix('_').filter(|_| is_active).unwrap_or(text).to_owned());
                 Role::TextBox
             }
             Kind::Stage(..) => Role::Picture,
@@ -74,6 +77,7 @@ impl Control {
             return;
         }
         nodes.push(Node {
+            tag: self.tag.to_string(),
             role,
             name,
             value,
@@ -87,10 +91,11 @@ impl Control {
         for (row, (content, extent)) in list.content.iter().zip(list.list.rows()).enumerate() {
             let is_chosen = list.list.selected == Some(row);
             nodes.push(Node {
+                tag: self.tag.to_string(),
                 role: Role::Row,
                 name: content.text.clone(),
                 value: None,
-                is_on: (list.face.kind == FaceKind::Toggle).then_some(content.on),
+                is_on: (list.face.kind.is_toggle()).then_some(content.on),
                 is_active: is_active && is_chosen,
                 is_disabled: self.wish.disabled,
                 place: place([inside.left + extent.left, inside.top + extent.top, extent.width, extent.height]),

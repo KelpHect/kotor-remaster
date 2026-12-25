@@ -4,8 +4,11 @@
 //! `KE_UI_PICTURES`, for a person to look at.
 
 mod controls;
+mod front;
 mod lists;
 mod memory;
 mod painter;
 mod pictures;
+mod places;
+mod player;
 mod shipped;

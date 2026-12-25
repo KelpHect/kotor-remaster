@@ -9,6 +9,8 @@ pub struct Image {
     pub size: [u32; 2],
     /// How the settings of the texture say it is mixed with what is there.
     pub blend: Blend,
+    /// Whether the settings of the texture leave it smooth between its pixels. Those of the fonts don't.
+    pub is_smooth: bool,
 }
 
 impl Image {

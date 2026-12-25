@@ -1,7 +1,7 @@
 use std::collections::HashMap;
+use std::mem;
 
-use ke_frame::DrawList;
-use ke_math::{Vec2, Vec3};
+use ke_math::Vec3;
 
 use crate::canvas::Canvas;
 use crate::control::{Control, Kind, SliderPart};
@@ -17,13 +17,17 @@ pub(crate) struct Panel {
     extent: Extent,
     color: Option<Vec3>,
     alpha: f32,
-    border: Border,
+    pub border: Border,
     pub controls: Vec<Control>,
     tags: HashMap<Box<str>, usize>,
     /// The control the keys act on.
     pub active: Option<usize>,
     /// The topmost control under the pointer.
     pub hovered: Option<usize>,
+    /// The control that was lit last, until the screens have seen it.
+    pub entered: Option<usize>,
+    /// The control that the pointer has to be put on.
+    pub pointer_target: Option<usize>,
     /// The control that has the mouse while its button is down.
     held: Option<Held>,
 }
@@ -61,6 +65,8 @@ pub(crate) enum Event {
     Row(usize),
     /// Moved it to another value.
     Moved(i32),
+    /// Pressed the key to the left (-1) or right (1) where it has no neighbour.
+    Stepped(i32),
     /// Typed a letter into it.
     Typed(char),
     /// Took its last letter away.
@@ -72,6 +78,10 @@ pub(crate) enum Event {
 pub(crate) struct Outcome {
     pub events: Vec<(usize, Event)>,
     pub sounds: Vec<Sound>,
+    /// The player wants to go back.
+    pub goes_back: bool,
+    /// The key that went down.
+    pub key: Option<u8>,
 }
 
 /// A step from one control to the next.
@@ -101,12 +111,35 @@ impl Panel {
             tags,
             active: None,
             hovered: None,
+            entered: None,
+            pointer_target: None,
             held: None,
         })
     }
 
     pub(crate) fn extent(&self) -> Extent {
         self.extent
+    }
+
+    /// Makes the panel larger or smaller.
+    pub(crate) fn resize(&mut self, width: i32, height: i32) {
+        (self.extent.width, self.extent.height) = (width, height);
+    }
+
+    /// Lights a control. The one that was lit before goes dark, unless this one is fleeting.
+    ///
+    /// The original can leave two lit when the pointer already lies on a control while a panel opens (K1 0x0040b870).
+    fn light(&mut self, index: usize) {
+        if self.controls[index].lit {
+            return;
+        }
+        if !self.controls[index].is_fleeting {
+            for control in self.controls.iter_mut().filter(|control| !control.is_fleeting) {
+                control.lit = false;
+            }
+        }
+        self.controls[index].lit = true;
+        self.entered = Some(index);
     }
 
     pub(crate) fn find(&self, tag: &str) -> Option<usize> {
@@ -129,7 +162,8 @@ impl Panel {
         control.is_enabled()
             && match &control.kind {
                 Kind::List(list) => {
-                    matches!(list.face.kind, FaceKind::Button | FaceKind::Toggle) && list.list.row_at(point).is_some()
+                    matches!(list.face.kind, FaceKind::Button | FaceKind::Toggle | FaceKind::Check)
+                        && list.list.row_at(point).is_some()
                 }
                 _ => control.is_navigable(),
             }
@@ -158,9 +192,8 @@ impl Panel {
         }
         self.active = index;
         if let Some(new) = index {
-            let control = &mut self.controls[new];
-            control.lit = true;
-            if let Some(list) = control.as_list_mut() {
+            self.light(new);
+            if let Some(list) = self.controls[new].as_list_mut() {
                 // A list that gets the keys without a chosen row chooses the first one (K1 0x0041c3b0).
                 if list.list.selected.is_none() {
                     list.list.select(Some(0));
@@ -169,12 +202,22 @@ impl Panel {
         }
     }
 
+    /// Turns off a control that is lit only while the pointer is over it.
+    fn leave(&mut self, index: usize) {
+        if self.controls[index].is_fleeting {
+            self.controls[index].lit = false;
+        }
+    }
+
     /// The pointer is at `point` now (K1 0x0040c1e0).
     ///
-    /// A control stays lit when the pointer leaves it for a place where nothing can be pressed.
+    /// Most controls stay lit when the pointer leaves them, until another one is lit. Fleeting ones don't, and they leave
+    /// the control alone that the keys act on.
     pub(crate) fn pointer_moved(&mut self, point: Option<[i32; 2]>, outcome: &mut Outcome) {
         let Some(point) = point else {
-            self.hovered = None;
+            if let Some(left) = self.hovered.take() {
+                self.leave(left);
+            }
             return;
         };
         if let Some(Held { control, part }) = self.held {
@@ -196,22 +239,28 @@ impl Panel {
                 _ => {}
             }
         }
-        self.hovered = self.control_at(point);
-        let Some(hovered) = self.hovered else { return };
+        let hovered = self.control_at(point);
+        let left = mem::replace(&mut self.hovered, hovered);
+        if let Some(left) = left.filter(|_| left != hovered) {
+            self.leave(left);
+        }
+        let Some(hovered) = hovered else { return };
         if let Some(target) = self.answering(hovered, point)
             && !matches!(self.controls[target].kind, Kind::Edit(_))
         {
             if !self.controls[target].lit {
                 outcome.sounds.push(Sound::ENTER);
             }
-            self.activate(Some(target));
-            self.controls[target].lit = true;
+            if !self.controls[target].is_fleeting {
+                self.activate(Some(target));
+            }
+            self.light(target);
         }
         let control = &mut self.controls[hovered];
         if let (true, Some(list)) = (control.is_enabled(), control.as_list_mut()) {
             // The row under the pointer is chosen without a click (K1 0x0041c400).
             let row = list.list.row_at(point);
-            if row.is_some() && row != list.list.selected {
+            if row.is_some() && row != list.list.selected && !list.list.needs_click {
                 list.list.select(row);
                 outcome.sounds.push(Sound::ENTER);
             }
@@ -230,15 +279,14 @@ impl Panel {
         self.hovered = hovered;
         let (Some(point), Some(hovered)) = (point, hovered) else { return };
         if self.takes_pointer(hovered, point) {
-            if let (Kind::Face(_), Some(active)) = (&self.controls[hovered].kind, self.active) {
-                self.controls[active].lit = false;
-            }
-            self.controls[hovered].lit = true;
+            // The keys still act on the control that goes dark.
+            self.light(hovered);
         }
     }
 
-    /// The left mouse button went down (K1 0x0040c570 and the controls' own handlers).
-    pub(crate) fn button_down(&mut self, point: Option<[i32; 2]>, outcome: &mut Outcome) {
+    /// The left mouse button went down (K1 0x0040c570 and the controls' own handlers), for the second time in a double
+    /// click.
+    pub(crate) fn button_down(&mut self, point: Option<[i32; 2]>, is_double: bool, outcome: &mut Outcome) {
         self.settle_pointer(point);
         let (Some(point), Some(hovered)) = (point, self.hovered) else { return };
         let control = self.answering(hovered, point).unwrap_or(hovered);
@@ -266,6 +314,16 @@ impl Panel {
                     };
                 } else if let Some(row) = list.list.row_at(point) {
                     part = HeldPart::Row(row);
+                    if list.list.needs_click {
+                        // The first click chooses the row and the second one presses it.
+                        part = HeldPart::Button;
+                        if list.list.selected != Some(row) {
+                            list.list.select(Some(row));
+                            outcome.sounds.push(Sound::ENTER);
+                        } else if is_double {
+                            self.press(control, outcome);
+                        }
+                    }
                 }
             }
             Kind::Edit(_) => self.activate(Some(control)),
@@ -339,7 +397,14 @@ impl Panel {
         // Controls that can't be used are passed over in the same direction.
         let mut next = active;
         for _ in 0..self.controls.len() {
-            let Some(neighbour) = self.by_id(self.controls[next].links[direction as usize]) else { return };
+            let Some(neighbour) = self.by_id(self.controls[next].links[direction as usize]) else {
+                match direction {
+                    Direction::Left if next == active => outcome.events.push((active, Event::Stepped(-1))),
+                    Direction::Right if next == active => outcome.events.push((active, Event::Stepped(1))),
+                    _ => {}
+                }
+                return;
+            };
             next = neighbour;
             if self.can_be_active(next) {
                 if next != active {
@@ -356,13 +421,21 @@ impl Panel {
         control.is_navigable() && control.is_enabled() && !control.wish.hidden
     }
 
-    /// The control after (1) or before (-1) another in the order of reading, from the last on to the first.
-    fn next_navigable(&self, from: Option<usize>, step: isize) -> Option<usize> {
-        let mut order: Vec<usize> = (0..self.controls.len()).filter(|index| self.can_be_active(*index)).collect();
+    /// The controls that are shown, from the top to the bottom.
+    pub(crate) fn reading_order(&self) -> Vec<usize> {
+        let mut order: Vec<usize> =
+            (0..self.controls.len()).filter(|index| !self.controls[*index].wish.hidden).collect();
         order.sort_by_key(|index| {
             let extent = self.controls[*index].extent();
             (extent.top, extent.left)
         });
+        order
+    }
+
+    /// The control after (1) or before (-1) another in the order of reading, from the last on to the first.
+    fn next_navigable(&self, from: Option<usize>, step: isize) -> Option<usize> {
+        let mut order = self.reading_order();
+        order.retain(|index| self.can_be_active(*index));
         let place = from.and_then(|from| order.iter().position(|index| *index == from));
         let next = match place {
             Some(place) => (place as isize + step).rem_euclid(order.len() as isize) as usize,
@@ -397,15 +470,15 @@ impl Panel {
         match &self.controls[control].kind {
             Kind::List(list) => {
                 if let Some(row) = list.list.selected {
-                    let sound = if list.face.kind == FaceKind::Toggle { Sound::CHECK } else { Sound::CLICK };
-                    if matches!(list.face.kind, FaceKind::Button | FaceKind::Toggle) {
+                    let sound = if list.face.kind.is_toggle() { Sound::CHECK } else { Sound::CLICK };
+                    if matches!(list.face.kind, FaceKind::Button | FaceKind::Toggle | FaceKind::Check) {
                         outcome.sounds.push(sound);
                     }
                     outcome.events.push((control, Event::Row(row)));
                 }
             }
             Kind::Face(face) if self.controls[control].is_navigable() => {
-                outcome.sounds.push(if face.kind == FaceKind::Toggle { Sound::CHECK } else { Sound::CLICK });
+                outcome.sounds.push(if face.kind.is_toggle() { Sound::CHECK } else { Sound::CLICK });
                 outcome.events.push((control, Event::Pressed));
             }
             _ => outcome.events.push((control, Event::Pressed)),
@@ -422,11 +495,9 @@ impl Panel {
         }
     }
 
-    /// Draws everything with its upper left corner at `origin` on the display (K1 0x0040b760).
-    pub(crate) fn draw(&mut self, list: &mut DrawList, origin: Vec2, scale: f32, pulse: &Pulse) {
-        let size = [self.extent.width, self.extent.height];
-        let mut display = Canvas::new(list, size, origin, scale);
-        let whole = Extent::new(0, 0, size[0], size[1]);
+    /// Draws everything (K1 0x0040b760).
+    pub(crate) fn draw(&mut self, display: &mut Canvas, pulse: &Pulse) {
+        let whole = Extent::new(0, 0, self.extent.width, self.extent.height);
         let mut canvas = display.within(whole, self.alpha);
         if let Some(color) = self.color {
             canvas.fill(color, 1.0);

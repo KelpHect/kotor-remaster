@@ -6,9 +6,8 @@ use std::env;
 use std::rc::Rc;
 
 use ke_formats::gff::{Gender, Gff, Struct};
-use ke_formats::{Blending, CodePage, Install, ResId, ResRef, ResType, TalkTable, Txi};
+use ke_formats::{Blending, CodePage, Install, ResId, ResRef, ResType, TalkTable, TwoDa, Txi};
 use ke_frame::{Blend, ImageId, ProgramView};
-use ke_ui::front::MainMenu;
 use ke_ui::{Font, Image, Input, Interface, Look, Screen, Source, Ui};
 
 use crate::painter::Picture;
@@ -77,7 +76,7 @@ impl Source for Shipped {
         };
         let mut pictures = self.pictures.borrow_mut();
         let blend = if settings.blending == Blending::Additive { Blend::Add } else { Blend::Alpha };
-        let image = Image { id: ImageId(pictures.len() as u32), size: picture.size, blend };
+        let image = Image { id: ImageId(pictures.len() as u32), size: picture.size, blend, is_smooth: settings.filter };
         pictures.push(picture);
         self.images.borrow_mut().insert(name.into(), image);
         Some(image)
@@ -90,6 +89,11 @@ impl Source for Shipped {
 
     fn text(&mut self, strref: u32) -> String {
         self.texts.text(strref, Gender::Male).into_owned()
+    }
+
+    fn table(&mut self, name: &str) -> Option<TwoDa> {
+        let bytes = self.install.read(ResId::new(ResRef::new(name)?, ResType::TWO_DA)).ok()?;
+        Some(TwoDa::read(&bytes).expect("a whole table"))
     }
 }
 
@@ -245,15 +249,4 @@ fn every_layout_of_k2_opens() {
     assert_eq!(layouts.len(), 159);
     // Many are leftovers of K1 and of the version for the console, whose pictures don't exist.
     open_all(&shipped, &layouts);
-}
-
-/// The screens of the front end find every control they ask for.
-#[test]
-#[ignore = "needs KOTOR_INSTALL"]
-fn the_front_end_of_k1_knows_its_layouts() {
-    let mut interface = Interface::new(Shipped::k1());
-    interface.open(MainMenu);
-    interface.frame(&ProgramView::default(), &[Input::PointerLeft], 0.0, [1024, 768]);
-    assert_eq!(interface.open_layouts().collect::<Vec<_>>(), ["mainmenu"]);
-    assert_eq!(interface.unknown_tags(), &[] as &[String]);
 }

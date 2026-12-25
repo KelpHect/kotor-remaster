@@ -2,7 +2,7 @@
 
 use ke_frame::{DrawItem, ImageId, ProgramView, Rect};
 use ke_math::Vec2;
-use ke_ui::{Input, Interface, Look, Row, Screen, Sound, Ui};
+use ke_ui::{Adjust, Input, Interface, Look, Row, Screen, Sound, Ui};
 
 use crate::memory::{Memory, list};
 
@@ -13,15 +13,23 @@ const LABEL: i32 = 4;
 const DOWN: u8 = 0xD0;
 const UP: u8 = 0xC8;
 
-/// Shows rows in a list, and adds a letter to the first row for each row that was pressed.
+/// Shows rows in a list, and says in its name what was pressed and what is chosen.
+#[derive(Default)]
 struct Rows {
     rows: Vec<Row>,
     pressed: String,
+    needs_click: bool,
 }
 
 impl Screen for Rows {
     fn look(&self) -> Look {
         Look { layout: "list", first: "LIST", ..Look::default() }
+    }
+
+    fn adjust(&self, layout: &mut Adjust) {
+        if self.needs_click {
+            layout.choose_by_click("LIST");
+        }
     }
 
     fn update(&mut self, ui: &mut Ui) {
@@ -35,10 +43,14 @@ impl Screen for Rows {
 
 /// A list 210 wide and `height` tall at (0, 0), whose rows are 20 tall.
 fn open(kind: i32, height: i32, rows: Vec<Row>) -> Interface {
+    open_with(kind, height, Rows { rows, ..Rows::default() })
+}
+
+fn open_with(kind: i32, height: i32, rows: Rows) -> Interface {
     let mut files = Memory::with_layout("list", [640, 480], vec![list(0, "LIST", [0, 0, 210, height], kind)]);
     files.images.insert("arrow".into(), [10, 10]);
     let mut interface = Interface::new(files);
-    interface.open(Rows { rows, pressed: String::new() });
+    interface.open(rows);
     interface
 }
 
@@ -112,6 +124,29 @@ fn the_pointer_chooses_and_a_click_presses() {
 }
 
 #[test]
+fn a_list_can_want_a_click_to_choose_and_two_to_press() {
+    let rows = Rows { rows: numbered(3), needs_click: true, ..Rows::default() };
+    let mut interface = open_with(BUTTON, 60, rows);
+    let click = [Input::ButtonDown, Input::ButtonUp];
+    frame(&mut interface, &[at(50.0, 45.0)], 0.0);
+    assert_eq!(state(&interface), "pressed , chosen 0");
+    frame(&mut interface, &click, 0.0);
+    assert_eq!(state(&interface), "pressed , chosen 2");
+    // Too late for a double click, and then in time.
+    frame(&mut interface, &[], 0.6);
+    frame(&mut interface, &click, 0.0);
+    assert_eq!(state(&interface), "pressed , chosen 2");
+    frame(&mut interface, &[], 0.4);
+    frame(&mut interface, &click, 0.0);
+    assert_eq!(state(&interface), "pressed 2, chosen 2");
+    // The third click begins anew, and two clicks far from each other are none.
+    frame(&mut interface, &click, 0.0);
+    frame(&mut interface, &[at(80.0, 45.0)], 0.0);
+    frame(&mut interface, &click, 0.0);
+    assert_eq!(state(&interface), "pressed 2, chosen 2");
+}
+
+#[test]
 fn the_wheel_and_the_bar_scroll() {
     let mut interface = open(BUTTON, 60, numbered(10));
     frame(&mut interface, &[at(50.0, 5.0), Input::Wheel(-1.0), Input::Wheel(-0.5), Input::Wheel(-0.5)], 0.0);
@@ -144,7 +179,7 @@ fn a_text_that_is_too_tall_is_scrolled_line_by_line() {
 }
 
 #[test]
-fn nothing_can_be_chosen_in_a_list_of_labels_with_the_pointer_alone() {
+fn a_click_presses_a_row_of_labels_without_a_sound() {
     let mut interface = open(LABEL, 60, numbered(3));
     let (_, sounds) = frame(&mut interface, &[at(50.0, 30.0), Input::ButtonDown, Input::ButtonUp], 0.0);
     assert_eq!(state(&interface), "pressed 1, chosen 1");

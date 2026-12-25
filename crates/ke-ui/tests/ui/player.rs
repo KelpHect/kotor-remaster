@@ -1,0 +1,188 @@
+//! A player who sees screens and uses their controls by name.
+
+use std::path::PathBuf;
+use std::{env, mem};
+
+use ke_frame::{DrawList, ProgramCommand, ProgramView, SaveView};
+use ke_ui::{Input, Interface, Node, Output, Role, Screen, Sound, Source};
+
+use crate::painter::{Picture, paint};
+use crate::shipped::Shipped;
+
+/// The screens of an installed game on a display, and what they show.
+pub struct Player {
+    pub interface: Interface,
+    pub view: ProgramView,
+    pub size: [u32; 2],
+    /// Everything the screens asked for.
+    pub output: Output,
+    shipped: Shipped,
+}
+
+impl Player {
+    pub fn k1(screen: impl Screen + 'static, size: [u32; 2]) -> Self {
+        let shipped = Shipped::k1();
+        let mut interface = Interface::new(shipped.clone());
+        interface.open(screen);
+        let mut this = Self { interface, view: view(), size, output: Output::default(), shipped };
+        this.wait(0.0);
+        this
+    }
+
+    /// Does something and applies what the screens want changed, as the program would.
+    pub fn act(&mut self, inputs: &[Input]) {
+        self.run(inputs, 0.0);
+    }
+
+    pub fn wait(&mut self, seconds: f32) {
+        self.run(&[], seconds);
+    }
+
+    fn run(&mut self, inputs: &[Input], seconds: f32) {
+        let (_, output) = self.interface.frame(&self.view, inputs, seconds, self.size);
+        let has_answered = !output.commands.is_empty();
+        for command in &output.commands {
+            if let ProgramCommand::ChangeSettings(settings) = command {
+                self.view.settings = (**settings).clone();
+            }
+        }
+        self.output.commands.extend(output.commands);
+        self.output.sounds.extend(output.sounds);
+        self.output.pointer = output.pointer.or(self.output.pointer);
+        if has_answered {
+            self.run(&[], 0.0);
+        }
+    }
+
+    pub fn find(&self, tag: &str) -> Option<Node> {
+        self.interface.describe(self.size).into_iter().find(|node| node.tag == tag)
+    }
+
+    fn node(&self, tag: &str) -> Node {
+        self.find(tag).unwrap_or_else(|| panic!("no {tag} on {:?}", self.interface.open_layouts().last()))
+    }
+
+    /// What the controls of the topmost screen are.
+    pub fn nodes(&self) -> Vec<Node> {
+        self.interface.describe(self.size)
+    }
+
+    fn move_to(&mut self, node: &Node) {
+        self.act(&[Input::PointerMoved((node.place.min + node.place.max) / 2.0)]);
+    }
+
+    pub fn point_at(&mut self, tag: &str) {
+        self.move_to(&self.node(tag));
+    }
+
+    /// The rows of a list.
+    pub fn rows(&self, tag: &str) -> Vec<Node> {
+        self.nodes().into_iter().filter(|node| node.tag == tag && node.role == Role::Row).collect()
+    }
+
+    /// Points at a row, and turns the wheel until it is there.
+    pub fn point_at_row(&mut self, tag: &str, row: usize) {
+        self.point_at(tag);
+        let list = self.node(tag).place;
+        while self.rows(tag)[row].place.max.y > list.max.y {
+            self.act(&[Input::Wheel(-1.0)]);
+        }
+        while self.rows(tag)[row].place.min.y < list.min.y {
+            self.act(&[Input::Wheel(1.0)]);
+        }
+        self.move_to(&self.rows(tag)[row]);
+    }
+
+    pub fn click(&mut self) {
+        self.act(&[Input::ButtonDown, Input::ButtonUp]);
+    }
+
+    pub fn press(&mut self, tag: &str) {
+        self.point_at(tag);
+        self.click();
+    }
+
+    pub fn press_row(&mut self, tag: &str, row: usize) {
+        self.point_at_row(tag, row);
+        self.click();
+    }
+
+    /// What the screens have asked for since the last time.
+    pub fn commands(&mut self) -> Vec<ProgramCommand> {
+        mem::take(&mut self.output.commands)
+    }
+
+    pub fn sounds(&mut self) -> Vec<Sound> {
+        mem::take(&mut self.output.sounds)
+    }
+
+    /// The layout of the topmost screen.
+    pub fn screen(&self) -> String {
+        self.interface.open_layouts().last().unwrap_or_default().to_owned()
+    }
+
+    /// Controls that a screen asked for and its layout doesn't have, and pictures that the game doesn't have.
+    pub fn missing(&self) -> Vec<String> {
+        [self.interface.unknown_tags(), &self.shipped.missing.borrow()].concat()
+    }
+
+    pub fn key(&mut self, key: u8) {
+        self.act(&[Input::KeyDown { key, is_repeat: false }, Input::KeyUp(key)]);
+    }
+
+    pub fn write(&mut self, text: &str) {
+        let letters: Vec<Input> = text.chars().map(Input::Letter).collect();
+        self.act(&letters);
+    }
+
+    /// The text that a control shows, or those of all rows of a list.
+    pub fn text(&self, tag: &str) -> String {
+        let rows: Vec<String> = self.rows(tag).into_iter().map(|row| row.name).collect();
+        if rows.is_empty() { self.find(tag).map_or_else(String::new, |node| node.name) } else { rows.join("|") }
+    }
+
+    /// An entry of the game's table of all texts.
+    pub fn string(&mut self, strref: u32) -> String {
+        self.shipped.text(strref)
+    }
+
+    /// What is drawn right now.
+    pub fn drawing(&mut self) -> DrawList {
+        self.interface.frame(&self.view, &[], 0.0, self.size).0
+    }
+
+    /// Writes the picture into the folder in `KE_UI_PICTURES`, if there is one.
+    pub fn show(&mut self, name: &str) {
+        let Some(folder) = env::var_os("KE_UI_PICTURES").map(PathBuf::from) else { return };
+        let list = self.drawing();
+        let pictures = self.shipped.pictures.borrow();
+        let mut target = Picture::new(self.size, [0, 0, 0, 255]);
+        paint(&mut target, &list, |id| &pictures[id.0 as usize]);
+        let [width, height] = self.size;
+        target.save(&folder.join(format!("{name}-{width}x{height}.png"))).expect("a writable folder");
+    }
+}
+
+/// A made-up program with three saves.
+fn view() -> ProgramView {
+    let save = |number: u32, name: &str, area: &str, played| SaveView {
+        folder: format!("{number:06} - {name}"),
+        number,
+        name: name.into(),
+        area: area.into(),
+        played,
+        portraits: vec!["po_pfhc1".into(), "po_pbastila".into()],
+        picture: "load_end_m01aa".into(),
+        has_cheated: false,
+    };
+    ProgramView {
+        saves: vec![
+            save(1, "AUTOSAVE", "Manaan - East Central", 4000),
+            save(2, "First", "Taris - Hideout", 7265),
+            save(3, "Second", "Dantooine", 90000),
+        ],
+        movies: ["01a", "02", "03", "biologo"].map(str::to_owned).to_vec(),
+        window_sizes: vec![[1280, 720], [1920, 1080]],
+        ..ProgramView::default()
+    }
+}

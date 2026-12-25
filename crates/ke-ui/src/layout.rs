@@ -168,6 +168,7 @@ impl Loader<'_> {
             own_text,
             kind,
             own_on: is_on,
+            is_fleeting: false,
             lit: false,
             wish: Wish { on: is_on, ..Wish::default() },
         }

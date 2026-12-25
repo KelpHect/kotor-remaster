@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use ke_formats::gff::{Struct, Value};
-use ke_formats::{CodePage, Font as Metrics};
+use ke_formats::{CodePage, Font as Metrics, TwoDa};
 use ke_frame::{Blend, ImageId};
 use ke_math::{Vec2, Vec3};
 use ke_ui::{Font, Image, Source};
@@ -38,7 +38,7 @@ impl Source for Memory {
 
     fn image(&mut self, name: &str) -> Option<Image> {
         let size = *self.images.get(name)?;
-        Some(Image { id: ImageId(1), size, blend: Blend::Alpha })
+        Some(Image { id: ImageId(1), size, blend: Blend::Alpha, is_smooth: true })
     }
 
     fn font(&mut self, name: &str) -> Option<Font> {
@@ -48,10 +48,14 @@ impl Source for Memory {
     fn text(&mut self, strref: u32) -> String {
         self.texts.get(&strref).cloned().unwrap_or_default()
     }
+
+    fn table(&mut self, _: &str) -> Option<TwoDa> {
+        None
+    }
 }
 
 fn letters_image() -> Image {
-    Image { id: ImageId(0), size: [256, 256], blend: Blend::Alpha }
+    Image { id: ImageId(0), size: [256, 256], blend: Blend::Alpha, is_smooth: true }
 }
 
 /// Sixteen rows of sixteen letters.

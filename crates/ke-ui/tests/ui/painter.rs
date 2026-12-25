@@ -23,9 +23,10 @@ impl Picture {
         self.pixels[(y * self.size[0] + x) as usize]
     }
 
-    /// The color between four pixels, from 0 to 1. The edge goes on outside.
-    fn sample(&self, uv: Vec2) -> [f32; 4] {
+    /// The color of a place, from 0 to 1. The edge goes on outside.
+    fn sample(&self, uv: Vec2, is_smooth: bool) -> [f32; 4] {
         let place = uv * Vec2::new(self.size[0] as f32, self.size[1] as f32) - Vec2::splat(0.5);
+        let place = if is_smooth { place } else { Vec2::new((place.x + 0.5).floor(), (place.y + 0.5).floor()) };
         let (left, top) = (place.x.floor(), place.y.floor());
         let (right_part, lower_part) = (place.x - left, place.y - top);
         let texel = |x: f32, y: f32| {
@@ -92,7 +93,7 @@ fn crc(bytes: &[u8]) -> u32 {
 pub fn paint<'a>(target: &mut Picture, list: &DrawList, picture_of: impl Fn(ImageId) -> &'a Picture) {
     for item in &list.items {
         match item {
-            DrawItem::Quad(quad) => paint_quad(target, quad, quad.image.map(&picture_of), list.cutoff),
+            DrawItem::Quad(quad) => paint_quad(target, quad, quad.image.map(&picture_of)),
             // A plain area stands for a 3D picture.
             DrawItem::Stage(view) => {
                 let [min, max] = [view.place.min, view.place.max];
@@ -101,17 +102,18 @@ pub fn paint<'a>(target: &mut Picture, list: &DrawList, picture_of: impl Fn(Imag
                     corners,
                     uv: corners,
                     image: None,
+                    is_smooth: false,
                     color: [30, 40, 70, 255],
                     blend: Blend::Alpha,
                     clip: view.clip,
                 };
-                paint_quad(target, &quad, None, 0.0);
+                paint_quad(target, &quad, None);
             }
         }
     }
 }
 
-fn paint_quad(target: &mut Picture, quad: &Quad, image: Option<&Picture>, cutoff: f32) {
+fn paint_quad(target: &mut Picture, quad: &Quad, image: Option<&Picture>) {
     let [origin, down, _, right] = quad.corners;
     let (across, along) = (right - origin, down - origin);
     let area = across.perp_dot(along);
@@ -134,11 +136,8 @@ fn paint_quad(target: &mut Picture, quad: &Quad, image: Option<&Picture>, cutoff
                 continue;
             }
             let uv = quad.uv[0] + (quad.uv[3] - quad.uv[0]) * s + (quad.uv[1] - quad.uv[0]) * t;
-            let texel = image.map_or([1.0; 4], |image| image.sample(uv));
+            let texel = image.map_or([1.0; 4], |image| image.sample(uv, quad.is_smooth));
             let color = [0, 1, 2, 3].map(|i| texel[i] * f32::from(quad.color[i]) / 255.0);
-            if quad.blend == Blend::Alpha && color[3] <= cutoff {
-                continue;
-            }
             let pixel = &mut target.pixels[(y * target.size[0] + x) as usize];
             for (part, new) in pixel.iter_mut().zip(&color[..3]) {
                 let old = f32::from(*part) / 255.0;

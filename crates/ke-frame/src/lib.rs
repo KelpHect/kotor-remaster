@@ -10,6 +10,7 @@ mod draw;
 mod input;
 mod object;
 mod program;
+mod settings;
 mod snapshot;
 mod sound;
 mod view;
@@ -18,7 +19,11 @@ pub use command::Command;
 pub use draw::{Blend, DrawItem, DrawList, ImageId, Quad, Rect, Stage, StageCamera, StageClip, StageModel, StageView};
 pub use input::StepInput;
 pub use object::ObjectId;
-pub use program::{ProgramCommand, ProgramView};
+pub use program::{LoadingView, ProgramCommand, ProgramView, SaveView};
+pub use settings::{
+    AutoPauseSettings, FeedbackSettings, GameplaySettings, GraphicsSettings, KeySetting, MouseSettings, Settings,
+    SoundSettings,
+};
 pub use snapshot::{AreaSettings, Attachment, Camera, Emitter, Fog, Instance, Light, Motion, Place, Snapshot};
 pub use sound::{
     AmbienceChange, AreaAmbience, AreaMusic, AreaSound, Footstep, Listener, Maker, MusicChange, Reach, Role, RoomSound,

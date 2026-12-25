@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use ke_formats::gff;
+use ke_formats::{TwoDa, gff};
 
 use crate::{Font, Image};
 
@@ -17,6 +17,8 @@ pub trait Source {
     fn font(&mut self, name: &str) -> Option<Font>;
     /// An entry of the table of all texts, in the player's language.
     fn text(&mut self, strref: u32) -> String;
+    /// A `.2da` table.
+    fn table(&mut self, name: &str) -> Option<TwoDa>;
 }
 
 /// Everything that has been asked of a [`Source`].
@@ -25,11 +27,23 @@ pub(crate) struct Library {
     images: HashMap<Box<str>, Option<Image>>,
     fonts: HashMap<Box<str>, Option<Arc<Font>>>,
     texts: HashMap<u32, Arc<str>>,
+    tables: HashMap<&'static str, Arc<TwoDa>>,
 }
 
 impl Library {
     pub(crate) fn new(source: Box<dyn Source>) -> Self {
-        Self { source, images: HashMap::new(), fonts: HashMap::new(), texts: HashMap::new() }
+        Self { source, images: HashMap::new(), fonts: HashMap::new(), texts: HashMap::new(), tables: HashMap::new() }
+    }
+
+    pub(crate) fn table(&mut self, name: &'static str) -> Option<Arc<TwoDa>> {
+        if !self.tables.contains_key(name) {
+            let Some(table) = self.source.table(name) else {
+                ke_log::error!("the interface has no table {name}");
+                return None;
+            };
+            self.tables.insert(name, table.into());
+        }
+        self.tables.get(name).cloned()
     }
 
     pub(crate) fn layout(&mut self, name: &str) -> Option<gff::Struct> {
