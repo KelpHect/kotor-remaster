@@ -1,7 +1,7 @@
 use std::io;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ke_frame::{Listener, SoundEvent, SoundSettings};
 
@@ -81,6 +81,7 @@ impl Audio {
             let mut movie_now = None;
             loop {
                 let mut next = messages.recv_timeout(PERIOD);
+                let start = Instant::now();
                 let is_over = loop {
                     match next {
                         Ok(Message::Step(step, events)) => director.step(step, events),
@@ -93,6 +94,10 @@ impl Audio {
                         Ok(Message::EndMovie(id)) if movie_now == Some(id) => director.stop_movie(),
                         Ok(Message::EndMovie(_)) => {}
                         Err(error) => break error == RecvTimeoutError::Disconnected,
+                    }
+                    // What plays has to go on, however much waits here.
+                    if start.elapsed() > PERIOD {
+                        break false;
                     }
                     next = messages.recv_timeout(Duration::ZERO);
                 };
@@ -225,15 +230,19 @@ impl Studio {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
+    use std::cell::Cell;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
-    use ke_formats::{Game, ResRef};
+    use ke_formats::{Game, ReadError, ResRef};
     use ke_frame::{MusicChange, ObjectId, RoomSound, SoundChange, SoundGroup, SoundId, SoundMode};
     use ke_math::Vec3;
     use ke_platform::testing::{Frozen, count_allocations};
 
     use super::*;
     use crate::director_tests::{full, library, tables};
+    use crate::library::SoundFile;
+    use crate::playing::tests::MadeUp;
 
     #[test]
     fn a_sound_reaches_the_mixer_through_its_thread() {
@@ -253,6 +262,43 @@ mod tests {
             mixer.mix(&mut out);
         }
         assert_eq!(out[479], [0.0; 2]);
+    }
+
+    #[test]
+    fn what_plays_goes_on_while_many_steps_wait() {
+        /// A slow disk that stands still in the middle of its work until something is heard.
+        struct Slow {
+            files: MadeUp,
+            reads: Cell<u32>,
+            is_heard: Arc<AtomicBool>,
+        }
+        impl Library for Slow {
+            fn sound(&self, file: SoundFile) -> Result<Option<Vec<u8>>, ReadError> {
+                self.reads.set(self.reads.get() + 1);
+                thread::sleep(Duration::from_millis(1));
+                while self.reads.get() > 100 && !self.is_heard.load(Ordering::Relaxed) {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                self.files.sound(file)
+            }
+        }
+        let is_heard = Arc::new(AtomicBool::new(false));
+        let disk = Slow { files: library(), reads: Cell::new(0), is_heard: is_heard.clone() };
+        let (audio, mut mixer) = Audio::start(tables(Game::K2), Box::new(disk)).expect("a thread");
+        audio.set(Setting::Player(full()));
+        audio.step(0, vec![SoundEvent::Music(MusicChange::Menu(ResRef::new("day")))]);
+        for step in 1..200 {
+            audio.step(step, vec![SoundEvent::Line(ResRef::new("line"))]);
+        }
+        let start = Instant::now();
+        let mut out = [[0.0; 2]; 480];
+        while out[479] == [0.0; 2] && start.elapsed() < Duration::from_secs(20) {
+            thread::sleep(Duration::from_millis(1));
+            mixer.mix(&mut out);
+        }
+        // The disk goes on in any case, so that the thread can end.
+        is_heard.store(true, Ordering::Relaxed);
+        assert_ne!(out[479], [0.0; 2], "nothing is heard");
     }
 
     #[test]
@@ -345,8 +391,11 @@ mod tests {
         let (audio, mut mixer) = Audio::start(tables(Game::K1), Box::new(library())).expect("a thread");
         let thread = audio.thread.as_ref().expect("it runs");
         let mut block = [[0.0; 2]; 480];
-        let mut is_heard = false;
-        for step in 0..3000_u64 {
+        let start = Instant::now();
+        let (mut step, mut heard) = (0, 0);
+        // On a busy machine the other thread is slow, and a mixer with nothing to do would prove nothing.
+        while step < 3000 || heard < 1000 {
+            assert!(start.elapsed() < Duration::from_secs(60), "only {heard} of {step} blocks were heard");
             if step == 1500 {
                 audio.set(Setting::Hearing(Hearing::Headphones));
                 audio.set(Setting::Echoes(Echoes::Rich));
@@ -361,9 +410,9 @@ mod tests {
             let allocations = count_allocations(|| mixer.mix(&mut block));
             drop(frozen);
             assert_eq!(allocations, 0, "step {step}");
-            is_heard |= block[479] != [0.0; 2];
+            heard += u32::from(block[479] != [0.0; 2]);
+            step += 1;
         }
-        assert!(is_heard);
     }
 
     #[test]
