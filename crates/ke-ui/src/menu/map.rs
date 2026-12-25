@@ -1,13 +1,13 @@
 use std::mem;
 
-use ke_formats::ResRef;
+use ke_formats::{Game, ResRef};
 use ke_frame::{Command, MapNoteView, MapView, ObjectId, Rect};
 use ke_math::Vec2;
 
 use super::{Page, PartySelection, bar, lessons};
-use crate::{Adjust, Answer, Look, Screen, Sound, Spot, Ui, color, keys};
+use crate::{Adjust, Answer, Both, Extent, Look, Screen, Sound, Spot, Ui, color, keys};
 
-/// The map of the area (K1 0x00694d50).
+/// The map of the area (K1 0x00694d50, K2 0x00893950).
 #[derive(Debug, Default)]
 pub struct Map {
     /// The note that is read.
@@ -20,10 +20,14 @@ pub struct Map {
 
 const MAP: &str = "LBL_Map";
 
-/// Width and height of the pictures of maps, which are wider than their place.
-const PICTURE: Vec2 = Vec2::new(512.0, 256.0);
+/// Width and height of the pictures of maps. Those of K1 are wider than their place.
+const PICTURE: Both<Vec2> = Both(Vec2::new(512.0, 256.0), SIZE.1);
 /// The part of them that is a map.
-const SIZE: Vec2 = Vec2::new(440.0, 256.0);
+const SIZE: Both<Vec2> = Both(Vec2::new(440.0, 256.0), Vec2::new(588.0, 294.0));
+
+/// What is seen where there is no map, and what K2 shows when something jams it.
+const NO_MAP: &str = "lbl_mapm28aa";
+const NOISE: &str = "lbl_static";
 
 /// Half the width of the signs on the map: a note, the note that is read, a companion and the leader (K1 0x006943d0).
 const NOTE: f32 = 7.0;
@@ -38,19 +42,40 @@ mod texts {
     pub const NOT_NOW: u32 = 38451;
 }
 
-/// A square around a place on the map.
-fn around(place: [i32; 2], half: f32) -> Rect {
-    let middle = Vec2::new(place[0] as f32, place[1] as f32);
+/// A square around a place.
+fn around(middle: Vec2, half: f32) -> Rect {
     Rect::new(middle - Vec2::splat(half), middle + Vec2::splat(half))
 }
 
-/// Hides what nobody has seen: each cell lies on a corner of the grid, and its picture covers four of them (K1 0x006943d0).
-fn cover(map: &MapView, mut hide: impl FnMut(Rect)) {
+/// Where the map lies on the page, and how large a unit of it is there. K1's fits its place, and K2 stretches its own like
+/// everything else.
+#[derive(Clone, Copy)]
+struct Sheet {
+    window: Extent,
+    by: Vec2,
+}
+
+impl Sheet {
+    fn new(ui: &mut Ui) -> Self {
+        let window = ui.keep_shape(MAP);
+        let stretched = Vec2::new(window.width as f32, window.height as f32) / SIZE.1;
+        Self { window, by: ui.of_game(Both(Vec2::ONE, stretched)) }
+    }
+
+    /// A place on the map as one on the page.
+    fn place(&self, [x, y]: [i32; 2]) -> Vec2 {
+        Vec2::new(x as f32, y as f32) * self.by
+    }
+}
+
+/// Hides what nobody has seen: each cell lies on a corner of the grid, and its picture covers four of them (K1 0x006943d0, K2
+/// 0x00895cc0).
+fn cover(map: &MapView, size: Vec2, mut hide: impl FnMut(Rect)) {
     let [columns, rows] = map.cells;
     if columns == 0 || rows == 0 {
         return;
     }
-    let cell = Vec2::new(SIZE.x / columns as f32, SIZE.y / rows as f32);
+    let cell = Vec2::new(size.x / columns as f32, size.y / rows as f32);
     for (number, _) in map.seen.iter().enumerate().filter(|(_, is_seen)| !**is_seen) {
         let (column, row) = (number as u32 % (columns + 1), number as u32 / (columns + 1));
         let corner = Vec2::new(column as f32 * cell.x, row as f32 * cell.y);
@@ -64,34 +89,46 @@ fn note_text(ui: &mut Ui, note: Option<&MapNoteView>) -> String {
 }
 
 impl Map {
-    fn show_map(&self, ui: &mut Ui, map: &MapView) {
-        let window = ui.home(MAP);
+    fn show_map(&self, ui: &mut Ui, map: &MapView, sheet: Sheet) {
+        let window = sheet.window;
         let corner = Vec2::new(window.left as f32, window.top as f32);
         let on_map =
             |place: Rect| Spot { window: Some(window), ..Spot::new(corner + place.min, place.max - place.min) };
-        let whole = on_map(Rect::new(Vec2::ZERO, PICTURE));
-        let Some(picture) = &map.picture else { return ui.draw("lbl_mapm28aa", whole) };
+        let whole = on_map(Rect::new(Vec2::ZERO, ui.of_game(PICTURE) * sheet.by));
+        if map.is_jammed {
+            ui.draw(NOISE, whole);
+        }
+        let Some(picture) = map.picture.as_ref().filter(|_| !map.is_jammed) else {
+            return if !map.is_jammed {
+                ui.draw(NO_MAP, whole)
+            };
+        };
         ui.draw(picture, whole);
-        cover(map, |place| ui.draw("blackdot", on_map(place)));
+        cover(map, ui.of_game(SIZE) * sheet.by, |place| ui.draw("blackdot", on_map(place)));
+        let lit = ui.of_game(Both(color::LIT, color::CHANGED));
         for note in &map.notes {
             let is_read = Some(note.object) == self.note;
             let is_lit = is_read || Some(note.object) == self.hovered;
-            let spot = on_map(around(note.place, if is_read { READ_NOTE } else { NOTE }));
-            ui.draw("whitetarget", Spot { color: if is_lit { color::LIT } else { color::PLAIN }, ..spot });
+            let spot = on_map(around(sheet.place(note.place), if is_read { READ_NOTE } else { NOTE }));
+            ui.draw("whitetarget", Spot { color: if is_lit { lit } else { color::PLAIN }, ..spot });
         }
         let mut members = map.members.iter().copied();
         let leader = members.next().flatten();
         for companion in members.flatten() {
-            ui.draw("lbl_mapcircle", Spot { color: color::WARNING, ..on_map(around(companion, COMPANION)) });
+            ui.draw(
+                "lbl_mapcircle",
+                Spot { color: color::WARNING, ..on_map(around(sheet.place(companion), COMPANION)) },
+            );
         }
         if let Some(leader) = leader {
             // The picture points up.
-            ui.draw("mm_barrow", Spot { turn: map.heading - 90.0, ..on_map(around(leader, LEADER)) });
+            let spot = on_map(around(sheet.place(leader), LEADER));
+            ui.draw("mm_barrow", Spot { turn: map.heading - 90.0, ..spot });
         }
     }
 
     /// Goes through the notes with the pointer, the buttons beside their text and the keys that point up and down.
-    fn choose_note(&mut self, ui: &mut Ui, map: &MapView) {
+    fn choose_note(&mut self, ui: &mut Ui, map: &MapView, sheet: Sheet) {
         let count = map.notes.len();
         // The last one of the list is read first.
         let read = map.notes.iter().position(|note| Some(note.object) == self.note).unwrap_or(count.saturating_sub(1));
@@ -100,8 +137,7 @@ impl Map {
             let point = Vec2::new(x as f32, y as f32);
             // The one that is read is larger and comes first (K1 0x00693300).
             let is_at = |number: usize, half: f32| {
-                let [x, y] = map.notes[number].place;
-                let way = point - Vec2::new(x as f32, y as f32);
+                let way = point - sheet.place(map.notes[number].place);
                 way.x.abs() <= half && way.y.abs() <= half
             };
             Some(read)
@@ -184,12 +220,16 @@ impl Screen for Map {
         if let Some(map) = &game.map {
             let area = ui.words(&map.area);
             ui.text("LBL_Area", area);
-            self.choose_note(ui, map);
+            let sheet = Sheet::new(ui);
+            self.choose_note(ui, map, sheet);
             let note = map.notes.iter().find(|note| Some(note.object) == self.note);
             let text = if note.is_some() { note_text(ui, note) } else { String::new() };
             ui.text("LBL_MapNote", text);
-            self.show_map(ui, map);
-            if self.leave_area(ui, map) {
+            self.show_map(ui, map, sheet);
+            // The layout of K2 still has a button for the way home, which its program doesn't know.
+            if ui.game() == Game::K2 {
+                ui.hide("BTN_RETURN");
+            } else if self.leave_area(ui, map) {
                 bar::close(ui);
                 if let Some(script) = ResRef::new("k_sup_gohawk") {
                     ui.command(Command::RunScript { script, object: ObjectId::INVALID });

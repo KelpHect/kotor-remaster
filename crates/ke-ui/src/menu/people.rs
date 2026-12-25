@@ -1,11 +1,13 @@
-use ke_frame::{Command, MenuView, ObjectId, PersonView};
+use ke_formats::Game;
+use ke_frame::{Command, MemberMark, MenuView, ObjectId, PersonView};
 
+use super::foot::OTHERS;
 use crate::{Adjust, Sound, Ui, keys};
 
 /// Whose page is shown, and the portraits of others who could be shown instead.
 ///
 /// Away from home the pages are always those of the leader, and a portrait gives somebody else the lead. At home it only
-/// changes the page.
+/// changes the page. In K2 a portrait always does the first, and everybody who is at home can only be seen on one page.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct People {
     /// Who is shown at home, if not the character that the player made.
@@ -25,10 +27,10 @@ const CHANGE: u32 = 38693;
 /// Turns the arrow for the other direction, and lights the buttons only while the pointer is over them (such as K1
 /// 0x006ba980).
 pub(super) fn adjust(layout: &mut Adjust) {
-    for tag in PORTRAITS.into_iter().chain([LEFT, RIGHT]) {
-        layout.fleeting(tag);
+    if layout.game() == Game::K1 {
+        PORTRAITS.into_iter().chain([LEFT, RIGHT]).for_each(|tag| layout.fleeting(tag));
+        layout.turn(RIGHT, 180.0);
     }
-    layout.turn(RIGHT, 180.0);
 }
 
 /// The hit points of somebody. When they are too long for a line, they get a place to break (K1 0x006b9970).
@@ -52,12 +54,13 @@ pub(super) fn hide_portraits(ui: &mut Ui) {
     }
 }
 
-/// The member that leads when the player asks for the next one, or with 2 for the one after it. The dead don't count (K1
-/// 0x005f7960).
-fn next_leader(people: &[PersonView], steps: usize) -> Option<ObjectId> {
-    let others = people.iter().cycle().skip(1).take(3 * people.len());
-    let next = others.filter(|person| person.hit_points.value > 0).nth(steps - 1)?;
-    Some(next.object).filter(|next| *next != people[0].object)
+/// The member of the party that leads when the player asks for the next one, or with 2 for the one after it. The dead don't
+/// count (K1 0x005f7960, K2 0x00740b80).
+fn next_leader(ui: &Ui, steps: usize) -> Option<ObjectId> {
+    let party = &ui.game.party;
+    let others = party.iter().cycle().skip(1).take(3 * party.len());
+    let next = others.filter(|member| member.hit_points > 0).nth(steps - 1)?;
+    Some(next.object).filter(|next| *next != party[0].object)
 }
 
 impl People {
@@ -68,8 +71,23 @@ impl People {
     }
 
     /// Whose page is shown.
-    pub fn person(self, menu: &MenuView) -> Option<&PersonView> {
-        menu.people.get(self.place(menu))
+    pub fn person<'v>(self, ui: &Ui<'v>) -> Option<&'v PersonView> {
+        let menu = &ui.game.menu;
+        match ui.game() {
+            Game::K1 => menu.people.get(self.place(menu)),
+            Game::K2 => {
+                let wanted = self.shown.or(ui.game.party.first().map(|leader| leader.object));
+                menu.people.iter().find(|person| Some(person.object) == wanted).or(menu.people.first())
+            }
+        }
+    }
+
+    /// Shows the next one of those who are at home, or with -1 the one before (K2 0x008ab060, 0x008aaea0).
+    pub fn step(&mut self, ui: &mut Ui, step: isize) {
+        let people = &ui.game.menu.people;
+        let place = people.iter().position(|person| Some(person.object) == self.shown).unwrap_or(0) as isize;
+        let next = (place + step).rem_euclid(people.len().max(1) as isize) as usize;
+        self.shown = people.get(next).map(|next| next.object);
     }
 
     /// Those who have the portraits now. The two come after the shown person, or after the one that the player has moved to
@@ -100,6 +118,13 @@ impl People {
 
     /// Shows the portraits and goes to somebody else when the player asks for it. Says whether he did.
     pub fn choose(&mut self, ui: &mut Ui) -> bool {
+        match ui.game() {
+            Game::K1 => self.choose_in_k1(ui),
+            Game::K2 => choose_leader(ui),
+        }
+    }
+
+    fn choose_in_k1(&mut self, ui: &mut Ui) -> bool {
         let game = ui.game;
         let menu = &game.menu;
         let name = ui.string(CHANGE);
@@ -132,7 +157,7 @@ impl People {
         }
         let Some(number) = chosen else { return false };
         if !menu.is_home {
-            let Some(member) = next_leader(&menu.people, number) else { return false };
+            let Some(member) = next_leader(ui, number) else { return false };
             ui.command(Command::Lead { member });
         } else if is_key {
             let next = (self.place(menu) + 1) % menu.people.len().max(1);
@@ -147,4 +172,35 @@ impl People {
         ui.play(Sound::ENTER);
         true
     }
+}
+
+/// Shows the other two of the party beside the leader, and lets one of them lead when the player asks for it (K2 0x00756b70,
+/// 0x00760050). Says whether he did.
+fn choose_leader(ui: &mut Ui) -> bool {
+    let name = ui.string(CHANGE);
+    let is_key = ui.action(keys::CHANGE_LEADER) && !ui.is_shift_down;
+    let mut chosen = is_key.then_some(1);
+    for (number, end) in OTHERS.into_iter().enumerate() {
+        let [face, ground, level_up, button] =
+            ["LBL_CHAR", "LBL_BACK", "LBL_LEVELUP", "BTN_CHANGE"].map(|tag| format!("{tag}{end}"));
+        let Some(member) = ui.game.party.get(number + 1) else {
+            [face, ground, level_up, button].iter().for_each(|tag| ui.hide(tag));
+            continue;
+        };
+        ui.picture(&face, member.portrait.as_str());
+        if member.mark != MemberMark::LevelUp {
+            ui.hide(&level_up);
+        }
+        let whose = ui.words(&member.name);
+        ui.name(&button, format!("{name}: {whose}"));
+        let explanation = if number == 0 { ui.with_key(&name, keys::CHANGE_LEADER) } else { name.to_string() };
+        ui.tooltip(&button, explanation);
+        if ui.pressed(&button) {
+            chosen = Some(number + 1);
+        }
+    }
+    let Some(member) = chosen.and_then(|steps| next_leader(ui, steps)) else { return false };
+    ui.command(Command::Lead { member });
+    ui.play(Sound::ENTER);
+    true
 }

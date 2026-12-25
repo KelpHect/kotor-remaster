@@ -31,6 +31,8 @@ pub struct MenuView {
     pub talk: Vec<TalkView>,
     /// What the game told the player, the newest last, as many as of the others.
     pub notices: Vec<NoticeView>,
+    /// What K2 told him about fights, which it keeps apart from the rest (K2 0x00759820).
+    pub fights: Vec<NoticeView>,
     /// Everybody who can be a companion, by number. Nobody knows of those that are None yet.
     pub companions: Vec<Option<CompanionView>>,
     /// The choice of companions that a script asks for.
@@ -80,8 +82,11 @@ pub struct PersonView {
     pub abilities: [AbilityView; 6],
     /// The saving throws: fortitude, reflex and will.
     pub saves: [NumberView; 3],
-    /// The pictures of the effects at work.
-    pub effects: Vec<ResRef>,
+    /// The effects at work that have a picture, by their rows in `effecticon.2da`.
+    pub effects: Vec<u16>,
+    /// Whether an extreme alignment lends it a bonus, which depends on its class (an effect of K2 with the number 108,
+    /// 0x0084e6f0).
+    pub mastery: bool,
     /// Its skills, by their rows in `skills.2da`.
     pub skills: Vec<SkillView>,
     /// Its feats as rows of `feat.2da`, in chains of up to three that build on each other (K1 0x006ce370).
@@ -145,6 +150,9 @@ pub struct PowerView {
     pub cost: i32,
     /// How many more it costs this person (K1 0x006acce0).
     pub surcharge: i32,
+    /// Whether the person doesn't know it yet. K2 lets the player see that there are some that nobody teaches in the usual way
+    /// (K2 0x0089aaa0).
+    pub is_secret: bool,
 }
 
 /// A place for equipment.
@@ -153,6 +161,8 @@ pub struct PlaceView {
     /// Its number: 0 head, 1 body, 3 hands, 4 right weapon, 5 left weapon, 7 left arm, 8 right arm, 9 implant, 10 belt. K2
     /// has a second pair of weapons in 18 and 19.
     pub slot: u8,
+    /// Whether what is there always stays there (K2 0x008ab3f0: the column `equipslotslocked` of `appearance.2da`).
+    pub is_locked: bool,
     /// What is in it.
     pub worn: Option<ItemView>,
     /// Whether the weapon in the other hand takes this one, too. The place then shows it in the dark (K1 0x006b9970).

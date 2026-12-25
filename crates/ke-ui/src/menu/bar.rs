@@ -1,9 +1,11 @@
 use ke_frame::Command;
 
-use super::{Abilities, Character, Equipment, Inventory, Journal, Map, Messages, Options};
-use crate::{Adjust, Look, Sound, Ui, keys};
+use super::people::People;
+use super::{Abilities, Character, Equipment, Inventory, Journal, Map, Messages, Options, PartySelection, foot};
+use crate::{Adjust, Both, Look, Sound, Ui, keys};
 
-/// A page of the menu, in the order of the buttons at the top.
+/// A page of the menu, in the order of the buttons at the top. In K2 the choice of companions has the place of the messages,
+/// to which a button of the journal leads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[expect(missing_docs, reason = "nothing to add")]
 pub enum Page {
@@ -24,19 +26,19 @@ struct Tab {
     /// The label under the button that shows the picture.
     picture: &'static str,
     /// What it is called, by its place in the table of all texts.
-    name: u32,
+    name: Both<u32>,
 }
 
-/// K1 0x00627980.
+/// K1 0x00627980, K2 0x00754ed0.
 const TABS: [Tab; 8] = [
-    Tab { page: Page::Equipment, button: "BTN_EQU", picture: "LBLH_EQU", name: 48219 },
-    Tab { page: Page::Inventory, button: "BTN_INV", picture: "LBLH_INV", name: 48220 },
-    Tab { page: Page::Character, button: "BTN_CHAR", picture: "LBLH_CHA", name: 48225 },
-    Tab { page: Page::Abilities, button: "BTN_ABI", picture: "LBLH_ABI", name: 48224 },
-    Tab { page: Page::Messages, button: "BTN_MSG", picture: "LBLH_MSG", name: 48223 },
-    Tab { page: Page::Journal, button: "BTN_JOU", picture: "LBLH_JOU", name: 48218 },
-    Tab { page: Page::Map, button: "BTN_MAP", picture: "LBLH_MAP", name: 48221 },
-    Tab { page: Page::Options, button: "BTN_OPT", picture: "LBLH_OPT", name: 48222 },
+    Tab { page: Page::Equipment, button: "BTN_EQU", picture: "LBLH_EQU", name: Both(48219, 31387) },
+    Tab { page: Page::Inventory, button: "BTN_INV", picture: "LBLH_INV", name: Both(48220, 48621) },
+    Tab { page: Page::Character, button: "BTN_CHAR", picture: "LBLH_CHA", name: Both(48225, 48782) },
+    Tab { page: Page::Abilities, button: "BTN_ABI", picture: "LBLH_ABI", name: Both(48224, 48623) },
+    Tab { page: Page::Messages, button: "BTN_MSG", picture: "LBLH_MSG", name: Both(48223, 48625) },
+    Tab { page: Page::Journal, button: "BTN_JOU", picture: "LBLH_JOU", name: Both(48218, 48627) },
+    Tab { page: Page::Map, button: "BTN_MAP", picture: "LBLH_MAP", name: Both(48221, 32181) },
+    Tab { page: Page::Options, button: "BTN_OPT", picture: "LBLH_OPT", name: Both(48222, 1584) },
 ];
 
 /// What the pages have in common: the bar, what lies behind them, and that the game waits.
@@ -65,7 +67,8 @@ impl Page {
             Self::Inventory => ui.open(Inventory::default()),
             Self::Character => ui.open(Character::default()),
             Self::Abilities => ui.open(Abilities::default()),
-            Self::Messages => ui.open(Messages),
+            Self::Messages if ui.of_game(Both(true, false)) => ui.open(Messages),
+            Self::Messages => ui.open(PartySelection::default()),
             Self::Journal => ui.open(Journal::default()),
             Self::Map => ui.open(Map::default()),
             Self::Options => ui.open(Options::default()),
@@ -109,13 +112,18 @@ pub(super) fn run(ui: &mut Ui, page: Page) -> bool {
     if let Some(next) = next {
         next.show(ui);
         ui.close();
-        true
-    } else if key == Some(page) {
-        close(ui);
-        true
-    } else {
-        false
+        return true;
     }
+    if key == Some(page) {
+        close(ui);
+        return true;
+    }
+    if ui.has("LBL_CHARNAME")
+        && let Some(leader) = People::default().person(ui)
+    {
+        foot::show(ui, leader);
+    }
+    false
 }
 
 /// Leads out of the menu when the player presses a button or the key for going back. Says whether he did.

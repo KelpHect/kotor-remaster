@@ -1,10 +1,11 @@
+use ke_formats::Game;
 use ke_frame::{PersonView, PowerView, SkillView};
 
 use super::people::{self, People};
 use super::{Page, bar, lessons};
 use crate::{AbilityState, About, Adjust, Learned, Look, Row, RowLook, Screen, Ui, color};
 
-/// Skills, powers and feats (K1 0x006adda0).
+/// Skills, powers and feats (K1 0x006adda0, K2 0x008a25c0).
 #[derive(Debug, Default)]
 pub struct Abilities {
     people: People,
@@ -68,7 +69,7 @@ fn show_skill(ui: &mut Ui, skill: SkillView) {
     show_numbers(ui, names, [skill.rank, skill.bonus, skill.rank + skill.bonus], skill.bonus);
 }
 
-/// K1 0x006acce0.
+/// K1 0x006acce0, K2 0x008a49d0.
 fn show_power(ui: &mut Ui, person: &PersonView, power: PowerView) {
     let [cost, adjustment, total] =
         [texts::BASE_COST, texts::ADJUSTMENT, texts::COST].map(|text| ui.string(text).to_string());
@@ -77,11 +78,22 @@ fn show_power(ui: &mut Ui, person: &PersonView, power: PowerView) {
         5 => None,
         _ => Some(texts::LIGHT_SIDE),
     };
-    // Without an adjustment the side isn't named.
-    let side = side.filter(|_| power.surcharge != 0).map(|side| ui.string(side));
+    // Without an adjustment the side isn't named, and K2 never does so.
+    let side = side.filter(|_| power.surcharge != 0 && ui.game() == Game::K1).map(|side| ui.string(side));
     let adjustment = side.map_or(adjustment.clone(), |side| format!("{side} {adjustment}"));
     let values = [power.cost, power.surcharge, power.cost + power.surcharge];
     show_numbers(ui, [cost, adjustment, total], values, -power.surcharge);
+    if power.is_secret {
+        for [_, number] in NUMBERS {
+            ui.text(number, "--");
+        }
+        ui.color("LBL_BONUSVAL", color::PLAIN);
+    }
+}
+
+/// What the player may know of a power.
+fn learned(power: &PowerView) -> Learned {
+    if power.is_secret { Learned::Secret } else { Learned::Power(power.power) }
 }
 
 fn uses_the_force(person: &PersonView) -> bool {
@@ -107,7 +119,7 @@ impl Abilities {
                 })
                 .collect(),
             Kind::Powers => {
-                let known = |view: &PowerView| (Learned::Power(view.power), AbilityState::Plain);
+                let known = |view: &PowerView| (learned(view), AbilityState::Plain);
                 person.powers.iter().map(|chain| ui.chain(chain.iter().map(known))).collect()
             }
             Kind::Feats => {
@@ -131,7 +143,7 @@ impl Abilities {
             Kind::Powers => {
                 let view = *person.powers.get(row)?.get(column)?;
                 show_power(ui, person, view);
-                Learned::Power(view.power)
+                learned(&view)
             }
             Kind::Feats => Learned::Feat(*person.feats.get(row)?.get(column)?),
         };
@@ -167,7 +179,7 @@ impl Screen for Abilities {
                 is_fresh = true;
             }
         }
-        if let Some(person) = self.people.person(&game.menu) {
+        if let Some(person) = self.people.person(ui) {
             let kind = Self::kind(ui, person);
             is_fresh |= self.shown.replace(kind) != Some(kind);
             if is_fresh {
@@ -184,7 +196,9 @@ impl Screen for Abilities {
             if let Some((tag, _)) = TABS.into_iter().find(|(_, tab)| *tab == kind) {
                 ui.color(tag, color::LIT);
             }
-            ui.picture("LBL_PORTRAIT", &person.portrait);
+            if ui.has("LBL_PORTRAIT") {
+                ui.picture("LBL_PORTRAIT", &person.portrait);
+            }
             let about = self.show_list(ui, person, kind, is_fresh);
             if kind == Kind::Feats || about.is_none() {
                 for tag in NUMBERS.as_flattened() {
@@ -193,7 +207,15 @@ impl Screen for Abilities {
                 ui.hide("LBL_INFOBG");
             }
             let (name, text) = about.map(|about| (about.name, about.description)).unwrap_or_default();
-            ui.description("LB_DESC", &*text);
+            // K2 has a larger box for feats, which have no numbers.
+            let (shown, other) =
+                if kind == Kind::Feats { ("LB_DESC_FEATS", "LB_DESC") } else { ("LB_DESC", "LB_DESC_FEATS") };
+            if ui.has("LB_DESC_FEATS") {
+                ui.description(shown, &*text);
+                ui.hide(other);
+            } else {
+                ui.description("LB_DESC", &*text);
+            }
             ui.text("LBL_NAME", name);
         }
         if !bar::run(ui, Page::Abilities) {

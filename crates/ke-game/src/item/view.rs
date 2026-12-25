@@ -202,6 +202,7 @@ fn place(world: &World, content: &Content, who: ObjectId, slot: Slot) -> Option<
     };
     Some(PlaceView {
         slot: slot as u8,
+        is_locked: false,
         worn: worn(slot).and_then(|id| view(world, content, id)),
         is_taken: right.is_some_and(|right| right.size == 4 || right.wield == Some(Wield::TwoHanded)),
         refusal,

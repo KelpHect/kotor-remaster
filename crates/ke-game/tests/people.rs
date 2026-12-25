@@ -49,7 +49,7 @@ fn a_page_shows_what_somebody_is_and_what_changes_it() {
     assert_eq!((before.experience, before.next_level, before.style), (6000, Some(3000), 4));
     assert_eq!((before.can_level_up, before.possible_level), (true, 4));
     assert_eq!(before.feats, [vec![1, 2], vec![4]]);
-    let power = |power, cost, surcharge| PowerView { power, cost, surcharge };
+    let power = |power, cost, surcharge| PowerView { power, cost, surcharge, is_secret: false };
     assert_eq!(before.powers, [vec![power(1, 10, 8), power(2, 25, 19)], vec![power(3, 15, 0)]]);
     let awareness = before.skills[Skill::Awareness as usize];
     assert_eq!((before.skills.len(), awareness), (8, SkillView { rank: 3, bonus: 0 }));

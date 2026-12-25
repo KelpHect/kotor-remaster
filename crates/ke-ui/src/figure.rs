@@ -9,12 +9,13 @@ use ke_frame::{FigureView, RaiseAxis, Stage, StageCamera, StageClip, StageModel,
 pub fn stage(figure: &FigureView, tag: &str, alignment: u8, clips: Vec<StageClip>, seconds: f32, turn: f32) -> Stage {
     let light = match alignment {
         0 => "evil".into(),
-        100.. => "good".into(),
+        // There is no clip for the last step before the brightest one, and the original takes that for both.
+        95.. => "good".into(),
         _ => format!("align{}", alignment / 5 + 1),
     };
     // Droids and Wookiees are seen from places of their own.
     let node = match tag {
-        "t3m4" => "camerahookt",
+        "t3m4" | "3cfd" => "camerahookt",
         "hk47" => "camerahookh",
         "zaalbar" => "camerahookz",
         _ => "camerahook",
@@ -47,7 +48,7 @@ pub fn body(figure: &FigureView, clips: Vec<StageClip>, turn: f32) -> StageModel
 /// The clip that shows an alignment in the way somebody stands (K1 0x006100f0).
 pub fn stance(tag: &str, alignment: u8, seconds: f32) -> StageClip {
     let name = match (tag, alignment) {
-        ("t3m4" | "hk47", _) => "pause1",
+        ("t3m4" | "3cfd" | "hk47", _) => "pause1",
         (_, 0..40) => "evil",
         (_, 40..60) => "neutral",
         _ => "good",

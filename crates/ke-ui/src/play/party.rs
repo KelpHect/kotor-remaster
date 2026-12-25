@@ -1,6 +1,7 @@
+use ke_formats::Game;
 use ke_frame::{Command, MemberMark, MemberView};
 
-use crate::{Extent, Spot, Ui};
+use crate::{Extent, Spot, Ui, color};
 
 /// The controls of a portrait.
 struct Portrait {
@@ -80,17 +81,42 @@ pub(super) fn show(ui: &mut Ui) -> Option<Pressed> {
 
 fn hide(ui: &mut Ui, portrait: &Portrait) {
     let Portrait { button, face, health, force, ground, level_up, debilitated, .. } = portrait;
-    for tag in [button, face, health, force, ground, debilitated].into_iter().chain(level_up) {
+    for tag in [button, face, health, force, ground, debilitated].into_iter() {
         ui.hide(tag);
     }
+    hide_level_up(ui, portrait);
+}
+
+/// Hides the sign that somebody can go up a level. Its ground is only in the layouts of K1.
+fn hide_level_up(ui: &mut Ui, portrait: &Portrait) {
+    for tag in portrait.level_up {
+        if ui.has(tag) {
+            ui.hide(tag);
+        }
+    }
+}
+
+/// Shows somebody with its bars and marks in the place of the leader, which the pages of K2 have, too (K2 0x00756b70).
+pub(crate) fn show_leader(ui: &mut Ui, member: &MemberView) {
+    show_face(ui, &PORTRAITS[0], member, true);
 }
 
 fn show_member(ui: &mut Ui, portrait: &Portrait, member: &MemberView, is_leader: bool) {
     let name = ui.words(&member.name);
     ui.name(portrait.button, name);
+    show_face(ui, portrait, member, is_leader);
+}
+
+fn show_face(ui: &mut Ui, portrait: &Portrait, member: &MemberView, is_leader: bool) {
     ui.picture(portrait.face, member.portrait.as_str());
     ui.progress(portrait.health, member.hit_points, member.max_hit_points);
-    ui.picture(portrait.health, if member.is_poisoned { "greenfill" } else { "redfill" });
+    // K1 has a picture for each, K2 a color (K2 0x0074f940).
+    match (ui.game(), member.is_poisoned) {
+        (Game::K1, true) => ui.picture(portrait.health, "greenfill"),
+        (Game::K1, false) => ui.picture(portrait.health, "redfill"),
+        (Game::K2, true) => ui.color(portrait.health, color::REFUSED),
+        (Game::K2, false) => ui.color(portrait.health, color::HEALING),
+    }
     // Whoever can't use the Force has an empty bar.
     ui.progress(portrait.force, member.force_points, member.max_force_points.max(1));
     let [health, force] = [HEALTH, FORCE].map(|name| ui.string(name));
@@ -100,7 +126,7 @@ fn show_member(ui: &mut Ui, portrait: &Portrait, member: &MemberView, is_leader:
     if member.mark == MemberMark::LevelUp {
         ui.pulse(portrait.level_up[1]);
     } else {
-        portrait.level_up.into_iter().for_each(|tag| ui.hide(tag));
+        hide_level_up(ui, portrait);
     }
     if member.mark != MemberMark::Debilitated {
         ui.hide(portrait.debilitated);

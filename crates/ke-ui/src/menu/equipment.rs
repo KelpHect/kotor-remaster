@@ -3,10 +3,10 @@ use std::mem;
 use ke_frame::{Command, Fit, HandView, ItemCommand, ItemView, MenuView, ObjectId, PersonView, PlaceView};
 
 use super::people::{self, People};
-use super::{Page, bar, lessons};
-use crate::{Adjust, ItemState, Look, Row, RowLook, Screen, Sound, Ui, color, item, keys};
+use super::{Page, bar, foot, lessons};
+use crate::{Adjust, Both, Frame, ItemState, Look, Row, RowLook, Screen, Sound, Ui, color, item, keys};
 
-/// What somebody wears and holds, and what else would fit (K1 0x006ba980).
+/// What somebody wears and holds, and what else would fit (K1 0x006ba980, K2 0x008a92d0).
 #[derive(Debug, Default)]
 pub struct Equipment {
     people: People,
@@ -14,6 +14,8 @@ pub struct Equipment {
     choice: Option<Choice>,
     /// Whether something has been chosen since the page opened.
     has_chosen: bool,
+    /// How long the button to swap the weapons rests.
+    rest: f32,
 }
 
 /// A choice under way. Whatever row is lit is worn at once, so that the page shows what it does, and going back restores
@@ -59,8 +61,11 @@ const HEAD: u8 = 0;
 const BODY: u8 = 1;
 const RIGHT_WEAPON: u8 = 4;
 const LEFT_WEAPON: u8 = 5;
+/// The other set of weapons, which only K2 has.
+const RIGHT_WEAPON_2: u8 = 18;
+const LEFT_WEAPON_2: u8 = 19;
 
-const PLACES: [Place; 9] = [
+const PLACES: [Place; 11] = [
     Place { slot: LEFT_WEAPON, tag: "WEAP_L", icon: "weap_l", names: [31378, 31378] },
     Place { slot: RIGHT_WEAPON, tag: "WEAP_R", icon: "weap_r", names: [31379, 31379] },
     Place { slot: HEAD, tag: "HEAD", icon: "head", names: [31375, 41810] },
@@ -70,11 +75,57 @@ const PLACES: [Place; 9] = [
     Place { slot: 3, tag: "HANDS", icon: "hands", names: [31383, 41811] },
     Place { slot: 9, tag: "IMPLANT", icon: "implant", names: [31388, 41811] },
     Place { slot: 10, tag: "BELT", icon: "belt", names: [31382, 41812] },
+    Place { slot: LEFT_WEAPON_2, tag: "WEAP_L2", icon: "weap_l", names: [31378, 31378] },
+    Place { slot: RIGHT_WEAPON_2, tag: "WEAP_R2", icon: "weap_r", names: [31379, 31379] },
 ];
+
+/// The places that the layout of the game has.
+fn places(ui: &Ui) -> &'static [Place] {
+    if ui.has(SWAP) { &PLACES } else { &PLACES[..9] }
+}
+
+/// The hands that belong to a hand: the right and the left one of its set of weapons.
+fn hands(slot: u8) -> [u8; 2] {
+    if slot >= RIGHT_WEAPON_2 { [RIGHT_WEAPON_2, LEFT_WEAPON_2] } else { [RIGHT_WEAPON, LEFT_WEAPON] }
+}
+
+/// The button of K2 that swaps the sets of weapons, and how long it rests after that (K2 0x008aed10).
+const SWAP: &str = "BTN_SWAPWEAPONS";
+const REST: f32 = 1.0;
+
+/// The buttons of K2 that lead to the others who are at home.
+const NEIGHBOURS: [(&str, isize); 2] = [("BTN_PREVNPC", -1), ("BTN_NEXTNPC", 1)];
+
+/// What is there only while the player looks at the places, besides these (K1 0x006b7680, K2 0x008acdd0).
+const AROUND: Both<&[&str]> = Both(
+    &["LBL_TXTBAR", "LBL_PORT_BORD", "LBL_PORTRAIT", "LBL_SLOTNAME"],
+    &[
+        "LBL_SLOTNAME",
+        "LBL_ATKL",
+        "LBL_ATKR",
+        "LBL_TOHITL",
+        "LBL_TOHITR",
+        "LBL_TOHIT",
+        "LBL_DAMAGE",
+        "LBL_BACK1",
+        "LBL_ATTACKMOD",
+        "LBL_DAMTEXT",
+        "LBL_DEF",
+        "LBL_DEF_TEXT",
+        "LBL_DEF_BACK",
+        SWAP,
+        "BTN_PREVNPC",
+        "BTN_NEXTNPC",
+    ],
+);
+
+/// What is there only while he chooses something.
+const CHOICE: Both<&[&str]> =
+    Both(&["LB_DESC", "BTN_EQUIP", "LBL_CANTEQUIP", "LBL_SELECTTITLE"], &["LB_DESC", "BTN_EQUIP", "LBL_CANTEQUIP"]);
 
 const LIST: &str = "LB_ITEMS";
 
-/// The numbers of a character, which make room for the reason why he can't wear something.
+/// The numbers of a character in K1, which make room for the reason why he can't wear something.
 const NUMBERS: [&str; 10] = [
     "LBL_ATKL",
     "LBL_ATKR",
@@ -97,6 +148,8 @@ mod texts {
     pub const NOTHING_FITS: u32 = 42345;
     pub const REFUSED: u32 = 38450;
     pub const UNPAIRED: u32 = 42271;
+    /// Only in K2.
+    pub const LOCKED: u32 = 125_554;
 }
 
 fn view(person: &PersonView, slot: u8) -> Option<&PlaceView> {
@@ -152,38 +205,45 @@ fn show_numbers(ui: &mut Ui, person: &PersonView) {
     show_hand(ui, ["LBL_ATKR", "LBL_TOHITR"], Some(&person.right_hand));
     show_hand(ui, ["LBL_ATKL", "LBL_TOHITL"], person.left_hand.as_ref());
     ui.text("LBL_DEF", person.defence.value.to_string());
-    people::show_points(ui, "LBL_VITALITY", person);
+    if ui.has("LBL_VITALITY") {
+        people::show_points(ui, "LBL_VITALITY", person);
+    }
 }
 
 /// Fills the places with what is in them.
 fn show_places(ui: &mut Ui, person: &PersonView) {
     let icon = |slot| view(person, slot)?.worn.as_ref().map(|item| item.icon.as_str());
-    for place in &PLACES {
+    for place in places(ui) {
         let label = format!("LBL_INV_{}", place.tag);
-        let is_taken = view(person, place.slot).is_some_and(|place| place.is_taken);
+        let place_view = view(person, place.slot);
+        let is_taken = place_view.is_some_and(|place| place.is_taken);
         match icon(place.slot) {
             Some(icon) => ui.picture(&label, icon),
             None if is_taken => {
-                ui.picture(&label, icon(RIGHT_WEAPON).unwrap_or_default());
+                ui.picture(&label, icon(hands(place.slot)[0]).unwrap_or_default());
                 ui.alpha(&label, 0.25);
             }
             None => ui.picture(&label, &format!("i{}{}", if person.is_droid { "d" } else { "" }, place.icon)),
         }
         let name = ui.string(place.names[usize::from(person.is_droid)]);
-        let worn = view(person, place.slot).and_then(|place| place.worn.as_ref()).map(|item| ui.words(&item.name));
+        let worn = place_view.and_then(|place| place.worn.as_ref()).map(|item| ui.words(&item.name));
         let spoken = worn.map_or_else(|| name.to_string(), |worn| format!("{name}: {worn}"));
-        ui.name(&format!("BTN_INV_{}", place.tag), spoken);
+        let button = format!("BTN_INV_{}", place.tag);
+        ui.name(&button, spoken);
+        if place_view.is_some_and(|place| place.is_locked) {
+            ui.frame(&button, Frame { plain: color::REFUSED, strength: 1.0, lit: color::LIT });
+        }
     }
-    ui.picture("LBL_PORTRAIT", &person.portrait);
+    if ui.has("LBL_PORTRAIT") {
+        ui.picture("LBL_PORTRAIT", &person.portrait);
+    }
 }
 
 impl Equipment {
     /// The page while the player looks at the places.
     fn look_around(&mut self, ui: &mut Ui, person: &PersonView) {
         let game = ui.game;
-        for tag in ["LB_DESC", "BTN_EQUIP", "LBL_SELECTTITLE", "LBL_CANTEQUIP"] {
-            ui.hide(tag);
-        }
+        ui.of_game(CHOICE).iter().for_each(|tag| ui.hide(tag));
         let close = ui.string(texts::CLOSE);
         ui.text("BTN_BACK", close);
         show_numbers(ui, person);
@@ -204,14 +264,41 @@ impl Equipment {
         show_rows(ui, &rows);
         ui.disable(LIST);
 
-        if PLACES.iter().any(|place| ui.pressed(&format!("BTN_INV_{}", place.tag))) {
+        if places(ui).iter().any(|place| ui.pressed(&format!("BTN_INV_{}", place.tag))) {
             self.begin(ui, person, place_view, rows);
+        }
+        if ui.has(SWAP) {
+            self.show_buttons_of_k2(ui, person);
         }
     }
 
-    /// Opens the list for a place, or says why not (K1 0x006b8eb0).
+    /// At home K2 leads to everybody who is there, and elsewhere it lets the leader swap his weapons (K2 0x008abb30, 0x008aaea0,
+    /// 0x008ab060).
+    fn show_buttons_of_k2(&mut self, ui: &mut Ui, person: &PersonView) {
+        self.rest = (self.rest - ui.seconds).max(0.0);
+        if ui.game.menu.is_home {
+            ui.hide(SWAP);
+            for (button, step) in NEIGHBOURS {
+                if ui.pressed(button) {
+                    self.people.step(ui, step);
+                }
+            }
+            return;
+        }
+        NEIGHBOURS.iter().for_each(|(button, _)| ui.hide(button));
+        if ui.pressed(SWAP) {
+            ui.command(Command::Item(ItemCommand::SwapWeapons(person.object)));
+            self.rest = REST;
+        }
+        if self.rest > 0.0 {
+            ui.disable(SWAP);
+        }
+    }
+
+    /// Opens the list for a place, or says why not (K1 0x006b8eb0, K2 0x008abe70).
     fn begin(&mut self, ui: &mut Ui, person: &PersonView, place: &PlaceView, rows: Vec<ListRow>) {
-        let refusal = place.refusal.or_else(|| (rows.len() == 1).then_some(texts::NOTHING_FITS));
+        let locked = place.is_locked.then_some(texts::LOCKED);
+        let refusal = locked.or(place.refusal).or_else(|| (rows.len() == 1).then_some(texts::NOTHING_FITS));
         if let Some(refusal) = refusal {
             let refusal = ui.string(refusal);
             return ui.tell(refusal);
@@ -224,7 +311,7 @@ impl Equipment {
             slot: place.slot,
             person: person.object,
             before: place.worn.clone(),
-            left: view(person, LEFT_WEAPON).and_then(|place| place.worn.clone()),
+            left: view(person, hands(place.slot)[1]).and_then(|place| place.worn.clone()),
             rows,
             lit: row,
             tried: row,
@@ -235,18 +322,18 @@ impl Equipment {
 
     /// The page while the player chooses from the list. Returns the choice as long as it goes on.
     fn choose(&mut self, ui: &mut Ui, mut choice: Choice, person: &PersonView) -> Option<Choice> {
-        for place in &PLACES {
+        for place in places(ui) {
             ui.hide(&format!("BTN_INV_{}", place.tag));
             ui.hide(&format!("LBL_INV_{}", place.tag));
         }
-        for tag in ["LBL_TXTBAR", "LBL_PORT_BORD", "LBL_PORTRAIT", "LBL_SLOTNAME"] {
-            ui.hide(tag);
-        }
-        people::hide(ui);
+        show_numbers(ui, person);
+        ui.of_game(AROUND).iter().for_each(|tag| ui.hide(tag));
         let [cancel, title] = [texts::CANCEL, texts::CHOOSE].map(|text| ui.string(text));
         ui.text("BTN_BACK", cancel);
-        ui.text("LBL_SELECTTITLE", title);
-        show_numbers(ui, person);
+        if ui.has("LBL_SELECTTITLE") {
+            people::hide(ui);
+            ui.text("LBL_SELECTTITLE", title);
+        }
 
         let is_pressed = show_rows(ui, &choice.rows).is_some();
         let chosen = ui.chosen(LIST).unwrap_or(0).min(choice.rows.len() - 1);
@@ -265,8 +352,8 @@ impl Equipment {
         };
         match refusal {
             Some(refusal) => {
-                for tag in NUMBERS {
-                    ui.hide(tag);
+                if ui.of_game(Both(true, false)) {
+                    NUMBERS.iter().for_each(|tag| ui.hide(tag));
                 }
                 let refusal = ui.string(refusal);
                 ui.text("LBL_CANTEQUIP", refusal);
@@ -334,7 +421,8 @@ impl Choice {
         let worn = |slot| view(person, slot)?.worn.as_ref();
         let Some(item) = item else {
             ui.play(Sound::DROP);
-            if let Some(left) = worn(LEFT_WEAPON).filter(|_| self.slot == RIGHT_WEAPON) {
+            let [right, left] = hands(self.slot);
+            if let Some(left) = worn(left).filter(|_| self.slot == right) {
                 ui.command(Command::Item(ItemCommand::TakeOff { creature, item: left.object }));
                 self.has_left_off = true;
             }
@@ -347,7 +435,7 @@ impl Choice {
         if let Some(item) = find(menu, person, item) {
             ui.command(Command::Item(ItemCommand::PutOn { creature, item: item.object, slot: Some(self.slot) }));
         }
-        if self.slot == RIGHT_WEAPON && needs_both_hands(ui, item) {
+        if self.slot == hands(self.slot)[0] && needs_both_hands(ui, item) {
             self.has_left_off = self.left.is_some();
         } else {
             self.give_left_back(ui, menu, person);
@@ -357,8 +445,8 @@ impl Choice {
     fn give_left_back(&mut self, ui: &mut Ui, menu: &MenuView, person: &PersonView) {
         let left = self.left.as_ref().filter(|_| mem::take(&mut self.has_left_off));
         if let Some(left) = left.and_then(|left| find(menu, person, left)) {
-            let (creature, item) = (person.object, left.object);
-            ui.command(Command::Item(ItemCommand::PutOn { creature, item, slot: Some(LEFT_WEAPON) }));
+            let (creature, item, slot) = (person.object, left.object, Some(hands(self.slot)[1]));
+            ui.command(Command::Item(ItemCommand::PutOn { creature, item, slot }));
         }
     }
 
@@ -390,7 +478,12 @@ impl Choice {
 
 impl Screen for Equipment {
     fn look(&self) -> Look {
-        Look { first: "BTN_INV_BODY", fleeting: &["BTN_EQUIP", "BTN_BACK"], takes_tab: true, ..bar::look("equip") }
+        Look {
+            first: "BTN_INV_BODY",
+            fleeting: &["BTN_EQUIP", "BTN_BACK", SWAP, "BTN_PREVNPC", "BTN_NEXTNPC"],
+            takes_tab: true,
+            ..bar::look("equip")
+        }
     }
 
     fn adjust(&self, layout: &mut Adjust) {
@@ -402,21 +495,30 @@ impl Screen for Equipment {
         if bar::run(ui, Page::Equipment) {
             return;
         }
-        let game = ui.game;
-        let Some(person) = self.people.person(&game.menu) else {
+        let is_home = ui.game.menu.is_home;
+        let Some(person) = self.people.person(ui) else {
             bar::leave(ui, "BTN_BACK");
             return;
         };
+        if ui.has(SWAP) {
+            foot::show(ui, person);
+        }
         if let Some(choice) = self.choice.take() {
             self.choice = self.choose(ui, choice, person);
         } else {
             self.look_around(ui, person);
             if self.choice.is_none() {
-                self.people.choose(ui);
+                let is_key = ui.action(keys::CHANGE_LEADER) && !ui.is_shift_down;
+                if ui.has(SWAP) && is_home && is_key {
+                    // K2 0x008aed10.
+                    self.people.step(ui, 1);
+                } else {
+                    self.people.choose(ui);
+                }
                 bar::leave(ui, "BTN_BACK");
             }
         }
-        if !game.menu.is_home && self.has_chosen {
+        if ui.of_game(Both(true, false)) && !is_home && self.has_chosen {
             // K1 0x006b5b60 hides the arrows with the list and never shows them again.
             ui.hide("BTN_CHARLEFT");
             ui.hide("BTN_CHARRIGHT");

@@ -6,6 +6,7 @@ mod abilities;
 mod bar;
 mod character;
 mod equipment;
+mod foot;
 mod habits;
 mod inventory;
 mod journal;

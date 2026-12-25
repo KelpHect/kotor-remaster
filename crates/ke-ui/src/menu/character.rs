@@ -1,3 +1,4 @@
+use ke_formats::Game;
 use ke_frame::{Command, NumberView, PartyCommand, PersonView};
 
 use super::people::{self, People};
@@ -5,7 +6,7 @@ use super::{Page, Style, bar};
 use crate::creation::follow_levels;
 use crate::{Adjust, Answer, Color, Look, Screen, Ui, color, figure};
 
-/// The character sheet (K1 0x006b0e40).
+/// The character sheet (K1 0x006b0e40, K2 0x0084c3a0).
 #[derive(Debug, Default)]
 pub struct Character {
     people: People,
@@ -30,6 +31,10 @@ const TURN_SECONDS: f32 = 0.1;
 const ASK_LEVEL_UP: u32 = 36811;
 const DARK_SIDE: u32 = 41890;
 
+/// What the classes of K2 get for an extreme alignment, by the places of the texts that say so: more strength for guardians
+/// and what becomes of them, more wisdom for consulars, more constitution for sentinels.
+const MASTERIES: [([u8; 3], u32); 3] = [([3, 11, 14], 114_161), ([4, 12, 15], 114_163), ([5, 13, 16], 114_162)];
+
 /// The color of a number that something changes (K1 0x006aecd0).
 fn color(change: i32) -> Color {
     match change {
@@ -44,8 +49,8 @@ fn show(ui: &mut Ui, tag: &str, number: NumberView) {
     ui.color(tag, color(number.change));
 }
 
-/// Fills the sheet (K1 0x006afda0).
-fn show_person(ui: &mut Ui, person: &PersonView) {
+/// Who this is, and which effects are at work (K1 0x006afda0).
+fn show_head(ui: &mut Ui, person: &PersonView) {
     let name = ui.words(&person.name);
     ui.text("LBL_NAME", name);
     let classes = ui.table("classes");
@@ -59,6 +64,41 @@ fn show_person(ui: &mut Ui, person: &PersonView) {
         });
         ui.text(&format!("LBL_CLASS{number}"), name.unwrap_or_default());
         ui.text(&format!("LBL_LEVEL{number}"), line.map(|line| line.level.to_string()).unwrap_or_default());
+    }
+    let table = ui.table("effecticon");
+    for number in 1..=10 {
+        let tag = format!("LBL_GOOD{number}");
+        let icon = person.effects.get(number - 1).and_then(|effect| {
+            let table = table.as_ref()?;
+            table.text((*effect).into(), table.column("iconresref"))
+        });
+        match icon {
+            Some(icon) => ui.picture(&tag, icon),
+            None => ui.hide(&tag),
+        }
+    }
+    if person.effects.len() <= 10 {
+        ui.hide("LBL_MORE");
+    }
+}
+
+/// What the alignment gives the class.
+fn show_mastery(ui: &mut Ui, person: &PersonView) {
+    let class = person.classes.last().filter(|_| person.mastery).map(|line| line.class);
+    match MASTERIES.iter().find(|(classes, _)| class.is_some_and(|class| classes.contains(&class))) {
+        Some((_, text)) => {
+            let text = ui.string(*text);
+            ui.text("LBL_FORCEMASTERY", text);
+        }
+        None => ui.hide("LBL_FORCEMASTERY"),
+    }
+}
+
+/// Fills the sheet (K1 0x006afda0, K2 0x0084e6f0). Name and classes stand elsewhere in K2.
+fn show_person(ui: &mut Ui, person: &PersonView) {
+    match ui.game() {
+        Game::K1 => show_head(ui, person),
+        Game::K2 => show_mastery(ui, person),
     }
 
     ui.text("LBL_VITALITY_STAT", format!("{}/{}", person.hit_points.value, person.max_hit_points));
@@ -91,16 +131,6 @@ fn show_person(ui: &mut Ui, person: &PersonView) {
             ui.hide("LBL_NEEDED_XP");
             ui.hide("LBL_NEXT_LEVEL");
         }
-    }
-    for number in 1..=10 {
-        let tag = format!("LBL_GOOD{number}");
-        match person.effects.get(number - 1) {
-            Some(icon) => ui.picture(&tag, icon.as_str()),
-            None => ui.hide(&tag),
-        }
-    }
-    if person.effects.len() <= 10 {
-        ui.hide("LBL_MORE");
     }
     // The light side is at the top.
     ui.slider("SLD_ALIGN", 100 - i32::from(person.alignment));
@@ -174,11 +204,11 @@ impl Screen for Character {
         let game = ui.game;
         follow_levels(ui);
         self.people.choose(ui);
-        if let Some(person) = self.people.person(&game.menu) {
+        if let Some(person) = self.people.person(ui) {
             show_person(ui, person);
             self.show_figure(ui, person);
             // Only the leader goes up, so not somebody who is only looked at (K1 0x006afda0).
-            let is_leader = game.menu.people.first().is_some_and(|leader| leader.object == person.object);
+            let is_leader = People::default().person(ui).is_some_and(|leader| leader.object == person.object);
             if person.can_level_up && is_leader {
                 Self::level_up_by_itself(ui, person);
                 if ui.pressed("BTN_LEVELUP") {
@@ -189,7 +219,9 @@ impl Screen for Character {
                 ui.hide("BTN_LEVELUP");
             }
         }
-        if let (true, Some(leader)) = (ui.pressed("BTN_SCRIPTS"), game.menu.people.first()) {
+        if ui.has("BTN_SCRIPTS")
+            && let (true, Some(leader)) = (ui.pressed("BTN_SCRIPTS"), game.menu.people.first())
+        {
             ui.open(Style::new(leader));
         }
         if !bar::run(ui, Page::Character) {

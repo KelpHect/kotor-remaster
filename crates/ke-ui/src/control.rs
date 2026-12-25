@@ -344,11 +344,10 @@ impl Control {
                     bar.width = part(inside.width);
                     bar.left += if progress.from_left { 0 } else { inside.width - bar.width };
                 }
-                if let Some(fill) = self.wish.fill {
-                    Border { fill, ..progress.bar.clone() }.draw(canvas, bar, alpha, pulse);
-                } else {
-                    progress.bar.draw(canvas, bar, alpha, pulse);
-                }
+                let look = &progress.bar;
+                let fill = self.wish.fill.unwrap_or(look.fill);
+                let color = self.wish.color.unwrap_or(look.color);
+                Border { fill, color, ..look.clone() }.draw(canvas, bar, alpha, pulse);
             }
             Kind::List(list) => {
                 list.list.draw(canvas, pulse);

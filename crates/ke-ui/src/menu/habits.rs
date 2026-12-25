@@ -9,6 +9,6 @@ pub(crate) struct Habits {
     pub abilities: usize,
     /// Whether the journal shows the quests that have ended (+0xbc4).
     pub ended_quests: bool,
-    /// Whether the messages are those of the game instead of the conversations (+0xbc8).
-    pub notices: bool,
+    /// Which messages are shown: 0 for the conversations and 1 for those of the game (+0xbc8). K2 has more (+0xfc8).
+    pub messages: usize,
 }

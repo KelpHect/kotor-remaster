@@ -123,7 +123,8 @@ fn powers(creature: &Creature<'_>) -> Vec<Vec<PowerView>> {
     let Creature { rules, sheet, .. } = *creature;
     let view = |id| {
         let power = rules.power(id)?;
-        Some(PowerView { power: id.0, cost: power.cost.into(), surcharge: creature.shown_surcharge(power) })
+        let surcharge = creature.shown_surcharge(power);
+        Some(PowerView { power: id.0, cost: power.cost.into(), surcharge, is_secret: false })
     };
     let chains = rules.power_chains(|power| sheet.knows(power));
     chains.into_iter().map(|chain| chain.into_iter().filter_map(view).collect()).collect()

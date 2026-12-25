@@ -239,8 +239,9 @@ fn has_icon(content: &Content, row: i32) -> bool {
     table.text(row, table.column("IconResRef")).is_some() && table.int(row, table.column("Priority")).is_some()
 }
 
-/// The pictures of the effects on a creature: by rank, and then in the order in which they came (K1 0x004e4790).
-pub(crate) fn icons(object: &Object, content: &Content) -> Vec<ResRef> {
+/// The effects on a creature that have a picture, as rows of `effecticon.2da`: by rank, and then in the order in which they
+/// came (K1 0x004e4790).
+pub(crate) fn icons(object: &Object, content: &Content) -> Vec<u16> {
     let Some(table) = content.table("effecticon") else { return Vec::new() };
     let mut rows: Vec<(i32, usize)> = Vec::new();
     for effect in object.effects.of(Kind::Icon) {
@@ -251,7 +252,8 @@ pub(crate) fn icons(object: &Object, content: &Content) -> Vec<ResRef> {
         }
     }
     rows.sort_by_key(|(rank, _)| *rank);
-    rows.into_iter().filter_map(|(_, row)| ResRef::new(table.text(row, table.column("IconResRef"))?)).collect()
+    let has_picture = |row: &usize| table.text(*row, table.column("IconResRef")).is_some();
+    rows.into_iter().map(|(_, row)| row).filter(has_picture).filter_map(|row| u16::try_from(row).ok()).collect()
 }
 
 /// What a portrait says about the effects on a creature: how many of them help and how many hinder. All with the same icon

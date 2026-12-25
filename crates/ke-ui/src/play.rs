@@ -19,6 +19,7 @@ mod way_out;
 
 use ke_math::Vec3;
 
+pub(crate) use party::show_leader;
 pub use playing::Playing;
 
 use crate::{Extent, Spot, Ui};

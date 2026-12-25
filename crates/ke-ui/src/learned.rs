@@ -11,7 +11,13 @@ pub enum Learned {
     Feat(u16),
     /// A row of `spells.2da`.
     Power(u16),
+    /// A power of K2 that nobody has told the player of, but that there is one (K2 0x0089af30, 0x008a49d0).
+    Secret,
 }
+
+/// What is said about a secret, by the places in the table of all texts, and its picture.
+const SECRET: [u32; 2] = [125_555, 125_556];
+const SECRET_ICON: &str = "ip_secret";
 
 /// What the tables say about something [`Learned`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +37,10 @@ impl Ui<'_> {
             Learned::Skill(row) => ("skills", row, ["name", "description", "icon"]),
             Learned::Feat(row) => ("feat", row, ["name", "description", "icon"]),
             Learned::Power(row) => ("spells", row, ["name", "spelldesc", "iconresref"]),
+            Learned::Secret => {
+                let [name, description] = SECRET.map(|text| self.string(text));
+                return About { name, description, icon: SECRET_ICON.into() };
+            }
         };
         let table = self.table(table);
         let [name, description] = [columns[0], columns[1]].map(|column| {

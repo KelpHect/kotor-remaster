@@ -93,6 +93,11 @@ pub struct Adjust<'a> {
 }
 
 impl Adjust<'_> {
+    /// Which game this is. Most screens need only [`Adjust::of_game`].
+    pub fn game(&self) -> Game {
+        self.library.game
+    }
+
     /// The one of two things that belongs to the game.
     pub fn of_game<T>(&self, both: Both<T>) -> T {
         both.of(self.library.game)
@@ -690,6 +695,15 @@ impl Ui<'_> {
         }
     }
 
+    /// Shows a button as one that has nothing to do now, although it answers the player: it may say why (such as K1 0x006b4bb0,
+    /// K2 0x008a7350).
+    pub fn dim(&mut self, tag: &str) {
+        self.color(tag, color::OFF);
+        if self.library.game == Game::K2 {
+            self.frame(tag, Frame { plain: color::DISABLED, strength: 1.0, lit: color::LIT });
+        }
+    }
+
     /// Puts a control somewhere else.
     pub fn place(&mut self, tag: &str, place: Extent) {
         if let Some(wish) = self.wish(tag) {
@@ -705,16 +719,19 @@ impl Ui<'_> {
     }
 
     /// Lets a control keep the shape that the layout made for it, in the middle of its place, on a display to which the
-    /// layouts of K2 are stretched. Small controls do so by themselves.
-    pub fn keep_shape(&mut self, tag: &str) {
-        let Some(control) = self.control(tag).filter(|_| self.scale != 1.0) else { return };
-        let (home, shape) = (self.panel.controls[control].home, self.panel.controls[control].shape);
+    /// layouts of K2 are stretched. Small controls do so by themselves. Returns where it is then.
+    pub fn keep_shape(&mut self, tag: &str) -> Extent {
+        let home = self.home(tag);
+        let Some(control) = self.control(tag).filter(|_| self.scale != 1.0) else { return home };
+        let shape = self.panel.controls[control].shape;
         let vector = |[x, y]: [i32; 2]| Vec2::new(x as f32, y as f32);
         let by = vector([home.width, home.height]) / vector(shape);
         let size = vector(shape) * by.x.min(by.y);
         let (width, height) = (size.x.round() as i32, size.y.round() as i32);
         let (left, top) = (home.left + (home.width - width) / 2, home.top + (home.height - height) / 2);
-        self.place(tag, Extent::new(left, top, width, height));
+        let place = Extent::new(left, top, width, height);
+        self.place(tag, place);
+        place
     }
 
     /// Gives a control another text.
@@ -727,6 +744,11 @@ impl Ui<'_> {
     /// An entry of the table of all texts, by its place there. A text that the games have in different places has two.
     pub fn string(&mut self, text: impl Into<Both<u32>>) -> Arc<str> {
         self.library.text(text.into().of(self.library.game))
+    }
+
+    /// Which game this is. Most screens need only [`Ui::of_game`] and [`Ui::has`].
+    pub fn game(&self) -> Game {
+        self.library.game
     }
 
     /// The one of two things that belongs to the game.
@@ -756,7 +778,7 @@ impl Ui<'_> {
         self.library.table(name)
     }
 
-    /// Gives the text of a control another color.
+    /// Gives the text of a control, or what a bar is filled with, another color.
     pub fn color(&mut self, tag: &str, color: impl Into<Color>) {
         if let Some(wish) = self.wish(tag) {
             wish.color = Some(color.into());
