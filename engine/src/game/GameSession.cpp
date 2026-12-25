@@ -6481,6 +6481,15 @@ void GameSession::onCreatureKilled(std::size_t index, std::uint32_t killer)
         xpFloatObject_ = 0xFFFFFFFFu;
     }
     api.raiseHook(object, "Death", {{"lastKiller", killer}});
+    if (entity.partyAvatar) {
+        partyMemberDied(object);
+    }
+}
+
+void GameSession::partyMemberDied(std::uint32_t object)
+{
+    sim_->lastPlayerDied = object;
+    ScriptApi{*this}.raiseHook(sim_->moduleObject, "Mod_OnPlrDeath");
 }
 
 void GameSession::updateCombat(float dt)
@@ -7512,8 +7521,8 @@ std::optional<std::vector<script::Value>> GameSession::action(
     case 260: // GetLastClosedBy
         return objectCells(runtime_ != nullptr ? runtime_->contextObject("lastClosedBy")
                                                : script::kObjectInvalid);
-    case 291: // GetLastPlayerDied
-        return objectCells(playerDead_ ? world.pc : script::kObjectInvalid);
+    case 291: // GetLastPlayerDied: the module's +0x16c, set with the event for Mod_OnPlrDeath.
+        return objectCells(sim_->lastPlayerDied);
     case 326: // GetClickingObject
         return objectCells(runtime_ != nullptr ? runtime_->contextObject("clicking")
                                                : script::kObjectInvalid);
@@ -7529,8 +7538,8 @@ std::optional<std::vector<script::Value>> GameSession::action(
     case 376: // GetLastOpenedBy
         return objectCells(runtime_ != nullptr ? runtime_->contextObject("lastOpenedBy")
                                                : script::kObjectInvalid);
-    case 410: // GetLastPlayerDying
-        return objectCells(playerDead_ ? world.pc : script::kObjectInvalid);
+    case 410: // GetLastPlayerDying: nobody is ever dying, see partyMemberDied.
+        return objectCells(script::kObjectInvalid);
     case 419: // GetLastRespawnButtonPresser
         return objectCells(script::kObjectInvalid);
     case 437: // GetLastKiller

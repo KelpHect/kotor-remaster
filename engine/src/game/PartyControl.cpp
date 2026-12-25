@@ -1008,6 +1008,39 @@ int runCompanionFamilyTest(GameSession& game)
         }
     }
 
+    // ---- the module's death hook: for each member that goes down, and never the one for a dying member -----------------
+    {
+        const auto text = [&](const char* name) {
+            return game.scriptWorld().getGlobal(name, script::ValueType::String).text;
+        };
+        const auto probe = [&](const char* resref, const char* global) {
+            game.declareGlobalForTest(global);
+            game.scriptWorld().setGlobal(global, script::Value::makeString(""));
+            // SetGlobalString(global, ObjectToString(GetLastPlayerDied()))
+            game.addScriptForTest(
+                resref, ProbeScript().action(291, 0).action(272, 1).constString(global).action(160, 2).bytes());
+        };
+        probe("cc_died", "CC_DIED");
+        probe("cc_dying", "CC_DYING");
+        game.scene().scripts["Mod_OnPlrDeath"] = "cc_died";
+        game.scene().scripts["Mod_OnPlrDying"] = "cc_dying";
+        const auto tells = [&](std::uint32_t member) {
+            game.scriptWorld().setGlobal("CC_DIED", script::Value::makeString(""));
+            killCreature(api, member, script::kObjectInvalid);
+            step(game, 3);
+            resurrectCreature(api, member);
+            const auto id = run(272, {O(member)});
+            return !id.empty() && !id[0].text.empty() && text("CC_DIED") == id[0].text;
+        };
+        check(tells(bastila), "a_companion_going_down_runs_the_death_hook");
+        api.actor(pc).combat.min1Hp = false; // The Endar Spire's scripts keep the player at one hit point.
+        check(tells(pc), "the_player_going_down_runs_the_death_hook");
+        check(text("CC_DYING").empty(), "nobody_is_ever_dying");
+        game.scene().scripts.erase("Mod_OnPlrDeath");
+        game.scene().scripts.erase("Mod_OnPlrDying");
+        step(game, 30);
+    }
+
     // ---- death: control moves to a living member, a dead member is not selectable ----------------------
     {
         check(game.selectLeaderNpc(kNpcBastila), "select_bastila");

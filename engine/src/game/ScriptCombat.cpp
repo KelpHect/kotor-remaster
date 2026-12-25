@@ -1371,8 +1371,7 @@ struct CombatOps {
         s.logEvent("player defeated");
         api().clearQueue(s.scriptWorld_.pc);
         leaveCombat(s.scriptWorld_.pc);
-        s.runSceneHook("Mod_OnPlrDying", s.scriptWorld_.pc);
-        s.runSceneHook("Mod_OnPlrDeath", s.scriptWorld_.pc);
+        s.partyMemberDied(s.scriptWorld_.pc);
     }
 
     void kill(std::uint32_t object, std::uint32_t killer)

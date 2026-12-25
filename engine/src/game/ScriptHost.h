@@ -797,6 +797,7 @@ struct WorldSim {
     std::map<std::uint32_t, script::GameObject> carried;
     std::uint32_t areaObject = script::kObjectInvalid;
     std::uint32_t moduleObject = script::kObjectInvalid;
+    std::uint32_t lastPlayerDied = script::kObjectInvalid; // GetLastPlayerDied.
     std::size_t baseEntityCount = 0;
     std::shared_ptr<const std::vector<std::uint8_t>> baseGit;
     std::vector<double> heartbeatDue;

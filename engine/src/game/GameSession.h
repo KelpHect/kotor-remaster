@@ -955,6 +955,10 @@ public:
     // is idempotent: one ScriptDeath, one XP award.
     void damageEntity(std::size_t index, std::int32_t amount, std::uint32_t attacker);
     void onCreatureKilled(std::size_t index, std::uint32_t killer);
+    // 004e0ac0 tells the module about each member of the party that goes down (004ef890), after the member's own OnDeath: it
+    // runs Mod_OnPlrDeath (004c5120). Mod_OnPlrDying never runs: 004dfa40 tells it only of somebody who is dying, and the
+    // test for that, 0063e7f0, always says no.
+    void partyMemberDied(std::uint32_t object);
     // Runs an event pass now (a tick does this too).
     void flushScriptEvents();
     // Snapshot of the module with this name, or null if never left.

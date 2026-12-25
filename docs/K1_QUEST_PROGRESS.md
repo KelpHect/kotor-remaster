@@ -116,7 +116,7 @@ Engine checkpoints carry a new Scoundrel from the Bek base to `tar_m10aa`, in se
 * Before the guards, take the fourth level and three medpacs from `ChewdHmn` at (271.31, 311.70), use a frag grenade on `tar05_vulkar` and heal at 75%. The elevator then enters `tar_m10aa`.
 * In the base, with the player leading, (193, 140), (181, 135) and (177, 135) reach two metal boxes with a medpac, a spike and parts. With Mission leading, the approach crosses back into the sewer.
 
-The post-rancor guard fight reports two missing scripts after the player goes down. Both sewer modules name `nw_o0_dying` in `Mod_OnPlrDying` and `nw_o0_death` in `Mod_OnPlrDeath`; the two names occur together in 17 Taris module IFOs, and neither resource is in the installed 25,836-entry KEY index, Taris RIMs or Override directory. How the original game handles this is not established.
+The post-rancor guard fight reports two missing scripts after the player goes down. Both sewer modules name `nw_o0_dying` in `Mod_OnPlrDying` and `nw_o0_death` in `Mod_OnPlrDeath`; the two names occur together in 17 Taris module IFOs, and neither resource is in the installed 25,836-entry KEY index, Taris RIMs or Override directory. The original asks for the first only: `Mod_OnPlrDying` never runs, because its event goes to somebody who is dying (004dfa40) and the test for that always says no (0063e7f0). `Mod_OnPlrDeath` runs for each member of the party that goes down (004e0ac0, 004ef890), companions too, after the member's own OnDeath script.
 
 ### Vulkar security controls
 
