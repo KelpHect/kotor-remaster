@@ -36,7 +36,7 @@ fn main() -> ExitCode {
     crash::watch_panics();
     let attended = options.is_attended();
     let run = panic::catch_unwind(|| match options.serve {
-        true => Ok(tools::serve()?),
+        true => Ok(tools::serve(options.tools.as_deref())?),
         false => Program::open(options).and_then(Program::run),
     });
     match run.unwrap_or(Err(Failure::Panic)) {

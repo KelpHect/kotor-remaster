@@ -18,7 +18,7 @@ pub struct Options {
     pub validate: bool,
     /// Fail in the last frame, or in the first when there is no last one, to see what happens then.
     pub fail: Option<Fault>,
-    /// Run without a window and take commands from standard input.
+    /// Run without a window and only take commands: from standard input, or from those who ask for the label of `tools`.
     pub serve: bool,
     /// Take commands from other programs of the same user, who ask for this label.
     pub tools: Option<String>,
@@ -42,7 +42,8 @@ usage: ke-engine [options]
 For tools:
   --tools        let the program ke of the same Windows user give commands: `ke --running describe`
   --tools=LABEL  the same under another name than engine, when several engines run
-  --serve        run without a window for the program ke, which starts the engine so by itself
+  --serve        run without a window. The program ke starts the engine so by itself. With --tools it runs until
+                 `ke --running quit`, and keeps an open game between calls
 
 For tests and measurements:
   --frames N     end after N frames

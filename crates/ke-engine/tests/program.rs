@@ -9,6 +9,8 @@ use std::{env, fs, thread};
 use ke_reflect::json::AnyJson;
 use ke_tools::{Engine, Request, Response};
 
+const PROGRAM: &str = env!("CARGO_BIN_EXE_ke-engine");
+
 /// An empty folder that is deleted at the end.
 struct Folder(PathBuf);
 
@@ -109,42 +111,91 @@ fn a_panic_ends_the_program_with_a_report() {
     }
 }
 
-/// Asks for the version and gives the answer as text.
-fn version(engine: &mut Engine) -> String {
-    let request = Request { command: "version".to_owned(), arguments: AnyJson::default(), time_limit: 20.0 };
-    match engine.call(&request) {
+/// Gives a command and returns its answer.
+fn ask(engine: &mut Engine, command: &str, arguments: &str) -> String {
+    let arguments = AnyJson::new(arguments).expect("valid JSON");
+    match engine.call(&Request { command: command.to_owned(), arguments, time_limit: 60.0 }) {
         Response::Answer(answer) => answer.to_string(),
-        Response::Failure(failure) => panic!("{failure}"),
+        Response::Failure(failure) => panic!("{command}: {failure}"),
+    }
+}
+
+/// Connects to a program that is just starting.
+fn connect(label: &str) -> Engine {
+    let started = Instant::now();
+    loop {
+        match Engine::connect(label) {
+            Ok(engine) => return engine,
+            Err(failure) => assert!(started.elapsed() < Duration::from_secs(30), "{failure}"),
+        }
+        thread::sleep(Duration::from_millis(20));
     }
 }
 
 #[test]
 fn it_answers_the_program_that_started_it_without_a_window() {
-    let program = OsStr::new(env!("CARGO_BIN_EXE_ke-engine"));
-    let mut engine = Engine::start(program, &["--serve"]).expect("the program starts");
-    let answer = version(&mut engine);
+    let mut engine = Engine::start(OsStr::new(PROGRAM), &["--serve"]).expect("the program starts");
+    let answer = ask(&mut engine, "version", "{}");
     assert!(answer.starts_with(r#"{"name": "ke-engine", "version": ""#), "{answer}");
+    let world = ask(&mut engine, "read", r#"{"target": "world", "path": "objects.all"}"#);
+    assert_eq!(world, r#"{"value": {}}"#, "no game is open");
 }
 
 #[test]
 fn tools_reach_a_program_that_was_started_for_them() {
     let data = Folder::new("tools");
-    let label = format!("test-{}", std::process::id());
-    let start = |options: &[&str]| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ke-engine"));
-        command.args(["--software", "--hidden"]).args(options).env("LOCALAPPDATA", &data.0).stderr(Stdio::null());
-        command.spawn().expect("the program starts")
-    };
-    let mut program = start(&[&format!("--tools={label}")]);
-    let started = Instant::now();
-    let mut engine = loop {
-        match Engine::connect(&label) {
-            Ok(engine) => break engine,
-            Err(failure) => assert!(started.elapsed() < Duration::from_secs(30), "{failure}"),
-        }
-        thread::sleep(Duration::from_millis(20));
-    };
-    assert!(version(&mut engine).contains("ke-engine"));
+    let label = format!("window-{}", std::process::id());
+    let mut command = Command::new(PROGRAM);
+    command.args(["--software", "--hidden", &format!("--tools={label}")]);
+    let mut program = command.env("LOCALAPPDATA", &data.0).stderr(Stdio::null()).spawn().expect("the program starts");
+    assert!(ask(&mut connect(&label), "version", "{}").contains("ke-engine"));
     program.kill().and_then(|()| program.wait()).expect("it can be stopped");
     assert!(Engine::connect(&label).is_err(), "it has gone");
+}
+
+#[test]
+fn without_a_window_it_runs_until_somebody_says_quit() {
+    let label = format!("quit-{}", std::process::id());
+    let mut command = Command::new(PROGRAM);
+    let mut program =
+        command.args(["--serve", &format!("--tools={label}")]).stderr(Stdio::null()).spawn().expect("it starts");
+    ask(&mut connect(&label), "version", "{}");
+    ask(&mut connect(&label), "quit", "{}");
+    assert!(program.wait().expect("it can be waited for").success());
+}
+
+/// The loop of an agent: open, look, change, go on, compare, take back.
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn an_agent_changes_a_real_game_and_takes_it_back() {
+    let folder = env::var("KOTOR_INSTALL").expect("KOTOR_INSTALL is set");
+    let mut engine = Engine::start(OsStr::new(PROGRAM), &["--serve"]).expect("the program starts");
+    let mut ask = |command: &str, arguments: &str| ask(&mut engine, command, arguments);
+    ask("open", &format!(r#"{{"folder": {folder:?}, "module": "end_m01aa"}}"#));
+    let five_seconds = r#"{"steps": 300}"#;
+    let after = ask("advance", five_seconds);
+    assert!(after.starts_with(r#"{"module": "end_m01aa", "steps": 300, "hash": "#), "{after}");
+
+    let hit_points = r#""target": "world", "path": "objects.all[3].hit_points""#;
+    let changed = ask("change", &format!(r#"{{{hit_points}, "value": 7}}"#));
+    assert!(changed.starts_with(r#"{"Replaced": {"path": "objects.all[3].hit_points", "#), "{changed}");
+    let other = ask("advance", five_seconds);
+    for _ in 0..2 {
+        ask("undo", "{}");
+    }
+    let straight = ask("advance", five_seconds);
+    assert_ne!(straight, other, "the change made a difference");
+
+    // Into another module and back. The files of the first one are needed again then.
+    let there = r#"{"module": "end_m01ab", "waypoint": "", "movies": []}"#;
+    ask("change", &format!(r#"{{"target": "world", "path": "destination", "value": {there}}}"#));
+    let elsewhere = ask("advance", five_seconds);
+    assert!(elsewhere.starts_with(r#"{"module": "end_m01ab", "steps": 300, "#), "{elsewhere}");
+
+    // Back to the opened module, and the same ten seconds again: what was taken back is exactly as it was.
+    for _ in 0..4 {
+        ask("undo", "{}");
+    }
+    assert_eq!(ask("advance", five_seconds), after);
+    assert_eq!(ask("advance", five_seconds), straight);
 }

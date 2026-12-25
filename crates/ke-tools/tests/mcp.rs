@@ -195,4 +195,6 @@ fn the_server_ends_with_its_client_even_when_the_engine_hangs() {
     client.send(&request(1, "tools/call", r#""name": "hang", "arguments": {"seconds": 50}, "#));
     thread::sleep(Duration::from_millis(300));
     client.end();
+    // The engine notices it, too, and ends two seconds later. The test waits, so that it leaves nothing behind.
+    thread::sleep(Duration::from_millis(2500));
 }

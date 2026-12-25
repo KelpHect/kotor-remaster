@@ -85,6 +85,13 @@ fn the_exit_code_says_what_went_wrong() {
 }
 
 #[test]
+fn what_an_engine_prints_by_mistake_is_not_taken_for_an_answer() {
+    let (code, answer, error) = ke(&["chatter"]);
+    assert_eq!((code, &*answer), (5, ""));
+    assert!(error.contains("something else than an answer") && error.contains("a forgotten line"), "{error}");
+}
+
+#[test]
 fn every_call_ends_in_time() {
     let waited = answer(&["--time-limit", "0.2", "wait", "seconds=50"]);
     assert!(waited.ends_with(r#""out_of_time": true}"#), "{waited}");

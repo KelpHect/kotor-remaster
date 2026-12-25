@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use ke_platform::connect_pipe;
 
+use crate::tools::shorten;
 use crate::{Failure, FailureKind, Request, Response};
 
 /// How much longer than its time limit a call may take. A command that keeps to the limit still has to send its answer.
@@ -127,8 +128,11 @@ impl Engine {
         let failure = match answer {
             Ok(Ok(line)) if !line.is_empty() => match Response::from_line(&line) {
                 Ok(response) => return response,
-                Err(error) => {
-                    Failure::new(FailureKind::Crashed, format!("the engine doesn't speak this language: {error}"))
+                Err(_) => {
+                    let line = shorten(line.trim_end(), 200);
+                    let text =
+                        format!("something else than an answer came from the engine's standard output: `{line}`");
+                    Failure::new(FailureKind::Crashed, text)
                 }
             },
             Err(RecvTimeoutError::Timeout) => self.after_silence(request.time_limit),

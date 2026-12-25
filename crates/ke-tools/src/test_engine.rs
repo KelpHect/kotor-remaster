@@ -142,6 +142,11 @@ impl TestEngine {
         thread::sleep(Duration::from_secs_f32(seconds));
     }
 
+    /// Writes to standard output, which belongs to the answers.
+    fn chatter(&self) {
+        println!("a forgotten line");
+    }
+
     /// Ends the engine with a fault.
     fn crash(&self) -> Result<(), CommandError> {
         panic!("this crash was asked for")
