@@ -94,7 +94,7 @@ impl TwoDa {
         Ok(Self::new(columns, labels, cells, Value::default(), separator))
     }
 
-    /// K1 0x004143b0.
+    /// K1 0x004143b0, K2 0x0071c3d0.
     fn read_text(reader: &Reader) -> Result<Self> {
         let mut lines = Lines { rest: rest(reader)? }.peekable();
         let default = lines.peek().and_then(|line| default_value(line.clone()));
@@ -235,7 +235,7 @@ impl TwoDa {
     }
 
     /// A cell outside the table has the value of the DEFAULT line, which only the text form can have. The original hands
-    /// that value out too, but adds that the cell is empty (K1 0x00413660).
+    /// that value out too, but adds that the cell is empty (K1 0x00413660, K2 0x0071b8b0).
     fn value(&self, row: usize, column: Column) -> Option<&Value> {
         let cell = column.0.filter(|_| row < self.labels.len()).map(|column| row * self.columns.len() + column);
         let value = cell.map_or(&self.default, |cell| &self.values[self.cells[cell] as usize]);
@@ -320,7 +320,8 @@ impl<'a> Iterator for Lines<'a> {
     }
 }
 
-/// The words of a line. Quotes hold a word with blanks together, even past the end of the line (K1 0x004137e0).
+/// The words of a line. Quotes hold a word with blanks together, even past the end of the line (K1 0x004137e0, K2
+/// 0x0071c180).
 #[derive(Clone)]
 struct Words<'a> {
     /// From the next word to the end of the file.
@@ -362,7 +363,7 @@ fn default_value<'a>(mut line: Words<'a>) -> Option<&'a [u8]> {
     }
 }
 
-/// A whole number in the text form (K1 0x00413660): hexadecimal after `0x`, else decimal, also after a `0`.
+/// A whole number in the text form (K1 0x00413660, K2 0x0071b8b0): hexadecimal after `0x`, else decimal, also after a `0`.
 fn text_int(text: &str) -> i32 {
     if text.starts_with("0x") || text.starts_with("0X") { scan::any_int(text) } else { scan::int(text) }
 }

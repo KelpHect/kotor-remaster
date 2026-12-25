@@ -3,14 +3,14 @@ use crate::{CodePage, FormatError, ResRef, Result, scan};
 /// Which rooms of an area can be seen from each other.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Vis {
-    /// Two rooms, by their models. Seeing is mutual: the original enters each pair at both rooms (K1 0x00454940), also when
-    /// the file has it at one of them only.
+    /// Two rooms, by their models. Seeing is mutual: the original enters each pair at both rooms (K1 0x00454940, K2
+    /// 0x0046feb0), also when the file has it at one of them only.
     pub pairs: Vec<(ResRef, ResRef)>,
 }
 
 impl Vis {
-    /// Reads the file (K1 0x004568d0): a line with a room and a number, then as many lines with a room each. What stands
-    /// between two such groups is skipped.
+    /// Reads the file (K1 0x004568d0, K2 0x0046fbd0): a line with a room and a number, then as many lines with a room each.
+    /// What stands between two such groups is skipped.
     ///
     /// # Errors
     ///

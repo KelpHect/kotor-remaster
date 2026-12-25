@@ -233,6 +233,14 @@ fn the_party_is_as_large_as_the_file_says() {
     assert_eq!((settings.map_disabled, settings.regeneration_disabled, settings.summary.credits), (true, false, 30));
 }
 
+#[test]
+fn an_opinion_is_a_share_of_a_hundred() {
+    let opinion = |value| made_up(0, [("FactionRep", Value::U32(value))]);
+    let file = made_up(0, [("RepList", Value::List([0, 50, 101, u32::MAX].map(opinion).into()))]);
+    let opinions: Vec<_> = Fac::read(&file, PAGE).reputations.iter().map(|opinion| opinion.value).collect();
+    assert_eq!(opinions, [0, 50, 100, 0], "the original takes the number for one with a sign");
+}
+
 /// Reads the view for this type of file. `false` when there is none.
 fn read(kind: ResType, root: &Struct) -> bool {
     match kind {
