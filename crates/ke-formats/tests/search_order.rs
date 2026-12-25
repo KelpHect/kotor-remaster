@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use ke_formats::gff::Gender;
 use ke_formats::{
     Archive, ArchiveKind, ArchiveWriter, ErfStamp, Game, Install, ReadError, ResId, ResRef, ResType, Resources,
     RimLayout, Screen, StoredName, Stream, TextureQuality,
@@ -229,6 +230,36 @@ fn the_next_module_takes_the_place_of_the_last() {
 }
 
 #[test]
+fn the_place_of_a_texture_counts_before_its_format() {
+    let install = TestInstall::new(
+        "textures",
+        &["a.tpc", "b.tpc", "c.tpc", "d.tpc", "d.tga", "e.tga", "f.tga", "f.dds"],
+        &[
+            ("Override/a.tga", &[]),
+            ("patch.erf", &["b.tpc", "c.tga"]),
+            ("rims/global.rim", &["b.tga"]),
+            ("TexturePacks/swpc_tex_gui.erf", &["a.tpc", "c.tpc"]),
+        ],
+    );
+    let install = install.open();
+    let texture = |name| {
+        let found = install
+            .resources()
+            .find_texture(resref(name))
+            .map(|found| (found.id().to_string(), found.place().into_owned()));
+        found.unwrap_or_default()
+    };
+    let is = |id: &str, place: &str| (id.to_owned(), place.to_owned());
+    assert_eq!(texture("a"), is("a.tga", "Override/a.tga"));
+    assert_eq!(texture("b"), is("b.tga", "rims/global.rim"), "though patch.erf is searched before");
+    assert_eq!(texture("c"), is("c.tpc", "TexturePacks/swpc_tex_gui.erf"), "both ERF files are the same kind of place");
+    assert_eq!(texture("d"), is("d.tpc", "data/base.bif"));
+    assert_eq!(texture("e"), is("e.tga", "data/base.bif"));
+    assert_eq!(texture("f"), is("f.dds", "data/base.bif"));
+    assert_eq!(texture("g"), Default::default());
+}
+
+#[test]
 fn folders_in_override_count_only_in_k2() {
     let files: &[(&str, &[&str])] = &[
         ("Override/x.tga", &[]),
@@ -338,6 +369,28 @@ fn streamed_sounds_come_from_their_own_folders() {
     assert_eq!(voice.as_deref(), Some("localized/german/streamvoice/001/intro/001intro002.wav"));
     let voice = sound(&k2, Stream::Voice, "001intro003");
     assert_eq!(voice.as_deref(), Some("streamvoice/001/intro/001intro003.wav"));
+}
+
+#[test]
+fn texts_come_from_the_folder_of_the_language() {
+    let talk_table = |language: u32, text: &[u8]| {
+        let mut file = b"TLK V3.0".to_vec();
+        for value in [language, 1, 60, 1, 0, 0, 0, 0, 0, 0, 0, text.len() as u32, 0] {
+            file.extend(value.to_le_bytes());
+        }
+        [file, text.to_vec()].concat()
+    };
+    let install = TestInstall::new("texts", X, &[("swkotor2.exe", &[]), ("localized/polish/override/x.tga", &[])]);
+    assert!(install.open().talk_table().is_err_and(|error| error.to_string().contains("dialog.tlk")), "there is none");
+    let text = |gender| install.open().talk_table().expect("valid").text(0, gender).into_owned();
+    install.write("dialog.tlk", &talk_table(0, b"Yes, master."));
+    assert_eq!(text(Gender::Female), "Yes, master.");
+    install.write("localized/polish/dialog.tlk", &talk_table(5, b"Zrobi\xb3em to."));
+    install.write("localized/polish/dialogF.tlk", &talk_table(5, b"Zrobi\xb3am to."));
+    assert_eq!((text(Gender::Male), text(Gender::Female)), ("Zrobiłem to.".into(), "Zrobiłam to.".into()));
+    install.write("localized/polish/dialogF.tlk", b"TLK V3.0");
+    let error = install.open().talk_table().expect_err("the second file is cut off").to_string();
+    assert!(error.contains("dialogF.tlk: TLK, byte 8"), "{error}");
 }
 
 #[test]

@@ -1,9 +1,11 @@
 //! Reads both installed games.
 
-use std::collections::BTreeMap;
-use std::{env, fs};
+use std::{env, fs, thread};
 
-use ke_formats::{Archive, ArchiveKind, ArchiveWriter, Game, Install, ResId, ResRef, ResType, RimLayout, Stream};
+use ke_formats::gff::Gender;
+use ke_formats::{
+    Archive, ArchiveKind, ArchiveWriter, Game, Install, ResId, ResRef, ResType, Resource, RimLayout, Sha256, Stream,
+};
 
 fn install(variable: &str) -> Install {
     Install::open(env::var(variable).expect("the variable names the folder of the game")).expect("the install is whole")
@@ -13,15 +15,41 @@ fn id(name: &str, kind: ResType) -> ResId {
     ResId::new(ResRef::new(name).expect("short"), kind)
 }
 
-/// How many resources lie in every top folder, and that each of them can be read whole.
-fn count(install: &Install) -> BTreeMap<String, usize> {
-    let mut counts = BTreeMap::new();
-    for resource in install.every_resource().expect("no archive is damaged") {
-        let place = resource.place().into_owned();
-        assert_eq!(resource.read().expect("readable").len() as u64, resource.size(), "{} in {place}", resource.id());
-        *counts.entry(place.split('/').next().unwrap_or_default().to_lowercase()).or_default() += 1;
+/// A hash over the place, name, size and hash of every resource in the archives of an install, and how many there are.
+///
+/// The values the tests expect come from the archive reader in `tools/resources`, which has no code in common with ours.
+/// Each resource gives the line `place<TAB>name.type number<TAB>size<TAB>SHA-256`; the lines are sorted and hashed.
+fn digest(install: &Install) -> (usize, String) {
+    let mut resources = install.every_resource().expect("no archive is damaged");
+    let archives = ["bif", "erf", "mod", "rim"];
+    resources.retain(|resource| archives.iter().any(|kind| resource.place().to_lowercase().ends_with(kind)));
+    let line = |resource: &Resource| {
+        let bytes = resource.read().expect("readable");
+        assert_eq!(bytes.len() as u64, resource.size(), "{} in {}", resource.id(), resource.place());
+        let (id, place) = (resource.id(), resource.place().to_lowercase());
+        format!("{place}\t{}.{}\t{}\t{}\n", id.name, id.kind.0, bytes.len(), Sha256::of(&bytes))
+    };
+    let mut lines = thread::scope(|scope| {
+        let parts = resources.chunks(resources.len().div_ceil(6));
+        let threads: Vec<_> =
+            parts.map(|part| scope.spawn(move || part.iter().map(line).collect::<Vec<_>>())).collect();
+        threads.into_iter().flat_map(|thread| thread.join().expect("every resource is readable")).collect::<Vec<_>>()
+    });
+    lines.sort_unstable();
+    (lines.len(), Sha256::of(lines.concat().as_bytes()).to_string())
+}
+
+/// The same for the lines of the talk table that are in use: `number<TAB>text<TAB>sound<TAB>bits of the length`.
+fn talk_table_digest(install: &Install) -> (usize, String) {
+    let table = install.talk_table().expect("undamaged");
+    let mut lines = Vec::new();
+    for number in 0..table.len() as u32 {
+        if let Some(line) = table.line(number, Gender::Male) {
+            let sound = line.sound.unwrap_or_default();
+            lines.push(format!("{number}\t{}\t{sound}\t{:08x}\n", line.text, line.seconds.to_bits()));
+        }
     }
-    counts
+    (lines.len(), Sha256::of(lines.concat().as_bytes()).to_string())
 }
 
 /// Every archive below `folders`, taken apart and put together again, is the same file.
@@ -55,23 +83,24 @@ fn write_back(install: &Install, folders: &[&str]) -> usize {
 
 #[test]
 #[ignore = "needs KOTOR_INSTALL"]
-fn k1_finds_and_reads_every_resource() {
+fn k1_reads_every_resource_as_the_python_tools_do() {
     let install = install("KOTOR_INSTALL");
     assert_eq!(install.game(), Game::K1);
-    let counts = count(&install);
-    let of = |place: &str| counts.get(place).copied().unwrap_or_default();
-    assert_eq!((of("data"), of("modules"), of("rims")), (25_836, 20_575, 1_936), "{counts:?}");
-    assert_eq!((of("lips"), of("patch.erf"), of("texturepacks")), (18_206, 97, 11_453), "{counts:?}");
+    let expected = "a79121db8c1225a8ff2daa0aba0593024a372e57506a2731f5c8b6625311b60d";
+    assert_eq!(digest(&install), (78_103, expected.into()));
+    let expected = "863c5095b6098c9013e242e9a1d1a67fa3577f7760d0b67708ec0deb5544c245";
+    assert_eq!(talk_table_digest(&install), (48_958, expected.into()));
 }
 
 #[test]
 #[ignore = "needs KOTOR2_INSTALL"]
-fn k2_finds_and_reads_every_resource() {
+fn k2_reads_every_resource_as_the_python_tools_do() {
     let install = install("KOTOR2_INSTALL");
     assert_eq!(install.game(), Game::K2);
-    let counts = count(&install);
-    let of = |place: &str| counts.get(place).copied().unwrap_or_default();
-    assert_eq!((of("data"), of("modules"), of("lips")), (18_439, 12_035, 26_218), "{counts:?}");
+    let expected = "7af986e2cddea661d3f8ad0437e2ea735c6d91b8c4474bbb3e09d6bbb34a23fc";
+    assert_eq!(digest(&install), (68_462, expected.into()));
+    let expected = "04ea65bae2d726a279ff5b80148ed90042a7e0216ae517e0f6f92d2e901639c7";
+    assert_eq!(talk_table_digest(&install), (74_552, expected.into()));
 }
 
 #[test]

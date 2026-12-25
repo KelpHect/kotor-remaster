@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::base_game::BaseGame;
 use crate::folder::Folder;
-use crate::{Archive, Game, ReadError, ResId, ResRef, ResType, Stream};
+use crate::{Archive, ArchiveKind, Game, ReadError, ResId, ResRef, ResType, Stream};
 
 /// Everything that is mounted, in the order the game searches it.
 ///
@@ -119,6 +119,16 @@ impl Resources {
     /// Fails when there is none, or it can't be read.
     pub fn read(&self, id: ResId) -> Result<Vec<u8>, ReadError> {
         self.find(id).ok_or(ReadError::Missing(id))?.read()
+    }
+
+    /// Finds the picture of a texture, which can be a TPC, DDS or TGA file. The type of the result says which.
+    ///
+    /// The kind of place decides first: a loose file, then one in a RIM, in an ERF, and in the base game. In places of the
+    /// same kind TPC comes before DDS and DDS before TGA (K1 0x0070d510 and 0x0070d380, K2 0x0093cde0).
+    pub fn find_texture(&self, name: ResRef) -> Option<Resource> {
+        let kinds = [ResType::TPC, ResType::DDS, ResType::TGA];
+        let found = kinds.into_iter().filter_map(|kind| self.find(ResId::new(name, kind)));
+        found.min_by_key(|resource| resource.table.content.texture_rank())
     }
 
     /// Finds a streamed sound. The games open these by path and never look for them in archives.
@@ -240,6 +250,11 @@ impl Resources {
         self.tables().map(|table| table.name.as_str())
     }
 
+    /// Where names start, the one that is searched first last.
+    pub(crate) fn folders(&self) -> &[String] {
+        &self.folders
+    }
+
     fn tables(&self) -> impl Iterator<Item = &Arc<Table>> {
         self.groups.iter().flatten().map(|mounted| &mounted.table)
     }
@@ -292,6 +307,18 @@ pub(crate) enum Content {
     Folder(Folder),
     Archive(Archive),
     Base(BaseGame),
+}
+
+impl Content {
+    /// Where [`Resources::find_texture`] looks first.
+    fn texture_rank(&self) -> u8 {
+        match self {
+            Self::Folder(_) => 0,
+            Self::Archive(archive) if archive.kind() == ArchiveKind::Rim => 1,
+            Self::Archive(_) => 2,
+            Self::Base(_) => 3,
+        }
+    }
 }
 
 impl Table {

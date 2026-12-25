@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::base_game::BaseGame;
 use crate::folder::Folder;
 use crate::resources::{Content, Table};
-use crate::{Archive, Game, ReadError, ResId, ResRef, Resource, Resources, Stream};
+use crate::{Archive, Game, ReadError, ResId, ResRef, Resource, Resources, Stream, TalkTable};
 
 /// The folder of an installed game. It is only ever read.
 #[derive(Clone, Debug)]
@@ -65,6 +65,27 @@ impl Install {
     /// Fails when there is none, or it can't be read.
     pub fn read(&self, id: ResId) -> Result<Vec<u8>, ReadError> {
         self.resources.read(id)
+    }
+
+    /// Reads the texts of the game in the language of the install.
+    ///
+    /// # Errors
+    ///
+    /// Fails when `dialog.tlk` is missing or damaged.
+    pub fn talk_table(&self) -> Result<TalkTable, ReadError> {
+        let has = |folder: &&String| self.root.join(folder).join("dialog.tlk").exists();
+        let folder = self.resources.folders().iter().rev().find(has).map_or("", String::as_str);
+        let read = |name| {
+            let path = self.root.join(folder).join(name);
+            let bytes = fs::read(&path).map_err(|cause| ReadError::File { path: path.clone(), cause })?;
+            TalkTable::read(&bytes).map_err(|cause| ReadError::Format { path, cause })
+        };
+        let table = read("dialog.tlk")?;
+        match read("dialogF.tlk") {
+            Ok(female) => Ok(table.with_female(female)),
+            Err(ReadError::File { cause, .. }) if cause.kind() == io::ErrorKind::NotFound => Ok(table),
+            Err(error) => Err(error),
+        }
     }
 
     /// Every resource of every archive and folder, whether the game would ever use it or not.
