@@ -12,6 +12,7 @@ use ke_script::{Action, Continuation, Text};
 
 use crate::animation;
 use crate::clock::Time;
+use crate::combat;
 use crate::item;
 use crate::movement::{self, Walk};
 use crate::script::{Ctx, Table};
@@ -41,6 +42,8 @@ pub enum Task {
     Walk(Walk),
     /// Turn to an object.
     FaceObject(ObjectId),
+    /// Do something in a fight.
+    Combat(combat::Order),
 }
 
 /// How far a task got in one turn.
@@ -52,6 +55,8 @@ pub(crate) enum Progress {
     Last,
     /// It goes on in the next turn.
     Going,
+    /// It goes on after all the others.
+    Later,
 }
 
 impl Tasks {
@@ -98,6 +103,11 @@ impl Tasks {
         self.waiting.is_empty()
     }
 
+    /// Takes away all tasks except those that `keep` says yes to.
+    pub fn retain(&mut self, keep: impl FnMut(&Task) -> bool) {
+        self.waiting.retain(keep);
+    }
+
     /// The tasks, the next one first.
     pub fn waiting(&self) -> impl ExactSizeIterator<Item = &Task> {
         self.waiting.iter()
@@ -109,10 +119,15 @@ impl Tasks {
 /// The original also stops when it has spent too much time on one object. Here only the game's own rules count.
 pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {
     let now = ctx.world.clock.now();
+    if let Some(object) = ctx.world.objects.get_mut(id).filter(|object| object.tasks.is_empty()) {
+        movement::rest(object);
+        combat::forget_targets(ctx.world, id);
+        return;
+    }
     loop {
         // The task is out of the queue while it runs. What its script adds or clears doesn't touch it.
         let Some(object) = ctx.world.objects.get_mut(id) else { return };
-        let Some(mut task) = object.tasks.waiting.pop_front() else { return movement::rest(object) };
+        let Some(mut task) = object.tasks.waiting.pop_front() else { return };
         let (begun, place) = (*object.tasks.begun.get_or_insert(now), object.position());
         let progress = match &mut task {
             _ if ctx.world.is_dead(id) => Progress::Over,
@@ -145,6 +160,7 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {
                 movement::face(ctx.world, id, *object);
                 Progress::Over
             }
+            Task::Combat(order) => combat::work(ctx, id, order),
         };
         let Some(object) = ctx.world.objects.get_mut(id) else { return };
         match progress {
@@ -153,6 +169,7 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {
                 object.tasks.begun = None;
                 return;
             }
+            Progress::Later => object.tasks.waiting.push_back(task),
             Progress::Going => {
                 object.tasks.waiting.push_front(task);
                 return;
@@ -201,6 +218,7 @@ fn clear_all_actions(ctx: &mut Ctx<'_>) {
     let caller = ctx.caller();
     if let Some(object) = ctx.world.objects.get_mut(caller).filter(|object| object.commandable) {
         object.tasks.clear();
+        combat::forget_attacks(ctx.world, caller);
     }
 }
 

@@ -13,6 +13,7 @@ use ke_rules::{Equipment, Sheet};
 use super::{Creature, Hook, Hooks, Kind, Lock, Object, Remains, direction};
 use crate::ai::{Routine, Senses};
 use crate::animation::{self, Manner};
+use crate::combat;
 use crate::content::Content;
 use crate::door::{Door, Leaf};
 use crate::encounter::Encounter;
@@ -52,10 +53,12 @@ pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Op
         gender: from.gender.into(),
         size: from.state.size,
         challenge_rating: from.challenge_rating,
+        sound_set: from.sound_set,
         sheet,
         force_points: points.force,
         encounter: ObjectId::INVALID,
         routine,
+        combat: combat::State::default(),
         inside: Vec::new(),
         manner: Manner::stored(from.state.ambient_animation),
         goods: Goods { body_bag: from.body_bag, ..Goods::default() },

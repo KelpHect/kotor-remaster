@@ -1,4 +1,5 @@
-use ke_frame::{Command, StepInput};
+use ke_frame::{Command, ObjectId, PlayerAction, StepInput};
+use ke_rules::FeatId;
 use ke_script::Machine;
 
 use crate::animation;
@@ -60,17 +61,26 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
         Command::SetDifficulty(difficulty) => ctx.world.combat.difficulty = *difficulty,
         Command::Party(command) => ke_log::warn!("the game can't obey {command:?} yet"),
         Command::Item(command) => item::obey(ctx, *command),
+        Command::Act { action, target } => act(ctx, *action, *target),
+        Command::TakeBackAction => combat::take_back(ctx.world),
+        Command::Disengage => combat::disengage(ctx),
         // These wait for the families that can do them.
         Command::NewCharacter
         | Command::LevelUp(_)
         | Command::Creation(_)
         | Command::SetTarget(_)
         | Command::NextTarget { .. }
-        | Command::Act { .. }
-        | Command::TakeBackAction
-        | Command::Disengage
         | Command::SetHiding(_)
         | Command::NextLeader
         | Command::EndLesson(_) => ke_log::debug!("nobody obeys {command:?} yet"),
+    }
+}
+
+/// The leader does what the player wants.
+fn act(ctx: &mut Ctx<'_>, action: PlayerAction, target: ObjectId) {
+    match action {
+        PlayerAction::Attack | PlayerAction::Bash => combat::command_attack(ctx, target, None),
+        PlayerAction::Feat(feat) => combat::command_attack(ctx, target, Some(FeatId(feat))),
+        _ => ke_log::debug!("nobody does {action:?} yet"),
     }
 }

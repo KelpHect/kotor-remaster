@@ -71,4 +71,5 @@ fn register(table: &mut script::Table) {
     party::register(table);
     task::register(table);
     movement::register(table);
+    combat::handlers::register(table);
 }

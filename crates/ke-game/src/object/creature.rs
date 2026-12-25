@@ -7,6 +7,7 @@ use ke_script::Action;
 use super::Object;
 use crate::ai::Routine;
 use crate::animation::Manner;
+use crate::combat;
 use crate::content::Content;
 use crate::item::{Goods, wear};
 use crate::movement;
@@ -26,6 +27,8 @@ pub struct Creature {
     pub size: i32,
     /// How hard it is to beat.
     pub challenge_rating: f32,
+    /// The voice with which it calls out: a row of `soundset.2da`.
+    pub sound_set: Option<u16>,
     /// What it is by itself: race, classes, abilities, skills, feats, powers, alignment and experience.
     pub sheet: Sheet,
     /// Its Force points now.
@@ -34,6 +37,8 @@ pub struct Creature {
     pub encounter: ObjectId,
     /// When it thinks and looks around, and whom it notices.
     pub routine: Routine,
+    /// Its round, its attacks and whom it fights.
+    pub combat: combat::State,
     /// The triggers, encounters, doors and effects that know that it is on their ground.
     pub inside: Vec<ObjectId>,
     /// How it holds itself.
@@ -52,10 +57,12 @@ impl Default for Creature {
             gender: 0,
             size: 3,
             challenge_rating: 0.0,
+            sound_set: None,
             sheet: Sheet::default(),
             force_points: 0,
             encounter: ObjectId::INVALID,
             routine: Routine::default(),
+            combat: combat::State::default(),
             inside: Vec::new(),
             manner: Manner::default(),
             goods: Goods::default(),

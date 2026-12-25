@@ -2,7 +2,9 @@ use ke_frame::ObjectId;
 use ke_reflect::Reflect;
 use ke_rules::{Damage, DamageTypes, FeatId, take_damage};
 
-use super::News;
+use super::voice::{self, Call};
+use super::{News, close_round, note_deed, state_mut};
+use crate::animation::{self, Ambient};
 use crate::area;
 use crate::clock::Time;
 use crate::content::Content;
@@ -16,8 +18,8 @@ use crate::world::World;
 /// The hit points of the dead (K1 0x004e0ac0).
 const DEAD: i32 = -11;
 
-/// The faction that never fights. The dead belong to it.
-const NEUTRAL: i32 = 5;
+/// The faction that never fights. The dead belong to it, and those who gave up.
+pub(super) const NEUTRAL: i32 = 5;
 
 /// What an object remembers of those who did something to it. Scripts ask for it, also much later.
 #[derive(Clone, Debug, Default, PartialEq, Reflect)]
@@ -119,14 +121,14 @@ fn batter(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId, damage: Damage) {
 }
 
 /// How much of the damage members of the party take, by the difficulty (K1 0x004f3830).
-fn damage_factor(world: &World, content: &Content) -> f32 {
+pub(super) fn damage_factor(world: &World, content: &Content) -> f32 {
     let table = content.table("difficultyopt");
     let factor = table.and_then(|table| table.float(world.combat.difficulty.into(), table.column("MULTIPLIER")));
     factor.unwrap_or(1.0)
 }
 
 /// Sets the hit points now. An object that always keeps one keeps it (K1 0x004cc280).
-fn set_hit_points(object: &mut Object, points: i32) {
+pub(super) fn set_hit_points(object: &mut Object, points: i32) {
     object.hit_points = if object.immortal { points.max(1) } else { points };
 }
 
@@ -176,7 +178,14 @@ pub fn kill(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId) {
     if !world.party.contains(id) {
         object.faction = NEUTRAL;
     }
+    close_round(world, id);
+    note_deed(world, id, None);
+    if let Some(state) = state_mut(&mut world.objects, id) {
+        state.targets.opponent = ObjectId::INVALID;
+        state.faces = ObjectId::INVALID;
+    }
     ctx.run_hook(id, Hook::Death);
+    lie_down(ctx, id);
     let world = &mut *ctx.world;
     let Some(object) = world.objects.get_mut(id) else { return };
     object.hit_points = object.hit_points.min(DEAD);
@@ -188,6 +197,19 @@ pub fn kill(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId) {
         encounter::lose(world, id);
         world.events.post(Event { due: world.clock.now() + delay, caller: by, target: id, what: What::Destroy });
     }
+    voice::call(ctx, id, Call::Death);
+}
+
+/// The body lies there from now on: on its back or on its face, as chance has it (K1 0x004e0ac0).
+fn lie_down(ctx: &mut Ctx<'_>, id: ObjectId) {
+    let world = &mut *ctx.world;
+    let Some(creature) = world.objects.get(id).and_then(Object::creature) else { return };
+    let ambient = match creature.manner.ambient {
+        same @ (Ambient::Dead | Ambient::DeadOnFace | Ambient::DeadProne) => same,
+        _ if world.random.combat.draw() % 2 == 0 => Ambient::Dead,
+        _ => Ambient::DeadOnFace,
+    };
+    animation::set_ambient(world, ctx.content, id, ambient);
 }
 
 /// How long a body lies there, in milliseconds.
@@ -211,6 +233,9 @@ pub fn resurrect(world: &mut World, id: ObjectId, percent: i32) {
     object.tasks.clear();
     object.commandable = true;
     object.remains.is_lying = false;
+    if let Some(creature) = object.creature_mut() {
+        creature.combat.rises = true;
+    }
 }
 
 /// Notes who has last done something hostile to an object (K1 0x004cc0c0).
@@ -237,7 +262,7 @@ pub fn blame(world: &mut World, id: ObjectId, actor: ObjectId) {
 }
 
 /// The faction that a creature fights for. The party has the player's.
-fn side(world: &World, object: &Object) -> i32 {
+pub(super) fn side(world: &World, object: &Object) -> i32 {
     if world.party.contains(object.id()) { PLAYER } else { object.faction }
 }
 

@@ -255,6 +255,33 @@ pub enum Danger {
     Paralysis = 18,
 }
 
+impl Danger {
+    /// The danger with this number. 0 stands for all of them and is none.
+    pub fn from_number(number: i32) -> Option<Self> {
+        let dangers = [
+            Self::Acid,
+            Self::SneakAttack,
+            Self::Cold,
+            Self::Death,
+            Self::Disease,
+            Self::LightSide,
+            Self::Electrical,
+            Self::Fear,
+            Self::Fire,
+            Self::MindAffecting,
+            Self::DarkSide,
+            Self::Poison,
+            Self::Sonic,
+            Self::Trap,
+            Self::ForcePower,
+            Self::Ion,
+            Self::Blaster,
+            Self::Paralysis,
+        ];
+        dangers.into_iter().find(|danger| *danger as i32 == number)
+    }
+}
+
 /// What a creature can be immune to, with the numbers that scripts use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Immunity {

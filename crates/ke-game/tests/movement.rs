@@ -21,8 +21,8 @@ use ke_script::Action;
 fn play() -> Play {
     let mut play = Play::new(Game::K1);
     play.table("creaturespeed", "2DA V2.0\n\n2daname walkrate runrate\n0 PLAYER 2 4\n1 NOMOVE 0 0\n");
-    let columns = "moverate perspace creperspace height driveaccl drivemaxspeed driveanimwalk";
-    play.table("appearance", &format!("2DA V2.0\n\n{columns}\n0 PLAYER 0.3 0.5 1.8 50 5 1.5\n"));
+    let columns = "moverate perspace creperspace hitradius height driveaccl drivemaxspeed driveanimwalk";
+    play.table("appearance", &format!("2DA V2.0\n\n{columns}\n0 PLAYER 0.3 0.5 0.25 1.8 50 5 1.5\n"));
     play
 }
 

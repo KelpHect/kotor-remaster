@@ -10,6 +10,7 @@ use ke_reflect::Reflect;
 pub use senses::{Noticed, Senses};
 
 use crate::clock::Time;
+use crate::combat;
 use crate::content::Content;
 use crate::object::{Hook, Objects};
 use crate::random::Random;
@@ -84,7 +85,9 @@ pub(crate) fn take_turn(ctx: &mut Ctx<'_>, id: ObjectId) {
         ctx.world.turns.set(id, Level::Party);
     }
     think(ctx, id, Occasion::Turn);
+    let elapsed = combat::tick(ctx, id);
     task::work(ctx, id);
+    combat::calm_down(ctx, id, elapsed);
 }
 
 /// Brings a new creature to life before the first event reaches it.

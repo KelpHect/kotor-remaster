@@ -31,7 +31,7 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 | party, companions, journal | `party.rs` | who is in the party |
 | movement, pathfinding | `movement/` | walls, floors and the view through them, path finding, walks, ways around others, the player's steering; following, jumps and doors to other modules come next |
 | items, inventory, stores | `item/` | who has which items, stacks, money, what is worn and what it does, containers and bags, shops, the choice of the best weapon; nobody uses items yet, and there are no benches |
-| combat | `combat/` | damage, healing, death and getting up again (`harm.rs`); rounds and attacks follow |
+| combat | `combat/` | rounds and who takes turns with whom, attacks and their blows, calls for help and giving up, damage, healing, death and getting up again; what blows do besides damage, jumps to a target and the combat log are missing |
 | effects, Force powers | `effects/` | nothing yet |
 | dialogue | `dialogue/` | nothing yet, apart from the parameters for scripts of K2 |
 | saves | `save/`, `campaign.rs` | the folder with our saves and its list, loading the saves of the original, when the game saves itself |
@@ -94,6 +94,12 @@ the template between `World::add` and `area::enter`. What somebody wears works t
 for which its creature has to be somewhere puts itself back with `Tasks::push_front`, then `Task::FaceObject` if it needs that,
 then the walk in front of both, and gives back `Progress::Over`. `movement::way` tells the way without going it, or what
 stands in it. `movement::safe_place` finds room for a body near a point.
+
+**Let somebody fight.** `combat::order_attack` puts an attack into the list of a creature, which takes one entry in each
+round of three seconds; `combat::enlist` does the same with any other task. Whoever casts a power or uses an item calls
+`combat::begin_deed` when that begins: it takes the turn in the round and lets the other one wait. After something hostile
+that is no attack, `combat::announce` lets everybody near take sides. All damage goes through `combat::damage`, all death
+through `combat::kill`. `combat::stand_down` ends a fight for one creature.
 
 **Cause something.** Where the original posts an event without delay, use `Events::signal` or `Events::post`: it happens in
 the same step, before the next object has its turn, and ends the round of the level. Where it runs a script directly, use
