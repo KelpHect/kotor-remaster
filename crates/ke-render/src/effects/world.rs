@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use ke_anim::Skeleton;
+use ke_anim::{Play, Skeleton};
 use ke_assets::{Assets, Hold, Priority, Texture};
 use ke_formats::ResRef;
 use ke_gpu::Device;
@@ -35,8 +35,10 @@ struct Carrier {
     source: Option<Source>,
     /// Keeps the textures of the particles loaded.
     _textures: Vec<Hold<Texture>>,
-    /// Where the model is.
+    /// Where the model is at the moment of the frame.
     place: Affine3,
+    scale: f32,
+    opacity: f32,
 }
 
 /// The most steps that go by in a frame. After a longer pause the original goes on as if only a tenth of a second had
@@ -65,17 +67,17 @@ impl Effects {
             self.layout = area.layout;
             self.carriers.clear();
         }
+        let now = shot.after.step;
         let mut there = BTreeMap::new();
-        for (id, figure) in scene.figures() {
-            let Some(skeleton) = figure.skeleton() else { continue };
+        for (figure, _) in scene.figures_in(now) {
+            let (id, Some(skeleton)) = (figure.id(), figure.skeleton()) else { continue };
             let known = self.carriers.remove(&id).filter(|carrier| Arc::ptr_eq(&carrier.skeleton, skeleton));
             let mut carrier = known.unwrap_or_else(|| Carrier::new(id, skeleton, &self.assets));
-            carrier.place = figure.place();
+            (carrier.place, carrier.scale, carrier.opacity) = (figure.place(), figure.scale(), figure.opacity());
             there.insert(id, carrier);
         }
         self.carriers = there;
 
-        let now = shot.after.step;
         // Nothing has gone by before the first frame, but what it shows has to begin.
         let steps = self.step.map_or(1, |last| now.saturating_sub(last)).min(MOST_STEPS);
         self.step = Some(now);
@@ -84,8 +86,10 @@ impl Effects {
             self.wind.step();
             let around = Surroundings { eye: shot.moment_camera().eye, wind: &self.wind, surfaces: &self.surfaces };
             let mut gusts: Vec<Gust> = Vec::new();
-            for carrier in self.carriers.values_mut() {
-                carrier.step(step, &around, &mut gusts);
+            for (figure, place) in scene.figures_in(step) {
+                if let Some(carrier) = self.carriers.get_mut(&figure.id()) {
+                    carrier.step(figure.plays(), step, place, &around, &mut gusts);
+                }
             }
             gusts.into_iter().for_each(|gust| self.wind.push(gust));
         }
@@ -101,7 +105,8 @@ impl Effects {
         let camera = &canvas.view.camera;
         let sources = self.carriers.values().filter_map(|carrier| {
             let source = carrier.source.as_ref()?;
-            Some(SourceShow { source, position: carrier.place.translation, scale: 1.0, opacity: 1.0 })
+            let Carrier { place, scale, opacity, .. } = *carrier;
+            Some(SourceShow { source, position: place.translation, scale, opacity })
         });
         self.list.clear();
         let view = View::new(camera.eye, camera.forward, camera.up);
@@ -120,14 +125,16 @@ impl Carrier {
             _textures: textures.map(hold).collect(),
             source,
             place: Affine3::IDENTITY,
+            scale: 1.0,
+            opacity: 1.0,
         }
     }
 
-    fn step(&mut self, step: u64, around: &Surroundings<'_>, gusts: &mut Vec<Gust>) {
-        if let Some(source) = &mut self.source {
-            let Self { skeleton, place, .. } = self;
-            let input = SourceInput { skeleton, plays: &[], step, place: *place, scale: 1.0, target: None };
-            source.step(&input, around, gusts);
+    /// Lets a step go by. The model is at `place` at its end.
+    fn step(&mut self, plays: &[Play], step: u64, place: Affine3, around: &Surroundings<'_>, gusts: &mut Vec<Gust>) {
+        let Self { skeleton, scale, source, .. } = self;
+        if let Some(source) = source {
+            source.step(&SourceInput { skeleton, plays, step, place, scale: *scale, target: None }, around, gusts);
         }
     }
 }

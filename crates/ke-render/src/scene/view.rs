@@ -7,8 +7,6 @@ pub(crate) struct View {
     pub(crate) camera: Camera,
     /// The width of the picture divided by its height.
     pub(crate) aspect: f32,
-    /// How near and how far away something can be to be seen, along the line of sight.
-    pub(crate) range: [f32; 2],
     pub(crate) fog: Option<Fog>,
 }
 
@@ -26,12 +24,8 @@ ke_gpu::shader_data! {
 }
 
 impl View {
-    /// What the cameras of an area see: K1 0x00641010 and 0x0063f660.
-    pub(crate) const AREA_RANGE: [f32; 2] = [0.1, 10_000.0];
-
     pub(crate) fn clip_from_world(&self) -> Mat4 {
-        let Camera { eye, forward, up, field_of_view, .. } = self.camera;
-        let [near, far] = self.range;
+        let Camera { eye, forward, up, field_of_view, range: [near, far] } = self.camera;
         Mat4::perspective_reversed(field_of_view.to_radians(), self.aspect, near, far)
             * Mat4::look_to_rh(eye, forward.normalize(), up)
     }
@@ -65,9 +59,9 @@ mod tests {
     #[test]
     fn planes_hold_what_the_camera_sees() {
         let forward = Vec3::new(1.0, 2.0, -0.5).normalize();
-        let camera =
-            Camera { eye: Vec3::new(10.0, -4.0, 2.0), forward, up: Vec3::Z, field_of_view: 60.0, ..Camera::default() };
-        let view = View { camera, aspect: 1.5, range: [0.5, 40.0], fog: None };
+        let eye = Vec3::new(10.0, -4.0, 2.0);
+        let camera = Camera { eye, forward, up: Vec3::Z, field_of_view: 60.0, range: [0.5, 40.0] };
+        let view = View { camera, aspect: 1.5, fog: None };
         let matrix = view.clip_from_world();
         let planes = planes(&matrix);
         let distance = |at: Vec3| planes.iter().map(|plane| plane.dot(at.extend(1.0))).fold(f32::INFINITY, f32::min);

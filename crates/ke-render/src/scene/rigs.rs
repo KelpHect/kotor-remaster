@@ -7,7 +7,7 @@ use ke_assets::{Assets, Handle, Rig};
 
 /// The skeletons of the models in the scene. Models that stand there more than once share theirs.
 #[derive(Debug, Default)]
-pub(crate) struct Rigs(HashMap<Handle<Rig>, Known>);
+pub(crate) struct Rigs(HashMap<(Handle<Rig>, Option<Handle<Rig>>), Known>);
 
 #[derive(Debug)]
 struct Known {
@@ -17,16 +17,33 @@ struct Known {
 }
 
 impl Rigs {
-    /// The skeleton with the clips of all models that it builds on, once all of them are loaded.
-    pub(crate) fn get(&mut self, handle: Handle<Rig>, assets: &Assets) -> Option<Arc<Skeleton>> {
-        let known = match self.0.entry(handle) {
+    /// The skeleton of a rig with the clips of all models that it builds on, once all of them are loaded. The clips of
+    /// `clips_of` go before them.
+    pub(crate) fn get(
+        &mut self,
+        rig: Handle<Rig>,
+        clips_of: Option<Handle<Rig>>,
+        assets: &Assets,
+    ) -> Option<Arc<Skeleton>> {
+        let known = match self.0.entry((rig, clips_of)) {
             Entry::Occupied(known) => known.into_mut(),
             Entry::Vacant(free) => {
-                let models = assets.rigs(handle)?;
-                let above = models.iter().filter_map(|model| model.supermodel).map(|name| assets.handle(name.as_str()));
-                let from = std::iter::once(handle).chain(above).collect();
+                let mut from = Vec::new();
+                let mut load = |handle| {
+                    let models = assets.rigs(handle)?;
+                    let above = models.iter().filter_map(|model| model.supermodel);
+                    from.extend(std::iter::once(handle).chain(above.map(|name| assets.handle(name.as_str()))));
+                    Some(models)
+                };
+                let models = load(rig)?;
                 let (own, others) = models.split_first()?;
-                free.insert(Known { skeleton: Arc::new(Skeleton::new(own.clone(), others)), from })
+                let mut skeleton = Skeleton::new(own.clone(), others);
+                if let Some(clips_of) = clips_of {
+                    let models = load(clips_of)?;
+                    let (first, others) = models.split_first()?;
+                    skeleton = skeleton.with_clips_of(first, others);
+                }
+                free.insert(Known { skeleton: Arc::new(skeleton), from })
             }
         };
         Some(known.skeleton.clone())

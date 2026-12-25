@@ -5,17 +5,21 @@
 
 mod area;
 mod figure;
-mod lights;
+mod lamps;
 mod loader;
 mod materials;
 mod models;
+mod plays;
 mod rigs;
 mod textures;
 mod view;
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
+use ke_anim::Moment;
 use ke_assets::{AnyHandle, Assets};
+use ke_formats::model::ModelClass;
 use ke_frame::{Instance, ObjectId, Snapshot};
 use ke_gpu::{Device, ViewIndex};
 use ke_graph::{BufferId, Frame, Pass, TextureId};
@@ -24,13 +28,15 @@ use ke_math::{Affine3, Vec3};
 use crate::rows::{Copies, Table};
 use crate::{RenderError, Shot};
 use area::Area;
+use figure::{Dress, Look, Stance};
+use lamps::{Lamp, LampId, LightsRow, Shine, Target};
 use loader::Loader;
+use materials::Materials;
 use models::Models;
 use rigs::Rigs;
 
-pub(crate) use figure::{Figure, PartRow};
-pub(crate) use lights::LightsRow;
-pub(crate) use materials::Materials;
+pub(crate) use figure::{Figure, FigureId, PartRow, Piece};
+pub(crate) use materials::MaterialRow;
 pub(crate) use textures::Textures;
 pub(crate) use view::View;
 
@@ -38,47 +44,47 @@ pub(crate) use view::View;
 #[derive(Debug)]
 pub(crate) struct Scene {
     device: Device,
-    assets: Assets,
     /// The changes of the assets up to here were taken in.
     seen: u64,
     loader: Loader,
+    stock: Stock,
+    area: Area,
+    objects: BTreeMap<ObjectId, Object>,
+    /// The lamps that shine on the rooms.
+    shine: Shine,
+    /// When the last frame was, in the seconds of [`Shot::seconds`].
+    seconds: f32,
+}
+
+/// A thing in the area.
+#[derive(Debug)]
+struct Object {
+    figure: Figure,
+    /// Where it is in the steps of the game before and after the frame.
+    places: [Affine3; 2],
+}
+
+/// What figures are made of, and the tables they write themselves into.
+#[derive(Debug)]
+pub(crate) struct Stock {
+    assets: Assets,
     textures: Textures,
     models: Models,
     rigs: Rigs,
-    pub(crate) materials: Materials,
+    materials: Materials,
     parts: Table<PartRow>,
     lights: Table<LightsRow>,
-    area: Area,
-    objects: BTreeMap<ObjectId, Object>,
+    /// The lights in the area, as they are in this frame.
+    lamps: Vec<Lamp>,
+    /// How many figures there have been.
+    figures: u32,
+    /// The step of the game before this frame.
+    step: u64,
 }
 
-/// A thing in the area, with what hangs on it.
-#[derive(Debug)]
-struct Object {
-    model: ke_formats::ResRef,
-    figure: Figure,
-    /// The middle of the figure in the last frame.
-    position: Vec3,
-    lights: u32,
-}
-
-/// Which figure of the world something belongs to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum FigureId {
-    /// A room, by its place in the layout.
-    Room(u32),
-    /// An object.
-    Object(ObjectId),
-}
-
-impl FigureId {
-    /// A number to begin random numbers with, another one for every figure.
-    pub(crate) fn seed(self) -> u32 {
-        match self {
-            Self::Room(room) => room,
-            Self::Object(object) => object.raw() ^ 0x8000_0000,
-        }
-    }
+impl Stock {
+    /// The row of the light on all rooms.
+    const ROOM_LIGHTS: u32 = 0;
 }
 
 /// What the passes that draw into one picture have in common.
@@ -120,86 +126,143 @@ impl Scene {
             sampling: ke_gpu::Sampling::Value,
         })?;
         let mut lights = Table::new("lights");
-        // The first row is that of the rooms.
-        lights.take([LightsRow::ambient(Vec3::ZERO)].into_iter());
+        let rooms = lights.take([LightsRow::ambient(Vec3::ZERO)].into_iter());
+        debug_assert_eq!(rooms, Stock::ROOM_LIGHTS, "the first row");
         Ok(Self {
             device: device.clone(),
-            assets,
             seen: 0,
             loader: Loader::new(device),
-            textures: Textures::default(),
-            models: Models::new(),
-            rigs: Rigs::default(),
-            materials: Materials::new(no_sampler),
-            parts: Table::new("parts"),
-            lights,
+            stock: Stock {
+                assets,
+                textures: Textures::default(),
+                models: Models::new(),
+                rigs: Rigs::default(),
+                materials: Materials::new(no_sampler),
+                parts: Table::new("parts"),
+                lights,
+                lamps: Vec::new(),
+                figures: 0,
+                step: 0,
+            },
             area: Area::default(),
             objects: BTreeMap::new(),
+            shine: Shine::default(),
+            seconds: 0.0,
         })
     }
 
     /// Whether everything that belongs into the picture is loaded.
     pub(crate) fn is_complete(&self) -> bool {
-        self.assets.usage().waiting == 0
+        self.stock.assets.usage().waiting == 0
     }
 
     /// Takes in what a frame shows.
     pub(crate) fn update(&mut self, shot: &Shot<'_>) -> Result<(), RenderError> {
+        self.stock.step = shot.before.step;
+        let figures = self.stock.figures;
         self.enter(shot.after);
-        self.place_objects(shot);
-        self.take_in_assets()?;
-        let Self { area, objects, models, rigs, assets, parts, .. } = self;
-        let figures = area.figures_mut().chain(objects.values_mut().map(|object| &mut object.figure));
-        figures.for_each(|figure| figure.update(models, rigs, assets, parts));
+        self.cast(shot.after);
+        let is_changed = self.take_in_assets()?;
+        if is_changed || self.stock.figures != figures {
+            self.area.update(&mut self.stock);
+            self.objects.values_mut().for_each(|object| object.figure.update(&mut self.stock));
+        }
+        self.pose(shot);
+        self.light(shot);
         Ok(())
     }
 
     /// Goes to the area of a snapshot, if it is another one.
     fn enter(&mut self, snapshot: &Snapshot) {
+        let Self { area, stock, .. } = self;
         let settings = &snapshot.area;
-        if self.area.name() != settings.layout {
-            self.area.leave(&mut self.parts);
-            self.area = Area::open(settings.layout, &self.assets);
+        if area.name() != settings.layout {
+            area.leave(stock);
+            *area = Area::open(settings.layout, stock);
         }
         let surroundings = Some(settings.surroundings).filter(|name| !name.is_empty());
-        let surroundings = surroundings.map(|name| self.assets.handle(name.as_str()));
-        self.area.hold_surroundings(surroundings, &self.assets);
-        self.materials.set_surroundings(surroundings, &self.assets, &self.textures);
+        let surroundings = surroundings.map(|name| stock.assets.handle(name.as_str()));
+        area.hold_surroundings(surroundings, stock);
+        area.go_to(snapshot.room, stock);
+        stock.materials.set_surroundings(surroundings, &stock.assets, &stock.textures);
     }
 
-    fn place_objects(&mut self, shot: &Shot<'_>) {
-        let Self { objects, parts, lights, assets, .. } = self;
-        let is_here = |id: &ObjectId, object: &Object| {
-            shot.after.instances.iter().any(|instance| instance.object == *id && instance.model == object.model)
+    /// Makes figures for new objects, and lets those go that aren't there any more.
+    fn cast(&mut self, snapshot: &Snapshot) {
+        let Self { objects, stock, .. } = self;
+        let dress = |instance: &Instance| Dress {
+            model: instance.model,
+            texture: instance.texture,
+            clips_of: instance.clips_of,
         };
+        let wanted: BTreeMap<ObjectId, Dress> =
+            snapshot.instances.iter().map(|instance| (instance.object, dress(instance))).collect();
         objects.retain(|id, object| {
-            let stays = is_here(id, object);
+            let stays = wanted.get(id) == Some(object.figure.dress());
             if !stays {
-                object.figure.leave(parts);
-                lights.give_back(object.lights, 1);
+                object.figure.leave(stock);
             }
             stays
         });
-        for instance in &shot.after.instances {
-            let before = shot.before.instances.iter().find(|before| before.object == instance.object);
-            let place = blend(before.unwrap_or(instance), instance, shot.fraction);
-            let light = LightsRow::ambient(shot.after.area.ambient);
-            let object = objects.entry(instance.object).or_insert_with(|| {
-                let lights = lights.take([light].into_iter());
-                let figure = Figure::new(assets, instance.model.as_str(), place, lights);
-                Object { model: instance.model, figure, position: place.translation, lights }
+        for instance in &snapshot.instances {
+            let object = objects.entry(instance.object).or_insert_with(|| Object {
+                figure: Figure::new(dress(instance), stock),
+                places: [Affine3::IDENTITY; 2],
             });
-            object.position = place.translation;
-            object.figure.put(place, parts);
-            lights.set(object.lights, light);
+            object.figure.wear(&instance.attachments, stock);
         }
     }
 
-    /// Brings to the graphics card what was loaded since the last time.
-    pub(crate) fn take_in_assets(&mut self) -> Result<(), RenderError> {
-        let Self { assets, textures, models, rigs, materials, loader, device, .. } = self;
-        for change in assets.changes(&mut self.seen) {
-            match change {
+    /// Brings everything to the moment of the frame.
+    fn pose(&mut self, shot: &Shot<'_>) {
+        let Self { area, objects, stock, .. } = self;
+        let fraction = if shot.before.step == shot.after.step { 0.0 } else { shot.fraction };
+        let moment = Moment { step: shot.before.step, fraction };
+        stock.lamps.clear();
+        area.pose(moment, &shot.after.rooms, stock);
+        let before: BTreeMap<ObjectId, &Instance> =
+            shot.before.instances.iter().map(|instance| (instance.object, instance)).collect();
+        for instance in &shot.after.instances {
+            let Some(object) = objects.get_mut(&instance.object) else { continue };
+            let before = before.get(&instance.object).copied().unwrap_or(instance);
+            let look = Look {
+                opacity: before.opacity + (instance.opacity - before.opacity) * shot.fraction,
+                tint: before.tint.lerp(instance.tint, shot.fraction),
+                glow: before.glow.lerp(instance.glow, shot.fraction),
+            };
+            object.places = [blend(before, instance, 0.0), blend(before, instance, 1.0)];
+            let place = blend(before, instance, shot.fraction);
+            // The later list also has the clips of the earlier one, as long as something of them can be seen.
+            object.figure.pose(&Stance { place, moment, look, motions: &instance.motions, followed: &[] }, stock);
+        }
+    }
+
+    /// Chooses the lamps for everything.
+    fn light(&mut self, shot: &Shot<'_>) {
+        let Self { area, objects, stock, shine, .. } = self;
+        let seconds = (shot.seconds - self.seconds).max(0.0);
+        self.seconds = shot.seconds;
+        let settings = &shot.after.area;
+        let mut lamps = std::mem::take(&mut stock.lamps);
+        lamps.extend(sun(settings));
+        lamps.extend(shot.after.lights.iter().enumerate().map(|(index, light)| loose_lamp(index as u32, light)));
+        let focus = shot.before.focus.lerp(shot.after.focus, shot.fraction);
+        let room_lights = shine.on_rooms(focus, &lamps, seconds);
+        stock.lights.set(Stock::ROOM_LIGHTS, room_lights);
+        let things = objects.values_mut().map(|object| &mut object.figure);
+        area.rooms_mut().chain(things).for_each(|figure| {
+            figure.light(&lamps, settings.ambient, seconds, stock);
+        });
+        stock.lamps = lamps;
+    }
+
+    /// Brings to the graphics card what was loaded since the last time, and says whether there was anything.
+    pub(crate) fn take_in_assets(&mut self) -> Result<bool, RenderError> {
+        let Self { stock, loader, device, .. } = self;
+        let Stock { assets, textures, models, rigs, materials, .. } = stock;
+        let changes = assets.changes(&mut self.seen);
+        for change in &changes {
+            match *change {
                 AnyHandle::Texture(texture) => {
                     textures.update(texture, assets, device, loader)?;
                     materials.texture_changed(texture, assets, textures);
@@ -209,48 +272,79 @@ impl Scene {
                 AnyHandle::Shape(_) => {}
             }
         }
-        Ok(loader.send()?)
+        loader.send()?;
+        Ok(!changes.is_empty())
     }
 
     /// The textures that are loaded.
     pub(crate) fn textures(&self) -> &Textures {
-        &self.textures
+        &self.stock.textures
     }
 
-    /// Everything that is drawn, with a name for each that it keeps from frame to frame.
-    pub(crate) fn figures(&self) -> impl Iterator<Item = (FigureId, &Figure)> {
-        let rooms = self.area.figures().zip(0..).map(|(figure, room)| (FigureId::Room(room), figure));
-        rooms.chain(self.objects.iter().map(|(id, object)| (FigureId::Object(*id), &object.figure)))
+    /// Everything in the area, what hangs on other things, too, and where it is in a whole step of the game: the one before
+    /// or after the frame.
+    pub(crate) fn figures_in(&self, step: u64) -> Vec<(&Figure, Affine3)> {
+        let mut figures = Vec::new();
+        let mut add = |figure, place| figures.push((figure, place));
+        self.area.rooms().for_each(|room| room.each_in(step, room.place(), &mut add));
+        for object in self.objects.values() {
+            object.figure.each_in(step, object.places[usize::from(step > self.stock.step)], &mut add);
+        }
+        figures
     }
 
-    /// The rooms of the area.
-    pub(crate) fn rooms(&self) -> impl Iterator<Item = &Figure> {
-        self.area.figures()
+    /// The solid parts of the rooms, in the order in which they are drawn.
+    pub(crate) fn solid_pieces(&self) -> &[Piece] {
+        self.area.solid_pieces()
     }
 
-    /// The things in the area, the one farthest from `eye` first.
-    pub(crate) fn objects_from_afar(&self, eye: Vec3) -> impl Iterator<Item = &Figure> {
-        let mut objects: Vec<&Object> = self.objects.values().collect();
-        objects.sort_by(|a, b| b.position.distance_squared(eye).total_cmp(&a.position.distance_squared(eye)));
-        objects.into_iter().map(|object| &object.figure)
+    /// Everything else, in the order in which the original draws it (K1 0x00450270).
+    pub(crate) fn moving_pieces(&self, eye: Vec3) -> impl Iterator<Item = Piece> {
+        let mut figures = Vec::new();
+        self.area.rooms().for_each(|room| figures.push(room));
+        let mut add = |figure| {
+            if self.is_visible(figure) {
+                figures.push(figure);
+            }
+        };
+        self.area.rooms().for_each(|room| room.each_child(&mut add));
+        self.objects.values().for_each(|object| object.figure.each(&mut add));
+        let mut figures: Vec<(&Figure, f32)> =
+            figures.into_iter().map(|figure| (figure, figure.middle().distance_squared(eye))).collect();
+        figures.sort_by(in_order);
+        figures.into_iter().flat_map(|(figure, _)| figure.moving_pieces(&self.stock)).collect::<Vec<_>>().into_iter()
+    }
+
+    /// Whether the room of a figure isn't hidden (K1 0x0046e5c0).
+    fn is_visible(&self, figure: &Figure) -> bool {
+        match figure.class() {
+            ModelClass::Flyer => true,
+            ModelClass::Character => self.area.shows(figure.place().translation),
+            _ => self.area.shows(figure.middle()),
+        }
+    }
+
+    pub(crate) fn material(&self, row: u32) -> &MaterialRow {
+        self.stock.materials.table.get(row)
     }
 
     /// Sends what changed to the graphics card, and sets the constants of the frame.
     pub(crate) fn send<'f>(&mut self, frame: &mut Frame<'f>, seconds: f32) -> Result<SceneTables<'f>, RenderError> {
         let mut copies = Copies::default();
         let device = &self.device;
+        let Stock { parts, models, materials, lights, .. } = &mut self.stock;
         let tables = SceneTables {
-            parts: self.parts.send(device, frame, &mut copies)?,
-            meshes: self.models.meshes.send(device, frame, &mut copies)?,
-            materials: self.materials.table.send(device, frame, &mut copies)?,
-            lights: self.lights.send(device, frame, &mut copies)?,
+            parts: parts.send(device, frame, &mut copies)?,
+            meshes: models.meshes.send(device, frame, &mut copies)?,
+            materials: materials.table.send(device, frame, &mut copies)?,
+            lights: lights.send(device, frame, &mut copies)?,
         };
         copies.add_pass(frame);
         frame.constants(&FrameConstants {
-            parts: self.parts.view(),
-            meshes: self.models.meshes.view(),
-            materials: self.materials.table.view(),
-            lights: self.lights.view(),
+            parts: parts.view(),
+            meshes: models.meshes.view(),
+            materials: materials.table.view(),
+            lights: lights.view(),
             seconds,
         });
         Ok(tables)
@@ -266,9 +360,54 @@ impl<'f> SceneTables<'f> {
     }
 }
 
+/// Which of two figures is drawn first. The second number is how far they are away, squared.
+fn in_order((a, a_distance): &(&Figure, f32), (b, b_distance): &(&Figure, f32)) -> Ordering {
+    let is = |figure: &Figure, class| figure.class() == class;
+    b.opacity()
+        .total_cmp(&a.opacity())
+        .then(is(a, ModelClass::Effect).cmp(&is(b, ModelClass::Effect)))
+        .then(is(b, ModelClass::Character).cmp(&is(a, ModelClass::Character)))
+        .then(is(a, ModelClass::Lightsaber).cmp(&is(b, ModelClass::Lightsaber)))
+        .then(is(a, ModelClass::Door).cmp(&is(b, ModelClass::Door)))
+        .then(b_distance.total_cmp(a_distance))
+}
+
+/// The sun or the moon: two lamps far away, one that shines on all sides and one that doesn't (K1 0x00607610).
+fn sun(settings: &ke_frame::AreaSettings) -> [Lamp; 2] {
+    let lamp = |number, color, is_ambient| Lamp {
+        id: LampId(0, number),
+        position: Vec3::new(4000.0, 4500.0, 7000.0),
+        color,
+        strength: 1.0,
+        radius: 100_000.0,
+        priority: 1,
+        target: Target::Everything,
+        is_ambient,
+        fades: false,
+    };
+    [lamp(0, settings.sun_ambient, true), lamp(1, settings.sun, false)]
+}
+
+/// A light that doesn't belong to a model.
+fn loose_lamp(index: u32, light: &ke_frame::Light) -> Lamp {
+    Lamp {
+        // The sun has the first two numbers.
+        id: LampId(0, index + 2),
+        position: light.position,
+        color: light.color,
+        strength: 1.0,
+        radius: light.radius,
+        priority: 5,
+        target: Target::Objects,
+        is_ambient: false,
+        fades: false,
+    }
+}
+
 /// Where an object is between two steps.
 fn blend(before: &Instance, after: &Instance, fraction: f32) -> Affine3 {
-    let (before, after) = (before.place, after.place);
-    let position = before.position.lerp(after.position, fraction);
-    Affine3::from_rotation_translation(before.turn.slerp(after.turn, fraction), position)
+    let position = before.place.position.lerp(after.place.position, fraction);
+    let turn = before.place.turn.slerp(after.place.turn, fraction);
+    let scale = before.scale + (after.scale - before.scale) * fraction;
+    Affine3::from_scale_rotation_translation(Vec3::splat(scale), turn, position)
 }

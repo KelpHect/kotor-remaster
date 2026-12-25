@@ -1,66 +1,217 @@
-use ke_assets::{Assets, Handle, Hold, Priority, Texture};
-use ke_formats::{Lyt, ResRef, ResType};
-use ke_math::Affine3;
+use std::collections::HashMap;
 
-use super::figure::{Figure, PartRow};
-use crate::rows::Table;
+use ke_anim::Moment;
+use ke_assets::{Handle, Hold, Priority, Texture};
+use ke_formats::{FormatError, Lyt, ResRef, ResType, Vis};
+use ke_math::{Affine3, Vec2, Vec3};
 
-/// The rooms of an area.
+use super::Stock;
+use super::figure::{Figure, Look, Piece, Stance};
+
+/// The rooms of an area, and which of them can be seen.
 #[derive(Debug, Default)]
 pub(crate) struct Area {
     name: ResRef,
-    rooms: Vec<Figure>,
+    rooms: Vec<Room>,
+    /// The rooms in which nothing is hidden, the one with the player first.
+    active: Vec<usize>,
+    /// The one with the player.
+    current: ResRef,
+    /// The solid parts of these rooms in the order in which they are drawn.
+    solid: Vec<Piece>,
     /// What shiny surfaces reflect.
     surroundings: Option<Hold<Texture>>,
 }
 
+#[derive(Debug)]
+struct Room {
+    figure: Figure,
+    position: Vec3,
+    /// The other rooms that can be seen from it. Empty when the area doesn't say it.
+    seen: Vec<usize>,
+    /// The smallest and the largest coordinates of its solid parts, from above.
+    bounds: [Vec2; 2],
+}
+
 impl Area {
     /// The area with this layout. One without a layout has no rooms.
-    pub(crate) fn open(name: ResRef, assets: &Assets) -> Self {
-        let rooms = layout(name, assets).rooms;
+    pub(crate) fn open(name: ResRef, stock: &mut Stock) -> Self {
+        let layout: Lyt = read(name, ResType::LYT, Lyt::read, stock).unwrap_or_default();
         // Layouts of cutscenes have rooms that aren't there.
-        let rooms = rooms.iter().filter(|room| room.model.as_str() != "****");
-        let figure = |room: &ke_formats::LytModel| {
-            Figure::new(assets, room.model.as_str(), Affine3::from_translation(room.position), 0)
-        };
-        Self { name, rooms: rooms.map(figure).collect(), surroundings: None }
-    }
-
-    /// Keeps the picture that shiny surfaces reflect.
-    pub(crate) fn hold_surroundings(&mut self, texture: Option<Handle<Texture>>, assets: &Assets) {
-        if self.surroundings.as_ref().map(Hold::handle) != texture {
-            self.surroundings = texture.map(|texture| assets.hold(texture, Priority::Now));
+        let there = layout.rooms.iter().filter(|room| room.model.as_str() != "****");
+        let mut rooms: Vec<Room> = there
+            .map(|room| Room {
+                figure: Figure::room(room.model, stock),
+                position: room.position,
+                seen: Vec::new(),
+                bounds: NOWHERE,
+            })
+            .collect();
+        let sight: Vis = read(name, ResType::VIS, Vis::read, stock).unwrap_or_default();
+        for (from, to) in sight.pairs {
+            let find = |name: ResRef| rooms.iter().position(|room| room.figure.dress().model == name);
+            let (Some(from), Some(to)) = (find(from), find(to)) else { continue };
+            if !rooms[from].seen.contains(&to) {
+                rooms[from].seen.push(to);
+                rooms[to].seen.push(from);
+            }
         }
+        let active = (0..rooms.len()).collect();
+        Self { name, rooms, active, ..Self::default() }
     }
 
     pub(crate) fn name(&self) -> ResRef {
         self.name
     }
 
-    pub(crate) fn figures(&self) -> impl Iterator<Item = &Figure> {
-        self.rooms.iter()
+    /// Keeps the picture that shiny surfaces reflect.
+    pub(crate) fn hold_surroundings(&mut self, texture: Option<Handle<Texture>>, stock: &Stock) {
+        if self.surroundings.as_ref().map(Hold::handle) != texture {
+            self.surroundings = texture.map(|texture| stock.assets.hold(texture, Priority::Now));
+        }
     }
 
-    pub(crate) fn figures_mut(&mut self) -> impl Iterator<Item = &mut Figure> {
-        self.rooms.iter_mut()
+    /// Takes in that models or textures were loaded, changed or went away.
+    pub(crate) fn update(&mut self, stock: &mut Stock) {
+        for room in &mut self.rooms {
+            room.figure.update(stock);
+            room.bounds = room.measure();
+        }
+        self.sort(stock);
     }
 
-    pub(crate) fn leave(&mut self, parts: &mut Table<PartRow>) {
-        self.rooms.iter_mut().for_each(|room| room.leave(parts));
+    /// Hides what can't be seen from a room (K1 0x0046d070). Without a room, or when the area doesn't say what can be seen,
+    /// nothing is hidden.
+    pub(crate) fn go_to(&mut self, room: ResRef, stock: &Stock) {
+        if self.current == room {
+            return;
+        }
+        self.current = room;
+        let place = self.rooms.iter().position(|it| it.figure.dress().model == room);
+        self.active = match place {
+            Some(place) if self.rooms.iter().any(|room| !room.seen.is_empty()) => {
+                std::iter::once(place).chain(self.rooms[place].seen.iter().copied()).collect()
+            }
+            _ => (0..self.rooms.len()).collect(),
+        };
+        self.sort(stock);
+    }
+
+    /// Moves what moves in the rooms.
+    pub(crate) fn pose(&mut self, moment: Moment, rooms: &[ke_frame::Room], stock: &mut Stock) {
+        for (index, room) in self.rooms.iter_mut().enumerate() {
+            let place = Affine3::from_translation(room.position);
+            let model = room.figure.dress().model;
+            let motions = rooms.iter().find(|room| room.model == model).map_or(&[][..], |room| &room.motions);
+            let before = stock.lamps.len();
+            room.figure.pose(&Stance { place, moment, look: Look::PLAIN, motions, followed: &[] }, stock);
+            // The lamps of rooms that are hidden are off.
+            if !self.active.contains(&index) {
+                stock.lamps.truncate(before);
+            }
+        }
+    }
+
+    /// Whether something at a point is in a room that isn't hidden (K1 0x0046ce70). What is in no room at all can always be
+    /// seen.
+    pub(crate) fn shows(&self, point: Vec3) -> bool {
+        let is_at = |room: &Room| {
+            let [low, high] = room.bounds;
+            let at = point.truncate();
+            (low.x..=high.x).contains(&at.x) && (low.y..=high.y).contains(&at.y)
+        };
+        self.active.iter().any(|room| is_at(&self.rooms[*room])) || !self.rooms.iter().any(is_at)
+    }
+
+    /// The solid parts of the rooms that aren't hidden, in the order in which they are drawn.
+    pub(crate) fn solid_pieces(&self) -> &[Piece] {
+        &self.solid
+    }
+
+    pub(crate) fn rooms(&self) -> impl Iterator<Item = &Figure> {
+        self.rooms.iter().map(|room| &room.figure)
+    }
+
+    pub(crate) fn rooms_mut(&mut self) -> impl Iterator<Item = &mut Figure> {
+        self.rooms.iter_mut().map(|room| &mut room.figure)
+    }
+
+    pub(crate) fn leave(&mut self, stock: &mut Stock) {
+        self.rooms.iter_mut().for_each(|room| room.figure.leave(stock));
+    }
+
+    /// Puts the solid parts into the order of the original: first the background, then by texture in the order in which
+    /// the textures were loaded, and what has no texture last (K1 0x0046bdf0, 0x00455710). It counts, because surfaces that
+    /// let something shine through hide what is drawn behind them later.
+    fn sort(&mut self, stock: &Stock) {
+        let mut ranks = HashMap::new();
+        for (model, _) in self.rooms.iter().filter_map(|room| room.figure.loaded()) {
+            for texture in model.asset.meshes.iter().filter_map(|mesh| mesh.material.texture) {
+                let next = ranks.len();
+                ranks.entry(texture).or_insert(next);
+            }
+        }
+        let mut solid = Vec::new();
+        for room in self.active.iter().map(|room| &self.rooms[*room]) {
+            let Some((model, skeleton)) = room.figure.loaded() else { continue };
+            let nodes = &skeleton.model().nodes;
+            let depth = |node: u32| std::iter::successors(Some(node as usize), |node| nodes[*node].parent).count();
+            let mut pieces: Vec<_> =
+                room.figure.solid_pieces().map(|(mesh, piece)| (&model.asset.meshes[mesh], piece)).collect();
+            // Within a room the original goes from one level of the tree to the next (K1 0x00453f10).
+            pieces.sort_by_key(|(mesh, _)| depth(mesh.node));
+            solid.extend(pieces.into_iter().map(|(mesh, piece)| {
+                let look = &mesh.material;
+                let is_there = |name: &ResRef| stock.textures.get(stock.assets.handle(name.as_str())).is_some();
+                let rank = look.texture.filter(is_there).and_then(|name| ranks.get(&name).copied());
+                let place = if look.background { (0, 0) } else { rank.map_or((2, 0), |rank| (1, rank)) };
+                (place, piece)
+            }));
+        }
+        solid.sort_by_key(|(place, _)| *place);
+        self.solid = solid.into_iter().map(|(_, piece)| piece).collect();
     }
 }
 
-fn layout(name: ResRef, assets: &Assets) -> Lyt {
-    if name.is_empty() {
-        return Lyt::default();
+impl Room {
+    /// Finds out where its solid parts are.
+    fn measure(&self) -> [Vec2; 2] {
+        let Some((model, skeleton)) = self.figure.loaded() else { return NOWHERE };
+        let solid = self.figure.solid_pieces().map(|(mesh, _)| &model.asset.meshes[mesh]);
+        solid.filter(|mesh| !mesh.material.background).fold(NOWHERE, |[low, high], mesh| {
+            let to_area = Affine3::from_translation(self.position) * place_at_rest(skeleton, mesh.node as usize);
+            let middle = to_area.transform_point3(mesh.bounds.center());
+            let half = (mesh.bounds.max - mesh.bounds.min) * 0.5;
+            let axes = to_area.matrix3;
+            let half = (axes.x_axis * half.x).abs() + (axes.y_axis * half.y).abs() + (axes.z_axis * half.z).abs();
+            [low.min((middle - half).truncate()), high.max((middle + half).truncate())]
+        })
     }
-    let Some(file) = assets.layers().find(name.as_str(), ResType::LYT) else {
-        ke_log::warn!("the area {name} has no layout");
-        return Lyt::default();
+}
+
+/// The bounds of nothing.
+const NOWHERE: [Vec2; 2] = [Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY)];
+
+/// Where a node was made, in the space of its model.
+fn place_at_rest(skeleton: &ke_anim::Skeleton, node: usize) -> Affine3 {
+    let nodes = &skeleton.model().nodes;
+    let own = |node: usize| Affine3::from_rotation_translation(nodes[node].orientation, nodes[node].position);
+    let above = std::iter::successors(nodes[node].parent, |node| nodes[*node].parent);
+    above.fold(own(node), |place, parent| own(parent) * place)
+}
+
+/// Reads a file of an area. Without it, or when it is broken, there is a line in the log.
+fn read<T>(name: ResRef, kind: ResType, read: impl Fn(&[u8]) -> Result<T, FormatError>, stock: &Stock) -> Option<T> {
+    if name.is_empty() {
+        return None;
+    }
+    let Some(file) = stock.assets.layers().find(name.as_str(), kind) else {
+        ke_log::warn!("the area {name} has no {kind}");
+        return None;
     };
-    let layout = file.read().map_err(|error| error.to_string());
-    layout.and_then(|bytes| Lyt::read(&bytes).map_err(|error| error.to_string())).unwrap_or_else(|error| {
-        ke_log::error!("the layout of {name}: {error}");
-        Lyt::default()
-    })
+    let content = file.read().map_err(|error| error.to_string());
+    content
+        .and_then(|bytes| read(&bytes).map_err(|error| error.to_string()))
+        .inspect_err(|error| ke_log::error!("{name}.{kind}: {error}"))
+        .ok()
 }

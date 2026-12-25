@@ -87,14 +87,21 @@ impl Materials {
         }
     }
 
-    /// Makes one row for each mesh of a model and returns the first.
-    pub(crate) fn add(&mut self, model: &Model, assets: &Assets, textures: &Textures) -> u32 {
+    /// Makes one row for each mesh of a model and returns the first. `repainted` is a texture that all of them show instead
+    /// of their own.
+    pub(crate) fn add(
+        &mut self,
+        model: &Model,
+        repainted: Option<Handle<Texture>>,
+        assets: &Assets,
+        textures: &Textures,
+    ) -> u32 {
         let texture = |name: Option<ResRef>| Some(assets.handle(name.filter(|name| !name.is_empty())?.as_str()));
         let surfaces: Vec<Surface> = model
             .meshes
             .iter()
             .map(|mesh| Surface {
-                texture: texture(mesh.material.texture),
+                texture: repainted.or_else(|| texture(mesh.material.texture)),
                 lightmap: texture(mesh.material.lightmap),
                 diffuse: mesh.material.diffuse,
                 ambient: mesh.material.ambient,

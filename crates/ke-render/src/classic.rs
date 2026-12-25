@@ -11,7 +11,7 @@ use ke_graph::{Frame, TextureId};
 use ke_math::Vec3;
 
 use crate::effects::Effects;
-use crate::scene::{Canvas, Figure, Scene, SceneTables, View};
+use crate::scene::{Canvas, Piece, Scene, SceneTables, View};
 use crate::{RenderError, Shot};
 use show::Show;
 use surface::{Draw, Surfaces};
@@ -46,22 +46,27 @@ impl Classic {
         let view = View {
             camera: shot.moment_camera(),
             aspect: size.width as f32 / size.height as f32,
-            range: View::AREA_RANGE,
             fog: shot.after.area.fog,
         };
         let color = frame.texture("picture", COLOR, size);
         let depth = frame.texture("depth", DEPTH, size);
         let canvas = Canvas { tables, view: &view, color, depth };
-        let draw = |figures: &mut dyn Iterator<Item = &Figure>| {
+        let draw = |pieces: &mut dyn Iterator<Item = Piece>| {
             let mut draw = Draw::default();
-            figures.for_each(|figure| draw.add(figure, &scene.materials));
+            pieces.for_each(|piece| draw.add(&piece, scene.material(piece.material)));
             draw
         };
         // The original fills the picture with the colour of the fog (K1 0x0045bea0).
         let background = view.fog.map_or(Vec3::ZERO, |fog| fog.color);
-        self.surfaces.add(frame, "rooms", &canvas, &draw(&mut scene.rooms()), Some(background))?;
+        self.surfaces.add(
+            frame,
+            "rooms",
+            &canvas,
+            &draw(&mut scene.solid_pieces().iter().copied()),
+            Some(background),
+        )?;
         // The place of grass and shadows.
-        self.surfaces.add(frame, "objects", &canvas, &draw(&mut scene.objects_from_afar(view.camera.eye)), None)?;
+        self.surfaces.add(frame, "objects", &canvas, &draw(&mut scene.moving_pieces(view.camera.eye)), None)?;
         effects.add_particles(frame, &canvas, scene.textures())?;
         // The place of blades and flares.
         self.show.add(frame, color, output);

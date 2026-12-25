@@ -6,7 +6,7 @@ use ke_math::Vec3;
 
 use super::{COLOR, DEPTH};
 use crate::RenderError;
-use crate::scene::{Canvas, Figure, Materials};
+use crate::scene::{Canvas, MaterialRow, Piece};
 use crate::shaders::classic::{SURFACE_AS, SURFACE_MS, SURFACE_PS};
 
 /// Draws the parts of models.
@@ -62,22 +62,17 @@ impl State {
 }
 
 impl Draw {
-    /// Adds all meshes of a figure.
-    pub(super) fn add(&mut self, figure: &Figure, materials: &Materials) {
-        for part in figure.parts() {
-            let material = materials.table.get(part.material);
-            let state = State { writes_depth: material.writes_depth(), is_two_sided: material.is_two_sided() };
-            let start = self.tasks.len() as u32;
-            let level = &part.mesh.levels[0];
-            for first in (level.first..level.first + level.count).step_by(TASK_MESHLETS as usize) {
-                let count = (level.first + level.count - first).min(TASK_MESHLETS);
-                self.tasks.push([part.part, first | count << 24]);
-            }
-            let end = self.tasks.len() as u32;
-            match self.runs.last_mut() {
-                Some((last, tasks)) if *last == state => tasks.end = end,
-                _ => self.runs.push((state, start..end)),
-            }
+    pub(super) fn add(&mut self, piece: &Piece, material: &MaterialRow) {
+        let state = State { writes_depth: material.writes_depth(), is_two_sided: material.is_two_sided() };
+        let start = self.tasks.len() as u32;
+        let [first, count] = piece.meshlets;
+        for at in (first..first + count).step_by(TASK_MESHLETS as usize) {
+            self.tasks.push([piece.part, at | (first + count - at).min(TASK_MESHLETS) << 24]);
+        }
+        let end = self.tasks.len() as u32;
+        match self.runs.last_mut() {
+            Some((last, tasks)) if *last == state => tasks.end = end,
+            _ => self.runs.push((state, start..end)),
         }
     }
 }

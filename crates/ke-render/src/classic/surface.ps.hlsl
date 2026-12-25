@@ -26,8 +26,10 @@ float4 main(Vertex vertex) : SV_Target
     } else {
         color = texel.rgb * vertex.light;
     }
-    const float distance = dot(vertex.world - view.eye, view.forward);
-    color = lerp(color, view.fog_color, saturate((distance - view.fog_near) * view.fog_density));
+    if ((part.flags & PART_NO_FOG) == 0) {
+        const float distance = dot(vertex.world - view.eye, view.forward);
+        color = lerp(color, view.fog_color, saturate((distance - view.fog_near) * view.fog_density));
+    }
     // The rest is mixed as: colour + background * (1 - alpha).
     if ((material.flags & MATERIAL_SOLID) != 0) {
         return float4(color, 1);

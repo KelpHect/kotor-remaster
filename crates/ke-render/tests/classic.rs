@@ -7,7 +7,7 @@ mod common;
 use common::model::{Sheet, model};
 use common::{SIZE, Studio, camera, color, tga};
 use ke_formats::ResRef;
-use ke_frame::{AreaSettings, Fog, Instance, ObjectId, Place, Snapshot};
+use ke_frame::{AreaSettings, Attachment, Fog, Instance, ObjectId, Place, Snapshot};
 use ke_math::Vec3;
 
 const MIDDLE: u32 = SIZE / 2;
@@ -120,5 +120,128 @@ fn objects_move_between_two_steps() {
     assert_eq!(left_edge(&picture), Some(MIDDLE));
     let picture = studio.picture(&at(1.0), &Snapshot::default(), 1.0, above);
     assert_eq!(left_edge(&picture), None, "it is gone");
+    studio.assert_clean();
+}
+
+#[test]
+fn the_sky_lights_rooms_and_objects_from_its_side_and_from_all_sides() {
+    let [thing_mdl, thing_mdx] = model(&[Sheet::floor("white", Vec3::ZERO)]);
+    let things = [("thing.mdl", thing_mdl), ("thing.mdx", thing_mdx), ("white.tga", plain([255; 4]))];
+    let mut studio = studio("sky", &[Sheet::floor("white", Vec3::ZERO)], &things);
+    let mut snapshot = in_room();
+    snapshot.area.ambient = Vec3::new(0.0, 0.0, 0.25);
+    snapshot.area.sun = Vec3::new(0.5, 0.0, 0.0);
+    snapshot.area.sun_ambient = Vec3::new(0.0, 0.5, 0.0);
+    snapshot.instances.push(Instance {
+        object: ObjectId::new(7),
+        model: name("thing"),
+        place: Place { position: Vec3::new(12.0, 20.0, 0.0), ..Place::default() },
+        tint: Vec3::new(0.5, 1.0, 1.0),
+        ..Instance::default()
+    });
+    let above = camera(Vec3::new(11.0, 20.0, 4.0), Vec3::new(11.0, 20.0, 0.0));
+    let picture = studio.picture(&snapshot, &snapshot, 1.0, above);
+    // The sun stands at (4000, 4500, 7000) and has lost 4 % of its light on the way, and a floor sees it from the side.
+    assert_eq!(color(&picture, MIDDLE - 12, MIDDLE), [93, 123, 0], "the light for objects doesn't reach the room");
+    assert_eq!(color(&picture, MIDDLE + 12, MIDDLE), [47, 123, 64], "the tint only counts under lamps");
+    studio.assert_clean();
+}
+
+#[test]
+fn rooms_that_cannot_be_seen_from_the_players_room_are_hidden() {
+    let [mdl, mdx] = model(&[Sheet { glow: Vec3::ONE, ..Sheet::floor("white", Vec3::ZERO) }]);
+    let layout = b"beginlayout\nroomcount 3\n left 0 0 0\n middle 2 0 0\n right 4 0 0\ndonelayout\n".to_vec();
+    let mut files = vec![("area.lyt", layout), ("area.vis", b"left 1\n middle\nright 1\n middle\n".to_vec())];
+    files.push(("white.tga", plain([255; 4])));
+    for file in ["left.mdl", "middle.mdl", "right.mdl", "thing.mdl"] {
+        files.push((file, mdl.clone()));
+    }
+    for file in ["left.mdx", "middle.mdx", "right.mdx", "thing.mdx"] {
+        files.push((file, mdx.clone()));
+    }
+    let mut studio = Studio::new("hidden", &files);
+    let above = camera(Vec3::new(2.0, 0.0, 4.0), Vec3::new(2.0, 0.0, 0.0));
+    let mut shown = |room: &str, thing_at: f32| {
+        let place = Place { position: Vec3::new(thing_at, 2.0, 0.0), ..Place::default() };
+        let mut snapshot = Snapshot { room: name(room), ..in_room() };
+        let thing = Instance { object: ObjectId::new(7), model: name("thing"), place, ..Instance::default() };
+        snapshot.instances.push(thing);
+        let picture = studio.picture(&snapshot, &snapshot, 1.0, above);
+        [MIDDLE - 32, MIDDLE, MIDDLE + 32].map(|x| color(&picture, x, MIDDLE) != [0; 3])
+    };
+    assert_eq!(shown("left", 0.0), [true, true, false]);
+    assert_eq!(shown("middle", 0.0), [true; 3]);
+    assert_eq!(shown("right", 0.0), [false, true, true]);
+    assert_eq!(shown("", 0.0), [true; 3], "nobody knows the room");
+    studio.assert_clean();
+}
+
+#[test]
+fn what_is_in_a_hidden_room_is_hidden_with_it() {
+    let sheet = |position| model(&[Sheet { glow: Vec3::ONE, ..Sheet::floor("white", position) }]);
+    let ([room_mdl, room_mdx], [mdl, mdx]) = (sheet(Vec3::ZERO), sheet(Vec3::new(0.0, 0.0, 1.0)));
+    let layout = b"beginlayout\nroomcount 2\n near 0 0 0\n far 90 0 0\ndonelayout\n".to_vec();
+    let files = [
+        ("area.lyt", layout),
+        ("area.vis", b"far 1\n other\nnear 1\n near\n".to_vec()),
+        ("near.mdl", room_mdl.clone()),
+        ("near.mdx", room_mdx.clone()),
+        ("far.mdl", room_mdl),
+        ("far.mdx", room_mdx),
+        ("thing.mdl", mdl),
+        ("thing.mdx", mdx),
+        ("white.tga", plain([255; 4])),
+    ];
+    let mut studio = Studio::new("hidden_thing", &files);
+    let mut is_shown = |x: f32| {
+        let place = Place { position: Vec3::new(x, 0.0, 0.0), ..Place::default() };
+        let mut snapshot = Snapshot { room: name("near"), ..in_room() };
+        let thing = Instance { object: ObjectId::new(7), model: name("thing"), place, ..Instance::default() };
+        snapshot.instances.push(thing);
+        let above = camera(Vec3::new(x, 0.0, 4.0), Vec3::new(x, 0.0, 0.0));
+        color(&studio.picture(&snapshot, &snapshot, 1.0, above), MIDDLE, MIDDLE) != [0; 3]
+    };
+    assert!(is_shown(0.0));
+    assert!(!is_shown(90.0), "the other room can't be seen from here");
+    assert!(is_shown(45.0), "it is in no room");
+    studio.assert_clean();
+}
+
+#[test]
+fn things_hang_on_the_nodes_of_others() {
+    let sheet = |texture, position| model(&[Sheet { glow: Vec3::ONE, ..Sheet::floor(texture, position) }]);
+    let [tray_mdl, tray_mdx] = sheet("gray", Vec3::new(1.0, 0.0, 0.0));
+    let [cup_mdl, cup_mdx] = sheet("white", Vec3::new(0.0, 1.0, 0.5));
+    let files = [
+        ("tray.mdl", tray_mdl),
+        ("tray.mdx", tray_mdx),
+        ("cup.mdl", cup_mdl),
+        ("cup.mdx", cup_mdx),
+        ("gray.tga", plain([100, 100, 100, 255])),
+        ("white.tga", plain([255; 4])),
+        ("blue.tga", plain([0, 0, 255, 255])),
+    ];
+    let mut studio = Studio::new("hanging", &files);
+    let quarter = ke_math::Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+    let mut colors = |node, texture: Option<&str>| {
+        let cup = Attachment { model: name("cup"), node, texture: texture.map(name), ..Attachment::default() };
+        let snapshot = Snapshot {
+            instances: vec![Instance {
+                object: ObjectId::new(7),
+                model: name("tray"),
+                place: Place { position: Vec3::ZERO, turn: quarter },
+                attachments: vec![cup],
+                ..Instance::default()
+            }],
+            ..Snapshot::default()
+        };
+        let above = camera(Vec3::new(0.0, 0.0, 4.0), Vec3::ZERO);
+        let picture = studio.picture(&snapshot, &snapshot, 1.0, above);
+        // The tray lies north of the middle, and the cup a metre west of that.
+        [MIDDLE + 8, MIDDLE - 8].map(|x| color(&picture, x, MIDDLE - 16)[0..3].to_vec())
+    };
+    assert_eq!(colors("node1", None), [[100; 3], [255; 3]]);
+    assert_eq!(colors("node1", Some("blue")), [vec![100; 3], vec![0, 0, 255]]);
+    assert_eq!(colors("elsewhere", None), [[100; 3], [100; 3]], "without the node it isn't there");
     studio.assert_clean();
 }

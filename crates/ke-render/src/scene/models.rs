@@ -89,7 +89,7 @@ impl Models {
             sphere: mesh.bounds.center().extend(mesh.bounds.radius),
         });
         let first_mesh = self.meshes.take(rows);
-        let first_material = materials.add(&asset, assets, textures);
+        let first_material = materials.add(&asset, None, assets, textures);
         self.loaded.insert(handle, Arc::new(Loaded { asset, first_mesh, first_material, _geometry: geometry }));
         Ok(())
     }

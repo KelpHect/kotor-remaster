@@ -22,10 +22,18 @@ struct Part {
     // The light it gives off, and how solid it is.
     float3 glow;
     float alpha;
+    // What its colour under lamps is multiplied with.
+    float3 tint;
+    uint flags;
     uint mesh;
     uint material;
     uint lights;
 };
+
+// The fog of the area doesn't cover it.
+static const uint PART_NO_FOG = 1;
+// It takes all the ambient light, whatever its material says.
+static const uint PART_PLAIN = 2;
 
 // The triangles. `MeshRow` in models.rs; ke-assets describes the data.
 struct Mesh {
@@ -78,17 +86,19 @@ static const uint MATERIAL_SOLID = 4;
 // Both sides are drawn.
 static const uint MATERIAL_TWO_SIDED = 8;
 
-// The light on one object. `LightsRow` in lights.rs.
-struct Light {
+// The lamps that shine on one object. `LightsRow` in lamps.rs.
+struct Lamp {
     float3 position;
+    // It fades with this times the square of the distance.
     float quadratic;
     float3 color;
-    float unused;
+    // Whether it shines on all sides of a surface alike.
+    float is_ambient;
 };
 struct Lights {
     float3 ambient;
     uint count;
-    Light lights[3];
+    Lamp lamps[3];
 };
 
 template<typename T>
