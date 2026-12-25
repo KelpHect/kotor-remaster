@@ -17,6 +17,9 @@ const TARGET_CAPACITY: u32 = 4096;
 pub struct ViewIndex(pub(crate) u32);
 
 impl ViewIndex {
+    /// Shows nothing. Shaders compare with `0xffffffff` before they use an index that may be this one.
+    pub const NONE: Self = Self(u32::MAX);
+
     /// The number to hand to a shader.
     pub fn raw(self) -> u32 {
         self.0

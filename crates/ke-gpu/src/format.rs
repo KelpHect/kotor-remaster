@@ -96,6 +96,11 @@ impl Format {
         }
     }
 
+    /// The format of a texture's texels in a buffer: of depth with a stencil, only the depth.
+    pub(crate) fn copied_dxgi(self) -> DXGI_FORMAT {
+        if self.is_depth() { DXGI_FORMAT_R32_TYPELESS } else { self.dxgi() }
+    }
+
     /// The format shaders read a texture with: depth reads as a float.
     pub(crate) fn sampled_dxgi(self) -> DXGI_FORMAT {
         match self {

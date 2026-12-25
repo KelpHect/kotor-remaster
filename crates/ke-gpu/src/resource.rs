@@ -525,6 +525,24 @@ fn map(raw: &ID3D12Resource) -> Result<Mapping> {
     NonNull::new(start.cast()).map(Mapping).ok_or(GpuError::Exhausted("address space"))
 }
 
+/// Clones of the same buffer are equal.
+impl PartialEq for Buffer {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Buffer {}
+
+/// Clones of the same texture are equal.
+impl PartialEq for Texture {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Texture {}
+
 impl Buffer {
     /// Size in bytes.
     pub fn size(&self) -> u64 {

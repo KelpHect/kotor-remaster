@@ -80,6 +80,13 @@ dependencies = [
 [[package]]
 name = "ke-graph"
 version = "0.1.0"
+dependencies = [
+ "ke-gpu",
+ "ke-hlsl",
+ "ke-jobs",
+ "ke-log",
+ "ke-platform",
+]
 
 [[package]]
 name = "ke-hlsl"

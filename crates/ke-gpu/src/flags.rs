@@ -11,6 +11,11 @@ macro_rules! flags {
             /// No flag.
             pub const NONE: Self = Self(0);
 
+            /// The flags that are not in `other`.
+            pub const fn without(self, other: Self) -> Self {
+                Self(self.0 & !other.0)
+            }
+
             /// Whether no flag is set.
             pub const fn is_empty(self) -> bool {
                 self.0 == 0
@@ -86,6 +91,7 @@ mod tests {
         assert_eq!(format!("{warm:?}"), "RED | GREEN");
         assert_eq!(warm & (Colours::GREEN | Colours::BLUE), Colours::GREEN);
         assert!((warm & Colours::BLUE).is_empty());
+        assert_eq!(warm.without(Colours::RED), Colours::GREEN);
         assert_eq!(format!("{:?}", Colours::NONE), "NONE");
     }
 }

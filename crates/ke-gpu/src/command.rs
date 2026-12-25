@@ -235,6 +235,12 @@ impl CommandList {
         unsafe { self.raw.CopyTextureRegion(&target, 0, 0, 0, &source, None) };
     }
 
+    /// Copies a whole texture into another one of the same format and shape.
+    pub fn copy_texture(&mut self, from: &Texture, to: &Texture) {
+        // SAFETY: both resources are live textures; the runtime checks that they match.
+        unsafe { self.raw.CopyResource(to.raw(), from.raw()) };
+    }
+
     /// Selects the shaders and fixed state of the draws or dispatches that follow.
     pub fn set_pipeline(&mut self, pipeline: &Pipeline) {
         // SAFETY: the pipeline is kept alive by the device's trash until the GPU has passed this list.
@@ -375,7 +381,7 @@ fn subresource(texture: &Texture, mip: u16, layer: u16) -> D3D12_TEXTURE_COPY_LO
 
 fn footprint(buffer: &Buffer, offset: u64, row_pitch: u32, texture: &Texture, mip: u16) -> D3D12_TEXTURE_COPY_LOCATION {
     let block = texture.format().block_size();
-    let format: DXGI_FORMAT = texture.format().sampled_dxgi();
+    let format: DXGI_FORMAT = texture.format().copied_dxgi();
     D3D12_TEXTURE_COPY_LOCATION {
         pResource: ManuallyDrop::new(ManuallyDrop::into_inner(borrowed(buffer.raw()))),
         Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,

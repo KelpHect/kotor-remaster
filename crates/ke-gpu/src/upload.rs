@@ -24,6 +24,7 @@ struct Ring {
 
 /// A piece of an [`UploadRing`], valid for the frame it was allocated in.
 #[derive(Clone, Debug)]
+#[must_use]
 pub struct UploadSlice {
     buffer: Buffer,
     offset: u64,
