@@ -6,7 +6,7 @@ use ke_frame::{ChoiceOfParty, CompanionView, ObjectId, Words};
 use ke_reflect::Reflect;
 use ke_script::{Action, Location, Text};
 
-use super::{MOST, Party, known, lead_own, roster};
+use super::{MOST, Party, known, lead_own, people, roster};
 use crate::ai::Noticed;
 use crate::combat;
 use crate::content::Content;
@@ -213,6 +213,8 @@ pub(crate) fn companions(world: &World, content: &Content) -> Vec<Option<Compani
             alignment: creature.sheet.alignment.value() as u8,
             is_selectable: companion.can_be_chosen(),
             is_member: world.party.joined.contains(&number),
+            figure: people::figure(object, content),
+            tag: people::tag(object, content),
         })
     })
     .collect()

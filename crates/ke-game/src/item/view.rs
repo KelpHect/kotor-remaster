@@ -165,6 +165,13 @@ fn place(world: &World, content: &Content, who: ObjectId, slot: Slot) -> Option<
     let right = hands.filter(|(_, left)| *left == slot).and_then(|(right, _)| worn(right)).and_then(kind);
     let is_blocked = right.is_some_and(|right| right.size == 4);
     let race = creature.sheet.race;
+    // Whoever can't change a weapon can't change that of the other pair either (K2 0x008ab3f0).
+    let first = match slot {
+        Slot::RightWeapon2 => Slot::RightWeapon,
+        Slot::LeftWeapon2 => Slot::LeftWeapon,
+        slot => slot,
+    };
+    let locked = content.looks().creature(creature.appearance).map_or(0, |look| look.locked_places);
     let choice = |id: &ObjectId| {
         let base = kind(*id)?;
         let is_for_him = match base.wearer {
@@ -202,7 +209,7 @@ fn place(world: &World, content: &Content, who: ObjectId, slot: Slot) -> Option<
     };
     Some(PlaceView {
         slot: slot as u8,
-        is_locked: false,
+        is_locked: [slot, first].iter().any(|slot| locked & 1 << *slot as u8 != 0),
         worn: worn(slot).and_then(|id| view(world, content, id)),
         is_taken: right.is_some_and(|right| right.size == 4 || right.wield == Some(Wield::TwoHanded)),
         refusal,

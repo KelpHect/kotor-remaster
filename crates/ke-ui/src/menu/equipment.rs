@@ -1,5 +1,6 @@
 use std::mem;
 
+use ke_formats::Game;
 use ke_frame::{Command, Fit, HandView, ItemCommand, ItemView, MenuView, ObjectId, PersonView, PlaceView};
 
 use super::people::{self, People};
@@ -278,7 +279,9 @@ impl Equipment {
         self.rest = (self.rest - ui.seconds).max(0.0);
         if ui.game.menu.is_home {
             ui.hide(SWAP);
+            let name = ui.string(people::CHANGE);
             for (button, step) in NEIGHBOURS {
+                ui.name(button, name.clone());
                 if ui.pressed(button) {
                     self.people.step(ui, step);
                 }
@@ -287,7 +290,7 @@ impl Equipment {
         }
         NEIGHBOURS.iter().for_each(|(button, _)| ui.hide(button));
         if ui.pressed(SWAP) {
-            ui.command(Command::Item(ItemCommand::SwapWeapons(person.object)));
+            ui.command(Command::Item(ItemCommand::SwitchWeapons(person.object)));
             self.rest = REST;
         }
         if self.rest > 0.0 {
@@ -481,7 +484,7 @@ impl Screen for Equipment {
         Look {
             first: "BTN_INV_BODY",
             fleeting: &["BTN_EQUIP", "BTN_BACK", SWAP, "BTN_PREVNPC", "BTN_NEXTNPC"],
-            takes_tab: true,
+            takes_tab: true.into(),
             ..bar::look("equip")
         }
     }
@@ -503,17 +506,19 @@ impl Screen for Equipment {
         if ui.has(SWAP) {
             foot::show(ui, person);
         }
-        if let Some(choice) = self.choice.take() {
+        // The choice is for this one only, but in K2 somebody else can take the lead meanwhile.
+        if let Some(choice) = self.choice.take().filter(|choice| choice.person == person.object) {
             self.choice = self.choose(ui, choice, person);
         } else {
             self.look_around(ui, person);
             if self.choice.is_none() {
                 let is_key = ui.action(keys::CHANGE_LEADER) && !ui.is_shift_down;
-                if ui.has(SWAP) && is_home && is_key {
+                match ui.game() {
+                    Game::K1 => _ = self.people.choose(ui),
                     // K2 0x008aed10.
-                    self.people.step(ui, 1);
-                } else {
-                    self.people.choose(ui);
+                    Game::K2 if is_key && is_home => self.people.step(ui, 1),
+                    Game::K2 if is_key => people::lead(ui, 1),
+                    Game::K2 => {}
                 }
                 bar::leave(ui, "BTN_BACK");
             }

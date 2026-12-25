@@ -50,8 +50,6 @@ pub enum ItemCommand {
     Make(u16),
     /// K2: breaks up one of an item there.
     BreakUp(ObjectId),
-    /// K2: somebody takes the weapons of his other set into his hands (K2 0x0077da50).
-    SwapWeapons(ObjectId),
     /// Closes the container, the shop, the workbench or the lab.
     Close,
     /// The player has seen that an item is new.

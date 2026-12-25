@@ -8,7 +8,9 @@ use ke_formats::TwoDa;
 use ke_formats::gff::Value;
 use ke_frame::{Command, DrawItem, InterfaceView, KeySetting, ObjectId, ProgramView, Rect};
 use ke_math::{Vec2, Vec3};
-use ke_ui::{Cursor, Extent, Input, Interface, KeyMap, Look, Output, PadButton, Placement, Screen, Spot, Ui, View};
+use ke_ui::{
+    Both, Cursor, Extent, Input, Interface, KeyMap, Look, Output, PadButton, Placement, Screen, Spot, Ui, View,
+};
 
 use crate::memory::{self, Memory, control, with};
 use crate::scenery::Scenery;
@@ -68,7 +70,7 @@ const NOTHING: Look = Look {
     is_passive: false,
     is_beside: false,
     takes_keys: false,
-    takes_tab: false,
+    takes_tab: Both(false, false),
     stops_game: false,
 };
 const O: u8 = 0x18;

@@ -1,6 +1,6 @@
+use ke_formats::Game;
 use ke_frame::Command;
 
-use super::people::People;
 use super::{Abilities, Character, Equipment, Inventory, Journal, Map, Messages, Options, PartySelection, foot};
 use crate::{Adjust, Both, Look, Sound, Ui, keys};
 
@@ -41,9 +41,11 @@ const TABS: [Tab; 8] = [
     Tab { page: Page::Options, button: "BTN_OPT", picture: "LBLH_OPT", name: Both(48222, 1584) },
 ];
 
-/// What the pages have in common: the bar, what lies behind them, and that the game waits.
+/// What the pages have in common: the bar, what lies behind them, and that the game waits. In K2 Tab leads to the next leader
+/// on all of them.
 pub(super) fn look(layout: &'static str) -> Look {
-    Look { layout, parts: &["top"], backdrop: Some("back"), stops_game: true, ..Look::default() }
+    let takes_tab = Both(false, true);
+    Look { layout, parts: &["top"], backdrop: Some("back"), stops_game: true, takes_tab, ..Look::default() }
 }
 
 /// Lets the buttons of the bar be lit only while the pointer is over them.
@@ -68,7 +70,7 @@ impl Page {
             Self::Character => ui.open(Character::default()),
             Self::Abilities => ui.open(Abilities::default()),
             Self::Messages if ui.of_game(Both(true, false)) => ui.open(Messages),
-            Self::Messages => ui.open(PartySelection::default()),
+            Self::Messages => ui.open(PartySelection::page()),
             Self::Journal => ui.open(Journal::default()),
             Self::Map => ui.open(Map::default()),
             Self::Options => ui.open(Options::default()),
@@ -118,10 +120,8 @@ pub(super) fn run(ui: &mut Ui, page: Page) -> bool {
         close(ui);
         return true;
     }
-    if ui.has("LBL_CHARNAME")
-        && let Some(leader) = People::default().person(ui)
-    {
-        foot::show(ui, leader);
+    if ui.game() == Game::K2 {
+        foot::run(ui, page);
     }
     false
 }

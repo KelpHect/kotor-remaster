@@ -360,7 +360,7 @@ fn a_portrait_gives_somebody_else_the_lead() {
     assert_eq!(player.orders(), lead(FRIEND));
     assert_eq!(player.text("LBL_NAME"), "Kell Vorn", "the page waits for the game");
     // Whoever has fallen can't lead.
-    menu(&mut player).people[1].hit_points.value = 0;
+    player.game.party[1].hit_points = 0;
     player.key(TAB);
     assert_eq!(player.orders(), lead(DROID));
 }

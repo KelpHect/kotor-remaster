@@ -156,7 +156,7 @@ impl Screen for Abilities {
         Look {
             first: LIST,
             fleeting: &["BTN_SKILLS", "BTN_POWERS", "BTN_FEATS", "BTN_EXIT"],
-            takes_tab: true,
+            takes_tab: true.into(),
             ..bar::look("abilities")
         }
     }
@@ -168,7 +168,6 @@ impl Screen for Abilities {
     }
 
     fn update(&mut self, ui: &mut Ui) {
-        let game = ui.game;
         let mut is_fresh = self.people.choose(ui);
         if is_fresh {
             self.chosen = Default::default();

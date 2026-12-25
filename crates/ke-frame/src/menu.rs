@@ -84,8 +84,7 @@ pub struct PersonView {
     pub saves: [NumberView; 3],
     /// The effects at work that have a picture, by their rows in `effecticon.2da`.
     pub effects: Vec<u16>,
-    /// Whether an extreme alignment lends it a bonus, which depends on its class (an effect of K2 with the number 108,
-    /// 0x0084e6f0).
+    /// Whether it has what being as light or as dark as one can be gives its class (K2 0x0084e6f0).
     pub mastery: bool,
     /// Its skills, by their rows in `skills.2da`.
     pub skills: Vec<SkillView>,
@@ -387,6 +386,10 @@ pub struct CompanionView {
     pub is_selectable: bool,
     /// Whether he travels with the party.
     pub is_member: bool,
+    /// What he looks like, and his tag in small letters. K2 shows him in the round.
+    pub figure: Option<FigureView>,
+    /// See `figure`.
+    pub tag: String,
 }
 
 /// A choice of companions that a script asks for.

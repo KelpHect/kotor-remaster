@@ -3,7 +3,7 @@
 //! The game says which row of `visualeffects.2da` runs on whom, since when and until when. What that looks like is the
 //! renderer's business.
 
-use ke_formats::{Game, ResRef};
+use ke_formats::Game;
 use ke_frame::{EffectLook, EffectTarget, MemberMark, ObjectId, Place, VisualEffect};
 use ke_math::Vec3;
 use ke_reflect::Reflect;

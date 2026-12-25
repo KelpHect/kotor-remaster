@@ -58,7 +58,7 @@ pub struct Look {
     /// names.
     pub layout: &'static str,
     /// Layouts that are laid over it, such as the bar with the pages of a running game (`top`). Tags are looked for in all of
-    /// them.
+    /// them. Where one has the same tag as the layout under it, the name of the part before it leads there (`top/LBL_CHAR1`).
     pub parts: &'static [&'static str],
     /// The control that the keys act on when the screen opens. It is lit then, but for a fleeting one.
     pub first: &'static str,
@@ -79,9 +79,9 @@ pub struct Look {
     /// Whether the keys and the buttons of a controller go straight to the screen, which has a meaning of its own for them,
     /// instead of leading from control to control. The key that leads back stays one.
     pub takes_keys: bool,
-    /// Whether Tab has a meaning of its own for the screen instead of leading to the next control. K1 gives it to the next
+    /// Whether Tab has a meaning of its own for the screen instead of leading to the next control. The games give it to the next
     /// leader. With Shift it still leads from control to control.
-    pub takes_tab: bool,
+    pub takes_tab: Both<bool>,
     /// Whether the game is paused as long as it is open. Screens on top of it don't need to say so again.
     pub stops_game: bool,
 }
@@ -692,15 +692,6 @@ impl Ui<'_> {
     pub fn disable(&mut self, tag: &str) {
         if let Some(wish) = self.wish(tag) {
             wish.disabled = true;
-        }
-    }
-
-    /// Shows a button as one that has nothing to do now, although it answers the player: it may say why (such as K1 0x006b4bb0,
-    /// K2 0x008a7350).
-    pub fn dim(&mut self, tag: &str) {
-        self.color(tag, color::OFF);
-        if self.library.game == Game::K2 {
-            self.frame(tag, Frame { plain: color::DISABLED, strength: 1.0, lit: color::LIT });
         }
     }
 

@@ -1,27 +1,45 @@
 use std::mem;
 
+use ke_formats::Game;
 use ke_frame::{Command, CompanionView, PartyCommand};
 
-use super::lessons;
-use crate::{Adjust, Answer, Frame, Look, Screen, Ui, color};
+use super::{Page, bar, lessons};
+use crate::{Adjust, Answer, Both, Frame, Look, Screen, Ui, color, figure};
 
-/// Who travels along (K1 0x006bfa40). The map opens it, and scripts do.
+/// Who travels along (K1 0x006bfa40, K2 0x0089cf30). The map opens it, and scripts do. In K2 it is a page of the menu instead.
 #[derive(Debug, Default)]
 pub struct PartySelection {
+    /// Whether it has the bar of the menu over it.
+    is_page: bool,
     /// The numbers of those who are chosen. Nobody has looked yet while it is empty.
     chosen: Option<Vec<u8>>,
     /// Whose name and picture are shown.
     shown: Option<usize>,
     /// Whether the player is asked if he is sure.
     asks: bool,
+    /// For how long the one who is shown stands there in K2.
+    seconds: f32,
 }
 
 /// How many can come along.
 const MOST: usize = 2;
 
-/// The frame around somebody who is chosen, and around the others, who only have one while they are lit (K1 0x006be370).
-const CHOSEN: Frame = Frame { plain: color::OWNED, strength: 1.0, lit: color::OWNED };
-const NOT_CHOSEN: Frame = Frame { plain: color::LIT, strength: 0.0, lit: color::LIT };
+/// How many places there are.
+const PLACES: Both<usize> = Both(9, 12);
+
+/// Two companions of K2 share a place each time. The second one has it once he is there (K2 0x008a0960).
+const SHARED: [[usize; 2]; 2] = [[7, 10], [4, 11]];
+
+/// The frame around somebody who is chosen, and around the others, who only have one in K1 while they are lit (K1 0x006be370, K2
+/// 0x0089ce20).
+const CHOSEN: Both<Frame> = Both(
+    Frame { plain: color::OWNED, strength: 1.0, lit: color::OWNED },
+    Frame { plain: color::DISABLED, strength: 1.0, lit: color::LIT },
+);
+const NOT_CHOSEN: Both<Frame> = Both(
+    Frame { plain: color::LIT, strength: 0.0, lit: color::LIT },
+    Frame { plain: color::FRAME, strength: 1.0, lit: color::PLAIN },
+);
 
 /// How much of the picture is left of somebody who can't come.
 const DIM: f32 = 0.25;
@@ -37,6 +55,9 @@ mod texts {
     pub const CANT_COME: u32 = 42376;
     pub const HAS_TO_CHOOSE: u32 = 42405;
     pub const HAS_TO_COME: u32 = 42406;
+    /// Only in K2.
+    pub const CANT_LEAVE: u32 = 108_425;
+    pub const FREE_PLACES: u32 = 1564;
 }
 
 fn tell(ui: &mut Ui, text: u32) {
@@ -45,18 +66,34 @@ fn tell(ui: &mut Ui, text: u32) {
 }
 
 impl PartySelection {
-    /// Shows somebody's picture and name (K1 0x006bf5b0).
-    fn show(ui: &mut Ui, companion: Option<&CompanionView>) {
+    /// As a page of the menu, which only K2 has.
+    pub fn page() -> Self {
+        Self { is_page: true, ..Self::default() }
+    }
+
+    /// Shows somebody and his name (K1 0x006bf5b0, K2 0x0089eff0).
+    fn show(&mut self, ui: &mut Ui, companion: Option<&CompanionView>) {
         let Some(companion) = companion else {
             for tag in ["LBL_3D", "LBL_NPC_NAME", "LBL_NPC_LEVEL"] {
                 ui.hide(tag);
             }
             return;
         };
-        let picture = format!("{}3", companion.portrait);
-        let dark = format!("{picture}e");
-        let is_dark = companion.alignment < 50 && ui.library.image(&dark).is_some();
-        ui.picture("LBL_3D", if is_dark { &dark } else { &picture });
+        match (ui.game(), &companion.figure) {
+            (Game::K1, _) => {
+                let picture = format!("{}3", companion.portrait);
+                let dark = format!("{picture}e");
+                let is_dark = companion.alignment < 50 && ui.library.image(&dark).is_some();
+                ui.picture("LBL_3D", if is_dark { &dark } else { &picture });
+            }
+            (Game::K2, Some(figure)) => {
+                self.seconds += ui.seconds;
+                let clip = figure::stance(&companion.tag, companion.alignment, self.seconds);
+                let (tag, alignment) = (&companion.tag, companion.alignment);
+                ui.stage("LBL_3D", figure::stage(figure, tag, alignment, vec![clip], self.seconds, 0.0));
+            }
+            (Game::K2, None) => ui.hide("LBL_3D"),
+        }
         let name = ui.words(&companion.name);
         ui.text("LBL_NPC_NAME", name);
         let class = ui.table("classes").and_then(|table| table.int(companion.class.into(), table.column("name")));
@@ -65,12 +102,15 @@ impl PartySelection {
         ui.text("LBL_NPC_LEVEL", format!("{level} {} {class}", companion.level));
     }
 
-    /// Adds somebody or takes him out, or says why not (K1 0x006bf2a0).
+    /// Adds somebody or takes him out, or says why not (K1 0x006bf2a0, K2 0x0089eb50).
     fn switch(ui: &mut Ui, chosen: &mut Vec<u8>, required: &[u8], number: u8, companion: Option<&CompanionView>) {
-        if required.contains(&number) {
+        if let Some(refusal) = refusal(ui) {
+            tell(ui, refusal);
+        } else if required.contains(&number) {
             tell(ui, texts::HAS_TO_COME);
         } else if !companion.is_some_and(|companion| companion.is_selectable) {
-            tell(ui, texts::CANT_COME);
+            let has_to_stay = ui.game() == Game::K2 && chosen.contains(&number);
+            tell(ui, if has_to_stay { texts::CANT_LEAVE } else { texts::CANT_COME });
         } else if let Some(place) = chosen.iter().position(|other| *other == number) {
             chosen.remove(place);
         } else if chosen.len() < MOST {
@@ -78,27 +118,41 @@ impl PartySelection {
         }
     }
 
-    fn accept(ui: &mut Ui, chosen: &[u8]) {
-        ui.command(Command::Party(PartyCommand::Choose(chosen.to_vec())));
-        ui.close();
+    /// Ends the choice.
+    fn end(&self, ui: &mut Ui, command: PartyCommand) {
+        ui.command(Command::Party(command));
+        if self.is_page { bar::close(ui) } else { ui.close() }
     }
+}
+
+/// Why nobody can be chosen now. K1 doesn't open the page then.
+fn refusal(ui: &Ui) -> Option<u32> {
+    ui.game.menu.choice_refusal.filter(|_| ui.game() == Game::K2 && ui.game.menu.choice.is_none())
+}
+
+/// Whether another companion has this place.
+fn is_taken(companions: &[Option<CompanionView>], number: usize) -> bool {
+    let is_there = |number: usize| companions.get(number).is_some_and(Option::is_some);
+    SHARED.iter().any(|[usual, other]| number == *usual && is_there(*other) || number == *other && !is_there(*other))
 }
 
 impl Screen for PartySelection {
     fn look(&self) -> Look {
+        let look = bar::look("partyselection");
         Look {
-            layout: "partyselection",
             first: "BTN_ACCEPT",
             fleeting: &["BTN_DONE", "BTN_BACK", "BTN_ACCEPT"],
-            backdrop: Some("back"),
-            stops_game: true,
-            ..Look::default()
+            parts: if self.is_page { look.parts } else { &[] },
+            ..look
         }
     }
 
     fn adjust(&self, layout: &mut Adjust) {
+        if self.is_page {
+            bar::adjust(layout);
+        }
         layout.turn("LBL_BEVEL_R", 180.0);
-        for number in 0..9 {
+        for number in 0..layout.of_game(PLACES) {
             layout.as_button(&format!("BTN_NPC{number}"));
         }
     }
@@ -121,11 +175,15 @@ impl Screen for PartySelection {
         });
 
         let of = |number: usize| companions.get(number).and_then(Option::as_ref);
-        for number in 0..9 {
+        for number in 0..ui.of_game(PLACES) {
             let button = format!("BTN_NPC{number}");
-            let is_chosen = chosen.contains(&(number as u8));
-            ui.frame(&button, if is_chosen { CHOSEN } else { NOT_CHOSEN });
             let portrait = format!("LBL_CHAR{number}");
+            if is_taken(companions, number) {
+                [&button, &portrait, &format!("LBL_NA{number}")].into_iter().for_each(|tag| ui.hide(tag));
+                continue;
+            }
+            let is_chosen = chosen.contains(&(number as u8));
+            ui.frame(&button, ui.of_game(if is_chosen { CHOSEN } else { NOT_CHOSEN }));
             match of(number) {
                 Some(companion) => {
                     ui.hide(&format!("LBL_NA{number}"));
@@ -143,13 +201,14 @@ impl Screen for PartySelection {
             }
             if ui.entered() == Some(button.as_str()) {
                 self.shown = Some(number);
+                self.seconds = 0.0;
             }
             if ui.pressed(&button) {
                 Self::switch(ui, &mut chosen, required, number as u8, of(number));
             }
         }
         let shown = self.shown.filter(|number| of(*number).is_some());
-        Self::show(ui, shown.and_then(of));
+        self.show(ui, shown.and_then(of));
         if let (true, Some(number)) = (ui.pressed("BTN_ACCEPT"), shown) {
             Self::switch(ui, &mut chosen, required, number as u8, of(number));
         }
@@ -157,23 +216,30 @@ impl Screen for PartySelection {
         let is_chosen = shown.is_some_and(|number| chosen.contains(&(number as u8)));
         let word = ui.string(if is_chosen { texts::REMOVE } else { texts::ADD });
         ui.text("BTN_ACCEPT", word);
-        if !is_chosen && chosen.len() >= MOST {
-            ui.color("BTN_ACCEPT", color::DISABLED);
+        if !is_chosen && chosen.len() >= MOST || refusal(ui).is_some() {
+            ui.dim("BTN_ACCEPT");
         }
-        ui.text("LBL_COUNT", MOST.saturating_sub(chosen.len()).to_string());
+        let free = MOST.saturating_sub(chosen.len());
+        let count = match ui.game() {
+            Game::K1 => free.to_string(),
+            Game::K2 => format!("{free} {}", ui.string(texts::FREE_PLACES)),
+        };
+        ui.text("LBL_COUNT", count);
 
         let has_to_choose = menu.choice.as_ref().is_some_and(|choice| !choice.can_keep);
         if has_to_choose {
-            ui.color("BTN_BACK", color::DISABLED);
+            ui.dim("BTN_BACK");
         }
         let is_sure = ui.answer().filter(|_| mem::take(&mut self.asks)) == Some(Answer::Yes);
-        if is_sure {
-            Self::accept(ui, &chosen);
+        if self.is_page && bar::run(ui, Page::Messages) {
+            // The player has gone to another page.
+        } else if is_sure {
+            self.end(ui, PartyCommand::Choose(chosen.clone()));
         } else if ui.pressed("BTN_DONE") {
             // A script's choice is asked about, unless there was nothing to choose (K1 0x006bf3b0).
             let can_come = companions.iter().flatten().filter(|companion| companion.is_selectable).count();
             if menu.choice.is_none() || can_come == 0 || required.len() == MOST {
-                Self::accept(ui, &chosen);
+                self.end(ui, PartyCommand::Choose(chosen.clone()));
             } else {
                 let is_alone = can_come > 1 && chosen.len() < MOST;
                 let question = ui.string(if is_alone { texts::SURE_ALONE } else { texts::SURE });
@@ -184,8 +250,7 @@ impl Screen for PartySelection {
             if has_to_choose {
                 tell(ui, texts::HAS_TO_CHOOSE);
             } else {
-                ui.command(Command::Party(PartyCommand::Keep));
-                ui.close();
+                self.end(ui, PartyCommand::Keep);
             }
         }
         self.chosen = Some(chosen);

@@ -236,15 +236,20 @@ impl Player {
         self.interface.frame(view, &[], 0.0, self.size).0
     }
 
-    /// Writes the picture into the folder in `KE_UI_PICTURES`, if there is one.
+    /// Writes the picture into the folder in `KE_UI_PICTURES`, if there is one. With `KE_UI_ONLY` only pictures are painted that
+    /// have one of its words in their names, such as `1024x768`.
     pub fn show(&mut self, name: &str) {
         let Some(folder) = env::var_os("KE_UI_PICTURES").map(PathBuf::from) else { return };
+        let [width, height] = self.size;
+        let name = format!("{name}-{width}x{height}.png");
+        if env::var("KE_UI_ONLY").is_ok_and(|only| !only.split(',').any(|word| name.contains(word))) {
+            return;
+        }
         let list = self.drawing();
         let pictures = self.shipped.pictures.borrow();
         let mut target = Picture::new(self.size, [0, 0, 0, 255]);
         paint(&mut target, &list, |id| &pictures[id.0 as usize]);
-        let [width, height] = self.size;
-        target.save(&folder.join(format!("{name}-{width}x{height}.png"))).expect("a writable folder");
+        target.save(&folder.join(name)).expect("a writable folder");
     }
 }
 

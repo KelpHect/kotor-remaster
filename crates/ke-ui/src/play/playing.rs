@@ -167,21 +167,11 @@ impl Screen for Playing {
             placement: Placement::Spread,
             takes_keys: true,
             unused: &[
-                // The map is drawn through a window of its own, and the signs for effects lie in stacks.
+                // The map is drawn through a window of its own.
                 "LBL_ARROW_MARGIN",
                 "LBL_MAPVIEW",
                 "LBL_MAP",
                 "LBL_ARROW",
-                "LBL_CMBTEFCTINC1",
-                "LBL_CMBTEFCTINC2",
-                "LBL_CMBTEFCTINC3",
-                "LBL_CMBTEFCTRED1",
-                "LBL_CMBTEFCTRED2",
-                "LBL_CMBTEFCTRED3",
-                // The original looks for these under other names and never shows them.
-                "LBL_DISABLE1",
-                "LBL_DISABLE2",
-                "LBL_DISABLE3",
             ],
             ..Look::default()
         }

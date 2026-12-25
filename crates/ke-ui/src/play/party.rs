@@ -12,27 +12,32 @@ struct Portrait {
     ground: &'static str,
     level_up: [&'static str; 2],
     debilitated: &'static str,
+    fallen: &'static str,
     helping: &'static str,
     hindering: &'static str,
 }
 
 macro_rules! portrait {
-    ($number:literal) => {
+    ($part:literal, $number:literal) => {
         Portrait {
-            button: concat!("BTN_CHAR", $number),
-            face: concat!("LBL_CHAR", $number),
-            health: concat!("PB_VIT", $number),
-            force: concat!("PB_FORCE", $number),
-            ground: concat!("LBL_BACK", $number),
-            level_up: [concat!("LBL_LVLUPBG", $number), concat!("LBL_LEVELUP", $number)],
-            debilitated: concat!("LBL_DEBILATATED", $number),
-            helping: concat!("LBL_CMBTEFCTINC", $number),
-            hindering: concat!("LBL_CMBTEFCTRED", $number),
+            button: concat!($part, "BTN_CHAR", $number),
+            face: concat!($part, "LBL_CHAR", $number),
+            health: concat!($part, "PB_VIT", $number),
+            force: concat!($part, "PB_FORCE", $number),
+            ground: concat!($part, "LBL_BACK", $number),
+            level_up: [concat!($part, "LBL_LVLUPBG", $number), concat!($part, "LBL_LEVELUP", $number)],
+            debilitated: concat!($part, "LBL_DEBILATATED", $number),
+            fallen: concat!($part, "LBL_DISABLE", $number),
+            helping: concat!($part, "LBL_CMBTEFCTINC", $number),
+            hindering: concat!($part, "LBL_CMBTEFCTRED", $number),
         }
     };
 }
 
-const PORTRAITS: [Portrait; 3] = [portrait!(1), portrait!(2), portrait!(3)];
+const PORTRAITS: [Portrait; 3] = [portrait!("", 1), portrait!("", 2), portrait!("", 3)];
+
+/// The one that the pages of K2's menu have at their foot.
+const AT_THE_FOOT: Portrait = portrait!("top/", 1);
 
 /// The names of the bars, by their places in the table of all texts.
 const HEALTH: u32 = 1061;
@@ -49,7 +54,7 @@ pub(super) enum Pressed {
 
 /// Shows the party with its bars and marks (K1 0x00687860, 0x006867f0).
 ///
-/// A member that has fallen has no mark: the original has a picture for it, but looks for its control under another name than
+/// A member that has fallen has no mark: the originals have a picture for it, but look for its control under another name than
 /// the layouts give it.
 pub(super) fn show(ui: &mut Ui) -> Option<Pressed> {
     let party = &ui.game.party;
@@ -80,8 +85,8 @@ pub(super) fn show(ui: &mut Ui) -> Option<Pressed> {
 }
 
 fn hide(ui: &mut Ui, portrait: &Portrait) {
-    let Portrait { button, face, health, force, ground, level_up, debilitated, .. } = portrait;
-    for tag in [button, face, health, force, ground, debilitated].into_iter() {
+    let Portrait { button, face, health, force, ground, debilitated, fallen, helping, hindering, .. } = portrait;
+    for tag in [button, face, health, force, ground, debilitated, fallen, helping, hindering] {
         ui.hide(tag);
     }
     hide_level_up(ui, portrait);
@@ -96,9 +101,9 @@ fn hide_level_up(ui: &mut Ui, portrait: &Portrait) {
     }
 }
 
-/// Shows somebody with its bars and marks in the place of the leader, which the pages of K2 have, too (K2 0x00756b70).
+/// Shows somebody with its bars and marks at the foot of a page of K2's menu (K2 0x00756b70).
 pub(crate) fn show_leader(ui: &mut Ui, member: &MemberView) {
-    show_face(ui, &PORTRAITS[0], member, true);
+    show_face(ui, &AT_THE_FOOT, member, true);
 }
 
 fn show_member(ui: &mut Ui, portrait: &Portrait, member: &MemberView, is_leader: bool) {
@@ -130,6 +135,10 @@ fn show_face(ui: &mut Ui, portrait: &Portrait, member: &MemberView, is_leader: b
     }
     if member.mark != MemberMark::Debilitated {
         ui.hide(portrait.debilitated);
+    }
+    // The signs for effects lie in stacks instead.
+    for tag in [portrait.fallen, portrait.helping, portrait.hindering] {
+        ui.hide(tag);
     }
     if let MemberMark::Effects { helping, hindering } = member.mark {
         for (count, tag, picture, goes_down) in [

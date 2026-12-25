@@ -110,6 +110,7 @@ fn menu(world: &World, content: &Content) -> MenuView {
         items: item::view::pack(world, content),
         talk: world.dialogue.said(content),
         notices: world.messages.view(),
+        fights: world.messages.fights(),
         companions: party::choice::companions(world, content),
         choice: party::choice::view(&world.party),
         choice_refusal: party::choice::why_not(world, content.game()),

@@ -1,15 +1,19 @@
-use ke_formats::Game;
-use ke_frame::{Command, MemberMark, MenuView, ObjectId, PersonView};
+use std::mem;
 
-use super::foot::OTHERS;
+use ke_formats::Game;
+use ke_frame::{Command, MenuView, ObjectId, PersonView};
+
 use crate::{Adjust, Sound, Ui, keys};
 
 /// Whose page is shown, and the portraits of others who could be shown instead.
 ///
 /// Away from home the pages are always those of the leader, and a portrait gives somebody else the lead. At home it only
-/// changes the page. In K2 a portrait always does the first, and everybody who is at home can only be seen on one page.
+/// changes the page. In K2 the bar has the portraits, which always do the first, and everybody who is at home can only be seen
+/// on one page.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct People {
+    /// Who led the party in the frame before.
+    leader: Option<ObjectId>,
     /// Who is shown at home, if not the character that the player made.
     shown: Option<ObjectId>,
     /// Who has the first portrait at home, once the player has moved them.
@@ -22,7 +26,7 @@ const LEFT: &str = "BTN_CHARLEFT";
 const RIGHT: &str = "BTN_CHARRIGHT";
 
 /// "Change Character".
-const CHANGE: u32 = 38693;
+pub(super) const CHANGE: u32 = 38693;
 
 /// Turns the arrow for the other direction, and lights the buttons only while the pointer is over them (such as K1
 /// 0x006ba980).
@@ -61,6 +65,14 @@ fn next_leader(ui: &Ui, steps: usize) -> Option<ObjectId> {
     let others = party.iter().cycle().skip(1).take(3 * party.len());
     let next = others.filter(|member| member.hit_points > 0).nth(steps - 1)?;
     Some(next.object).filter(|next| *next != party[0].object)
+}
+
+/// Gives the lead to the next member of the party, or with 2 to the one after it.
+pub(super) fn lead(ui: &mut Ui, steps: usize) {
+    if let Some(member) = next_leader(ui, steps) {
+        ui.command(Command::Lead { member });
+        ui.play(Sound::ENTER);
+    }
 }
 
 impl People {
@@ -116,16 +128,14 @@ impl People {
         self.first = Some(others[(first + step).rem_euclid(others.len() as isize) as usize]);
     }
 
-    /// Shows the portraits and goes to somebody else when the player asks for it. Says whether he did.
+    /// Shows the portraits and goes to somebody else when the player asks for it. Says whether the page is about to change, or in
+    /// K2 whether it just did.
     pub fn choose(&mut self, ui: &mut Ui) -> bool {
-        match ui.game() {
-            Game::K1 => self.choose_in_k1(ui),
-            Game::K2 => choose_leader(ui),
-        }
-    }
-
-    fn choose_in_k1(&mut self, ui: &mut Ui) -> bool {
         let game = ui.game;
+        let leader = game.party.first().map(|leader| leader.object);
+        if ui.game() == Game::K2 {
+            return mem::replace(&mut self.leader, leader) != leader && !ui.is_first;
+        }
         let menu = &game.menu;
         let name = ui.string(CHANGE);
         let companions = menu.companions.iter().flatten().count();
@@ -172,35 +182,4 @@ impl People {
         ui.play(Sound::ENTER);
         true
     }
-}
-
-/// Shows the other two of the party beside the leader, and lets one of them lead when the player asks for it (K2 0x00756b70,
-/// 0x00760050). Says whether he did.
-fn choose_leader(ui: &mut Ui) -> bool {
-    let name = ui.string(CHANGE);
-    let is_key = ui.action(keys::CHANGE_LEADER) && !ui.is_shift_down;
-    let mut chosen = is_key.then_some(1);
-    for (number, end) in OTHERS.into_iter().enumerate() {
-        let [face, ground, level_up, button] =
-            ["LBL_CHAR", "LBL_BACK", "LBL_LEVELUP", "BTN_CHANGE"].map(|tag| format!("{tag}{end}"));
-        let Some(member) = ui.game.party.get(number + 1) else {
-            [face, ground, level_up, button].iter().for_each(|tag| ui.hide(tag));
-            continue;
-        };
-        ui.picture(&face, member.portrait.as_str());
-        if member.mark != MemberMark::LevelUp {
-            ui.hide(&level_up);
-        }
-        let whose = ui.words(&member.name);
-        ui.name(&button, format!("{name}: {whose}"));
-        let explanation = if number == 0 { ui.with_key(&name, keys::CHANGE_LEADER) } else { name.to_string() };
-        ui.tooltip(&button, explanation);
-        if ui.pressed(&button) {
-            chosen = Some(number + 1);
-        }
-    }
-    let Some(member) = chosen.and_then(|steps| next_leader(ui, steps)) else { return false };
-    ui.command(Command::Lead { member });
-    ui.play(Sound::ENTER);
-    true
 }

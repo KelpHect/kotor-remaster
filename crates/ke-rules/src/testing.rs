@@ -90,7 +90,7 @@ skillrankbonus x 9\nfpregentime x 40\noutofcombatfpbase x 1\nincombatfpbase x 0.
             let like = base().lines().last().unwrap_or_default().trim_start_matches('3');
             (4..=16).fold(base().to_owned(), |text, row| format!("{text}\n{row}{like}"))
         }
-        // Row 6 needs row 3, and the rows after it are only there to be given away.
+        // Row 6 needs row 3, and the rows after it are only there to be given away, but for one that only the story teaches.
         "spells" => {
             let gale = "\n6 Gale 506 606 ip_gal 20 - 1 3 **** 0 0 0 0 sp_gal 500 1000 0 0x0000 0x0000 **** 6 **** 5 **** 0 \
                  L 0x1201 9 hand area **** 0 **** **** 0x00";
@@ -99,7 +99,15 @@ skillrankbonus x 9\nfpregentime x 40\noutofcombatfpbase x 1\nincombatfpbase x 0.
             let columns = rows.next().unwrap_or_default();
             let known = rows.map(|row| format!("\n{row} 0 0 0 0 0 0")).collect::<String>();
             let empty = " ****".repeat(columns.split_whitespace().count() + 6);
-            let others = (7..=268).map(|row| format!("\n{row}{empty}")).collect::<String>();
+            let others = (7..=268).map(|row| match row {
+                176 => {
+                    "\n176 Sight 507 607 ip_sig 15 - 1 **** **** -1 -1 -1 -1 sp_sig 500 1000 0 0x0000 0x0000 **** **** \
+                        **** **** 8 0 0 S 0x1808 9 hand self **** 0 **** **** 0x00 -1 -1 -1 -1 -1 -1"
+                        .to_owned()
+                }
+                _ => format!("\n{row}{empty}"),
+            });
+            let others = others.collect::<String>();
             format!("{columns} weapmstr jedimaster watchman marauder sithlord assassin{known}{others}")
         }
         // Feat 5 comes to the player's own mystic. Kreia can't have feat 1, nor Bao-Dur feat 2. Hanharr learns feat 3 by

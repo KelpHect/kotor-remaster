@@ -113,6 +113,18 @@ fn a_place_shows_what_fits_and_who_can_wear_it() {
 }
 
 #[test]
+fn some_bodies_of_k2_keep_what_they_have() {
+    for (cell, locked) in [("0x10", vec![4, 18]), ("0x20", vec![5, 19]), ("****", vec![])] {
+        let mut play = Play::with_rules(Game::K2);
+        play.table("appearance", &format!("2DA V2.0\n\nrace modeltype equipslotslocked\n0 c_droid S {cell}\n"));
+        let hero = play.hero();
+        play.object(hero).creature_mut().expect("a creature").appearance = 0;
+        let slots = [0, 1, 4, 5, 18, 19].into_iter().filter(|slot| place(&play, *slot).is_locked);
+        assert_eq!(slots.collect::<Vec<_>>(), locked, "{cell}");
+    }
+}
+
+#[test]
 fn the_hands_show_what_they_do() {
     let mut play = Play::with_rules(Game::K1);
     let sharp = Value::List(vec![property(11, 0, 4, 2)]);

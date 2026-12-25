@@ -3,7 +3,7 @@ use ke_frame::{Command, ItemCommand, ItemView, ObjectId, PersonView};
 
 use super::people::{self, People};
 use super::{Page, bar, lessons};
-use crate::{Adjust, Direction, ItemState, Look, Row, Screen, Sound, Ui, color, item};
+use crate::{Adjust, Direction, ItemState, Look, Row, Screen, Ui, color, item};
 
 /// What the party has (K1 0x006b34c0, K2 0x008a6170).
 #[derive(Debug, Default)]
@@ -174,7 +174,7 @@ impl Screen for Inventory {
             // Nothing binds the arrows here.
             unused: &["BTN_CHARLEFT", "BTN_CHARRIGHT"],
             fleeting: &["BTN_USEITEM", "BTN_EXIT"],
-            takes_tab: true,
+            takes_tab: true.into(),
             ..bar::look("inventory")
         }
     }

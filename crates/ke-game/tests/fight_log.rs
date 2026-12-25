@@ -99,6 +99,18 @@ fn every_attack_is_told_with_its_parts() {
 }
 
 #[test]
+fn k2_tells_of_fights_in_a_list_of_their_own() {
+    let mut fight = Fight::new(Game::K2);
+    fight.play.texts(&TEXTS);
+    let hurt = Hurt { damage: Damage::new(DamageTypes::FIRE, 7), cause: Cause::Other(DamageTypes::FIRE) };
+    let hero = fight.hero;
+    fight.play.act(|ctx| combat::damage(ctx, hero, ObjectId::INVALID, &hurt));
+    let menu = view(&fight.play.world, &fight.play.content, &fight.play.output).menu;
+    let told: Vec<&str> = menu.fights.iter().map(|line| line.text.as_str()).collect();
+    assert_eq!((told, menu.notices.len()), (vec![" hurt 7 (fire 7)"], 0));
+}
+
+#[test]
 fn what_happens_without_a_blow_is_told_too() {
     let mut fight = Fight::new(Game::K1);
     fight.play.texts(&TEXTS);

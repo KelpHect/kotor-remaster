@@ -166,8 +166,12 @@ pub(super) fn tell_blow(ctx: &mut Ctx<'_>, id: ObjectId, target: ObjectId, is_sh
         lines.push(writer.word(text::EFFECT_PARTS) + &writer.text(text::AFFECTED, &[&writer.name(target), &state]));
     }
     lines.extend(deflection(&writer, target, blow, &roll));
-    ctx.world.messages.warn(summary);
-    lines.into_iter().for_each(|line| ctx.world.messages.add(line));
+    add(ctx, summary, true);
+    lines.into_iter().for_each(|line| add(ctx, line, false));
+}
+
+fn add(ctx: &mut Ctx<'_>, line: String, is_warning: bool) {
+    ctx.world.messages.add_fight(ctx.content.game(), line, is_warning);
 }
 
 /// Who attacked whom, and what came of it.
@@ -338,7 +342,7 @@ pub(super) fn tell_damage(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId, damage:
         writer.text(text::DAMAGED, &[&target, &total, &total])
     };
     let line = format!("{line} ({})", writer.kinds(damage).join(" "));
-    ctx.world.messages.add(line);
+    add(ctx, line, false);
 }
 
 /// Tells the player what a kill was worth (K1 0x004fb1e0).
@@ -350,7 +354,7 @@ pub(super) fn tell_kill(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId, experienc
     if is_told(world, [by, ObjectId::INVALID]) {
         let writer = Writer { world, content: ctx.content };
         let line = writer.text(text::KILLED, &[&writer.name(by), &writer.name(id), &experience.to_string()]);
-        ctx.world.messages.add(line);
+        add(ctx, line, false);
     }
 }
 
@@ -379,5 +383,5 @@ pub(crate) fn tell_save(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId, throw: &S
             &throw.difficulty.to_string(),
         ],
     );
-    ctx.world.messages.add(line);
+    add(ctx, line, false);
 }

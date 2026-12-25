@@ -83,6 +83,8 @@ pub(crate) struct Look {
     pub wheels: Option<(ResRef, f32)>,
     /// How its body sounds: a row of `appearancesndset.2da`.
     pub sounds: Option<i32>,
+    /// K2: the places for equipment where nothing can be changed, as bits (0x008ab3f0).
+    pub locked_places: i32,
 }
 
 /// A body of a creature with a separate head. The names of textures go on with a number of two digits.
@@ -185,6 +187,7 @@ impl Looks {
         let follows = table.column("headtrack");
         let arcs = ["head_arc_h", "head_arc_v"].map(|column| table.column(column));
         let hides_wounds = table.column("disableinjuredanim");
+        let locked_places = table.column("equipslotslocked");
         let look = |row: usize| {
             let name = |column| table.text(row, column).and_then(ResRef::new);
             let [walk, run] = strides.map(|column| table.float(row, column));
@@ -216,6 +219,7 @@ impl Looks {
                 wheels: table.int(row, feet).and_then(|feet| wheels(usize::try_from(feet).ok()?)),
                 sounds: table.int(row, sounds),
                 hides_wounds: table.int(row, hides_wounds).is_some_and(|value| value != 0),
+                locked_places: table.int(row, locked_places).unwrap_or(0),
             }
         };
         (0..table.rows()).map(look).collect()

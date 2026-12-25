@@ -102,6 +102,37 @@ fn who_doesnt_use_the_force_has_no_powers_to_show() {
 }
 
 #[test]
+fn the_player_of_k2_sees_what_the_story_may_teach_him() {
+    let mut play = Play::with_rules(Game::K2);
+    let (hero, friend) = (play.hero(), play.fighter("friend", 3.0));
+    for action in [Action::AddAvailableNPCByObject, Action::AddPartyMember] {
+        play.printed(friend, Code::new().object(0).int(6).call(action));
+    }
+    for id in [hero, friend] {
+        play.object(id).creature_mut().expect("a creature").sheet = mystic();
+    }
+    let secrets = |play: &Play| {
+        let people = &menu(play).people;
+        [0, 1].map(|place| people[place].powers.iter().flatten().filter(|view| view.is_secret).count())
+    };
+    assert_eq!(secrets(&play), [1, 0]);
+    play.object(hero).creature_mut().expect("a creature").sheet.classes[0].powers.push(PowerId(176));
+    assert_eq!(secrets(&play), [0, 0]);
+    assert!(only(&play).powers.iter().flatten().any(|view| view.power == 176));
+}
+
+#[test]
+fn a_page_says_when_somebody_is_as_light_as_one_can_be() {
+    let mut play = Play::with_rules(Game::K2);
+    let hero = play.hero();
+    let maker = play.object(hero).creature_mut().expect("a creature");
+    (maker.membership.made_by_player, maker.sheet.alignment) = (true, Alignment::NEUTRAL);
+    assert!(!only(&play).mastery);
+    play.printed(hero, Code::new().int(50).int(2).object(0).call(Action::AdjustAlignment));
+    assert_eq!((only(&play).alignment, only(&play).mastery), (100, true));
+}
+
+#[test]
 fn at_home_there_are_pages_for_everybody_who_is_around() {
     let mut play = Play::with_rules(Game::K1);
     let hero = play.hero();

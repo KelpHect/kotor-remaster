@@ -208,7 +208,7 @@ const NOTHING: Page = Page {
         is_passive: false,
         is_beside: false,
         takes_keys: false,
-        takes_tab: false,
+        takes_tab: Both(false, false),
         stops_game: false,
     },
     help_list: "LB_DESC",

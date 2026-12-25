@@ -5,8 +5,8 @@ use std::sync::Arc;
 use ke_formats::ResRef;
 use ke_frame::{
     AbilityView, ChoiceView, ClassView, CompanionView, FigureView, Fit, HandView, InterfaceView, ItemView, MapNoteView,
-    MapView, MenuView, NoticeView, NumberView, ObjectId, PersonView, PlaceView, PlayingView, PowerView, QuestList,
-    QuestOrder, QuestView, SkillView, TalkView, Words,
+    MapView, MemberView, MenuView, NoticeView, NumberView, ObjectId, PersonView, PlaceView, PlayingView, PowerView,
+    QuestList, QuestOrder, QuestView, SkillView, TalkView, Words,
 };
 
 pub const HERO: ObjectId = ObjectId::new(0x100);
@@ -25,6 +25,8 @@ pub const NOTE: ObjectId = ObjectId::new(0x213);
 pub const STAFF: ObjectId = ObjectId::new(0x214);
 pub const RIFLE: ObjectId = ObjectId::new(0x215);
 pub const OTHER_ROBE: ObjectId = ObjectId::new(0x216);
+/// What he has in his other set of weapons in K2.
+pub const PISTOL: ObjectId = ObjectId::new(0x203);
 
 fn own(text: &str) -> Words {
     Words::Own(text.into())
@@ -50,6 +52,14 @@ fn place(slot: u8, worn: Option<ItemView>, choices: &[(ObjectId, Fit)]) -> Place
     PlaceView { slot, worn, choices, ..PlaceView::default() }
 }
 
+fn figure() -> Option<FigureView> {
+    Some(FigureView { model: ResRef::new("pmbam").expect("a name"), texture: None, attachments: Vec::new() })
+}
+
+fn power(power: u16, cost: i32, surcharge: i32) -> PowerView {
+    PowerView { power, cost, surcharge, is_secret: false }
+}
+
 fn person(object: ObjectId, name: &str, portrait: &str) -> PersonView {
     PersonView {
         object,
@@ -70,11 +80,7 @@ fn person(object: ObjectId, name: &str, portrait: &str) -> PersonView {
         feats: vec![vec![5, 6, 4], vec![8, 19, 81], vec![39], vec![43, 36], vec![44], vec![55, 1]],
         places: [0, 1, 3, 4, 5, 7, 8, 9, 10].map(|slot| place(slot, None, &[])).to_vec(),
         right_hand: HandView { damage: [1, 4], attack: 5, ..HandView::default() },
-        figure: Some(FigureView {
-            model: ResRef::new("pmbam").expect("a name"),
-            texture: None,
-            attachments: Vec::new(),
-        }),
+        figure: figure(),
         ..PersonView::default()
     }
 }
@@ -88,12 +94,9 @@ pub fn hero() -> PersonView {
         force_points: Some(number(31, 0)),
         max_force_points: 40,
         defence: number(19, 3),
-        effects: ["ip_speedburst", "ip_slow"].map(|icon| ResRef::new(icon).expect("a name")).to_vec(),
-        powers: vec![
-            vec![PowerView { power: 10, cost: 25, surcharge: -5 }, PowerView { power: 28, cost: 25, surcharge: -5 }],
-            vec![PowerView { power: 43, cost: 20, surcharge: 4 }],
-            vec![PowerView { power: 23, cost: 10, surcharge: 0 }],
-        ],
+        // Speed, and slowness.
+        effects: vec![2, 28],
+        powers: vec![vec![power(10, 25, -5), power(28, 25, -5)], vec![power(43, 20, 4)], vec![power(23, 10, 0)]],
         right_hand: HandView { damage: [5, 15], is_damage_raised: true, attack: 9, is_attack_raised: true },
         left_hand: Some(HandView { damage: [2, 7], is_damage_raised: false, attack: 4, is_attack_raised: false }),
         ..person(HERO, "Kell Vorn", "po_pmhc4")
@@ -156,6 +159,8 @@ fn companion(name: &str, portrait: &str, class: u8) -> Option<CompanionView> {
         alignment: 80,
         is_selectable: true,
         is_member: false,
+        figure: figure(),
+        tag: name.to_lowercase(),
     })
 }
 
@@ -237,10 +242,48 @@ pub fn menu() -> MenuView {
         },
         talk: talk.map(|(speaker, line)| TalkView { speaker: speaker.into(), line: line.into() }).to_vec(),
         notices: notices.map(|(text, is_warning)| NoticeView { text: text.into(), is_warning }).to_vec(),
+        fights: Vec::new(),
         companions: companions(),
         choice: None,
         choice_refusal: None,
     }
+}
+
+/// The numbers of companions of K2 that the party knows, with a name and a face for each.
+const KNOWN_IN_K2: [(u8, &str, &str); 6] = [
+    (0, "Dav", "po_patton"),
+    (4, "Isra", "po_phandm"),
+    (6, "Mother", "po_pkreia"),
+    (7, "Lin", "po_pmira"),
+    (8, "T9", "po_pt3m4"),
+    (11, "Teo", "po_pdisciple"),
+];
+
+/// The party as K2 has it: a master of the light side with a second pair of weapons and more classes, and two of twelve
+/// companions beside him.
+pub fn menu_of_k2() -> MenuView {
+    let mut menu = menu();
+    let [hero, friend, droid] = &mut menu.people[..] else { unreachable!("three people") };
+    hero.portrait = "po_pmhh01".into();
+    hero.classes = vec![ClassView { class: 3, level: 15 }, ClassView { class: 11, level: 2 }];
+    (hero.alignment, hero.mastery) = (100, true);
+    hero.powers.push(vec![PowerView { is_secret: true, ..power(176, 15, 0) }]);
+    let pistol = wearable(PISTOL, "Pistol", "iw_blstrpstl_001", 14);
+    hero.places.extend([place(18, Some(pistol), &[(STAFF, Fit::Fits)]), place(19, None, &[])]);
+    (friend.name, friend.portrait) = (own("Dav"), "po_patton".into());
+    friend.classes = vec![ClassView { class: 2, level: 12 }];
+    (friend.force_points, friend.max_force_points) = (None, 0);
+    (droid.companion, droid.portrait) = (Some(8), "po_pt3m4".into());
+    let mut companions = vec![None; 12];
+    for (number, name, portrait) in KNOWN_IN_K2 {
+        let is_member = [0, 8].contains(&number);
+        let known = companion(name, portrait, 2).map(|companion| CompanionView { is_member, ..companion });
+        companions[usize::from(number)] = known;
+    }
+    companions[7] = companions[7].take().map(|other| CompanionView { is_selectable: false, ..other });
+    let fights = [("Kell Vorn attacks somebody: hit.", true), ("Attack 19 = 12 + 7.", false)];
+    let fights = fights.map(|(text, is_warning)| NoticeView { text: text.into(), is_warning }).to_vec();
+    MenuView { companions, fights, ..menu }
 }
 
 /// Lets the hero put something of the party's on, or take off what is in a place.
@@ -251,9 +294,20 @@ pub fn wear(menu: &mut MenuView, slot: u8, item: Option<ObjectId>) {
     menu.items.extend(std::mem::replace(&mut place.worn, new));
 }
 
-/// What the running game shows of all this.
+/// What the running game shows of all this. The first three are the party.
 pub fn game(menu: MenuView) -> InterfaceView {
     // The player has had all lessons.
     let playing = PlayingView { lessons: u128::MAX, ..PlayingView::default() };
-    InterfaceView { menu: Arc::new(menu), map: Some(map()), playing, ..InterfaceView::default() }
+    let member = |person: &PersonView| MemberView {
+        object: person.object,
+        name: person.name.clone(),
+        portrait: ResRef::new(&person.portrait).expect("a name"),
+        hit_points: person.hit_points.value,
+        max_hit_points: person.max_hit_points,
+        force_points: person.force_points.map_or(0, |points| points.value),
+        max_force_points: person.max_force_points,
+        ..MemberView::default()
+    };
+    let party = menu.people.iter().take(3).map(member).collect();
+    InterfaceView { menu: Arc::new(menu), map: Some(map()), party, playing, ..InterfaceView::default() }
 }

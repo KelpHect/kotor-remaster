@@ -165,10 +165,16 @@ impl Panel {
         if look.placement == Placement::Picture && fit.game == Game::K2 && stretch.is_none() {
             layout.center(display);
         }
+        let named = |(index, control): (usize, &Control)| (control.tag.clone(), index);
+        let mut tags: HashMap<_, _> = layout.controls.iter().enumerate().map(named).collect();
         for part in look.parts {
+            let first = layout.controls.len();
             layout.join(load(part)?);
+            for (index, control) in layout.controls.iter().enumerate().skip(first) {
+                tags.entry(control.tag.clone()).or_insert(index);
+                tags.insert(format!("{part}/{}", control.tag).into(), index);
+            }
         }
-        let tags = layout.controls.iter().enumerate().map(|(index, control)| (control.tag.clone(), index)).collect();
         Some(Self {
             home: layout.extent,
             extent: layout.extent,

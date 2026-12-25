@@ -412,8 +412,10 @@ impl Interface {
         );
         let mut outcome = Outcome { accepts, ..Outcome::default() };
         let is_shift_down = self.is_shift_down();
+        let game = self.library.game;
         let Some(top) = self.top() else { return Deed::default() };
         let layer = &mut self.layers[top];
+        let takes_tab = layer.look.takes_tab.of(game);
         let panel = &mut layer.panel;
         match input {
             Input::KeyDown { key, is_repeat } => {
@@ -429,7 +431,7 @@ impl Interface {
                     keys::RIGHT => panel.go(Direction::Right, &mut outcome),
                     keys::BACKSPACE => panel.type_letter(Event::Erased, &mut outcome),
                     keys::TAB if is_shift_down => panel.cycle(-1, &mut outcome),
-                    keys::TAB if !layer.look.takes_tab => panel.cycle(1, &mut outcome),
+                    keys::TAB if !takes_tab => panel.cycle(1, &mut outcome),
                     _ => {}
                 }
             }

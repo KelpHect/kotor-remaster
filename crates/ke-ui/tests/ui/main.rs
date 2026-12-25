@@ -9,6 +9,7 @@ mod creation;
 mod front;
 mod games;
 mod k2;
+mod k2_menu;
 mod lists;
 mod memory;
 mod menu;

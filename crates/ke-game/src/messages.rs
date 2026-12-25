@@ -3,6 +3,7 @@
 
 use std::collections::VecDeque;
 
+use ke_formats::Game;
 use ke_formats::gff::Gender;
 use ke_frame::{NoticeView, ObjectId};
 use ke_reflect::Reflect;
@@ -16,6 +17,8 @@ use crate::world::World;
 #[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Messages {
     lines: VecDeque<Line>,
+    /// K2 has a list of its own for fights.
+    fights: VecDeque<Line>,
     remarks: Vec<Remark>,
 }
 
@@ -35,23 +38,47 @@ struct Remark {
     until: Time,
 }
 
-/// How many lines the list keeps (K1 0x0062b5c0, K2 0x007be090).
+/// How many lines a list keeps (K1 0x0062b5c0, K2 0x007be090, 0x007be1b0).
 const LINES: usize = 64;
 
 /// How long a remark is to be read, in milliseconds (K1 0x0063d2d0, K2 0x007f2200).
 const REMARK: u64 = 5000;
 
+/// A list as the menu shows it.
+fn list(lines: &VecDeque<Line>) -> Vec<NoticeView> {
+    lines.iter().map(|line| NoticeView { text: line.text.clone(), is_warning: line.is_warning }).collect()
+}
+
+/// Adds a line to a list. An empty one is left out.
+fn push(lines: &mut VecDeque<Line>, line: Line) {
+    if line.text.is_empty() {
+        return;
+    }
+    if lines.len() == LINES {
+        lines.pop_front();
+    }
+    lines.push_back(line);
+}
+
 impl Messages {
-    /// The list as the menu shows it.
+    /// The list of everything that isn't about fights. In K1 those are in it, too.
     pub fn view(&self) -> Vec<NoticeView> {
-        let notice = |Line { text, is_warning }: &Line| NoticeView { text: text.clone(), is_warning: *is_warning };
-        self.lines.iter().map(notice).collect()
+        list(&self.lines)
     }
 
-    /// The list of a saved campaign.
-    pub(crate) fn from_save(notices: impl IntoIterator<Item = NoticeView>) -> Self {
-        let lines = notices.into_iter().map(|NoticeView { text, is_warning }| Line { text, is_warning }).collect();
-        Self { lines, remarks: Vec::new() }
+    /// The list about fights that K2 has.
+    pub fn fights(&self) -> Vec<NoticeView> {
+        list(&self.fights)
+    }
+
+    /// The lists of a saved campaign.
+    pub(crate) fn from_save(
+        notices: impl IntoIterator<Item = NoticeView>,
+        fights: impl IntoIterator<Item = NoticeView>,
+    ) -> Self {
+        let line = |NoticeView { text, is_warning }| Line { text, is_warning };
+        let (lines, fights) = (notices.into_iter().map(line).collect(), fights.into_iter().map(line).collect());
+        Self { lines, fights, remarks: Vec::new() }
     }
 
     /// What is to be read instead of the name of an object, if there is something.
@@ -59,24 +86,15 @@ impl Messages {
         self.remarks.iter().find(|remark| remark.object == object).map(|remark| remark.text.as_str())
     }
 
-    /// Adds a line to the list. An empty one is left out.
+    /// Adds a line that isn't about a fight.
     pub(crate) fn add(&mut self, text: String) {
-        self.push(Line { text, is_warning: false });
+        push(&mut self.lines, Line { text, is_warning: false });
     }
 
-    /// Adds a line to the list that stands out from the others.
-    pub(crate) fn warn(&mut self, text: String) {
-        self.push(Line { text, is_warning: true });
-    }
-
-    fn push(&mut self, line: Line) {
-        if line.text.is_empty() {
-            return;
-        }
-        if self.lines.len() == LINES {
-            self.lines.pop_front();
-        }
-        self.lines.push_back(line);
+    /// Adds a line about a fight. A warning stands out from the others.
+    pub(crate) fn add_fight(&mut self, game: Game, text: String, is_warning: bool) {
+        let lines = if game == Game::K2 { &mut self.fights } else { &mut self.lines };
+        push(lines, Line { text, is_warning });
     }
 
     /// Takes away the remarks that have been there long enough.

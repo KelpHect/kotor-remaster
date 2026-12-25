@@ -31,9 +31,10 @@ const TURN_SECONDS: f32 = 0.1;
 const ASK_LEVEL_UP: u32 = 36811;
 const DARK_SIDE: u32 = 41890;
 
-/// What the classes of K2 get for an extreme alignment, by the places of the texts that say so: more strength for guardians
-/// and what becomes of them, more wisdom for consulars, more constitution for sentinels.
-const MASTERIES: [([u8; 3], u32); 3] = [([3, 11, 14], 114_161), ([4, 12, 15], 114_163), ([5, 13, 16], 114_162)];
+/// What the classes of K2 get for being as light or as dark as one can be, by the places of the texts that say so: first
+/// guardians and what becomes of them, then consulars, then sentinels.
+const MASTERIES: [([u8; 3], [u32; 2]); 3] =
+    [([3, 11, 14], [114_161, 114_164]), ([4, 12, 15], [114_163, 114_166]), ([5, 13, 16], [114_162, 114_165])];
 
 /// The color of a number that something changes (K1 0x006aecd0).
 fn color(change: i32) -> Color {
@@ -86,8 +87,8 @@ fn show_head(ui: &mut Ui, person: &PersonView) {
 fn show_mastery(ui: &mut Ui, person: &PersonView) {
     let class = person.classes.last().filter(|_| person.mastery).map(|line| line.class);
     match MASTERIES.iter().find(|(classes, _)| class.is_some_and(|class| classes.contains(&class))) {
-        Some((_, text)) => {
-            let text = ui.string(*text);
+        Some((_, [light, dark])) => {
+            let text = ui.string(if person.alignment == 0 { *dark } else { *light });
             ui.text("LBL_FORCEMASTERY", text);
         }
         None => ui.hide("LBL_FORCEMASTERY"),
@@ -181,7 +182,7 @@ impl Screen for Character {
         Look {
             first: "",
             fleeting: &["BTN_AUTO", "BTN_LEVELUP", "BTN_EXIT", "BTN_SCRIPTS"],
-            takes_tab: true,
+            takes_tab: true.into(),
             ..bar::look("character")
         }
     }

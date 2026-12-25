@@ -136,9 +136,10 @@ pub(super) fn read_history(world: &mut World, party: &PartyTable, content: &Cont
         .collect();
     let quests = quests.iter().map(|(tag, state, since)| (tag, *state, *since));
     world.journal = Journal::from_save(content, order.copied().unwrap_or_default(), quests);
-    let notices = party.feedback.iter();
-    let notices = notices.map(|line| NoticeView { text: line.message.clone(), is_warning: line.color != 0 });
-    world.messages = Messages::from_save(notices);
+    let notice = |text: &String, color: u8| NoticeView { text: text.clone(), is_warning: color != 0 };
+    let notices = party.feedback.iter().map(|line| notice(&line.message, line.color));
+    let fights = party.k2.combat_messages.iter().map(|line| notice(&line.message, line.color));
+    world.messages = Messages::from_save(notices, fights);
     let talks = party.dialogue.iter();
     let talks = talks.map(|said| TalkView { speaker: said.speaker.clone(), line: said.message.clone() });
     world.dialogue.recall(talks, content);

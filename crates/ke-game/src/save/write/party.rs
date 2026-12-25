@@ -88,15 +88,19 @@ pub(super) fn party_table(world: &World, content: &Content, known: Base<'_>) -> 
     draft.structure("GlxyMap", entry(map));
 
     // The kind is the same for everything that K1 and K2 tell this way (K1 0x0062b5c0).
-    let notice = |notice: NoticeView| {
+    let notice = |[words, kind, color]: [&'static str; 3], notice: NoticeView| {
         let text = content.code_page().encode(&notice.text).unwrap_or_default();
-        entry([
-            ("PT_FB_MSG_MSG", Value::String(text)),
-            ("PT_FB_MSG_TYPE", Value::U32(0x80)),
-            ("PT_FB_MSG_COLOR", Value::U8(notice.is_warning.into())),
-        ])
+        let is_warning = Value::U8(notice.is_warning.into());
+        entry([(words, Value::String(text)), (kind, Value::U32(0x80)), (color, is_warning)])
     };
-    draft.list("PT_FB_MSG_LIST", world.messages.view().into_iter().map(notice).collect());
+    let notices = world.messages.view().into_iter();
+    let labels = ["PT_FB_MSG_MSG", "PT_FB_MSG_TYPE", "PT_FB_MSG_COLOR"];
+    draft.list("PT_FB_MSG_LIST", notices.map(|line| notice(labels, line)).collect());
+    if content.game() == Game::K2 {
+        // The original really writes this last one so (K2 0x005fbf60).
+        let labels = ["PT_COM_MSG_MSG", "PT_COM_MSG_TYPE", "PT_COM_MSG_COOR"];
+        draft.list("PT_COM_MSG_LIST", world.messages.fights().into_iter().map(|line| notice(labels, line)).collect());
+    }
     let talk = |TalkView { speaker, line }: TalkView| {
         let encode = |text: &str| Value::String(content.code_page().encode(text).unwrap_or_default());
         entry([("PT_DLG_MSG_SPKR", encode(&speaker)), ("PT_DLG_MSG_MSG", encode(&line))])
