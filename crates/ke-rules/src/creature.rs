@@ -2,7 +2,7 @@ use crate::bonus::{ability_bonus, attack_bonus, save_bonus, skill_bonus};
 use crate::damage::shown_damage;
 use crate::{
     Ability, BaseItem, Change, DamageTypes, Danger, DefenceBonus, Effect, EffectKind, Equipment, FeatId, Growth,
-    Immunity, Item, Opponent, Race, Rules, Save, Sheet, Skill, Slot, Strike, Wield, is_immune, modifier,
+    Immunity, Item, LevelDice, Opponent, Race, Rules, Save, Sheet, Skill, Slot, Strike, Wield, is_immune, modifier,
 };
 
 /// A creature as the rules see it at one moment: what it is, what it wears and what works on it.
@@ -159,6 +159,37 @@ impl<'a> Creature<'a> {
                 }
                 let level = i32::from(self.sheet.level());
                 (force_points + abilities * level + extra).max(level)
+            }
+        }
+    }
+
+    /// The hit points and Force points that it has when it is made, from those that its template or a saved game names.
+    /// These leave out what abilities and feats give. K1 0x005afce0.
+    pub fn starting_points(&self, hit_points: i32, force_points: i32) -> (i32, i32) {
+        let level = i32::from(self.sheet.level());
+        let hit_bonus = self.modifier(Ability::Constitution) * level;
+        let force_bonus = (self.modifier(Ability::Wisdom) + self.modifier(Ability::Charisma)) * level;
+        let (most_hits, most_force) = (self.max_hit_points(), self.max_force_points());
+        match &self.sheet.growth {
+            Growth::Levels(levels) => {
+                let dice = |die: fn(&LevelDice) -> u8| levels.iter().map(|level| i32::from(die(level))).sum::<i32>();
+                (
+                    hit_points + most_hits - dice(|level| level.hit_die),
+                    force_points + most_force - dice(|level| level.force_die),
+                )
+            }
+            Growth::Total { hit_points: whole_hits, force_points: whole_force } => {
+                // Low abilities can't take more than leaves one for each level.
+                let start = |now: i32, whole: i32, bonus: i32| {
+                    if whole + bonus > level { now + bonus } else { level + (now - whole).min(0) }
+                };
+                let hits_of_feats = most_hits - (whole_hits + hit_bonus).max(level);
+                let force_of_feats =
+                    if most_force == 0 { 0 } else { most_force - (whole_force + force_bonus).max(level) };
+                (
+                    start(hit_points, *whole_hits, hit_bonus) + hits_of_feats,
+                    start(force_points, *whole_force, force_bonus) + force_of_feats,
+                )
             }
         }
     }
@@ -350,6 +381,11 @@ impl<'a> Creature<'a> {
         total.clamp(-127, 127)
     }
 
+    /// Whether it can use a skill at all. Some need a rank. K1 0x005af880.
+    pub fn can_use_skill(&self, skill: Skill) -> bool {
+        self.rules.skill(skill).untrained || self.sheet.skills.get(skill) > 0
+    }
+
     /// What others have to reach to resist its Force powers. K1 0x004ef6e0.
     pub fn power_difficulty(&self) -> i32 {
         let focus = [FeatId::FORCE_FOCUS, FeatId::ADVANCED_FORCE_FOCUS, FeatId::MASTER_FORCE_FOCUS];
@@ -451,6 +487,29 @@ mod tests {
         assert_eq!(check(&jedi, &[], &[effect], |jedi| jedi.max_force_points()), 21, "10 less 9, and 20");
         jedi.race = Race::DROID;
         assert_eq!(points(&jedi), 0);
+    }
+
+    #[test]
+    fn a_creature_starts_as_far_from_its_most_as_its_template_says() {
+        let start = |sheet: &Sheet, hits, force| check(sheet, &[], &[], |it| it.starting_points(hits, force));
+        let mut jedi = with(with(sheet(MYSTIC, 3), Ability::Constitution, 14), Ability::Wisdom, 12);
+        jedi.growth = Growth::Total { hit_points: 20, force_points: 10 };
+        assert_eq!([start(&jedi, 20, 10), start(&jedi, 15, 4)], [(26, 13), (21, 7)], "6 and 3 from the abilities");
+        jedi.feats = vec![FeatId::TOUGHNESS, FeatId::FORCE_SENSITIVE];
+        assert_eq!(start(&jedi, 15, 4), (24, 47), "and what the feats give");
+        jedi.abilities[Ability::Constitution] = 3;
+        assert_eq!([start(&jedi, 20, 0).0, start(&jedi, 12, 0).0], [11, 3], "a weak body takes 4 for each level");
+        jedi.growth = Growth::Total { hit_points: 10, force_points: 0 };
+        assert_eq!(
+            [start(&jedi, 10, 0).0, start(&jedi, 9, 0).0, start(&jedi, 12, 0).0],
+            [6, 5, 6],
+            "1 a level is left"
+        );
+        let hero = with(sheet(FIGHTER, 2), Ability::Constitution, 14);
+        assert_eq!(start(&hero, 20, 0), (24, 0), "the player counts from the dice");
+        let mut soldier = with(sheet(FIGHTER, 2), Ability::Wisdom, 14);
+        soldier.growth = Growth::Total { hit_points: 12, force_points: 0 };
+        assert_eq!(start(&soldier, 12, 0), (12, 4), "Force points that nobody ever sees");
     }
 
     #[test]

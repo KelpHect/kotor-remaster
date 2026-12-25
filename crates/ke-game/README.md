@@ -42,6 +42,9 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 
 **Change two objects.** Look at both, decide, then write. `object/mod.rs` has an example that compiles.
 
+**Ask the rules about a creature.** `object::by_rules(world, content, id, |creature| creature.skill(…))`. What it is by itself
+is its `sheet`; the effects on it and what it wears join in that one function.
+
 **Add a handler.** Write an ordinary function and register it in the same file. The parameters are the action's:
 
 ```rust
@@ -94,8 +97,6 @@ script, action and change of an object. `engine/scripts/compare_traces.py` compa
 
 ## Known gaps
 
-- A creature starts with the hit points of its template. The original adds the bonus for its constitution, level by level
-  (K1 `0x005afce0`); that needs the character sheet of `ke-rules`.
 - After its heartbeat a horrified, frightened or confused creature runs the script in row 1, 2 or 3 of `statescripts.2da`
   (K1 `0x004eb6e0`).
 - Closed doors and placeables don't block the view (K1 `0x005890f0`), and nobody hides.

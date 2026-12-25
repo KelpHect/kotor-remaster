@@ -1,5 +1,7 @@
 use std::ops::{Index, IndexMut};
 
+use ke_reflect::{DecodeError, Decoder, Edit, Encoder, Reflect, Type};
+
 /// One of the six abilities, in the order of the original's numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Ability {
@@ -59,6 +61,37 @@ impl<T> IndexMut<Ability> for Abilities<T> {
     }
 }
 
+/// The description of the scores: files and tools see them by name. Six numbers in a row are stored alike with and without
+/// names.
+#[derive(Reflect)]
+#[reflect(name = "Abilities")]
+struct Scores {
+    strength: u8,
+    dexterity: u8,
+    constitution: u8,
+    intelligence: u8,
+    wisdom: u8,
+    charisma: u8,
+}
+
+impl Reflect for Abilities {
+    fn describe() -> &'static Type {
+        Scores::describe()
+    }
+
+    fn encode(&self, out: &mut Encoder) {
+        self.0.encode(out);
+    }
+
+    fn decode(input: &mut Decoder<'_>) -> Result<Self, DecodeError> {
+        Reflect::decode(input).map(Self)
+    }
+
+    fn edit(&mut self, path: &[usize], edit: Edit, input: &mut Decoder<'_>) -> Result<(), DecodeError> {
+        self.0.edit(path, edit, input)
+    }
+}
+
 /// What a score adds to rolls: nothing at 10 and 11, one more for every two points. K1 0x005a5460.
 pub fn modifier(score: i32) -> i32 {
     (score - 10).div_euclid(2)
@@ -82,5 +115,16 @@ mod tests {
         assert_eq!([Ability::from_number(-1), Ability::from_number(6)], [None, None]);
         assert_eq!(Ability::from_name("wis"), Some(Ability::Wisdom));
         assert_eq!(Ability::from_name("LCK"), None);
+    }
+
+    #[test]
+    fn tools_change_a_score_by_its_name() {
+        let mut scores = Abilities::new([8, 9, 10, 11, 12, 13]);
+        let eighteen = ke_reflect::json::Json::parse("18").expect("a number");
+        let change = ke_reflect::write_part(&mut scores, "wisdom", &eighteen).expect("there is such a score");
+        assert_eq!((scores[Ability::Wisdom], scores[Ability::Intelligence]), (18, 11));
+        assert_eq!(change.to_string(), "wisdom: 12 -> 18");
+        let stored = ke_reflect::binary::to_document(&scores);
+        assert_eq!(ke_reflect::binary::from_document::<Abilities>(&stored), Ok(scores));
     }
 }

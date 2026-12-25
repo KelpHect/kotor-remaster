@@ -40,7 +40,7 @@ use ke_math::{Vec3, real};
 use ke_reflect::Reflect;
 use ke_script::Text;
 
-pub use creature::{ClassLevel, Creature};
+pub use creature::{Creature, by_rules};
 pub use hook::{Hook, Hooks};
 pub use locals::Locals;
 pub use store::{Objects, Origin};

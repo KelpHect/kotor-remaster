@@ -8,9 +8,9 @@ use ke_formats::objects::{
     Uts, Utt, Utw,
 };
 use ke_frame::ObjectId;
-use ke_rules::{Alignment, ClassId, PowerId};
+use ke_rules::{Equipment, Sheet};
 
-use super::{ClassLevel, Creature, Door, Hook, Hooks, Item, Kind, Object, Placeable, Trigger, direction};
+use super::{Creature, Door, Hook, Hooks, Item, Kind, Object, Placeable, Trigger, direction};
 use crate::ai::{Routine, Senses};
 use crate::content::Content;
 use crate::random::Random;
@@ -24,23 +24,26 @@ pub(crate) fn hooks(scripts: impl IntoIterator<Item = (Hook, ResRef)>) -> Hooks 
     hooks
 }
 
-/// A creature. Without a faction it is nobody's friend or enemy.
-pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Object {
+/// A creature. Without a faction it is nobody's friend or enemy. The original leaves one out whose race or classes make
+/// no sense (K1 0x005afce0).
+pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Option<Object> {
+    let sheet = match content.rules().map(|rules| rules.read_sheet(from)) {
+        Some(Ok(sheet)) => sheet,
+        Some(Err(error)) => {
+            ke_log::warn!("the creature {} can't be made: {error}", from.tag);
+            return None;
+        }
+        // Without the tables of the rules, as in tests, it is nobody in particular.
+        None => Sheet::default(),
+    };
+    let points = points(from, &sheet, content);
     let mut routine = Routine::new(random);
     routine.senses = senses(from, content);
-    let classes = from.classes.iter().filter_map(|entry| {
-        let class = ClassId(u8::try_from(entry.class).ok()?);
-        Some(ClassLevel { class, level: u8::try_from(entry.level).ok()? })
-    });
     let part = Creature {
         appearance: from.appearance.into(),
-        race: from.race.into(),
-        subrace: from.subrace.into(),
         gender: from.gender.into(),
-        classes: classes.collect(),
-        powers: from.classes.iter().flat_map(|entry| &entry.powers).copied().map(PowerId).collect(),
-        force_points: from.current_force_points.into(),
-        alignment: Alignment::new(from.good_evil.into()),
+        sheet,
+        force_points: points.force,
         encounter: ObjectId::INVALID,
         routine,
     };
@@ -79,8 +82,25 @@ pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Ob
     ]);
     object.faction = from.faction.unwrap_or(u16::MAX).into();
     object.immortal = from.min_1_hp;
-    (object.hit_points, object.max_hit_points) = (from.current_hit_points.into(), from.hit_points.into());
-    object
+    (object.hit_points, object.max_hit_points) = (points.hits, points.most_hits);
+    Some(object)
+}
+
+/// The points with which a creature starts.
+struct Points {
+    hits: i32,
+    most_hits: i32,
+    force: i32,
+}
+
+fn points(from: &Utc, sheet: &Sheet, content: &Content) -> Points {
+    let (hits, force) = (from.current_hit_points.into(), from.current_force_points.into());
+    let Some(rules) = content.rules() else { return Points { hits, most_hits: from.hit_points.into(), force } };
+    let equipment = &Equipment::default();
+    let bare =
+        ke_rules::Creature { rules, sheet, equipment, effects: &[], size: 3, is_helpless: false, is_blind: false };
+    let (hits, force) = bare.starting_points(hits, force);
+    Points { hits, most_hits: bare.max_hit_points(), force }
 }
 
 /// How far a creature sees and hears: a row of `ranges.2da`. The template names it, or leaves it to the appearance

@@ -1,7 +1,8 @@
 //! The rules of the installed games. These tests need the games, which are only read.
 
 use ke_formats::gff::Gff;
-use ke_formats::{Install, ResId, ResRef, ResType, TwoDa};
+use ke_formats::objects::Utc;
+use ke_formats::{CodePage, Install, ResId, ResRef, ResType, TwoDa};
 use ke_rules::{
     Ability, AbilityPurchase, Alignment, BaseItemId, Bodies, ClassId, Creature, Equipment, FeatId, FeatOffer, ItemKey,
     LevelUp, PowerKind, Rules, Save, Sheet, Skill, Slot, SpeedFactor, Strike, Wield, modifier,
@@ -48,7 +49,7 @@ fn read_templates(install: &Install) -> ([usize; 2], Vec<String>) {
             continue;
         }
         count[0] += 1;
-        match rules.read_sheet(&template) {
+        match rules.read_sheet(&Utc::read(&template, CodePage::Western)) {
             Ok(sheet) => {
                 let life = bare(&rules, &sheet, |it| it.max_hit_points());
                 assert!(life >= sheet.level().into(), "{} has {life} hit points", resource.id());

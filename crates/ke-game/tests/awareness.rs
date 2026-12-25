@@ -12,6 +12,7 @@ use ke_game::ai::Senses;
 use ke_game::faction::Factions;
 use ke_game::object::{Hook, Kind, Placeable};
 use ke_math::Vec3;
+use ke_rules::Race;
 use ke_script::Action;
 
 /// A creature that sees 10 metres far and hears 5, and has a script for noticing others that prints how.
@@ -92,7 +93,7 @@ fn the_nearest_creature_is_found_by_its_nature_and_side() {
         play.world.objects.set_position(id, Vec3::new(x, 0.0, 0.0));
         let object = play.world.objects.get_mut(id).expect("it is there");
         (object.faction, object.hit_points) = (faction, points);
-        object.creature_mut().expect("a creature").race = race;
+        object.creature_mut().expect("a creature").sheet.race = Race(race);
     }
     play.world.objects.get_mut(asks).expect("it is there").faction = 1;
     play.player(4.0);

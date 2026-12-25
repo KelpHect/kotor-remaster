@@ -7,6 +7,7 @@ use crate::{
 };
 use ke_formats::ResRef;
 use ke_formats::gff::Struct;
+use ke_formats::objects::Utc;
 
 /// Why nobody can be made from a template. The original leaves such a creature out. K1 0x005afce0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,62 +38,51 @@ impl Rules {
     /// # Errors
     ///
     /// Fails when the race or a class makes no sense.
-    pub fn read_sheet(&self, from: &Struct) -> Result<Sheet, SheetError> {
-        let byte = |label: &str| from.u8(label).unwrap_or(0);
-        let race = byte("Race");
-        let race = self.race(race).ok_or(SheetError::UnknownRace(race))?;
+    pub fn read_sheet(&self, from: &Utc) -> Result<Sheet, SheetError> {
+        let race = self.race(from.race).ok_or(SheetError::UnknownRace(from.race))?;
         let mut classes: Vec<ClassLevels> = Vec::new();
-        // The original has room for two, and an entry without a class ends the list.
-        for entry in from.list("ClassList").iter().take(2) {
-            let Some(number) = entry.i32("Class").filter(|number| *number != -1) else { break };
-            let class = u8::try_from(number).ok().map(ClassId).filter(|class| self.class(*class).is_some());
-            let class = class.ok_or(SheetError::UnknownClass(number))?;
+        for entry in &from.classes {
+            let class = u8::try_from(entry.class).ok().map(ClassId).filter(|class| self.class(*class).is_some());
+            let class = class.ok_or(SheetError::UnknownClass(entry.class))?;
             if classes.iter().any(|other| other.class == class) {
                 return Err(SheetError::SameClassTwice(class));
             }
-            let powers = entry.list("KnownList0").iter().filter_map(|power| power.u16("Spell").map(PowerId));
-            let level = entry.i16("ClassLevel").unwrap_or(0) as u8;
-            classes.push(ClassLevels { class, level, drained: 0, powers: powers.collect() });
+            let powers = entry.powers.iter().copied().map(PowerId).collect();
+            classes.push(ClassLevels { class, level: entry.level as u8, drained: 0, powers });
         }
         if classes.is_empty() {
             return Err(SheetError::NoClass);
         }
-        let abilities = ["Str", "Dex", "Con", "Int", "Wis", "Cha"].map(|label| from.u8(label).unwrap_or(10));
-        let bonus = |label: &str| from.i16(label).unwrap_or(0) as i8;
         let mut skills = SkillRanks::default();
-        for (skill, entry) in Skill::ALL.into_iter().zip(from.list("SkillList")) {
-            skills.set(skill, entry.u8("Rank").unwrap_or(0) as i8);
+        for (skill, rank) in Skill::ALL.into_iter().zip(&from.skills) {
+            skills.set(skill, *rank as i8);
         }
-        let growth = if byte("IsPC") != 0 {
-            let level = classes.iter().map(|entry| usize::from(entry.level)).sum::<usize>();
-            let dice = |entry: &Struct| LevelDice {
-                hit_die: entry.u8("LvlStatHitDie").unwrap_or(0),
-                force_die: entry.u8("LvlStatForce").unwrap_or(0),
-            };
-            Growth::Levels(from.list("LvlStatList").iter().take(level).map(dice).collect())
+        let growth = if from.is_player {
+            let level = classes.iter().map(|entry| usize::from(entry.level)).sum();
+            let dice = from.levels.iter().take(level);
+            Growth::Levels(dice.map(|it| LevelDice { hit_die: it.hit_die, force_die: it.force_die }).collect())
         } else {
-            let points = |label: &str| from.i16(label).unwrap_or(0).into();
-            Growth::Total { hit_points: points("HitPoints"), force_points: points("ForcePoints") }
+            Growth::Total { hit_points: from.hit_points.into(), force_points: from.force_points.into() }
         };
         let mut sheet = Sheet {
             race,
-            subrace: byte("SubraceIndex"),
-            abilities: Abilities::new(abilities),
+            subrace: from.subrace,
+            abilities: Abilities::new(from.abilities),
             classes,
             feats: Vec::new(),
             skills,
-            skill_points: from.u16("SkillPoints").unwrap_or(0),
-            alignment: Alignment::new(from.u8("GoodEvil").unwrap_or(50).into()),
-            experience: from.u32("Experience").unwrap_or(0),
-            natural_defence: byte("NaturalAC"),
+            skill_points: from.skill_points,
+            alignment: Alignment::new(from.good_evil.into()),
+            experience: from.experience,
+            natural_defence: from.natural_armor,
             save_bonuses: SaveBonuses {
-                fortitude: bonus("fortbonus"),
-                reflex: bonus("refbonus"),
-                will: bonus("willbonus"),
+                fortitude: from.fortitude_bonus as i8,
+                reflex: from.reflex_bonus as i8,
+                will: from.will_bonus as i8,
             },
             growth,
         };
-        from.list("FeatList").iter().filter_map(|entry| entry.u16("Feat")).for_each(|feat| sheet.learn(FeatId(feat)));
+        from.feats.iter().for_each(|feat| sheet.learn(FeatId(*feat)));
         Ok(sheet)
     }
 
@@ -131,7 +121,12 @@ mod tests {
     use super::*;
     use crate::testing::rules;
     use crate::{Ability, DamageTypes, Property, Race};
+    use ke_formats::CodePage;
     use ke_formats::gff::Value;
+
+    fn read(rules: &Rules, from: &Struct) -> Result<Sheet, SheetError> {
+        rules.read_sheet(&Utc::read(from, CodePage::Western))
+    }
 
     fn structure<const N: usize>(fields: [(&str, Value); N]) -> Struct {
         let mut structure = Struct::new(0);
@@ -150,6 +145,7 @@ mod tests {
 
     fn template(classes: Vec<Struct>) -> Struct {
         structure([
+            ("IsPC", Value::U8(0)),
             ("Race", Value::U8(6)),
             ("ClassList", Value::List(classes)),
             ("Wis", Value::U8(15)),
@@ -164,9 +160,9 @@ mod tests {
 
     #[test]
     fn a_template_has_what_is_stored_of_a_creature() {
-        let sheet = rules().read_sheet(&template(vec![class(3, 4, &[1, 3]), class(0, 2, &[])])).expect("a creature");
+        let sheet = read(&rules(), &template(vec![class(3, 4, &[1, 3]), class(0, 2, &[])])).expect("a creature");
         assert_eq!((sheet.level(), sheet.classes[0].powers.len()), (6, 2));
-        assert_eq!((sheet.abilities[Ability::Wisdom], sheet.abilities[Ability::Strength]), (15, 10));
+        assert_eq!((sheet.abilities[Ability::Wisdom], sheet.abilities[Ability::Strength]), (15, 0));
         assert_eq!((sheet.alignment.value(), sheet.save_bonuses.reflex), (100, -2));
         assert_eq!(sheet.growth, Growth::Total { hit_points: 24, force_points: 8 });
         assert_eq!(sheet.feats, [FeatId(4), FeatId(1)], "nobody has a feat twice");
@@ -180,7 +176,7 @@ mod tests {
         let level =
             |hit_die, force| structure([("LvlStatHitDie", Value::U8(hit_die)), ("LvlStatForce", Value::U8(force))]);
         player.set("LvlStatList", Value::List(vec![level(10, 0), level(6, 8), level(9, 9)]));
-        let sheet = rules().read_sheet(&player).expect("a player");
+        let sheet = read(&rules(), &player).expect("a player");
         let dice = |hit_die, force_die| LevelDice { hit_die, force_die };
         assert_eq!(sheet.growth, Growth::Levels(vec![dice(10, 0), dice(6, 8)]), "one for each level");
     }
@@ -188,7 +184,7 @@ mod tests {
     #[test]
     fn a_creature_needs_a_race_and_different_classes() {
         let rules = rules();
-        let error = |from: &Struct| rules.read_sheet(from).expect_err("no creature");
+        let error = |from: &Struct| read(&rules, from).expect_err("no creature");
         assert_eq!(error(&template(vec![])), SheetError::NoClass);
         assert_eq!(error(&template(vec![class(77, 1, &[])])), SheetError::UnknownClass(77));
         assert_eq!(error(&template(vec![class(1, 1, &[]), class(1, 1, &[])])), SheetError::SameClassTwice(ClassId(1)));
@@ -196,11 +192,11 @@ mod tests {
         alien.set("Race", Value::U8(7));
         assert_eq!(error(&alien), SheetError::UnknownRace(7));
         alien.set("Race", Value::U8(2));
-        assert_eq!(rules.read_sheet(&alien).map(|sheet| sheet.race), Ok(Race(2)), "an empty row will do");
-        let one = rules.read_sheet(&template(vec![class(0, 1, &[]), class(-1, 9, &[])]));
+        assert_eq!(read(&rules, &alien).map(|sheet| sheet.race), Ok(Race(2)), "an empty row will do");
+        let one = read(&rules, &template(vec![class(0, 1, &[]), class(-1, 9, &[])]));
         assert_eq!(one.map(|sheet| sheet.level()), Ok(1), "-1 is no class");
         let three = [0, 1, 2].map(|number| class(number, 1, &[])).to_vec();
-        assert_eq!(rules.read_sheet(&template(three)).map(|sheet| sheet.level()), Ok(2), "there is room for two");
+        assert_eq!(read(&rules, &template(three)).map(|sheet| sheet.level()), Ok(2), "there is room for two");
     }
 
     #[test]

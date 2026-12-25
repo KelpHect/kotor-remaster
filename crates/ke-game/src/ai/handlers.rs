@@ -99,9 +99,9 @@ impl Condition {
         let Some(part) = creature.creature() else { return false };
         let opinion = || faction::reputation(&world.objects, &world.party, &world.factions, creature.id(), target);
         match self {
-            Self::Race(race) => part.race == race,
+            Self::Race(race) => i32::from(part.sheet.race.0) == race,
             Self::Player(player) => (world.party.player == creature.id()) == player,
-            Self::Class(class) => part.classes.iter().take(3).any(|entry| i32::from(entry.class.0) == class),
+            Self::Class(class) => part.sheet.classes.iter().any(|entry| i32::from(entry.class.0) == class),
             Self::Friend => opinion() >= FRIEND,
             Self::Enemy => opinion() <= ENEMY,
             Self::Neutral => (ENEMY + 1..FRIEND).contains(&opinion()),

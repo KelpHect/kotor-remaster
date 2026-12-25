@@ -164,9 +164,9 @@ fn module_hooks(scripts: &ModuleScripts) -> Hooks {
 /// Makes everything that is in an area, in the order of the original (K1 0x0050dd80).
 fn add_objects(world: &mut World, content: &Content, area: &Git) {
     add_all(world, content, &area.creatures, |from, place, random| {
-        let mut creature = template::creature(from, content, random).at(place.position);
+        let mut creature = template::creature(from, content, random)?.at(place.position);
         creature.orientation = place.orientation;
-        creature
+        Some(creature)
     });
     add_all(world, content, &area.items, |from, place, _| template::item(from, content).at(place.position));
     add_all(world, content, &area.doors, |from, place, _| {
@@ -202,16 +202,16 @@ fn add_objects(world: &mut World, content: &Content, area: &Git) {
     });
 }
 
-/// Makes the objects of a list. An entry whose template is missing makes none.
-fn add_all<T: Template, P>(
+/// Makes the objects of a list. An entry whose template is missing or makes no sense makes none.
+fn add_all<T: Template, P, O: Into<Option<Object>>>(
     world: &mut World,
     content: &Content,
     list: &[Placed<T, P>],
-    make: impl Fn(&T, &P, &mut Random) -> Object,
+    make: impl Fn(&T, &P, &mut Random) -> O,
 ) {
     for entry in list {
         let Some(from) = content.source(&entry.source) else { continue };
-        let mut object = make(from, &entry.place, &mut world.random.turns);
+        let Some(mut object) = make(from, &entry.place, &mut world.random.turns).into() else { continue };
         if let Source::Template(name) = &entry.source {
             object.template = *name;
         }

@@ -1,7 +1,9 @@
+use ke_reflect::Reflect;
+
 use crate::{Abilities, Alignment, ClassId, FeatId, PowerId, Race, Save, Skill};
 
 /// What a creature is by itself: everything about it that is stored and not worked out.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Reflect)]
 pub struct Sheet {
     pub race: Race,
     pub subrace: u8,
@@ -23,7 +25,7 @@ pub struct Sheet {
 }
 
 /// The levels in one class.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Reflect)]
 pub struct ClassLevels {
     pub class: ClassId,
     pub level: u8,
@@ -34,11 +36,11 @@ pub struct ClassLevels {
 }
 
 /// The ranks of all skills.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 pub struct SkillRanks([i8; Skill::ALL.len()]);
 
 /// What the template of a creature adds to its saving throws.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 pub struct SaveBonuses {
     pub fortitude: i8,
     pub reflex: i8,
@@ -46,7 +48,7 @@ pub struct SaveBonuses {
 }
 
 /// Where the hit points and Force points of a creature come from.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Reflect)]
 pub enum Growth {
     /// The main character remembers the dice of every level, and each level gives at least one point.
     Levels(Vec<LevelDice>),
@@ -55,11 +57,31 @@ pub enum Growth {
 }
 
 /// The dice of one level. They are never rolled, but they stay what they were when the class changes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 pub struct LevelDice {
     pub hit_die: u8,
     /// 0 for a class without the Force.
     pub force_die: u8,
+}
+
+impl Default for Sheet {
+    /// A human with 10 in every ability who has no class and has learned nothing.
+    fn default() -> Self {
+        Self {
+            race: Race::HUMAN,
+            subrace: 0,
+            abilities: Abilities::new([10; 6]),
+            classes: vec![],
+            feats: vec![],
+            skills: SkillRanks::default(),
+            skill_points: 0,
+            alignment: Alignment::NEUTRAL,
+            experience: 0,
+            natural_defence: 0,
+            save_bonuses: SaveBonuses::default(),
+            growth: Growth::Total { hit_points: 1, force_points: 0 },
+        }
+    }
 }
 
 impl Sheet {
