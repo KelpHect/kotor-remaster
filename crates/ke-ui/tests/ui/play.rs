@@ -1,13 +1,14 @@
 //! What the player does while walking around, fighting and talking, and what comes of it.
 
 use std::mem;
+use std::sync::Arc;
 
 use ke_formats::ResRef;
 use ke_frame::{
-    ActionView, Alert, BarkView, Command, ComputerView, ConversationView, CreditsView, DrawItem, EndingView, FadeView,
-    FightNews, FightView, Gains, Hindrance, InterfaceView, Lesson, MapView, MemberMark, MemberView, NearbyKind,
-    NearbyView, Notice, ObjectId, PlayerAction, PlayingView, ProgramCommand, ReplyView, RisingText, SummaryView,
-    TargetView, WayOutView, Words,
+    ActionView, Alert, BarkView, ChoiceOfParty, Command, ComputerView, ContainerView, ConversationView, CreditsView,
+    DrawItem, EndingView, FadeView, FightNews, FightView, Gains, Hindrance, InterfaceView, Lesson, MapView, MemberMark,
+    MemberView, MenuView, NearbyKind, NearbyView, Notice, ObjectId, PlayerAction, PlayingView, ProgramCommand,
+    ReplyView, RisingText, SummaryView, TargetView, VisitView, WayOutView, Words,
 };
 use ke_math::{Vec2, Vec3};
 use ke_ui::play::Playing;
@@ -458,6 +459,36 @@ fn the_buttons_keys_and_portraits_open_the_menu() {
         assert!(orders(&mut player).contains(&Command::SetPaused(true)), "{page}");
         player.key(ESCAPE);
         assert_eq!((player.screen(), player.game.paused), ("mipc2".into(), false), "{page}");
+    }
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn places_and_the_choice_of_companions_open_when_the_game_says_so() {
+    let mut player = fighter();
+    player.game.visit = Some(Arc::new(VisitView::Container(ContainerView { object: CRATE, items: Vec::new() })));
+    player.wait(0.0);
+    assert_eq!(player.screen(), "container");
+    player.game.visit = None;
+    let menu = MenuView { choice: Some(ChoiceOfParty::default()), ..MenuView::default() };
+    player.game.menu = Arc::new(menu);
+    player.wait(0.0);
+    assert_eq!(player.screen(), "partyselection");
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn a_slot_is_lit_wherever_the_pointer_is_on_it() {
+    let mut player = fighter();
+    let lit = player.picture("lbl_mibox00a");
+    let is_lit = |player: &mut Player| {
+        let drawn = |item: &DrawItem| matches!(item, DrawItem::Quad(quad) if quad.image == lit);
+        player.drawing().items.iter().any(drawn)
+    };
+    assert!(!is_lit(&mut player));
+    for tag in ["LBL_ACTION0", "BTN_ACTIONUP0", "BTN_ACTIONDOWN0"] {
+        player.point_at(tag);
+        assert!(is_lit(&mut player), "{tag}");
     }
 }
 

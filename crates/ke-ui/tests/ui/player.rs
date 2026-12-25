@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::{env, mem};
 
-use ke_frame::{Command, DrawList, InterfaceView, Notice, ProgramCommand, ProgramView, SaveView};
+use ke_frame::{Command, DrawList, ImageId, InterfaceView, Notice, ProgramCommand, ProgramView, SaveView};
 use ke_ui::{Input, Interface, Node, Output, Role, Screen, Sound, Source, View};
 
 use crate::painter::{Picture, paint};
@@ -218,6 +218,11 @@ impl Player {
     /// An entry of the game's table of all texts.
     pub fn string(&mut self, strref: u32) -> String {
         self.shipped.text(strref)
+    }
+
+    /// The number that a picture of the game has in drawing lists.
+    pub fn picture(&mut self, name: &str) -> Option<ImageId> {
+        self.shipped.image(name).map(|image| image.id)
     }
 
     /// What is drawn right now.

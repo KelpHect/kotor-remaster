@@ -563,10 +563,8 @@ impl Playing {
                 Handled::Pressed => self.use_slot(ui, target::SLOTS.len() + number),
             }
             let is_chosen = self.chosen == Some(target::SLOTS.len() + number);
-            if is_chosen {
-                ui.light(controls.frame);
-            }
             if is_chosen || ui.hovered().is_some_and(|tag| controls.has(tag)) {
+                ui.light(controls.frame);
                 described = self.slots[number].shown(actions);
             }
         }

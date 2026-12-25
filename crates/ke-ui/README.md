@@ -7,6 +7,8 @@ and a drawing list. The crate knows neither the game nor the graphics card nor t
 - `Screen` is what one screen has to say for itself. It works with a `Ui`.
 - `Source` is where layouts, fonts, pictures, tables and texts come from. The program answers from the asset system.
 - `front` has the screens outside of a running game. They are examples for everything below.
+- `play` has what is there while the player walks around, fights and talks. `Playing` is the one screen that the program
+  opens for a running game. It opens everything else: boxes, conversations, the end, and also the menu and the places.
 - `menu` has the pages behind the row of buttons at the top of a running game. `bar` lights the button of a page, opens the
   others and answers the keys for them; `people` knows whose page it is.
 - `places` has what the player visits while the world stands still: containers, shops, the workbench, the galaxy map and the
@@ -170,12 +172,11 @@ functions in the executable; the front end is 1.
 
 | Part | Module | Layouts of K1 | Needs from the game | Size |
 |---|---|---|---|---|
-| Playing | `play` | `mipc2*`, `dialog`, `computer`, `computercamera`, `barkbubble`, `pause`, `areatransition`, `statussummary`, `fade`, tutorials in `confirm` | target, actions and queue, party, conversation, map | 1.5 |
 | Characters | `creation` | `maincg` with `qorcpnl`, `quickpnl`, `custpnl`, `leveluppnl`; `classsel`, `portcust`, `name`, `abchrgen`, `skchrgen`, `ftchrgen`, `pwrlvlup`, `skillinfo` | a character in the making, from `ke-rules` | 1.5 |
 | What is different in K2 | `k2` | `component`, `chemical`, `swoopup`, `datapad`, `gameover`, `titlemusic`, and its own main menu, options, sheets and level-up | the same, and influence | 2 |
 
-"Playing" comes first: nothing can be played without it. The part for K2 follows the K1 screens as they are done; until then
-K1's screen with K2's layout is the first picture to compare.
+The part for K2 follows the K1 screens as they are done; until then K1's screen with K2's layout is the first picture to
+compare.
 
 Left out: `debug` is the list of the cheats that make items and go to modules, which our console does. Nothing in the
 executable names `mipc8x6` and its other sizes, `mi8x6`, `maininterface`, `optkeyentry`, `startscreen`, `splashscreen` and
