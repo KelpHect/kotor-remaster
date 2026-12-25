@@ -246,7 +246,7 @@ mod tests {
     const OTHER_ITEM: Source = Source { item: Some(ItemKey(2)), spell: None };
     const POWER: Source = Source { item: None, spell: Some(12) };
     const NOTHING: Source = Source { item: None, spell: None };
-    const DROID: Opponent = Opponent { race: Race::Droid, alignment: AlignmentGroup::Neutral };
+    const DROID: Opponent = Opponent { race: Race::DROID, alignment: AlignmentGroup::Neutral };
 
     fn strength(change: Change, amount: i32, source: Source) -> Effect {
         Effect { kind: EffectKind::Ability { change, ability: Ability::Strength, amount }, source }
@@ -346,7 +346,7 @@ mod tests {
                 change,
                 part,
                 amount,
-                versus: Versus { race: Some(Race::Droid), alignment: None },
+                versus: Versus { race: Some(Race::DROID), alignment: None },
                 against: None,
             },
             source: NOTHING,
@@ -360,7 +360,7 @@ mod tests {
         assert_eq!(DefenceBonus::new(&effects), DefenceBonus::default());
         let bonus = DefenceBonus::versus(&effects, DROID, DamageTypes::PIERCING);
         assert_eq!(bonus, DefenceBonus { dodge: 3, deflection: 3, ..DefenceBonus::default() });
-        let human = Opponent { race: Race::Human, ..DROID };
+        let human = Opponent { race: Race::HUMAN, ..DROID };
         assert_eq!(DefenceBonus::versus(&effects, human, DamageTypes::PIERCING), DefenceBonus::default());
     }
 

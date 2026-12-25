@@ -192,10 +192,12 @@ pub(crate) struct PropertyTables {
     on_hit_durations: Vec<(i32, i32)>,
     /// Which kinds of on-hit effects take a duration from their parameter.
     on_hit_has_duration: Vec<bool>,
+    /// How many races there are. This number stands for all of them.
+    races: usize,
 }
 
 impl PropertyTables {
-    pub fn read<F: FnMut(&str) -> Option<TwoDa>>(source: &mut Source<F>) -> Result<Self, TableError> {
+    pub fn read<F: FnMut(&str) -> Option<TwoDa>>(source: &mut Source<F>, races: usize) -> Result<Self, TableError> {
         let index = source.table("iprp_costtable")?;
         let names = index.column("name")?;
         let mut costs = Vec::with_capacity(index.rows());
@@ -221,7 +223,7 @@ impl PropertyTables {
         let on_hit = source.table("iprp_onhit")?;
         let parameter = on_hit.column("param1resref")?;
         let on_hit_has_duration = (0..on_hit.rows()).map(|row| parameter.find(row) == Some(1)).collect();
-        Ok(Self { costs, damage, creature_damage, on_hit_durations, on_hit_has_duration })
+        Ok(Self { costs, damage, creature_damage, on_hit_durations, on_hit_has_duration, races })
     }
 
     /// A row of `iprp_damagecost.2da`. A row that isn't there adds nothing.
@@ -244,7 +246,8 @@ impl PropertyTables {
         let ability = || Ability::from_number(number);
         let skill = || Skill::from_number(number);
         let types = || DamageTypes::from_index(usize::from(subtype));
-        let race = || Versus { race: Race::from_number(number), alignment: None };
+        let named_race = || u8::try_from(subtype).ok().map(Race);
+        let race = || Versus { race: named_race().filter(|_| usize::from(subtype) != self.races), alignment: None };
         // The original puts neutral opponents in a place where nothing looks for them, so such a property counts against
         // everyone.
         let alignment = || Versus {
@@ -323,7 +326,7 @@ impl PropertyTables {
             40 => Property::Attack { amount: amount(cost_table), versus: race() },
             43 => Property::LimitAlignment(AlignmentGroup::from_number(number)?),
             44 => Property::LimitClass(ClassId(subtype.try_into().ok()?)),
-            45 => Property::LimitRace(Race::from_number(number)?),
+            45 => Property::LimitRace(named_race()?),
             47 => Property::TrueSeeing,
             49 => Property::MassiveCritical(self.damage_bonus(raw_amount)),
             50 => Property::FreedomOfMovement,
@@ -441,6 +444,15 @@ mod tests {
         };
         assert_eq!([versus(39, 1), versus(39, 3)], [None, Some(AlignmentGroup::Dark)]);
         assert_eq!(versus(2, 1), Some(AlignmentGroup::Neutral), "defence keeps the two apart");
+    }
+
+    #[test]
+    fn the_number_after_the_last_race_stands_for_all_races() {
+        let race = |number| match property(40, number, 2, 1) {
+            Some(Property::Attack { versus, .. }) => versus.race,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!([race(5), race(2), race(7)], [Some(Race::DROID), Some(Race(2)), None]);
     }
 
     #[test]

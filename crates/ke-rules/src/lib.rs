@@ -30,6 +30,7 @@ mod sheet;
 mod skill;
 mod slot;
 mod table;
+mod template;
 #[cfg(test)]
 mod testing;
 
@@ -50,12 +51,12 @@ pub use damage_bonus::DamageBonus;
 pub use damage_type::DamageTypes;
 pub use dice::Dice;
 pub use effect::{
-    Change, Danger, DefencePart, Effect, EffectKind, Immunity, ItemKey, Opponent, Pool, Race, Save, Source, Strike,
-    Versus, WeaponPlace, is_immune,
+    Change, Danger, DefencePart, Effect, EffectKind, Immunity, ItemKey, Opponent, Pool, Save, Source, Strike, Versus,
+    WeaponPlace, is_immune,
 };
 pub use feat::Feat;
-pub use ids::{BaseItemId, ClassId, FeatId, PowerId};
-pub use item::{Equipment, Grip, Item, ItemProperty, WearError, WearerTraits, item_price};
+pub use ids::{BaseItemId, ClassId, FeatId, PowerId, Race};
+pub use item::{Equipment, Grip, Item, ItemProperty, WearError, item_price};
 pub use level_up::LevelUp;
 pub use power::{ForceCosts, Power, PowerKind, Side};
 pub use property::{OnHit, OnHitKind, Property, RawProperty, Uses};
@@ -64,3 +65,4 @@ pub use sheet::{ClassLevels, Growth, LevelDice, SaveBonuses, Sheet, SkillRanks};
 pub use skill::{Skill, SkillRule};
 pub use slot::Slot;
 pub use table::TableError;
+pub use template::{SheetError, worn_templates};

@@ -171,22 +171,22 @@ impl SaveResult {
 }
 
 impl Creature<'_> {
-    /// What it attacks with, for the main hand or for the other one. `None` when it can't, because the weapon that grows on
-    /// it isn't on the left. K1 0x004d3da0.
-    pub fn strike(&self, hand: Hand, is_extra: bool) -> Option<Strike> {
+    /// What it attacks with, for the main hand or for the other one. K1 0x004d3da0.
+    pub fn strike(&self, hand: Hand, is_extra: bool) -> Strike {
         let holds = |slot| self.equipment.get(slot).is_some();
         let armed = holds(Slot::RightWeapon);
         let natural = [Slot::CreatureLeft, Slot::CreatureRight, Slot::CreatureBite].into_iter().any(holds);
         if !armed && !holds(Slot::LeftWeapon) && natural {
-            return holds(Slot::CreatureLeft).then_some(Strike::Creature);
+            // A weapon that grows elsewhere is never used, as if its owner had bare hands.
+            return if holds(Slot::CreatureLeft) { Strike::Creature } else { Strike::Unarmed };
         }
-        Some(match (hand, armed, is_extra) {
+        match (hand, armed, is_extra) {
             (Hand::Off, ..) => Strike::OffHand,
             (Hand::Main, true, true) => Strike::ExtraMainHand,
             (Hand::Main, true, false) => Strike::MainHand,
             (Hand::Main, false, true) => Strike::ExtraUnarmed,
             (Hand::Main, false, false) => Strike::Unarmed,
-        })
+        }
     }
 
     /// How many attacks the other hand has in a round: one with a second weapon or with a staff. K1 0x004d2a70.
@@ -469,7 +469,7 @@ pub struct Hit {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{dice, item, rules, sheet};
+    use crate::testing::{creature, dice, item, rules, sheet};
     use crate::{Change, Effect, EffectKind, Equipment, Item, Pool, Sheet, Source, Versus, WeaponPlace};
 
     const SWORD: u16 = 0;
@@ -493,15 +493,7 @@ mod tests {
         }
 
         fn as_creature(&self) -> Creature<'_> {
-            Creature {
-                rules: &self.rules,
-                sheet: &self.sheet,
-                equipment: &self.equipment,
-                effects: &self.effects,
-                size: 3,
-                is_helpless: false,
-                is_blind: false,
-            }
+            creature(&self.rules, &self.sheet, &self.equipment, &self.effects)
         }
     }
 
@@ -782,7 +774,7 @@ mod tests {
         };
         assert_eq!(roll(None, Protection::default()), (9, 5, 4));
         assert_eq!(roll(None, shield(3)), (6, 2, 4));
-        assert_eq!(roll(Some(crate::Race::Droid), Protection::default()), (4, 0, 4), "the target is no droid");
+        assert_eq!(roll(Some(crate::Race::DROID), Protection::default()), (4, 0, 4), "the target is no droid");
     }
 
     #[test]
@@ -801,7 +793,7 @@ mod tests {
             beast
         };
         let beast = claws(&[Property::CreatureDamage { dice: 2, die: 6 }]);
-        assert_eq!(beast.as_creature().strike(Hand::Main, false), Some(Strike::Creature));
+        assert_eq!(beast.as_creature().strike(Hand::Main, false), Strike::Creature);
         let bite = Hit { strike: Strike::Creature, ..hit() };
         assert_eq!(total(&beast, &bite, &[3, 4]), 7);
         assert_eq!(total(&claws(&[]), &bite, &[]), 1);
@@ -815,15 +807,15 @@ mod tests {
             [(Hand::Main, false), (Hand::Main, true), (Hand::Off, false)]
                 .map(|(hand, extra)| creature.strike(hand, extra))
         };
-        let expected = [Strike::MainHand, Strike::ExtraMainHand, Strike::OffHand].map(Some);
+        let expected = [Strike::MainHand, Strike::ExtraMainHand, Strike::OffHand];
         assert_eq!((strikes(&fighter), fighter.as_creature().off_hand_attacks()), (expected, 0));
         fighter.equipment.put(Slot::LeftWeapon, item(2, SWORD, &[]));
         assert_eq!(fighter.as_creature().off_hand_attacks(), 1);
         fighter.equipment.take(Slot::RightWeapon);
         fighter.equipment.take(Slot::LeftWeapon);
-        assert_eq!(strikes(&fighter)[..2], [Some(Strike::Unarmed), Some(Strike::ExtraUnarmed)]);
+        assert_eq!(strikes(&fighter)[..2], [Strike::Unarmed, Strike::ExtraUnarmed]);
         fighter.equipment.put(Slot::CreatureBite, item(3, SWORD, &[]));
-        assert_eq!(strikes(&fighter), [None; 3], "only the left claw attacks");
+        assert_eq!(strikes(&fighter), [Strike::Unarmed; 3], "only the left claw attacks");
         fighter.equipment.put(Slot::RightWeapon, item(4, 5, &[]));
         assert_eq!(fighter.as_creature().off_hand_attacks(), 1, "a staff has two ends");
     }

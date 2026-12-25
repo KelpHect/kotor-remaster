@@ -4,7 +4,7 @@ impl Sheet {
     /// A new character of `class` before its first level. [`LevelUp`](crate::LevelUp) makes that one.
     pub fn new(class: ClassId, abilities: Abilities) -> Self {
         Self {
-            race: Race::Human,
+            race: Race::HUMAN,
             subrace: 0,
             abilities,
             classes: vec![ClassLevels { class, level: 0, drained: 0, powers: vec![] }],

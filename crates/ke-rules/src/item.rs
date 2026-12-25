@@ -1,7 +1,7 @@
-use crate::property::{Property, RawProperty};
+use crate::property::Property;
 use crate::{
-    AlignmentGroup, BaseItemId, Change, ClassId, DamageTypes, Effect, EffectKind, FeatId, Immunity, ItemKey, Pool,
-    PowerId, Race, Rules, Slot, Source, Versus, WeaponPlace, Wearer, Wield,
+    BaseItem, BaseItemId, Change, Creature, DamageTypes, Effect, EffectKind, FeatId, Immunity, ItemKey, Pool, PowerId,
+    Race, Rules, Slot, Source, Versus, WeaponPlace, Wearer, Wield,
 };
 
 /// An item as far as the rules go.
@@ -82,16 +82,6 @@ pub enum WearError {
     LimitedToFeat(FeatId),
 }
 
-/// What the rules for wearing items ask about the wearer.
-#[derive(Clone, Copy, Debug)]
-pub struct WearerTraits<'a> {
-    pub race: Race,
-    pub subrace: u8,
-    pub alignment: AlignmentGroup,
-    pub classes: &'a [ClassId],
-    pub feats: &'a [FeatId],
-}
-
 /// What happens to the weapons that are held when another one is taken in hand. K1 0x00510cd0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Grip {
@@ -104,15 +94,6 @@ pub enum Grip {
 }
 
 impl Rules {
-    /// The properties of an item, from those of its template. A property that does nothing is left out.
-    pub fn item_properties<'a>(
-        &self,
-        properties: impl IntoIterator<Item = (&'a RawProperty, Option<u8>)>,
-    ) -> Vec<ItemProperty> {
-        let read = |(raw, upgrade)| Some(ItemProperty { property: self.property(raw)?, upgrade });
-        properties.into_iter().filter_map(read).collect()
-    }
-
     /// The effects of `item` on whoever wears it in `slot`, in the order in which the original applies them.
     ///
     /// K1 0x004ea9f0 has the list of the functions that do it.
@@ -218,59 +199,20 @@ impl Rules {
         kinds.into_iter().map(|kind| Effect { kind, source }).collect()
     }
 
-    /// Whether someone can wear `item` in `slot`. What else is worn there doesn't matter; see [`Rules::grip`].
-    ///
-    /// # Errors
-    ///
-    /// Says what is in the way, the first thing that the original would name. K1 0x0051aa60.
-    pub fn can_wear(&self, item: &Item, slot: Slot, wearer: &WearerTraits) -> Result<(), WearError> {
-        let base = self.base_item(item.base).filter(|base| base.slots != 0).ok_or(WearError::WrongPlace)?;
-        let has = |feat| wearer.feats.contains(&feat);
-        // Someone who can use everything passes all limits but those of race. K1 0x005145a0, 0x00518210 and 0x00514650.
-        let proficient = has(FeatId::PROFICIENCY_ALL);
-        if !proficient {
-            if let Some(feat) = base.required_feats.iter().find(|feat| !has(**feat)) {
-                return Err(WearError::NeedsFeat(*feat));
-            }
-            if item.has(|property| matches!(property, Property::LimitAlignment(group) if *group != wearer.alignment)) {
-                return Err(WearError::WrongAlignment);
-            }
-            let mut classes = item.active().filter_map(|property| match property {
-                Property::LimitClass(class) => Some(class),
-                _ => None,
-            });
-            let limited = item.has(|property| matches!(property, Property::LimitClass(_)));
-            if limited && !classes.any(|class| wearer.classes.contains(class)) {
-                return Err(WearError::WrongClass);
+    /// Puts `item` on, and gives back what has to make way for it. A weapon may go into the other hand, or push both weapons
+    /// out. When it finds no hand it comes back itself.
+    pub fn put_on(&self, equipment: &mut Equipment, item: Item, slot: Slot) -> Vec<Item> {
+        if !matches!(slot, Slot::RightWeapon | Slot::LeftWeapon) {
+            return equipment.put(slot, item).into_iter().collect();
+        }
+        match self.grip(equipment, item.base, slot) {
+            None => vec![item],
+            Some(Grip::Free(slot) | Grip::Swaps(slot)) => equipment.put(slot, item).into_iter().collect(),
+            Some(Grip::SwapsBoth) => {
+                let left = equipment.take(Slot::LeftWeapon);
+                equipment.put(Slot::RightWeapon, item).into_iter().chain(left).collect()
             }
         }
-        self.check_race(item, wearer)?;
-        if !proficient {
-            for property in item.active() {
-                if let Property::LimitFeat(feat) = property
-                    && !has(*feat)
-                {
-                    return Err(WearError::LimitedToFeat(*feat));
-                }
-            }
-        }
-        if base.slots & slot.mask() == 0 { Err(WearError::WrongPlace) } else { Ok(()) }
-    }
-
-    /// K1 0x005182f0.
-    fn check_race(&self, item: &Item, wearer: &WearerTraits) -> Result<(), WearError> {
-        let base = self.base_item(item.base).ok_or(WearError::WrongPlace)?;
-        // An item with this power is for droids and humans, whatever its kind says.
-        let for_all = item.has(|property| matches!(property, Property::Power { power: PowerId(129), .. }));
-        let right_kind = match base.wearer {
-            Wearer::Anyone => true,
-            Wearer::Humans => wearer.race == Race::Human,
-            Wearer::Droids => wearer.race == Race::Droid,
-        };
-        let denied = base.denied_subraces.checked_shr(wearer.subrace.into()).is_some_and(|bits| bits & 1 != 0);
-        let limited = item.has(|property| matches!(property, Property::LimitRace(_)));
-        let named = item.has(|property| *property == Property::LimitRace(wearer.race));
-        if (right_kind || for_all) && !denied && (!limited || named) { Ok(()) } else { Err(WearError::WrongRace) }
     }
 
     /// Where a weapon goes that is taken in `hand`, and what it replaces. `None` when that isn't possible, which only
@@ -292,6 +234,63 @@ impl Rules {
             None if alike && right.can_be_paired() && hand == Slot::LeftWeapon => Grip::Free(Slot::LeftWeapon),
             None => Grip::Swaps(Slot::RightWeapon),
         })
+    }
+}
+
+impl Creature<'_> {
+    /// Whether it can wear `item` in `slot`. What else it wears there doesn't matter; see [`Rules::put_on`].
+    ///
+    /// # Errors
+    ///
+    /// Says what is in the way, the first thing that the original would name. K1 0x0051aa60.
+    pub fn can_wear(&self, item: &Item, slot: Slot) -> Result<(), WearError> {
+        let base = self.rules.base_item(item.base).filter(|base| base.slots != 0).ok_or(WearError::WrongPlace)?;
+        // Someone who can use everything passes all limits but those of race. K1 0x005145a0, 0x00518210 and 0x00514650.
+        let proficient = self.has_feat(FeatId::PROFICIENCY_ALL);
+        if !proficient {
+            if let Some(feat) = base.required_feats.iter().find(|feat| !self.has_feat(**feat)) {
+                return Err(WearError::NeedsFeat(*feat));
+            }
+            let alignment = self.sheet.alignment.group();
+            if item.has(|property| matches!(property, Property::LimitAlignment(group) if *group != alignment)) {
+                return Err(WearError::WrongAlignment);
+            }
+            let mut classes = item.active().filter_map(|property| match property {
+                Property::LimitClass(class) => Some(class),
+                _ => None,
+            });
+            let limited = item.has(|property| matches!(property, Property::LimitClass(_)));
+            if limited && !classes.any(|class| self.sheet.classes.iter().any(|entry| entry.class == *class)) {
+                return Err(WearError::WrongClass);
+            }
+        }
+        self.check_race(item, base)?;
+        if !proficient {
+            for property in item.active() {
+                if let Property::LimitFeat(feat) = property
+                    && !self.has_feat(*feat)
+                {
+                    return Err(WearError::LimitedToFeat(*feat));
+                }
+            }
+        }
+        if base.slots & slot.mask() == 0 { Err(WearError::WrongPlace) } else { Ok(()) }
+    }
+
+    /// K1 0x005182f0.
+    fn check_race(&self, item: &Item, base: &BaseItem) -> Result<(), WearError> {
+        let race = self.sheet.race;
+        // An item with this power is for droids and humans, whatever its kind says.
+        let for_all = item.has(|property| matches!(property, Property::Power { power: PowerId(129), .. }));
+        let right_kind = match base.wearer {
+            Wearer::Anyone => true,
+            Wearer::Humans => race == Race::HUMAN,
+            Wearer::Droids => race == Race::DROID,
+        };
+        let denied = base.denied_subraces.checked_shr(self.sheet.subrace.into()).is_some_and(|bits| bits & 1 != 0);
+        let limited = item.has(|property| matches!(property, Property::LimitRace(_)));
+        let named = item.has(|property| *property == Property::LimitRace(race));
+        if (right_kind || for_all) && !denied && (!limited || named) { Ok(()) } else { Err(WearError::WrongRace) }
     }
 }
 
@@ -320,8 +319,8 @@ fn does_nothing(kind: &EffectKind) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{item, rules};
-    use crate::{Ability, DamageBonus, DefencePart, Skill};
+    use crate::testing::{creature, item, rules, sheet};
+    use crate::{Ability, Alignment, AlignmentGroup, ClassId, DamageBonus, DefencePart, Sheet, Skill};
 
     const SWORD: u16 = 0;
     const ARMOR: u16 = 1;
@@ -329,8 +328,14 @@ mod tests {
     const PISTOL: u16 = 4;
     const STAFF: u16 = 5;
 
-    fn wearer<'a>(feats: &'a [FeatId], classes: &'a [ClassId]) -> WearerTraits<'a> {
-        WearerTraits { race: Race::Human, subrace: 0, alignment: AlignmentGroup::Light, classes, feats }
+    /// What someone says to an item.
+    fn check(sheet: &Sheet, item: &Item, slot: Slot) -> Result<(), WearError> {
+        creature(&rules(), sheet, &Equipment::default(), &[]).can_wear(item, slot)
+    }
+
+    /// Someone of the light side with these feats.
+    fn with_feats(feats: &[FeatId]) -> Sheet {
+        Sheet { feats: feats.to_vec(), alignment: Alignment::new(80), ..sheet(0, 1) }
     }
 
     #[test]
@@ -399,46 +404,59 @@ mod tests {
 
     #[test]
     fn an_item_asks_for_feats_and_a_place() {
-        let rules = rules();
         let sword = item(1, SWORD, &[]);
-        let trained = wearer(&[FeatId(1)], &[]);
-        assert_eq!(rules.can_wear(&sword, Slot::RightWeapon, &trained), Ok(()));
-        assert_eq!(rules.can_wear(&sword, Slot::Head, &trained), Err(WearError::WrongPlace));
-        assert_eq!(rules.can_wear(&sword, Slot::RightWeapon, &wearer(&[], &[])), Err(WearError::NeedsFeat(FeatId(1))));
-        let master = wearer(&[FeatId::PROFICIENCY_ALL], &[]);
-        assert_eq!(rules.can_wear(&sword, Slot::RightWeapon, &master), Ok(()));
-        assert_eq!(rules.can_wear(&item(1, 7, &[]), Slot::Head, &master), Err(WearError::WrongPlace), "no clothing");
+        let trained = with_feats(&[FeatId(1)]);
+        assert_eq!(check(&trained, &sword, Slot::RightWeapon), Ok(()));
+        assert_eq!(check(&trained, &sword, Slot::Head), Err(WearError::WrongPlace));
+        assert_eq!(check(&with_feats(&[]), &sword, Slot::RightWeapon), Err(WearError::NeedsFeat(FeatId(1))));
+        let master = with_feats(&[FeatId::PROFICIENCY_ALL]);
+        assert_eq!(check(&master, &sword, Slot::RightWeapon), Ok(()));
+        assert_eq!(check(&master, &item(1, 7, &[]), Slot::Head), Err(WearError::WrongPlace), "no clothing");
     }
 
     #[test]
     fn limits_name_who_may_wear_an_item() {
-        let rules = rules();
-        let feats = [FeatId(1)];
-        let check = |property: &[Property], classes: &[ClassId]| {
-            rules.can_wear(&item(1, SWORD, property), Slot::RightWeapon, &wearer(&feats, classes))
-        };
         let (scout, rogue) = (ClassId(1), ClassId(2));
-        assert_eq!(check(&[Property::LimitAlignment(AlignmentGroup::Dark)], &[]), Err(WearError::WrongAlignment));
-        assert_eq!(check(&[Property::LimitAlignment(AlignmentGroup::Light)], &[]), Ok(()));
+        let check = |property: &[Property], class: ClassId| {
+            let mut wearer = with_feats(&[FeatId(1)]);
+            wearer.classes.extend(sheet(class.0, 1).classes);
+            check(&wearer, &item(1, SWORD, property), Slot::RightWeapon)
+        };
+        assert_eq!(check(&[Property::LimitAlignment(AlignmentGroup::Dark)], rogue), Err(WearError::WrongAlignment));
+        assert_eq!(check(&[Property::LimitAlignment(AlignmentGroup::Light)], rogue), Ok(()));
         let both = [Property::LimitClass(scout), Property::LimitClass(rogue)];
-        assert_eq!(check(&both, &[ClassId(0), rogue]), Ok(()), "one of the classes is enough");
-        assert_eq!(check(&both, &[ClassId(0)]), Err(WearError::WrongClass));
-        assert_eq!(check(&[Property::LimitFeat(FeatId(3))], &[]), Err(WearError::LimitedToFeat(FeatId(3))));
-        assert_eq!(check(&[Property::LimitRace(Race::Droid)], &[]), Err(WearError::WrongRace));
+        assert_eq!([check(&both, rogue), check(&both, ClassId(3))], [Ok(()), Err(WearError::WrongClass)]);
+        assert_eq!(check(&[Property::LimitFeat(FeatId(3))], rogue), Err(WearError::LimitedToFeat(FeatId(3))));
+        assert_eq!(check(&[Property::LimitRace(Race::DROID)], rogue), Err(WearError::WrongRace));
     }
 
     #[test]
     fn droids_and_humans_have_their_own_armor() {
-        let rules = rules();
-        let human = wearer(&[FeatId(1)], &[]);
-        let droid = WearerTraits { race: Race::Droid, ..human };
-        let check = |base, wearer: &WearerTraits| rules.can_wear(&item(1, base, &[]), Slot::Body, wearer);
-        assert_eq!([check(ARMOR, &human), check(PLATING, &droid)], [Ok(()), Ok(())]);
-        assert_eq!([check(ARMOR, &droid), check(PLATING, &human)], [Err(WearError::WrongRace); 2]);
-        let wookiee = WearerTraits { subrace: 1, ..human };
-        assert_eq!(check(ARMOR, &wookiee), Err(WearError::WrongRace), "denied to the subrace with bit 1");
+        let human = with_feats(&[FeatId(1)]);
+        let droid = Sheet { race: Race::DROID, ..human.clone() };
+        let armor = |base, wearer: &Sheet| check(wearer, &item(1, base, &[]), Slot::Body);
+        assert_eq!([armor(ARMOR, &human), armor(PLATING, &droid)], [Ok(()), Ok(())]);
+        assert_eq!([armor(ARMOR, &droid), armor(PLATING, &human)], [Err(WearError::WrongRace); 2]);
+        let wookiee = Sheet { subrace: 1, ..human.clone() };
+        assert_eq!(armor(ARMOR, &wookiee), Err(WearError::WrongRace), "denied to the subrace with bit 1");
         let shared = item(1, PLATING, &[Property::Power { power: PowerId(129), uses: crate::Uses::Unlimited }]);
-        assert_eq!(rules.can_wear(&shared, Slot::Body, &human), Ok(()));
+        assert_eq!(check(&human, &shared, Slot::Body), Ok(()));
+    }
+
+    #[test]
+    fn a_new_weapon_pushes_out_what_it_has_no_hand_for() {
+        let rules = rules();
+        let mut equipment = Equipment::default();
+        let mut take = |key, base, slot| {
+            let out = rules.put_on(&mut equipment, item(key, base, &[]), slot);
+            let held = |slot| equipment.get(slot).map(|item| item.key.0);
+            (out.iter().map(|item| item.key.0).collect::<Vec<_>>(), held(Slot::RightWeapon), held(Slot::LeftWeapon))
+        };
+        assert_eq!(take(1, SWORD, Slot::LeftWeapon), (vec![], Some(1), None), "the right hand comes first");
+        assert_eq!(take(2, SWORD, Slot::LeftWeapon), (vec![], Some(1), Some(2)));
+        assert_eq!(take(3, SWORD, Slot::LeftWeapon), (vec![2], Some(1), Some(3)));
+        assert_eq!(take(4, STAFF, Slot::RightWeapon), (vec![1, 3], Some(4), None));
+        assert_eq!(take(5, ARMOR, Slot::Body), (vec![], Some(4), None));
     }
 
     #[test]

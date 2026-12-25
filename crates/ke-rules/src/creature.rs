@@ -133,7 +133,7 @@ impl<'a> Creature<'a> {
 
     /// The most Force points it can have. K1 0x004fd490.
     pub fn max_force_points(&self) -> i32 {
-        if self.sheet.race == Race::Droid {
+        if self.sheet.race == Race::DROID {
             return 0;
         }
         let uses_force = |class| self.rules.class(class).is_some_and(|class| class.uses_force);
@@ -382,7 +382,7 @@ impl<'a> Creature<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{item, rules, sheet};
+    use crate::testing::{creature, item, rules, sheet};
     use crate::{Alignment, ClassId, ClassLevels, LevelDice, Property, SaveBonuses, SkillRanks, Source, Versus};
 
     const FIGHTER: u8 = 0;
@@ -394,8 +394,7 @@ mod tests {
         for (slot, base) in worn {
             equipment.put(*slot, item(*slot as u32, *base, &[]));
         }
-        let (rules, size) = (&rules(), 3);
-        look(Creature { rules, sheet, equipment: &equipment, effects, size, is_helpless: false, is_blind: false })
+        look(creature(&rules(), sheet, &equipment, effects))
     }
 
     fn with(mut sheet: Sheet, ability: Ability, score: u8) -> Sheet {
@@ -450,7 +449,7 @@ mod tests {
         assert_eq!(points(&jedi), 3, "never below 1 for each level");
         let effect = Effect { kind: EffectKind::MaxForcePoints(20), source: Source::default() };
         assert_eq!(check(&jedi, &[], &[effect], |jedi| jedi.max_force_points()), 21, "10 less 9, and 20");
-        jedi.race = Race::Droid;
+        jedi.race = Race::DROID;
         assert_eq!(points(&jedi), 0);
     }
 
@@ -482,14 +481,14 @@ mod tests {
         };
         let totals = |dexterity, race| {
             let sheet = with(sheet(FIGHTER, 1), Ability::Dexterity, dexterity);
-            let attacker = Opponent { race: Race::Human, alignment: Alignment::NEUTRAL.group() };
+            let attacker = Opponent { race: Race::HUMAN, alignment: Alignment::NEUTRAL.group() };
             let effects = [dodge(race)];
             [Sight::Seen, Sight::Unnoticed, Sight::Invisible].map(|sight| {
                 check(&sheet, &[], &effects, |it| it.defence_against(attacker, DamageTypes::SLASHING, sight).total())
             })
         };
         assert_eq!([totals(16, None), totals(8, None)], [[17, 10, 10], [13, 10, 9]]);
-        assert_eq!(totals(16, Some(Race::Human)), [17, 14, 14], "a bonus against some opponents always counts");
+        assert_eq!(totals(16, Some(Race::HUMAN)), [17, 14, 14], "a bonus against some opponents always counts");
     }
 
     #[test]
@@ -592,7 +591,7 @@ mod tests {
     fn scores_have_a_floor_and_race_counts() {
         let mut droid = with(sheet(FIGHTER, 1), Ability::Charisma, 4);
         assert_eq!(check(&droid, &[], &[], |it| it.score(Ability::Charisma)), 4);
-        droid.race = Race::Droid;
+        droid.race = Race::DROID;
         assert_eq!(check(&droid, &[], &[], |it| it.score(Ability::Charisma)), 3, "4 less 2 would be below 3");
     }
 

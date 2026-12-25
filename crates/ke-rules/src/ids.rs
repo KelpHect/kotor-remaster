@@ -62,6 +62,16 @@ impl FeatId {
     pub const MASTER_TOUGHNESS: Self = Self(124);
 }
 
+/// A race, by its row in `racialtypes.2da`. Only droids and humans have rules of their own. K1 also has over a hundred
+/// creatures with the number of an empty row, which are neither.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
+pub struct Race(pub u8);
+
+impl Race {
+    pub const DROID: Self = Self(5);
+    pub const HUMAN: Self = Self(6);
+}
+
 /// A Force power or another ability with an effect, by its row in `spells.2da`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
 pub struct PowerId(pub u16);

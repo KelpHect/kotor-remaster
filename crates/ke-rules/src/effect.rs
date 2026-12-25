@@ -1,4 +1,4 @@
-use crate::{Ability, AlignmentGroup, DamageBonus, DamageTypes, FeatId, Skill};
+use crate::{Ability, AlignmentGroup, DamageBonus, DamageTypes, FeatId, Race, Skill};
 
 /// An effect on a creature that changes a number or keeps other effects away.
 ///
@@ -151,20 +151,6 @@ impl Versus {
 pub struct Opponent {
     pub race: Race,
     pub alignment: AlignmentGroup,
-}
-
-/// The two races of both games. The numbers are the rows in `racialtypes.2da`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Race {
-    Droid = 5,
-    Human = 6,
-}
-
-impl Race {
-    /// The race with this row in `racialtypes.2da`; the other rows are empty.
-    pub fn from_number(number: i32) -> Option<Self> {
-        [Self::Droid, Self::Human].into_iter().find(|race| *race as i32 == number)
-    }
 }
 
 /// Where a weapon is worn, with the numbers that effects use.
@@ -332,13 +318,13 @@ pub fn is_immune<'a>(
 mod tests {
     use super::*;
 
-    const DROID: Opponent = Opponent { race: Race::Droid, alignment: AlignmentGroup::Neutral };
+    const DROID: Opponent = Opponent { race: Race::DROID, alignment: AlignmentGroup::Neutral };
 
     #[test]
     fn an_effect_against_droids_needs_a_droid() {
-        let versus = Versus { race: Some(Race::Droid), alignment: None };
+        let versus = Versus { race: Some(Race::DROID), alignment: None };
         assert!(versus.includes(Some(DROID)));
-        assert!(!versus.includes(Some(Opponent { race: Race::Human, ..DROID })));
+        assert!(!versus.includes(Some(Opponent { race: Race::HUMAN, ..DROID })));
         assert!(!versus.includes(None), "no opponent is no droid");
         assert!(Versus::default().includes(None));
     }

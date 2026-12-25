@@ -39,7 +39,7 @@ impl Rules {
     /// Whether the skill is recommended to someone. Those who follow the player leave some out. K1 0x006491a0.
     fn suits(&self, sheet: &Sheet, skill: Skill) -> bool {
         let rule = self.skill(skill);
-        sheet.is_player() || rule.companions && (sheet.race != Race::Droid || rule.droids)
+        sheet.is_player() || rule.companions && (sheet.race != Race::DROID || rule.droids)
     }
 }
 
@@ -375,7 +375,7 @@ impl Growth {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{rules, sheet};
+    use crate::testing::{creature, rules, sheet};
     use crate::{Abilities, Alignment, Effect, EffectKind, Equipment, SkillRanks, Source};
 
     const FIGHTER: u8 = 0;
@@ -406,9 +406,7 @@ mod tests {
 
     /// The sheet after all levels that the experience allows, chosen by the game.
     fn grown(sheet: &Sheet, effects: &[Effect], force_points: i32) -> Sheet {
-        let (rules, equipment) = (&rules(), &Equipment::default());
-        let creature = Creature { rules, sheet, equipment, effects, size: 3, is_helpless: false, is_blind: false };
-        creature.level_up_by_itself(force_points)
+        creature(&rules(), sheet, &Equipment::default(), effects).level_up_by_itself(force_points)
     }
 
     #[test]
@@ -570,6 +568,9 @@ mod tests {
         assert!(!open(&start));
         start.classes[0].level = 6;
         assert!(open(&start) && !Rules::is_open_to(rules.power(CURE).expect("a power"), ClassId(FIGHTER), 6));
+        let mut special = rules.power(HEAL).expect("a power").clone();
+        special.kind = PowerKind::Special;
+        assert!(!Rules::is_open_to(&special, ClassId(MYSTIC), 6), "only Force powers are learned");
     }
 
     #[test]
@@ -597,7 +598,7 @@ mod tests {
 
     #[test]
     fn a_companion_leaves_out_some_skills_and_counts_what_it_wears() {
-        let droid = Sheet { race: Race::Droid, ..companion(FIGHTER, 1) };
+        let droid = Sheet { race: Race::DROID, ..companion(FIGHTER, 1) };
         assert_eq!(grown(&droid, &[], 0).skills, SkillRanks::new([0, 0, 0, 1, 0, 0, 0, 0]), "droids don't heal");
         let kind = EffectKind::Ability { change: crate::Change::Increase, ability: Ability::Intelligence, amount: 20 };
         let clever = Effect { kind, source: Source::default() };

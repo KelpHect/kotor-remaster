@@ -18,8 +18,8 @@ pub struct Rules {
     powers: Vec<Power>,
     base_items: Vec<BaseItem>,
     properties: PropertyTables,
-    /// What the race adds to the scores of a droid and of a human.
-    race_adjustments: [Abilities<i32>; 2],
+    /// What each race adds to the scores.
+    race_adjustments: Vec<Abilities<i32>>,
     force_costs: ForceCosts,
     /// The experience for the level after each one, from level 0.
     experience: Vec<u32>,
@@ -49,6 +49,7 @@ impl Rules {
         };
         let classes = read_classes(&mut source, &shared, |row| feats.get(row).is_some_and(Option::is_some))?;
         let levels = (0..classes.len()).map(|class| power_level_column(game, class)).collect::<Vec<_>>();
+        let race_adjustments = read_race_adjustments(&source.table("racialtypes")?)?;
         let experience = source.table("exptable")?;
         let experience = {
             let column = experience.column("xp")?;
@@ -59,8 +60,8 @@ impl Rules {
             skills: read_skills(&skill_table)?,
             powers: read_powers(&source.table("spells")?, &levels)?,
             base_items: read_base_items(&source.table("baseitems")?)?,
-            properties: PropertyTables::read(&mut source)?,
-            race_adjustments: read_race_adjustments(&source.table("racialtypes")?)?,
+            properties: PropertyTables::read(&mut source, race_adjustments.len())?,
+            race_adjustments,
             force_costs: ForceCosts::read(&source.table("forceadjust")?)?,
             rewards: Rewards::read(game, &mut source)?,
             classes,
@@ -124,9 +125,14 @@ impl Rules {
         self.properties.damage_bonus(row)
     }
 
+    /// The race with this number, unless its row is missing.
+    pub(crate) fn race(&self, number: u8) -> Option<Race> {
+        (usize::from(number) < self.race_adjustments.len()).then_some(Race(number))
+    }
+
     /// What `race` adds to the score of `ability`. Nothing in both games.
     pub fn race_adjustment(&self, race: Race, ability: Ability) -> i32 {
-        self.race_adjustments[race as usize - Race::Droid as usize][ability]
+        self.race_adjustments.get(usize::from(race.0)).map_or(0, |scores| scores[ability])
     }
 
     /// How alignment changes the cost of Force powers.
@@ -151,13 +157,13 @@ impl Rules {
 }
 
 /// K1 0x0054fec0.
-fn read_race_adjustments(table: &Table) -> Result<[Abilities<i32>; 2], TableError> {
+fn read_race_adjustments(table: &Table) -> Result<Vec<Abilities<i32>>, TableError> {
     let columns = ["stradjust", "dexadjust", "conadjust", "intadjust", "wisadjust", "chaadjust"];
-    let mut races = [Abilities::default(); 2];
+    let mut races = vec![Abilities::default(); table.rows()];
     for (ability, column) in Ability::ALL.into_iter().zip(columns) {
         let column = table.column(column)?;
-        for (scores, race) in races.iter_mut().zip([Race::Droid, Race::Human]) {
-            scores[ability] = column.int(race as usize);
+        for (row, scores) in races.iter_mut().enumerate() {
+            scores[ability] = column.int(row);
         }
     }
     Ok(races)

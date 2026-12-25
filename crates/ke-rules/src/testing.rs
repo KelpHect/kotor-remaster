@@ -1,8 +1,8 @@
 //! A small set of made-up tables, so that the rules can be tested without the games.
 
 use crate::{
-    Abilities, Alignment, BaseItemId, ClassId, ClassLevels, Growth, Item, ItemKey, ItemProperty, LevelDice, Property,
-    Race, Rules, SaveBonuses, Sheet, SkillRanks,
+    Abilities, Alignment, BaseItemId, ClassId, ClassLevels, Creature, Effect, Equipment, Growth, Item, ItemKey,
+    ItemProperty, LevelDice, Property, Race, Rules, SaveBonuses, Sheet, SkillRanks,
 };
 use ke_formats::{Game, TwoDa};
 
@@ -17,7 +17,7 @@ pub fn sheet(class: u8, level: u8) -> Sheet {
     let rule = rules.class(ClassId(class)).expect("a made-up class");
     let dice = LevelDice { hit_die: rule.hit_die, force_die: rule.force_die };
     Sheet {
-        race: Race::Human,
+        race: Race::HUMAN,
         subrace: 0,
         abilities: Abilities::new([10; 6]),
         classes: vec![ClassLevels { class: ClassId(class), level, drained: 0, powers: vec![] }],
@@ -30,6 +30,16 @@ pub fn sheet(class: u8, level: u8) -> Sheet {
         save_bonuses: SaveBonuses::default(),
         growth: Growth::Levels(vec![dice; level.into()]),
     }
+}
+
+/// Someone of human size who can move and see.
+pub fn creature<'a>(
+    rules: &'a Rules,
+    sheet: &'a Sheet,
+    equipment: &'a Equipment,
+    effects: &'a [Effect],
+) -> Creature<'a> {
+    Creature { rules, sheet, equipment, effects, size: 3, is_helpless: false, is_blind: false }
 }
 
 /// An item of the kind `base` that always has these properties.

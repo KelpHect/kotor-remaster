@@ -1,14 +1,18 @@
 //! The rules of the installed games. These tests need the games, which are only read.
 
+use ke_formats::gff::Gff;
 use ke_formats::{Install, ResId, ResRef, ResType, TwoDa};
 use ke_rules::{
-    Ability, AbilityPurchase, Alignment, BaseItemId, ClassId, Creature, Equipment, FeatId, FeatOffer, LevelUp,
+    Ability, AbilityPurchase, Alignment, BaseItemId, ClassId, Creature, Equipment, FeatId, FeatOffer, ItemKey, LevelUp,
     PowerKind, Rules, Save, Sheet, Skill, Slot, Strike, Wield, modifier,
 };
 
-fn load(variable: &str) -> Rules {
+fn open(variable: &str) -> Install {
     let root = std::env::var(variable).expect("the folder of the game");
-    let install = Install::open(root).expect("an installed game");
+    Install::open(root).expect("an installed game")
+}
+
+fn load(install: &Install) -> Rules {
     let find = |name: &str| {
         let bytes = install.read(ResId { name: ResRef::new(name)?, kind: ResType::TWO_DA }).ok()?;
         Some(TwoDa::read(&bytes).expect("a whole table"))
@@ -17,11 +21,57 @@ fn load(variable: &str) -> Rules {
 }
 
 fn k1() -> Rules {
-    load("KOTOR_INSTALL")
+    load(&open("KOTOR_INSTALL"))
 }
 
 fn k2() -> Rules {
-    load("KOTOR2_INSTALL")
+    load(&open("KOTOR2_INSTALL"))
+}
+
+/// Reads every creature and every item of a game, also those of its modules. Gives how many there are, and what was wrong
+/// with the creatures that the rules refuse.
+fn read_templates(install: &Install) -> ([usize; 2], Vec<String>) {
+    let rules = load(install);
+    let mut count = [0; 2];
+    let mut refused = Vec::new();
+    for resource in install.every_resource().expect("whole archives") {
+        let kind = resource.id().kind;
+        if ![ResType::UTC, ResType::UTI].contains(&kind) {
+            continue;
+        }
+        let template = Gff::read(&resource.read().expect("a readable file")).expect("a whole template").root;
+        if kind == ResType::UTI {
+            count[1] += 1;
+            let item = rules.read_item(ItemKey(0), &template);
+            assert!(rules.base_item(item.base).is_some(), "{}: there is no {:?}", resource.id(), item.base);
+            continue;
+        }
+        count[0] += 1;
+        match rules.read_sheet(&template) {
+            Ok(sheet) => {
+                let life = bare(&rules, &sheet, |it| it.max_hit_points());
+                assert!(life >= sheet.level().into(), "{} has {life} hit points", resource.id());
+            }
+            Err(error) => refused.push(format!("{}: {error}", resource.id())),
+        }
+    }
+    (count, refused)
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn every_template_of_k1_makes_sense() {
+    let (count, refused) = read_templates(&open("KOTOR_INSTALL"));
+    assert_eq!(refused, ["partymember.utc: there is no race 8"], "the original refuses it, too");
+    assert!(count[0] > 1900 && count[1] > 900, "{count:?}");
+}
+
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn every_template_of_k2_makes_sense() {
+    let (count, refused) = read_templates(&open("KOTOR2_INSTALL"));
+    assert_eq!(refused, [] as [String; 0]);
+    assert!(count[0] > 1700 && count[1] > 1100, "{count:?}");
 }
 
 /// Every feat that a rule names has to be the one it means. The tables say which feat follows which.
