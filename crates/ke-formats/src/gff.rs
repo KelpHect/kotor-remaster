@@ -686,6 +686,7 @@ fn grow(words: &mut Vec<u32>, unused: &mut usize, place: u32, length: u32, word:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::damage::damage;
 
     fn structure(id: u32, fields: Vec<(&str, Value)>) -> Struct {
         let fields = fields.into_iter().map(|(label, value)| Field { label: Label::new(label), value }).collect();
@@ -883,5 +884,16 @@ mod tests {
         for length in 0..bytes.len() {
             assert!(Gff::read(&bytes[..length]).is_err(), "cut off after {length} bytes");
         }
+    }
+
+    #[test]
+    fn survives_damage() {
+        damage(&Gff::new(*b"UTC ", every_type()).write(), |bytes| {
+            let gff = Gff::read(bytes).ok()?;
+            let written = gff.write();
+            let again = Gff::read(&written).expect("what was written can be read");
+            assert_eq!(again.write(), written);
+            Some(written.len())
+        });
     }
 }

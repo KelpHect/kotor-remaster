@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::hash::Hash;
 
-use crate::{CodePage, FormatError, Reader, Result};
+use crate::{CodePage, FormatError, Reader, Result, scan};
 
 const FORMAT: &str = "2DA";
 
@@ -88,7 +88,7 @@ impl TwoDa {
                 if read > texts.remaining() {
                     return Err(text.error("the texts of the cells overlap"));
                 }
-                Ok(Value::new(&bytes[..length], scan_int))
+                Ok(Value::new(&bytes[..length], scan::any_int))
             })?;
         }
         Ok(Self::new(columns, labels, cells, Value::default(), separator))
@@ -217,7 +217,7 @@ impl Value {
     /// `int` is how this form of the file writes whole numbers.
     fn new(text: &[u8], int: fn(&str) -> i32) -> Self {
         let text = decode(text);
-        Self { int: int(&text), float: scan_float(&text), text }
+        Self { int: int(&text), float: scan::float(&text), text }
     }
 }
 
@@ -332,63 +332,15 @@ fn default_value<'a>(mut line: Words<'a>) -> Option<&'a [u8]> {
     }
 }
 
-/// A whole number as the binary form has it, which the original reads with `%i` (K1 0x00413660): octal after a `0`,
-/// hexadecimal after `0x`, else decimal, up to the first other character. Too large numbers wrap around.
-fn scan_int(text: &str) -> i32 {
-    let (negative, digits) = sign(text);
-    let number = match digits.as_bytes() {
-        [b'0', b'x' | b'X', ..] => number(&digits[2..], 16),
-        [b'0', ..] => number(digits, 8),
-        _ => number(digits, 10),
-    };
-    if negative { number.wrapping_neg() } else { number }
-}
-
-/// A whole number as the text form has it (K1 0x00413660): hexadecimal after `0x`, else decimal, also after a `0`.
+/// A whole number in the text form (K1 0x00413660): hexadecimal after `0x`, else decimal, also after a `0`.
 fn text_int(text: &str) -> i32 {
-    if let Some(digits) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
-        return number(digits, 16);
-    }
-    let (negative, digits) = sign(text);
-    let number = number(digits, 10);
-    if negative { number.wrapping_neg() } else { number }
-}
-
-fn sign(text: &str) -> (bool, &str) {
-    let text = text.trim_ascii_start();
-    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
-    (text.starts_with('-'), digits)
-}
-
-fn number(digits: &str, base: u32) -> i32 {
-    let digits = digits.chars().map_while(|digit| digit.to_digit(base));
-    digits.fold(0_u32, |number, digit| number.wrapping_mul(base).wrapping_add(digit)) as i32
-}
-
-/// As much of the start of a text as is a number.
-fn scan_float(text: &str) -> f32 {
-    let text = text.trim_ascii_start();
-    let bytes = text.as_bytes();
-    let digits = |from: usize| bytes[from..].iter().take_while(|byte| byte.is_ascii_digit()).count();
-    let sign = |at: usize| usize::from(matches!(bytes.get(at), Some(b'+' | b'-')));
-    let mut end = sign(0);
-    end += digits(end);
-    if bytes.get(end) == Some(&b'.') {
-        end += 1 + digits(end + 1);
-    }
-    if matches!(bytes.get(end), Some(b'e' | b'E')) {
-        let start = end + 1 + sign(end + 1);
-        let exponent = digits(start);
-        if exponent > 0 {
-            end = start + exponent;
-        }
-    }
-    text[..end].parse().unwrap_or(0.0)
+    if text.starts_with("0x") || text.starts_with("0X") { scan::any_int(text) } else { scan::int(text) }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::damage::damage;
 
     /// A file in the binary form with these names, row labels and cells.
     fn binary(separator: u8, columns: &[&str], rows: &[(&str, &[&str])]) -> Vec<u8> {
@@ -534,5 +486,21 @@ mod tests {
         for length in 0..bytes.len() {
             assert!(TwoDa::read(&bytes[..length]).is_err(), "cut off after {length} bytes");
         }
+    }
+
+    #[test]
+    fn survives_damage() {
+        let read = |bytes: &[u8]| {
+            let table = TwoDa::read(bytes).ok()?;
+            assert!(table.row("no such label").is_none());
+            let mut size = 1;
+            for name in table.columns() {
+                let column = table.column(name);
+                size += (0..=table.rows()).map(|row| 4 + table.text(row, column).map_or(0, str::len)).sum::<usize>();
+            }
+            Some(size)
+        };
+        damage(&sample(b'\t'), read);
+        damage(b"2DA V2.0\r\nDEFAULT: 1\r\n a \"the cost\" c\r\n0 \"long sword\" 10 1.5\r\n1 axe ****\r\n", read);
     }
 }
