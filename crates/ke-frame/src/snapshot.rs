@@ -2,7 +2,7 @@ use ke_formats::ResRef;
 use ke_math::{Quat, Vec3};
 use ke_reflect::Reflect;
 
-use crate::ObjectId;
+use crate::{Flight, ObjectId};
 
 /// What the renderer has to know about the world after one step.
 ///
@@ -34,6 +34,8 @@ pub struct Snapshot {
     pub room: ResRef,
     /// Visual effects on objects and at places: beams, shields, the light of a power.
     pub effects: Vec<VisualEffect>,
+    /// What flies: bolts, grenades, lightsabers.
+    pub flights: Vec<Flight>,
 }
 
 /// How an area looks as a whole.
@@ -330,6 +332,9 @@ pub enum EffectLook {
     Row(u16),
     /// An effect model by its name.
     Model(ResRef),
+    /// The model at the hand of somebody who casts a power. It goes along with the node `handconjure` of his body and plays
+    /// its clip `cast01` once (K1 0x00696250).
+    Hand(ResRef),
 }
 
 /// Where a visual effect runs.

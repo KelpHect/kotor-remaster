@@ -3,8 +3,11 @@
 //! The game says which row of `visualeffects.2da` runs on whom, since when and until when. What that looks like is the
 //! renderer's business.
 
-use ke_formats::Game;
-use ke_frame::{EffectLook, EffectTarget, MemberMark, ObjectId, Place, VisualEffect};
+use ke_formats::{Game, ResRef};
+use ke_frame::{
+    EffectLook, EffectTarget, MemberMark, ObjectId, Place, Sound, SoundChange, SoundEvent, SoundGroup, SoundId,
+    VisualEffect,
+};
 use ke_math::Vec3;
 use ke_reflect::Reflect;
 use ke_rules::EffectKind;
@@ -24,6 +27,20 @@ pub struct Sight {
     pub picture: VisualEffect,
     /// The effect that it goes with. 0 for a picture that belongs to none.
     effect: u64,
+    /// Whether it has been heard, which it is when it begins.
+    is_heard: bool,
+    /// What is heard for as long as it lasts.
+    hum: Option<ResRef>,
+}
+
+/// A picture that can be heard now, and where.
+#[derive(Clone, Copy, Debug, PartialEq, Reflect)]
+#[reflect(name = "SightHum")]
+pub(super) struct Hum {
+    /// The number of the picture.
+    picture: u32,
+    owner: ObjectId,
+    place: Vec3,
 }
 
 /// The rows that are beams. They need somebody whom they come from (K1 0x004ca960).
@@ -84,7 +101,7 @@ impl World {
     fn show(&mut self, picture: VisualEffect, effect: u64) {
         self.effects.sight_numbers += 1;
         let picture = VisualEffect { id: self.effects.sight_numbers, since: self.clock.step(), ..picture };
-        self.effects.sights.push(Sight { picture, effect });
+        self.effects.sights.push(Sight { picture, effect, is_heard: false, hum: None });
     }
 }
 
@@ -106,7 +123,7 @@ pub(crate) fn keep_showing(world: &mut World, look: EffectLook, on: EffectTarget
 
 /// Takes away what [`keep_showing`] shows.
 pub(crate) fn stop_showing(world: &mut World, look: &EffectLook, on: EffectTarget) {
-    let is_it = |Sight { picture, effect }: &Sight| *effect == 0 && picture.look == *look && picture.on == on;
+    let is_it = |Sight { picture, effect, .. }: &Sight| *effect == 0 && picture.look == *look && picture.on == on;
     world.effects.sights.retain(|sight| !is_it(sight));
 }
 
@@ -114,6 +131,82 @@ impl super::Field {
     /// What the renderer has to show.
     pub(crate) fn pictures(&self) -> impl Iterator<Item = &VisualEffect> {
         self.sights.iter().map(|sight| &sight.picture)
+    }
+}
+
+/// Lets the pictures be heard: once when they begin, and those that last until they end (K1 0x006a5fc0).
+///
+/// The tables also have a sound for the end, but the name of its column has a letter too many, so the original never finds it
+/// (K1 0x006a6590, K2 0x00872300).
+pub(crate) fn sound(ctx: &mut Ctx<'_>) {
+    /// How high above the feet they are heard.
+    const CHEST: Vec3 = Vec3::new(0.0, 0.0, 1.5);
+    let World { effects, objects, area, .. } = &mut *ctx.world;
+    let sounds = &mut ctx.output.sounds;
+    let there = |on: EffectTarget| match on {
+        EffectTarget::Object(id) | EffectTarget::Node(id, _) => Some((id, objects.get(id)?.position() + CHEST)),
+        EffectTarget::Place(place) => Some((area.object, place.position + CHEST)),
+    };
+    let sound = |name, place| Sound {
+        name,
+        group: SoundGroup::Spell,
+        place: Some(place),
+        volume: 127,
+        reach: None,
+        variance: None,
+    };
+    for sight in effects.sights.iter_mut().filter(|sight| !sight.is_heard) {
+        sight.is_heard = true;
+        let (EffectLook::Row(row), Some((_, place))) = (&sight.picture.look, there(sight.picture.on)) else { continue };
+        let Some(table) = ctx.content.table("visualeffects") else { continue };
+        let Some(row) = table.row(&row.to_string()) else { continue };
+        let name = |column| table.text(row, table.column(column)).and_then(ResRef::new);
+        sounds.extend(name("SoundImpact").map(|name| SoundEvent::Play(sound(name, place))));
+        let hum = name("SoundDuration");
+        if sight.picture.lasts {
+            sight.hum = hum;
+        } else {
+            sounds.extend(hum.map(|name| SoundEvent::Play(sound(name, place))));
+        }
+    }
+    let sights = &effects.sights;
+    effects.hums.retain(|hum| {
+        let goes_on = sights.iter().any(|sight| sight.picture.id == hum.picture);
+        if !goes_on {
+            sounds.push(SoundEvent::Stop(hum.name()));
+        }
+        goes_on
+    });
+    for sight in sights.iter().filter(|sight| sight.hum.is_some()) {
+        let (Some(name), Some((owner, place))) = (sight.hum, there(sight.picture.on)) else { continue };
+        let picture = sight.picture.id;
+        match effects.hums.iter_mut().find(|hum| hum.picture == picture) {
+            Some(hum) if hum.place != place => {
+                hum.place = place;
+                sounds.push(SoundEvent::Change(hum.name(), SoundChange::Place(place)));
+            }
+            Some(_) => {}
+            None => {
+                let hum = Hum { picture, owner, place };
+                effects.hums.push(hum);
+                sounds.push(SoundEvent::Start(hum.name(), sound(name, place)));
+            }
+        }
+    }
+}
+
+impl Hum {
+    fn name(self) -> SoundId {
+        /// The first of the numbers for sounds of an object that nothing else uses.
+        const SLOTS: u32 = 0x1000;
+        SoundId { owner: self.owner, slot: SLOTS + self.picture }
+    }
+}
+
+impl super::Field {
+    /// Everything that could be heard is quiet. What lasts begins to sound again.
+    pub(crate) fn forget_sounds(&mut self) {
+        self.hums.clear();
     }
 }
 

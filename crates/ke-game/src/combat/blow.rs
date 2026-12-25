@@ -17,9 +17,10 @@ use super::harm::rise;
 use super::mark::{self, Mark};
 use super::round::ATTACK;
 use super::voice::{self, Call};
-use super::{Cause, Hurt, News, is_helpless, kill, log, state, state_mut};
+use super::{Cause, Hurt, News, bolt, is_helpless, kill, log, state, state_mut};
 use crate::ai::unseen;
 use crate::animation::{self, Animation};
+use crate::content::Content;
 use crate::dialogue;
 use crate::effect::{self, Kind};
 use crate::event::{Event, Signal, What};
@@ -29,7 +30,7 @@ use crate::random::Random;
 use crate::script::Ctx;
 
 /// How long a bolt flies for each metre, in milliseconds (K1 0x005b6db0).
-const FLIGHT: f32 = 23.809_525;
+pub(super) const FLIGHT: f32 = 23.809_525;
 
 /// An attack in the first half of a round. Everything about it is rolled when it starts; its blows land one after the
 /// other.
@@ -51,11 +52,13 @@ pub struct Blow {
     /// When it lands or leaves the weapon, in milliseconds after the attack began.
     at: i32,
     /// How long it flies then.
-    flight: u32,
+    pub(super) flight: u32,
     /// Where the bolt goes.
-    goal: Vec3,
+    pub(super) goal: Vec3,
     /// Whether it comes from the other hand.
     pub is_off_hand: bool,
+    /// Whether the weapon in the left hand fires it for the eye, whichever attack it is.
+    pub(super) fires_left: bool,
     /// The way of attacking.
     pub feat: Option<FeatId>,
     /// How it ends.
@@ -230,6 +233,8 @@ struct Aim {
     roll: Option<AttackRoll>,
     /// Whether it is the first one that counts. Only that can do what is special about the way of attacking.
     is_first: bool,
+    /// Whether the weapon in the left hand fires it.
+    fires_left: bool,
 }
 
 /// What changes from blow to blow while an attack is rolled.
@@ -307,7 +312,7 @@ impl<'a> Bout<'a> {
             clip = self.assault.script.map(|script| script.clip).or(own);
             let at = clips::hit_time(self.ctx.content, clip, usize::from(number));
             let place = |_: &mut Random| (at, 0, self.them.position());
-            self.finish(me, them, Aim { hand, result, roll, is_first: number == 0 }, throw, place);
+            self.finish(me, them, Aim { hand, result, roll, is_first: number == 0, fires_left: false }, throw, place);
         }
         (clip, variant)
     }
@@ -333,17 +338,26 @@ impl<'a> Bout<'a> {
             };
             let is_first = counts && made == 0;
             made += u8::from(counts);
-            // A bolt that would miss anyway is stopped by a lightsaber for the eye.
-            let can_deflect = them.is_some_and(|them| them.can_deflect(me, me.strike(hand, false)));
-            if result == Outcome::Miss && can_deflect && self.is_faced() {
-                result = Outcome::Deflected;
+            // A bolt that would miss anyway is stopped by a lightsaber or a shield for the eye.
+            if result == Outcome::Miss
+                && let Some(them) = them
+            {
+                let can_deflect = them.can_deflect(me, me.strike(hand, false)) && self.is_faced();
+                result = match () {
+                    () if can_deflect => Outcome::Deflected,
+                    () if self.is_shielded(them, shot.is_left) => Outcome::Shielded,
+                    () => Outcome::Miss,
+                };
             }
             let place = |random: &mut Random| {
-                let goal = if result == Outcome::Miss { self.stray(random) } else { self.them.position() };
+                let goal = match result {
+                    Outcome::Miss => stray(self.ctx.content, self.me, self.them, random),
+                    _ => self.them.position(),
+                };
                 let distance = goal.distance(self.me.position());
                 (shot.at, (distance * FLIGHT) as u32, goal)
             };
-            self.finish(me, them, Aim { hand, result, roll, is_first }, throw, place);
+            self.finish(me, them, Aim { hand, result, roll, is_first, fires_left: shot.is_left }, throw, place);
         }
         clip
     }
@@ -399,7 +413,7 @@ impl<'a> Bout<'a> {
         throw: &mut Throw<'_>,
         place: impl FnOnce(&mut Random) -> (i32, u32, Vec3),
     ) {
-        let Aim { hand, result, roll, is_first } = aim;
+        let Aim { hand, result, roll, is_first, fires_left } = aim;
         let number = throw.blows.len();
         let mut stuns = None;
         if let Some(them) = them.filter(|_| is_first && result.is_hit()) {
@@ -424,6 +438,7 @@ impl<'a> Bout<'a> {
             flight,
             goal,
             is_off_hand: hand == Hand::Off,
+            fires_left,
             feat: self.assault.feat,
             result,
             roll,
@@ -557,6 +572,16 @@ impl<'a> Bout<'a> {
         self.them.orientation.dot(self.me.orientation) <= 0.0
     }
 
+    /// Whether the target's energy shield stops this kind of bolt. Whoever knows how to use a lightsaber against them relies
+    /// on that, even when he holds none (K1 0x005b78e0).
+    fn is_shielded(&self, them: &Creature<'_>, is_left: bool) -> bool {
+        let feats = [FeatId::JEDI_DEFENSE, FeatId::ADVANCED_JEDI_DEFENSE, FeatId::MASTER_JEDI_DEFENSE];
+        let relies_on_saber = feats.into_iter().any(|feat| them.has_feat(feat)) && !them.is_helpless;
+        let has_shield = || self.them.effects.of(Kind::ForceShield).next().is_some_and(|it| effect::int(it, 0) != 0);
+        let ammunition = || bolt::ammunition(self.ctx, self.me, is_left);
+        !relies_on_saber && has_shield() && ammunition().is_some_and(|kind| bolt::is_stopped(self.ctx.content, kind))
+    }
+
     /// Whether the target fights the attacker, too (K2 0x006a5110).
     fn is_answered(&self) -> bool {
         let targets = self.them.creature().map(|creature| creature.combat.targets);
@@ -586,28 +611,28 @@ impl<'a> Bout<'a> {
             dread: largest(them, |it| it.dread()),
         }
     }
+}
 
-    /// Where a bolt goes that misses: beside the target, on one side or the other, and on until a wall stops it (K1
-    /// 0x005b4aa0).
-    fn stray(&self, random: &mut Random) -> Vec3 {
-        /// How far beside the middle of something that is no creature.
-        const THING: f32 = 0.400_020_03;
-        /// The same for a creature, as a part of its size.
-        const PART: f32 = 0.666_7;
-        const CHEST: Vec3 = Vec3::new(0.0, 0.0, 1.5);
-        const FAR: f32 = 1000.0;
-        let (from, to) = (self.me.position(), self.them.position());
-        let radius = body(self.ctx.content, self.them).radius;
-        let beside = if self.them.creature().is_some() { radius * PART } else { THING };
-        let side = if random.draw() % 2 == 0 { 1.0 } else { -1.0 };
-        let across = (from - to).normalize_or_zero().cross(Vec3::Z) * side * beside;
-        let square = from.distance_squared(to) * 0.015;
-        let height = 1.5 - square * 0.666_666_7 + (random.draw() % 1000) as f32 * 0.001 * square * 0.75;
-        let start = from + CHEST;
-        let aim = to + across + Vec3::new(0.0, 0.0, height);
-        let end = start + (aim - start).normalize_or_zero() * FAR;
-        self.ctx.content.ground().and_then(|ground| ground.view_ends(start, end)).unwrap_or(end)
-    }
+/// Where a bolt goes that misses: beside the target, on one side or the other, and on until a wall stops it (K1
+/// 0x005b4aa0).
+pub(super) fn stray(content: &Content, me: &Object, them: &Object, random: &mut Random) -> Vec3 {
+    /// How far beside the middle of something that is no creature.
+    const THING: f32 = 0.400_020_03;
+    /// The same for a creature, as a part of its size.
+    const PART: f32 = 0.666_7;
+    const CHEST: Vec3 = Vec3::new(0.0, 0.0, 1.5);
+    const FAR: f32 = 1000.0;
+    let (from, to) = (me.position(), them.position());
+    let radius = body(content, them).radius;
+    let beside = if them.creature().is_some() { radius * PART } else { THING };
+    let side = if random.draw() % 2 == 0 { 1.0 } else { -1.0 };
+    let across = (from - to).normalize_or_zero().cross(Vec3::Z) * side * beside;
+    let square = from.distance_squared(to) * 0.015;
+    let height = 1.5 - square * 0.666_666_7 + (random.draw() % 1000) as f32 * 0.001 * square * 0.75;
+    let start = from + CHEST;
+    let aim = to + across + Vec3::new(0.0, 0.0, height);
+    let end = start + (aim - start).normalize_or_zero() * FAR;
+    content.ground().and_then(|ground| ground.view_ends(start, end)).unwrap_or(end)
 }
 
 /// Chooses one of the clips. In a duel it is never the same twice in a row (K1 0x0060d0e0).
@@ -663,6 +688,9 @@ fn land(ctx: &mut Ctx<'_>, id: ObjectId, target: ObjectId, is_shot: bool, blow: 
         // Bolts of the leader that miss are not told (K1 0x005b75d0).
         _ if !is_shot && world.party.leader() == id => rise(ctx, target, RisingText::Miss),
         _ => {}
+    }
+    if is_shot {
+        bolt::fire(ctx, id, target, blow);
     }
     // What a blade does to a creature works at once, and before the damage. Everything else takes the way of the damage.
     let is_creature = ctx.world.objects.get(target).is_some_and(|target| target.creature().is_some());

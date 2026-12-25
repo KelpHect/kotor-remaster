@@ -22,6 +22,7 @@ pub mod effect;
 pub mod encounter;
 pub mod event;
 pub mod faction;
+pub mod flight;
 mod frame;
 mod globals;
 pub mod growth;

@@ -49,7 +49,7 @@ pub(crate) use harm::{end_at_death, plain_damage, wear};
 pub(crate) use mastery::settle;
 pub(crate) use numbers::{ALL_DAMAGE, ALL_RACES};
 pub(crate) use points::{absorb, recover};
-pub(crate) use sight::{fade, flash, icons, keep_showing, mark, stop_showing};
+pub(crate) use sight::{fade, flash, icons, keep_showing, mark, sound, stop_showing};
 pub(crate) use state::{come_out, is_debilitated, is_poisoned, run_state_script};
 
 use crate::combat;
@@ -83,6 +83,9 @@ pub struct Field {
     sights: Vec<Sight>,
     /// How many of those there have been.
     sight_numbers: u32,
+    /// Those that can be heard now.
+    #[reflect(rebuilt)]
+    hums: Vec<sight::Hum>,
     /// Where `GetNextObjectInShape` goes on among the objects of the area. All scripts share it.
     pub(crate) shape_cursor: u32,
     /// K2: whether hit points don't come back by themselves: `DisableHealthRegen`.

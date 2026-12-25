@@ -14,6 +14,7 @@ mod bolt;
 mod carrier;
 mod emitter;
 mod flares;
+mod flights;
 mod grass;
 mod list;
 #[cfg(test)]

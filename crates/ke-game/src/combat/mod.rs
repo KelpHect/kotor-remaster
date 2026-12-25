@@ -5,6 +5,7 @@
 //! | `round.rs` | the time of a round, and the turns of two who fight each other |
 //! | `attack.rs` | from the wish to attack to its start: the list, sight, distance, who goes first |
 //! | `blow.rs` | what is rolled for an attack, and what happens when a blow lands |
+//! | `bolt.rs` | what is seen and heard of a shot |
 //! | `clips.rs` | which clips the two play, and when their blows land |
 //! | `mark.rs` | what weapons and special attacks do to those they hit, besides damage |
 //! | `harm.rs` | losing hit points and getting them back, death, lying on the ground and getting up |
@@ -19,6 +20,7 @@
 mod alert;
 mod attack;
 mod blow;
+mod bolt;
 mod clips;
 mod forfeit;
 pub(crate) mod handlers;

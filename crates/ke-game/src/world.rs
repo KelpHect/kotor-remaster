@@ -10,6 +10,7 @@ use crate::creation::Creation;
 use crate::effect;
 use crate::event::Events;
 use crate::faction::Factions;
+use crate::flight::Flights;
 use crate::globals::Globals;
 use crate::item::Supplies;
 use crate::journal::Journal;
@@ -77,6 +78,8 @@ pub struct World {
     pub minigame: minigame::State,
     /// What effects need beside the objects that they are on.
     pub effects: effect::Field,
+    /// What flies.
+    pub flights: Flights,
     /// The new character or the new level that the player is working on.
     pub creation: Option<Creation>,
     /// The variables of the campaign.
@@ -117,6 +120,7 @@ impl World {
             combat: combat::Field::default(),
             minigame: minigame::State::default(),
             effects: effect::Field::default(),
+            flights: Flights::default(),
             creation: None,
             globals: Globals::default(),
             campaign: Campaign::default(),

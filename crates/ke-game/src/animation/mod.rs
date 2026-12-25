@@ -140,6 +140,15 @@ pub fn on_top(world: &mut World, content: &Content, id: ObjectId, animation: Ani
     }
 }
 
+/// Lets an object do something once, unless it does something else once at the moment.
+pub(crate) fn once(world: &mut World, content: &Content, id: ObjectId, animation: Animation) {
+    let now = Moment { time: world.clock.now(), step: world.clock.step() };
+    let Some(object) = world.objects.get_mut(id) else { return };
+    if let Some(body) = Body::of(object, content).filter(|body| !body.traits(object.animation.now()).once) {
+        object.animation.once(animation, now, &body);
+    }
+}
+
 /// Changes what a creature does instead of standing about (K1 0x004f28d0).
 pub fn set_ambient(world: &mut World, content: &Content, id: ObjectId, ambient: Ambient) {
     if let Some(creature) = world.objects.get_mut(id).and_then(Object::creature_mut) {

@@ -8,8 +8,8 @@ use common::{SIZE, Studio, camera, color, tga};
 use ke_formats::ResRef;
 use ke_formats::gff::{Gff, Struct, Value};
 use ke_frame::{
-    AreaSettings, EffectLook, EffectTarget, Fog, Instance, ObjectId, Place, Precipitation, Snapshot, VisualEffect,
-    Weather,
+    AreaSettings, EffectLook, EffectTarget, Flight, FlightEnd, FlightStart, Fog, Instance, Leg, ObjectId, Place,
+    Precipitation, Snapshot, VisualEffect, Weather,
 };
 use ke_math::{Vec2, Vec3};
 
@@ -279,6 +279,56 @@ fn the_picture_bends_behind_who_hides() {
         assert_eq!([far, white], [[0; 3], [255; 3]], "nothing of the body");
     }
     assert_eq!(around_edge(3, false, 0.0), [[255, 0, 0]; 4], "it is over at once");
+    studio.assert_clean();
+}
+
+#[test]
+fn a_bolt_flies_from_somebody_to_a_place() {
+    let name = |name| ResRef::new(name).expect("short");
+    let [room, room_mdx] = model_with(&[], &[], &[]);
+    let square = Sheet { glow: Vec3::ONE, ..Sheet::floor("white", Vec3::ZERO) };
+    let [bolt, bolt_mdx] = model_with(&[square], &[], &[]);
+    let mut studio = Studio::new(
+        "bolts",
+        &[
+            ("area.lyt", b"beginlayout\nroomcount 1\n room 0 0 0\ndonelayout\n".to_vec()),
+            ("room.mdl", room.clone()),
+            ("room.mdx", room_mdx.clone()),
+            ("body.mdl", room),
+            ("body.mdx", room_mdx),
+            ("bolt.mdl", bolt),
+            ("bolt.mdx", bolt_mdx),
+            ("white.tga", plain([255; 4])),
+        ],
+    );
+    let shooter = ObjectId::new(5);
+    let place = Place { position: Vec3::new(-1.5, 0.0, 0.0), ..Place::default() };
+    let there = Instance { object: shooter, model: name("body"), place, ..Instance::default() };
+    let to = FlightEnd::Place(Vec3::new(1.5, 0.0, 0.0));
+    let flight = Flight {
+        id: 1,
+        model: name("bolt"),
+        clip: ResRef::default(),
+        from: shooter,
+        start: FlightStart::Node(ResRef::default()),
+        flash: None,
+        legs: vec![Leg { to, millis: 1000, push: None, stops_before: 0.0 }],
+        since: 0,
+    };
+    let world = |step: u64| {
+        let flights = if step < 60 { vec![flight.clone()] } else { Vec::new() };
+        Snapshot { instances: vec![there.clone()], flights, ..after(step) }
+    };
+    let above = camera(Vec3::new(0.0, 0.0, 4.0), Vec3::ZERO);
+    // A metre is an eighth of the picture, and the bolt two metres wide. Red says it.
+    let mut seen = |before: u64, after: u64, fraction: f32| {
+        let picture = studio.picture(&world(before), &world(after), fraction, above);
+        [-1.5, 0.0, 1.5].map(|x: f32| color(&picture, (MIDDLE as f32 + x * SIZE as f32 / 8.0) as u32, MIDDLE)[0] > 0)
+    };
+    assert_eq!(seen(0, 1, 0.0), [true, false, false]);
+    assert_eq!(seen(29, 30, 1.0), [false, true, false], "half of the way");
+    assert_eq!(seen(59, 60, 0.5), [false, false, true], "it has arrived in the last step, but is still to be seen");
+    assert_eq!(seen(60, 60, 0.0), [false; 3]);
     studio.assert_clean();
 }
 

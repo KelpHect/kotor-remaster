@@ -5,7 +5,7 @@ use ke_formats::model::ModelClass;
 use ke_frame::ObjectId;
 use ke_math::{Affine3, Segment, Vec3};
 
-use super::{Figure, Scene};
+use super::{Figure, Hook, Scene};
 
 impl Scene {
     /// Where a node of an object's model is, or one of what hangs on it, such as its head. `None` before the model is loaded.
@@ -13,6 +13,22 @@ impl Scene {
         let mut found: Option<Affine3> = None;
         self.objects.get(&object)?.figure.each(&mut |figure| found = found.or_else(|| figure.node_place(name)));
         Some(found?.translation)
+    }
+
+    /// The same for a part of a body. Things put their own name and `_` before that of the node (K1 0x006d42d0).
+    pub(crate) fn body_part(&self, object: ObjectId, name: &str) -> Option<Vec3> {
+        let of_thing = || {
+            let figure = &self.objects.get(&object)?.figure;
+            let nodes = &figure.skeleton()?.model().nodes;
+            let is_it = |node: &str| node.to_ascii_lowercase().strip_suffix(name).is_some_and(|own| own.ends_with('_'));
+            Some(figure.node(nodes.iter().position(|node| is_it(&node.name))?)?.translation)
+        };
+        self.node(object, name).or_else(of_thing)
+    }
+
+    /// Where the weapon in somebody's left or right hand fires.
+    pub(crate) fn muzzle(&self, object: ObjectId, is_left: bool) -> Option<Vec3> {
+        Some(self.objects.get(&object)?.figure.own_hook(Hook::muzzle(is_left))?.translation)
     }
 
     /// The middle of the box around an object's model. `None` before the model is loaded.

@@ -40,6 +40,8 @@ pub(crate) enum Seat {
     On { object: ObjectId, hook: Hook, turn: Option<Quat> },
     /// Where it stays.
     At(Affine3),
+    /// Where it flies: at the moment of the frame, and in the steps before and after it.
+    Flies([Affine3; 3]),
 }
 
 /// A part of a body that effects hang on (K1 0x006a1880, 0x006a5a40).
@@ -62,6 +64,9 @@ pub(crate) enum Hook {
     SecondMask,
     /// K2: the face.
     Mask,
+    /// Where the weapon in a hand fires (K1 0x006501b0).
+    RightMuzzle,
+    LeftMuzzle,
 }
 
 impl Hook {
@@ -79,6 +84,8 @@ impl Hook {
             Self::FirstMask => "revmask1hook",
             Self::SecondMask => "revmask2hook",
             Self::Mask => "maskhook",
+            Self::RightMuzzle => "rbullet",
+            Self::LeftMuzzle => "lbullet",
         })
     }
 
@@ -87,6 +94,20 @@ impl Hook {
         match self {
             Self::Chest => Some("_impact"),
             Self::Palm => Some("_hand"),
+            _ => None,
+        }
+    }
+
+    /// Where the weapon in the left or the right hand fires.
+    pub(crate) fn muzzle(is_left: bool) -> Self {
+        if is_left { Self::LeftMuzzle } else { Self::RightMuzzle }
+    }
+
+    /// The hand with the weapon, for bodies that have none built in, and the node of the weapon.
+    pub(super) fn on_weapon(self) -> Option<[&'static str; 2]> {
+        match self {
+            Self::RightMuzzle => Some(["rhand", "bullethook"]),
+            Self::LeftMuzzle => Some(["lhand", "bullethook"]),
             _ => None,
         }
     }
@@ -197,6 +218,7 @@ impl Guests {
         // At the moment, and in the steps before and after it.
         let places = |seat: Seat| match seat {
             Seat::At(place) => Some([place; 3]),
+            Seat::Flies(places) => Some(places),
             Seat::On { object, hook, turn } => {
                 let Object { figure, places, .. } = objects.get(&object)?;
                 figure.loaded()?;

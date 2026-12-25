@@ -10,6 +10,7 @@ mod craft;
 mod creation;
 mod dialogue;
 mod draw;
+mod flight;
 mod input;
 mod item;
 mod menu;
@@ -39,6 +40,7 @@ pub use draw::{
     Blend, DrawItem, DrawList, Filter, ImageId, Quad, RaiseAxis, Rect, Stage, StageCamera, StageClip, StageHook,
     StageModel, StageRaise, StageView,
 };
+pub use flight::{Flight, FlightEnd, FlightStart, Leg};
 pub use input::StepInput;
 pub use item::{ItemCommand, SwoopFitting};
 pub use menu::{

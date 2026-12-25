@@ -30,7 +30,9 @@ pub(crate) fn header<'a>(world: &World, content: &'a Content) -> Option<&'a Are>
 }
 
 /// The party has arrived: everything in the area can be heard from now on.
-pub(crate) fn begin(world: &World, output: &mut Output) {
+pub(crate) fn begin(world: &mut World, output: &mut Output) {
+    world.flights.clear();
+    world.effects.forget_sounds();
     output.sounds.push(SoundEvent::EnterArea(Box::new(heard(world))));
 }
 

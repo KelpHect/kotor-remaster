@@ -10,6 +10,7 @@ use ke_graph::Frame;
 use ke_math::{Affine3, Vec3, Vec4};
 
 use super::carrier::{Carrier, Carriers, Solid};
+use super::flights::Flights;
 use super::sights::Sights;
 use super::weather::{Downfall, lightning};
 use super::{
@@ -24,6 +25,7 @@ pub(crate) struct Effects {
     device: Device,
     assets: Assets,
     sights: Sights,
+    flights: Flights,
     layout: ResRef,
     wind: Wind,
     surfaces: Surfaces,
@@ -46,6 +48,7 @@ impl Effects {
         Ok(Self {
             device: device.clone(),
             sights: Sights::new(assets.clone()),
+            flights: Flights::default(),
             assets,
             layout: ResRef::default(),
             wind: Wind::new(0, 1),
@@ -71,6 +74,7 @@ impl Effects {
     pub(crate) fn see(&mut self, scene: &Scene, shot: &Shot<'_>) -> Extras {
         let mut extras = self.sights.update(shot.after, |object, name| scene.node(object, name));
         extras.models.extend(lightning(shot.after));
+        self.flights.show(scene, shot, &mut extras);
         extras
     }
 

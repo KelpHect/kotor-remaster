@@ -34,6 +34,8 @@ struct Row {
     models: Vec<(Hook, ResRef)>,
     /// Whether the models stay turned as they were made, however the body lies.
     keeps_its_turn: bool,
+    /// Whether the models play `cast01` instead of `impact`, as those at the hand of somebody who casts (K1 0x00696250).
+    is_cast: bool,
     /// What runs for the first second.
     impact: Option<Program>,
     /// What runs as long as the effect lasts, after that second.
@@ -139,6 +141,7 @@ impl Sights {
         let row = match effect.look {
             EffectLook::Row(label) => self.rows().get(&label).cloned().unwrap_or_default(),
             EffectLook::Model(model) => Row { models: vec![(Hook::Ground, model)], ..Row::default() },
+            EffectLook::Hand(model) => Row { models: vec![(Hook::Palm, model)], is_cast: true, ..Row::default() },
         };
         let position = |object: ObjectId| there.get(&object).map(|instance| instance.place.position);
         let on = match effect.on {
@@ -202,7 +205,7 @@ fn read(table: &TwoDa) -> BTreeMap<u16, Row> {
         let has_programs = models.iter().all(|(hook, _)| *hook != Hook::Ground);
         let [impact, duration] = programs.map(|column| Program::new(table.int(row, column).filter(|_| has_programs)?));
         let keeps_its_turn = table.int(row, keeps_its_turn).is_some_and(|value| value != 0);
-        Row { models, keeps_its_turn, impact, duration }
+        Row { models, keeps_its_turn, is_cast: false, impact, duration }
     };
     (0..table.rows()).filter_map(|number| Some((table.label(number)?.parse().ok()?, row(number)))).collect()
 }
@@ -332,7 +335,8 @@ impl Sight {
     fn motions(&self, clips: &[Animation], step: u64) -> Option<Vec<Motion>> {
         let find = |name: &str| clips.iter().find(|clip| clip.name.eq_ignore_ascii_case(name));
         let steps = |clip: &Animation| (clip.length * f32::from(STEPS_PER_SECOND)).ceil() as u64;
-        let [impact, duration, cessation] = ["impact", "duration", "cessation"].map(find);
+        let [impact, duration, cessation] =
+            [if self.row.is_cast { "cast01" } else { "impact" }, "duration", "cessation"].map(find);
         let arrived = self.since + impact.map_or(if self.lasts { 0 } else { SECOND }, steps);
         let gone = match self.stopped {
             Some(stop) => stop + cessation.map_or(0, |clip| steps(clip) + FADE),
@@ -353,6 +357,7 @@ impl Sight {
     }
 }
 
+/// A clip that plays since a step, once or over and over.
 pub(super) fn motion(clip: ResRef, since: u64, looping: bool, blend: f32) -> Motion {
     Motion { clip, since, from: 0.0, speed: 1.0, looping, overlay: false, blend, weight: 0.0, fade: None, cut: None }
 }

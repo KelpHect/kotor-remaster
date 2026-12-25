@@ -42,6 +42,7 @@ pub fn snapshot(world: &World, content: &Content) -> Snapshot {
         instances: instances.collect(),
         focus: world.objects.get(world.party.leader()).map_or(world.module.entry, Object::position),
         effects: world.effects.pictures().cloned().collect(),
+        flights: world.flights.seen().cloned().collect(),
         follow: follow(world, content),
         room: world.area.scenery.seen_from(),
         camera: crate::dialogue::camera(world, content),

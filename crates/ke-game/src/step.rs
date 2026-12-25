@@ -46,6 +46,7 @@ pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mu
     for command in &input.commands {
         obey(&mut ctx, command);
     }
+    crate::flight::settle(&mut ctx);
     movement::before_turns(&mut ctx, input);
     crate::dialogue::update(&mut ctx);
     crate::minigame::step(&mut ctx, input);
@@ -61,6 +62,7 @@ pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mu
     module::finish_opening(ctx.world, content, ctx.output);
     target::choose(&mut ctx);
     animation::advance(&mut ctx);
+    effect::sound(&mut ctx);
     party::summary::tell(ctx.world);
     module::leave(&mut ctx);
     crate::cinema::hand_over(ctx.world);

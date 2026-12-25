@@ -31,8 +31,9 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 | party, companions, journal | `party/`, `journal.rs` | who can come along, who does, who leads or hides, what is kept of companions who are away, playing another character; alignment and the influence of K2; the galaxy map; the quests; the summary of gains and losses |
 | movement, pathfinding | `movement/` | walls, floors and the view through them, path finding, walks, ways around others, the player's steering, jumps, getting away, strolling, companions on the leader's trail; clicks on the ground and the moves of cutscenes come next |
 | items, inventory, stores | `item/` | who has which items, stacks, money, what is worn and what it does, containers and bags, shops, the choice of the best weapon, the workbench and the lab, using items; mines can't be laid yet |
+| what flies | `flight.rs` | bolts, grenades and lightsabers in the air, for the eye and the ear |
 | combat | `combat/` | rounds and who takes turns with whom, attacks and their blows, calls for help and giving up, damage, healing, death and getting up again, the combat log; in K2 also the strikes of droids, Echani and assassins, pretended fights and what duels forbid; jumps to a target are missing |
-| effects, Force powers | `effect/`, `power/` | how effects come, last and end; states such as sleep; poison, shields, what the renderer shows; casting a power: range, cost, time, what the target hears of it; what creatures choose by themselves; what comes back by itself, what the lightest and the darkest gain. the player's choice of powers on the display. Not yet: areas of effect, leaps, thrown lightsabers, dispelling, what is seen and heard of casting |
+| effects, Force powers | `effect/`, `power/` | how effects come, last and end; states such as sleep; poison, shields, what the renderer shows; casting a power: range, cost, time, what the target hears of it; what creatures choose by themselves; what comes back by itself, what the lightest and the darkest gain; the player's choice of powers on the display. Not yet: areas of effect, leaps, thrown lightsabers, dispelling |
 | dialogue | `dialogue/`, `cinema.rs`, `lengths.rs` | who walks up to whom and calls him (`call.rs`), the lines and replies (`talk.rs`, `line.rs`), tokens in texts (`words.rs`), bubbles and listening (`speech.rs`), gestures and looks (`stage.rs`), the picture (`camera.rs`); fades, video effects, movies, credits and the end of the game (`cinema.rs`) |
 | saves | `save/`, `campaign.rs` | the folder with our saves and its list, reading and writing saves of the original, when the game saves itself |
 | minigames | `minigame/` | Pazaak (`pazaak/`), swoop races and turrets (`ride/`): models on tracks, steering, guns, hits, and what the scripts of the areas make of it |
@@ -117,6 +118,9 @@ round of three seconds; `combat::enlist` does the same with any other task. Whoe
 `combat::begin_deed` when that begins: it takes the turn in the round and lets the other one wait. After something hostile
 that is no attack, `combat::announce` lets everybody near take sides. All damage goes through `combat::damage`, all death
 through `combat::kill`. `combat::stand_down` ends a fight for one creature.
+
+**Let something fly.** `flight::launch` shows a model on its way from a body to another or to a place, in one part or more, and
+plays a sound at its end. It changes nothing in the game: whoever launches it posts what it does for the same moment.
 
 **Let a creature do something with a door or a box.** `object::handling::order(ctx, id, Deed::Open, thing)` adds the task; the
 creature walks there by itself. `object::reach` says from where an object is used and whether somebody is there.

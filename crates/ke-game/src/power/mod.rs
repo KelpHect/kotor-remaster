@@ -3,6 +3,7 @@
 //! | File | What is there |
 //! |---|---|
 //! | `cast.rs` | the task of casting: going near enough, preparing, paying, letting go |
+//! | `look.rs` | what is seen and heard when a power goes |
 //! | `menu.rs` | what the display offers of them, and what the player orders |
 //! | `talent.rs` | what a creature can do now, and which of it scripts choose in a fight |
 //! | `shape.rs` | the objects inside a ball, a cone and the like |
@@ -13,6 +14,7 @@
 
 mod cast;
 mod handlers;
+mod look;
 mod menu;
 mod shape;
 mod talent;
@@ -208,7 +210,9 @@ pub fn release(ctx: &mut Ctx<'_>, caster: ObjectId, cast: &Cast) {
 
 /// Lets it arrive after the time of its flight.
 fn send(ctx: &mut Ctx<'_>, caster: ObjectId, cast: &Cast, path: Option<FlightPath>, cost: i32) {
-    let due = ctx.world.clock.now() + u64::from(flight_time(ctx, caster, cast, path));
+    let millis = flight_time(ctx, caster, cast, path);
+    look::show(ctx, caster, cast, path, millis);
+    let due = ctx.world.clock.now() + u64::from(millis);
     let power = ctx.content.rules().and_then(|rules| rules.power(cast.power));
     let script = power.map_or(ResRef::default(), |power| power.impact_script);
     let arrival = Arrival { cast: *cast, script, cost };

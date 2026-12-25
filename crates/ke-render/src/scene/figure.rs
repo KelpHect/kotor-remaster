@@ -406,21 +406,27 @@ impl Figure {
 
     /// Where a part of the body is at the moment of the frame. What doesn't have it has it at its own place.
     pub(super) fn hook(&self, hook: Hook) -> Affine3 {
+        self.own_hook(hook).unwrap_or(self.place)
+    }
+
+    /// The same, or nothing when it doesn't have that part.
+    pub(super) fn own_hook(&self, hook: Hook) -> Option<Affine3> {
         self.find_hook(hook, self.place, |body, node| body.nodes()[node])
     }
 
     /// The same in a whole step of the game, in which the figure is at `place`.
     pub(super) fn hook_in(&self, hook: Hook, step: u64, place: Affine3) -> Affine3 {
-        self.find_hook(hook, place, |body, node| {
+        let found = self.find_hook(hook, place, |body, node| {
             let mut nodes = vec![Affine3::IDENTITY; body.nodes().len()];
             Pose::new(body.skeleton(), body.plays(), None, Moment { step, fraction: 0.0 }).places(&mut nodes);
             nodes[node]
-        })
+        });
+        found.unwrap_or(place)
     }
 
     /// `node_of` knows where the nodes of a body are.
-    fn find_hook(&self, hook: Hook, place: Affine3, node_of: impl Fn(&Body, usize) -> Affine3) -> Affine3 {
-        let Some(body) = &self.body else { return place };
+    fn find_hook(&self, hook: Hook, place: Affine3, node_of: impl Fn(&Body, usize) -> Affine3) -> Option<Affine3> {
+        let body = self.body.as_ref()?;
         let on_body = || Some(place * node_of(body, hook.find(body.skeleton())?));
         let on_head = || {
             self.children.iter().filter(|child| child.follows()).find_map(|child| {
@@ -429,8 +435,18 @@ impl Figure {
                 Some(attach(&(place * node_of(body, neck))) * node_of(head, node))
             })
         };
+        let on_weapon = || {
+            let [hand, node] = hook.on_weapon()?;
+            let holds =
+                |child: &&Child| matches!(&child.from, Origin::Game(worn) if worn.node.eq_ignore_ascii_case(hand));
+            self.children.iter().filter(holds).find_map(|child| {
+                let (hand, weapon) = (child.node?, child.figure.body.as_ref()?);
+                let node = weapon.skeleton().find_node(node)?;
+                Some(attach(&(place * node_of(body, hand))) * node_of(weapon, node))
+            })
+        };
         let found = if hook.is_in_head() { on_head().or_else(on_body) } else { on_body().or_else(on_head) };
-        attach(&found.unwrap_or(place))
+        found.or_else(on_weapon).map(|found| attach(&found))
     }
 
     /// How much larger it is than made.
