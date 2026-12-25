@@ -186,12 +186,12 @@ impl Course {
     }
 
     /// In each step of its fall the original takes two parts of the weight away, ends when nothing is left, and else gives
-    /// one back.
+    /// one back. So it could end when there are two parts left or one. At 60 frames a second its float sums come to one for
+    /// the usual 0.25 and 0.5 seconds.
     fn falls_from(&mut self, step: u64) {
         self.falls = step;
         self.top = self.risen(step - 1);
-        // A thousandth of a step is rounding.
-        let steps = if self.fall > 0.0 { (self.top * self.fall - 2.001).ceil().max(0.0) as u64 } else { 1 };
+        let steps = if self.fall > 0.0 { (self.top * self.fall - 1.999).ceil().max(0.0) as u64 } else { 1 };
         self.over = step.saturating_add(steps);
     }
 

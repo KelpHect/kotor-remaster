@@ -4,7 +4,7 @@ use ke_math::{Affine3, Mat3, Vec3};
 
 use crate::play::{Course, MOST_PLAYS, Play, Speech};
 use crate::sample::Value;
-use crate::skeleton::{BoundClip, Skeleton};
+use crate::skeleton::{BoundClip, Skeleton, at_rest};
 
 /// A moment to draw.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -46,7 +46,8 @@ impl<'a> Pose<'a> {
     pub fn new(skeleton: &'a Skeleton, plays: &[Play], speech: Option<Speech<'a>>, moment: Moment) -> Self {
         let mut running = [None; MOST];
         let speech = speech.zip(skeleton.talk).map(|(speech, talk)| {
-            let clip = skeleton.bound(talk);
+            // The one clip whose steps the original doesn't stretch to the size of the model (K1 0x004818c0).
+            let clip = BoundClip { scale: 1.0, ..skeleton.bound(talk) };
             Running { clip, course: Course::of_speech(&speech, clip.animation), lip: Some(speech.lip) }
         });
         let plays = &plays[plays.len().saturating_sub(MOST_PLAYS)..];
@@ -88,8 +89,7 @@ impl<'a> Pose<'a> {
 
     fn other<V: Value>(&self, node: usize, property: Property, default: V) -> V {
         let model = self.skeleton.model();
-        let mut at_rest = model.rest_tracks(&model.nodes[node]).filter(|track| track.property == property);
-        self.value(node, property, at_rest.next().and_then(|track| V::sample(&track, 0.0)).unwrap_or(default))
+        self.value(node, property, at_rest(model, &model.nodes[node], property).unwrap_or(default))
     }
 
     fn value<V: Value>(&self, node: usize, property: Property, rest: V) -> V {

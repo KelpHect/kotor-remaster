@@ -179,19 +179,21 @@ pub enum Keys<'a> {
 impl Keys<'_> {
     /// Opens a rotation packed into 11, 11 and 10 bits for x, y and z.
     ///
-    /// Where rounding made the vector part longer than 1, it is brought back to 1 and `w` is 0 (K1 0x00483050).
+    /// Where rounding made the vector part longer than 1, it is brought back to 1 and `w` is 0 (K1 0x00483050). Like the
+    /// original it computes in 64 bits from factors of 32, so a 0 comes out as a very small negative number. That matters
+    /// when a node is turned by half a circle: it decides the direction.
     pub fn unpack_rotation(packed: u32) -> Quat {
         const FINE: f32 = 1.0 / 1023.0;
         const COARSE: f32 = 1.0 / 511.0;
-        let x = (packed & 0x7ff) as f32 * FINE - 1.0;
-        let y = (packed >> 11 & 0x7ff) as f32 * FINE - 1.0;
-        let z = (packed >> 22) as f32 * COARSE - 1.0;
-        let length_squared = x * x + y * y + z * z;
-        if length_squared <= 1.0 {
-            return Quat::from_xyzw(x, y, z, (1.0 - length_squared).sqrt());
-        }
-        let scale = 1.0 / length_squared.sqrt();
-        Quat::from_xyzw(x * scale, y * scale, z * scale, 0.0)
+        let open = |number: u32, step: f32| f64::from((f64::from(number) * f64::from(step) - 1.0) as f32);
+        let [x, y, z] = [open(packed & 0x7ff, FINE), open(packed >> 11 & 0x7ff, FINE), open(packed >> 22, COARSE)];
+        let length_squared = z * z + y * y + x * x;
+        let (scale, w) = if length_squared > 1.0 {
+            (1.0 / length_squared.sqrt(), 0.0)
+        } else {
+            (1.0, (1.0 - length_squared).sqrt())
+        };
+        Quat::from_xyzw((x * scale) as f32, (y * scale) as f32, (z * scale) as f32, w as f32)
     }
 }
 

@@ -67,12 +67,15 @@ impl Value for Quat {
     /// The original doesn't turn at all when both are so close that their product rounds to 1. That leaves an error of up
     /// to 0.0003 radians, which differs from frame to frame. Here the last bit of the way is a straight line.
     fn blend(self, other: Self, share: f32) -> Self {
-        let cosine = self.dot(other);
+        // In 64 bits: with half a turn between both, the sign of what is left decides which way it goes.
+        let product = |a: f32, b: f32| f64::from(a) * f64::from(b);
+        let cosine =
+            product(self.x, other.x) + product(self.y, other.y) + product(self.z, other.z) + product(self.w, other.w);
         let (other, cosine) = if cosine < 0.0 { (-other, -cosine) } else { (other, cosine) };
         let (a, b) = if cosine > 0.999_999 {
             (1.0 - share, share)
         } else {
-            let (angle, share) = (acos(cosine.into()), f64::from(share));
+            let (angle, share) = (acos(cosine), f64::from(share));
             let part = |share: f64| (sin(share * angle) / sin(angle)) as f32;
             (part(1.0 - share), part(share))
         };

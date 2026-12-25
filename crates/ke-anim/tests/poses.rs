@@ -58,8 +58,13 @@ fn figure() -> Skeleton {
         (HIP, vec![Frames::Position(vec![(0.0, Vec3::Y), (0.3, Vec3::NEG_Y), (0.6, Vec3::Y)])]),
         (HAND, vec![Frames::Turn(vec![(0.0, 1.3), (0.3, -1.2), (0.6, 1.3)])]),
     ];
-    let talk =
-        vec![(JAW, vec![Frames::Turn((0..=16).map(|shape| (shape as f32 / 32.0, shape as f32 * 0.1)).collect())])];
+    let talk = vec![(
+        JAW,
+        vec![
+            Frames::Turn((0..=16).map(|shape| (shape as f32 / 32.0, shape as f32 * 0.1)).collect()),
+            Frames::Position(vec![(0.0, Vec3::ZERO), (0.5, Vec3::Y)]),
+        ],
+    )];
     let base = vec![
         clip("run", 0.6, 0.25, &[], run),
         clip("talk", 0.5, 0.25, &[], talk),
@@ -174,7 +179,7 @@ impl<'a> Original<'a> {
                 run.time = run.time.clamp(0.0, length);
                 if before || after || run.play.fade.is_some() {
                     run.weight -= if blend > 0.0 { 2.0 * step / blend } else { 2.0 };
-                    if run.weight <= 1e-7 {
+                    if run.weight <= -1e-7 {
                         run.done = true;
                         run.weight = if blend > 0.0 { 0.0 } else { 1.0 };
                     }
@@ -365,6 +370,23 @@ fn follows_bezier_curves_and_packed_rotations() {
     assert!(turned.distance(Quat::from_rotation_z(PI / 4.0) * Vec3::X) < 1e-2, "{turned:?}");
 }
 
+/// With half a turn to go, the little that rounding left in the turn at rest decides the direction.
+#[test]
+fn half_a_turn_goes_the_way_of_the_original() {
+    for side in [1e-6, -1e-6] {
+        let turn = clip("turn", 1.0, 0.25, &[], vec![(HIP, vec![Frames::Turn(vec![(0.0, PI)])])]);
+        let mut model = (*model("figure", 1.0, vec![turn])).clone();
+        let rest = Quat::from_xyzw(0.0, 0.0, side, 1.0);
+        let track =
+            Track { property: Property::ORIENTATION, additive: false, times: &[0.0], keys: Keys::Rotations(&[rest]) };
+        model.nodes[HIP].tracks = model.rest.add(&[track]);
+        let skeleton = Skeleton::new(Arc::new(model), &[]);
+        let play = skeleton.play(find(&skeleton, "turn"), 0);
+        let forward = places(&skeleton, &[play], None, at(3))[HIP].transform_vector3(Vec3::X);
+        assert!(forward.y * side > 0.0 && forward.y.abs() > 0.5, "{side}: {forward:?}");
+    }
+}
+
 #[test]
 fn moments_between_two_steps_lie_between_their_poses() {
     let skeleton = figure();
@@ -463,7 +485,13 @@ fn the_mouth_follows_the_shapes_of_a_line() {
     for (step, angle) in [(100, 0.0), (101, 0.4 + 0.4 / 30.0), (115, 0.6), (130, 0.8), (145, 1.0), (160, 1.2)] {
         assert!((jaw(step) - angle).abs() < 1e-4, "step {step}: {} instead of {angle}", jaw(step));
     }
-    let after = [161, 170, 185, 188, 189].map(jaw);
+    // The clip is made for shorter bones. Only here the original doesn't stretch its steps.
+    let mouth = places(&skeleton, &[], Some(Speech { lip: &lip, since: 100 }), at(130));
+    let step = |place: Vec3| (place - Vec3::new(0.0, 0.25, 2.25)).y;
+    assert!((step(mouth[JAW].translation) - 0.5).abs() < 1e-6);
+    let as_a_clip = skeleton.place(JAW, find(&skeleton, "talk"), 0.25);
+    assert!((step(as_a_clip.translation) - 0.75).abs() < 1e-6);
+    let after = [161, 170, 185, 189, 190].map(jaw);
     assert!(after.windows(2).all(|pair| pair[1] < pair[0]) && after[4].abs() < 1e-5, "it closes: {after:?}");
     assert!((after[1] - 1.2 * 20.0 / 30.0).abs() < 1e-3, "in half a second");
     let silence = Lip { length: 1.0, keys: Vec::new() };

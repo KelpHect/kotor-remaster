@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
-use ke_formats::model::{Animation, Model, Property, Track};
+use ke_formats::model::{Animation, Model, Node, Property, Track};
 use ke_math::{Affine3, Quat, Vec3};
 
 use crate::play::Play;
@@ -59,14 +59,13 @@ impl Skeleton {
     /// The skeleton of a model. `supermodels` are the models it builds on, its [`supermodel`](Model::supermodel) first,
     /// then that one's, and so on.
     pub fn new(model: Arc<Model>, supermodels: &[Arc<Model>]) -> Self {
+        // The original sets every node by its tracks. The headers say the same, but leave out what rounding left of a turn,
+        // and that decides which way round a node goes that a clip turns by half a circle.
         let bones = model.nodes.iter().map(|node| Bone {
             parent: node.parent.and_then(|parent| u16::try_from(parent).ok()),
-            position: node.position,
-            orientation: node.orientation,
-            scale: model
-                .rest_tracks(node)
-                .find(|track| track.property == Property::SCALE)
-                .map_or(1.0, |track| f32::sample(&track, 0.0).unwrap_or(1.0)),
+            position: at_rest(&model, node, Property::POSITION).unwrap_or(node.position),
+            orientation: at_rest(&model, node, Property::ORIENTATION).unwrap_or(node.orientation),
+            scale: at_rest(&model, node, Property::SCALE).unwrap_or(1.0),
         });
         let root = model.animation_root;
         let below = |node: &usize| model.nodes[*node].parent.is_some_and(|parent| parent >= root);
@@ -223,12 +222,19 @@ impl Skeleton {
     }
 }
 
+/// The value the model itself gives a node: that of its track at the start.
+pub(crate) fn at_rest<V: Value>(model: &Model, node: &Node, property: Property) -> Option<V> {
+    let track = model.rest_tracks(node).find(|track| track.property == property)?;
+    V::sample(&track, 0.0)
+}
+
 /// A clip, joined to the nodes of a skeleton.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BoundClip<'a> {
     pub(crate) animation: &'a Animation,
-    nodes: &'a [u16],
-    scale: f32,
+    pub(crate) nodes: &'a [u16],
+    /// What the steps in its positions are multiplied by.
+    pub(crate) scale: f32,
 }
 
 impl<'a> BoundClip<'a> {
