@@ -12,6 +12,7 @@ This crate plays the games the way a person does, only without hands and eyes: i
 | `player/` | the player who follows a route |
 | `start.rs`, `routes.json` | where each route of the repository begins |
 | `visit.rs` | a visit of every module: what goes wrong there, how long steps take, whether memory grows |
+| `original.rs` | recordings of the original: does each script call the same actions? |
 | `results.rs` | the page that says how far the games can be played |
 | `troubles.rs` | what went wrong in scripts and files, each kind once |
 
@@ -58,6 +59,17 @@ first. `visit` looks at single modules and answers in JSON.
 A module is visited three times. That has to lead to the same world each time, and the shortest time of each step is the one
 that counts, because other programs disturb every visit at another moment. "The first time" is the longest step of the first
 visit, which also decodes files that nothing needed before. Times only mean something in a release build.
+
+## Compare with the original
+
+```bat
+target\release\ke compare_original C:\Games\swkotor engine/tests/fixtures/retail_traces/live-modules/danm13-semantic.jsonl
+```
+
+The answer lists the scripts that go another way than in the recording, with the last actions that are the same and the
+next one on both sides. What the action before the difference has answered is the first thing to look at. The recordings
+don't tell the state of the game that they began with, such as companions in the party, so not every difference is a fault:
+the executable decides. `check` does the same with all recordings.
 
 ## Teach the player something new
 

@@ -1,8 +1,5 @@
 use std::any::Any;
-use std::num::NonZeroUsize;
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
 use std::time::Instant;
 
 use ke_formats::ResRef;
@@ -13,6 +10,7 @@ use ke_reflect::binary::to_bytes;
 
 use crate::files::{Files, PlayError, make_step};
 use crate::start::Start;
+use crate::together;
 use crate::troubles::{Trouble, Troubles};
 
 /// What a look at a module found: the player arrives, and some time passes.
@@ -128,22 +126,7 @@ fn size(world: &World) -> u32 {
     to_bytes(world).len() as u32
 }
 
-/// Visits modules on several threads. Each has the game to itself, so the results are those of single visits.
+/// Visits modules, several at once. Each visit has the game to itself, so it finds the same as alone.
 pub fn visit_all(files: &Files, modules: &[ResRef], seconds: u32) -> Vec<Visit> {
-    let next = AtomicUsize::new(0);
-    let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get).div_ceil(4);
-    let work = || {
-        let mut files = files.clone();
-        let mut visits = Vec::new();
-        while let Some(module) = modules.get(next.fetch_add(1, Ordering::Relaxed)) {
-            visits.push(Visit::make(&mut files, *module, seconds));
-        }
-        visits
-    };
-    let mut visits: Vec<Visit> = thread::scope(|scope| {
-        let threads: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
-        threads.into_iter().flat_map(|thread| thread.join().expect("a visit has no reason to panic")).collect()
-    });
-    visits.sort_by_key(|visit| modules.iter().position(|module| *module == visit.module));
-    visits
+    together::for_each(files, modules, |files, module| Visit::make(files, *module, seconds))
 }

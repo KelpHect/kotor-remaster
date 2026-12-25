@@ -5,7 +5,7 @@ use ke_game::module;
 use ke_game::object::{Creature, Kind, Object};
 use ke_reflect::{Reflect, json};
 
-use crate::files::{Files, Library, PlayError, open_module};
+use crate::files::{Library, PlayError, open_module};
 
 /// The routes of the repository in the order of the stories, and where each begins: the file `routes.json`.
 #[derive(Clone, Debug, PartialEq, Reflect)]
@@ -54,13 +54,13 @@ impl Start {
     /// # Errors
     ///
     /// Fails when the module can't be opened.
-    pub fn world(&self, files: &mut Files, seed: u32) -> Result<World, PlayError> {
+    pub fn world(&self, library: &mut impl Library, seed: u32) -> Result<World, PlayError> {
         match self {
             Self::Campaign(name) => {
                 let mut world = World::new(seed);
-                module::begin(&mut world, files.module(*name)?);
+                module::begin(&mut world, library.module(*name)?);
                 module::add_player(&mut world, Object::new(Kind::Creature(Box::<Creature>::default()), "player"));
-                open_module(&mut world, files, &Destination::entry(*name))?;
+                open_module(&mut world, library, &Destination::entry(*name))?;
                 Ok(world)
             }
         }

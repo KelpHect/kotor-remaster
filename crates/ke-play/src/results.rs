@@ -3,6 +3,7 @@ use std::fmt::{self, Write as _};
 
 use ke_formats::{Game, ResRef};
 
+use crate::original::Comparison;
 use crate::player::Player;
 use crate::troubles::{Trouble, TroubleKind};
 use crate::visit::Visit;
@@ -12,6 +13,7 @@ use crate::visit::Visit;
 pub struct Results {
     routes: Vec<RouteResult>,
     visits: Vec<(Game, Vec<Visit>)>,
+    comparisons: Vec<Comparison>,
 }
 
 /// How a route ended.
@@ -61,6 +63,16 @@ impl Results {
         self.visits.push((game, visits));
     }
 
+    /// Adds comparisons with the original.
+    pub fn add_comparisons(&mut self, comparisons: impl IntoIterator<Item = Comparison>) {
+        self.comparisons.extend(comparisons);
+    }
+
+    /// How many recorded runs of scripts called the same actions as ours, and how many are recorded.
+    pub fn runs(&self) -> (u32, u32) {
+        self.comparisons.iter().fold((0, 0), |(same, runs), module| (same + module.same, runs + module.runs))
+    }
+
     /// How many routes were played to their end, and how many there are.
     pub fn routes(&self) -> (usize, usize) {
         (self.routes.iter().filter(|route| route.has_passed).count(), self.routes.len())
@@ -80,6 +92,7 @@ impl Results {
         for (game, visits) in &self.visits {
             let _ = write_visits(&mut page, *game, visits);
         }
+        let _ = self.write_comparisons(&mut page);
         let _ = self.write_troubles(&mut page);
         page
     }
@@ -94,6 +107,43 @@ impl Results {
         for RouteResult { route, outcome, has_passed, done, lines, helped, troubles } in &self.routes {
             let outcome = if *has_passed { format!("in {outcome}") } else { format!("**fails** {}", cell(outcome)) };
             writeln!(page, "| {route} | {done}/{lines} | {outcome} | {helped} | {} |", count(troubles))?;
+        }
+        Ok(())
+    }
+
+    /// Where scripts go another way than in the original.
+    fn write_comparisons(&self, page: &mut String) -> fmt::Result {
+        if self.comparisons.is_empty() {
+            return Ok(());
+        }
+        let (same, runs) = self.runs();
+        writeln!(page, "\n## Compared with the original: {same} of {runs} runs of scripts call the same\n")?;
+        writeln!(page, "| module | runs | the same |\n|---|---|---|")?;
+        for Comparison { module, runs, same, .. } in &self.comparisons {
+            writeln!(page, "| {module} | {runs} | {same} |")?;
+        }
+        let mut differences: BTreeMap<_, (u32, Vec<&str>)> = BTreeMap::new();
+        for module in &self.comparisons {
+            for script in &module.scripts {
+                let Some(difference) = &script.difference else { continue };
+                let after = difference.after.join(", ");
+                let key = (difference.after_chance, &script.script, after, &difference.original, &difference.ours);
+                let entry = differences.entry(key).or_default();
+                entry.0 += script.recorded - script.same;
+                entry.1.push(module.module.as_str());
+            }
+        }
+        let mut differences: Vec<_> = differences.into_iter().collect();
+        differences.sort_by_key(|((after_chance, ..), (count, _))| (*after_chance, std::cmp::Reverse(*count)));
+        writeln!(
+            page,
+            "\nThe first run of each script that is like none of ours. A script that has asked for a random number"
+        )?;
+        writeln!(page, "before may differ by chance; those come last.\n")?;
+        writeln!(page, "| script | after | the original | ours | runs | in |\n|---|---|---|---|---|---|")?;
+        for ((after_chance, script, after, original, ours), (count, modules)) in differences {
+            let chance = if after_chance { " (chance)" } else { "" };
+            writeln!(page, "| {script} | {after}{chance} | {original} | {ours} | {count} | {} |", first(&modules))?;
         }
         Ok(())
     }
@@ -121,7 +171,7 @@ impl Results {
                 TroubleKind::NoFile => format!("no file for `{what}`"),
                 TroubleKind::Fault => cell(what),
             };
-            writeln!(page, "| {what} | {} | {count} | {} |", places.len(), places[..places.len().min(3)].join(", "))?;
+            writeln!(page, "| {what} | {} | {count} | {} |", places.len(), first(&places))?;
         }
         Ok(())
     }
@@ -149,6 +199,11 @@ fn write_visits(page: &mut String, game: Game, visits: &[Visit]) -> fmt::Result 
         )?;
     }
     Ok(())
+}
+
+/// The first few names of a list.
+fn first(names: &[&str]) -> String {
+    names[..names.len().min(3)].join(", ")
 }
 
 /// How many kinds of trouble there were, and how often.

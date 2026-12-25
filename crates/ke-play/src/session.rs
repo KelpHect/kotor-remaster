@@ -1,18 +1,20 @@
 use std::fmt::Display;
-use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::{fs, io};
 
-use ke_formats::ResRef;
+use ke_formats::{Game, ResRef};
 use ke_frame::StepInput;
 use ke_game::{Output, World};
 use ke_reflect::{CommandError, Deadline, Reflect, commands};
 
 use crate::files::{Files, Library, make_step};
+use crate::original::{Comparison, OriginalRecording};
 use crate::player::{LineReport, Player, Sight};
 use crate::recording::{Recorder, Recording, Reload};
 use crate::results::Results;
 use crate::route::Route;
 use crate::start::{RouteStart, Routes, Start};
+use crate::together;
 use crate::troubles::{Trouble, Troubles};
 use crate::visit::{Visit, visit_all};
 
@@ -127,6 +129,10 @@ struct Checked {
     modules: u32,
     /// In how many of them nothing went wrong.
     without_trouble: u32,
+    /// How many runs of scripts are recorded from the original.
+    runs: u32,
+    /// How many of them called the same actions as ours.
+    same: u32,
 }
 
 #[commands]
@@ -301,7 +307,29 @@ impl Session {
         Ok(Visits { visits: visit_all(&files, &modules, seconds) })
     }
 
-    /// Plays every route and visits every module, and writes a page that says how far the games can be played.
+    /// Compares what the scripts of a module call with recordings of the original.
+    fn compare_original(
+        &self,
+        /// The folder of the installed game that the recordings are from.
+        folder: String,
+        /// The recording, such as a file of `engine/tests/fixtures/retail_traces`.
+        recording: String,
+        /// The module, when the recording doesn't name it.
+        #[reflect(default)]
+        module: Option<ResRef>,
+        /// List also the scripts that always call the same.
+        #[reflect(default)]
+        all: bool,
+    ) -> Result<Comparison, CommandError> {
+        let text = fs::read_to_string(&recording).map_err(|error| format!("{recording}: {error}"))?;
+        let recording = OriginalRecording::read(&text, module).map_err(|error| format!("{recording}: {error}"))?;
+        let mut comparison = recording.compare(&mut Files::open(folder).map_err(refused)?).map_err(refused)?;
+        comparison.scripts.retain(|script| all || script.difference.is_some());
+        Ok(comparison)
+    }
+
+    /// Plays every route, visits every module, compares with recordings of the original, and writes a page that says how
+    /// far the games can be played.
     fn check(
         &self,
         /// The page to write, a file in Markdown.
@@ -315,27 +343,45 @@ impl Session {
         /// The folder of the route files.
         #[reflect(default = String::from("engine/tests/walk"))]
         routes: String,
+        /// The folder with recordings of the first game. Those in the folders in it count, too.
+        #[reflect(default = String::from("engine/tests/fixtures/retail_traces"))]
+        recordings: String,
         /// How many seconds of the game to stay in each module.
         #[reflect(default = 60, range = 3..=36_000)]
         seconds: u32,
     ) -> Result<Checked, CommandError> {
         let mut results = Results::default();
-        let mut visits = Vec::new();
         for folder in [k1, k2].into_iter().flatten() {
             let files = Files::open(folder).map_err(refused)?;
             let game = files.game();
-            for route in Routes::of_the_repository().iter().filter(|route| route.game == game) {
-                let file = Path::new(&routes).join(format!("{}.walk", route.route));
-                match play_route(&mut files.clone(), route, &file) {
-                    Ok(player) => results.add_route(&route.route, &player),
-                    Err(problem) => results.add_broken_route(&route.route, problem),
+            let all = Routes::of_the_repository();
+            let starts: Vec<&RouteStart> = all.iter().filter(|route| route.game == game).collect();
+            let played = together::for_each(&files, &starts, |files, start| {
+                play_route(files, start, &Path::new(&routes).join(format!("{}.walk", start.route)))
+            });
+            for (start, played) in starts.iter().zip(played) {
+                match played {
+                    Ok(player) => results.add_route(&start.route, &player),
+                    Err(problem) => results.add_broken_route(&start.route, problem),
                 }
             }
-            visits.push((game, visit_all(&files, &files.install().modules().map_err(refused)?, seconds)));
+            let modules = files.install().modules().map_err(refused)?;
+            results.add_visits(game, visit_all(&files, &modules, seconds));
+            if game == Game::K1 {
+                let recordings = files_in(Path::new(&recordings), "jsonl").map_err(refused)?;
+                let compared = together::for_each(&files, &recordings, |files, file| {
+                    let text = fs::read_to_string(file).map_err(|error| error.to_string())?;
+                    let recording = OriginalRecording::read(&text, None)?;
+                    let compare = || recording.compare(files).map_err(|error| error.to_string());
+                    recording.has_scripts().then(compare).transpose()
+                });
+                for compared in compared {
+                    results.add_comparisons(compared.map_err(CommandError::from)?);
+                }
+            }
         }
-        visits.into_iter().for_each(|(game, visits)| results.add_visits(game, visits));
         fs::write(&page, results.page()).map_err(|error| format!("{page}: {error}"))?;
-        let ((passed, routes), (quiet, modules)) = (results.routes(), results.modules());
+        let ((passed, routes), (quiet, modules), (same, runs)) = (results.routes(), results.modules(), results.runs());
         let count = |number: usize| number as u32;
         Ok(Checked {
             page,
@@ -343,8 +389,25 @@ impl Session {
             passed: count(passed),
             modules: count(modules),
             without_trouble: count(quiet),
+            runs,
+            same,
         })
     }
+}
+
+/// The files in a folder and those in it that have this extension, in the order of their names.
+fn files_in(folder: &Path, extension: &str) -> io::Result<Vec<PathBuf>> {
+    let mut entries = fs::read_dir(folder)?.map(|entry| Ok(entry?.path())).collect::<io::Result<Vec<_>>>()?;
+    entries.sort();
+    let mut files = Vec::new();
+    for path in entries {
+        if path.is_dir() {
+            files.extend(files_in(&path, extension)?);
+        } else if path.extension().is_some_and(|other| other == extension) {
+            files.push(path);
+        }
+    }
+    Ok(files)
 }
 
 /// Plays a route from its start to its end.
