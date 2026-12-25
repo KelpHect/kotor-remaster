@@ -61,7 +61,12 @@ enum Occasion {
     Event,
 }
 
-/// A creature's turn (K1 0x004fe210): it thinks, works on its tasks and changes its level.
+/// A creature's turn: it thinks and works on its tasks.
+///
+/// The original goes through this list (K1 0x004fe210, K2 0x00569320), and what isn't here yet belongs in the same place:
+/// its level; spawn, heartbeat and looks; the timers of its combat round and of its excitement; its effects (0x004d1730);
+/// its tasks (0x0057f4a0); its height above the ground; its state of mind; mines nearby; the timers that end a fight; what
+/// a member of the party regains; its level again, when a fight began or ended.
 pub(crate) fn take_turn(ctx: &mut Ctx<'_>, id: ObjectId) {
     if ctx.world.party.contains(id) {
         ctx.world.turns.set(id, Level::Party);

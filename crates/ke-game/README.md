@@ -62,13 +62,22 @@ position can only be changed through `Objects`, because its lists depend on them
 **Add a family.** A module with its state, its rules and a `register` for its handlers; one line in `World` and one in
 `register` of `lib.rs`.
 
+**Add a task or a signal.** `Task` and `Signal` belong to everybody, so a family adds one variant to each and keeps its own
+list inside: `Task::Combat(combat::Order)`, with one arm in `task::work` that calls `combat::work`. What only creatures of
+a family need is one field of `Creature` in the same way: `combat: combat::State`. A rule with a place in a creature's turn
+gets one line in `ai::take_turn`, which lists the order of the original.
+
+**Cause something.** Where the original posts an event without delay, use `Events::signal` or `Events::post`: it happens in
+the same step, before the next object has its turn, and ends the round of the level. Where it runs a script directly, use
+`Ctx::run_hook`. Scripts can tell the difference.
+
 **Add a command.** A variant of `ke_frame::Command` and its line in `step.rs`.
 
 **Add a type of content.** Implement `Resource` for it and add its files to `Content::KINDS`.
 
 **Write a test.** `tests/common` builds worlds and scripts in code: place objects, give them hooks, make steps, compare which
 scripts ran and what they printed. `tests/travel.rs` makes a whole module. A test with the files of a game is marked
-`#[ignore = "needs KOTOR_INSTALL"]`. Two of these list the actions without a handler; lower their number when you add some.
+`#[ignore = "needs KOTOR_INSTALL"]`. Two of these print the actions without a handler, those that most scripts call first.
 
 **Compare with the original.** `cargo run -p ke-game --example trace -- <install> <module> <steps> <file>` writes every
 script, action and change of an object. `engine/scripts/compare_traces.py` compares two such files, and
