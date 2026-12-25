@@ -7,7 +7,7 @@ stands, above all: one simulation, two looks (Classic and Remaster), and no GPU 
 ## Decision
 
 1. **The engine is rewritten in Rust.** C and C++ remain only as thin interop for libraries that have no equal in Rust:
-   DirectStorage, AMD's FSR SDK and FFmpeg's Bink decoder. Direct3D 12 itself is called from Rust through our fork of the
+   DirectStorage and AMD's FSR SDK. Direct3D 12 itself is called from Rust through our fork of the
    `windows` crate ([ADR 0007](0007-dependencies.md)).
 2. **The C++ engine in `engine/` is the reference the Rust engine is tested against.** It takes gameplay fixes, because
    they define what the port must do, and no new features. It is deleted when the Rust engine passes the same campaign

@@ -26,6 +26,7 @@ most of them for things we use one per cent of.
    | window, input, controllers, sound device, folders, watching files | `ke-platform` |
    | code pages, SHA-256, archives, textures | `ke-formats` |
    | MP3, mixer, reverberation | `ke-audio` |
+   | movies | `ke-movie` |
    | meshlets | `ke-assets` |
 
 3. **A fork is the exception,** for code that makes no sense to write again. It lives in `forks/<name>`, cut down to what we
@@ -35,8 +36,9 @@ most of them for things we use one per cent of.
    the calls we make and checked against Microsoft's headers.
 4. **`unsafe`** is allowed in `ke-gpu`, `ke-platform`, `ke-jobs`, forks and `*-sys` crates, behind safe interfaces, and nowhere
    else.
-5. **C and C++ libraries** stay the exceptions of ADR 0004: DirectStorage, AMD's FSR SDK and FFmpeg's Bink decoder, each
-   pinned by version and hash. meshoptimizer isn't needed for the original's small meshes: our own code cuts them into
+5. **C and C++ libraries** stay the exceptions of ADR 0004: DirectStorage and AMD's FSR SDK, each pinned by version and
+   hash. FFmpeg's Bink decoder is no longer one: `ke-movie` decodes the movies of both games as the original's own library
+   does, picture for picture. meshoptimizer isn't needed for the original's small meshes: our own code cuts them into
    meshlets. Stage R4 decides again for geometry with continuous detail.
 6. **Tools are not part of the engine.** The Rust toolchain, DirectX packages and GitHub's own actions are pinned; no other
    actions run.

@@ -6,21 +6,20 @@ Use the [campaign plan](plan.md) for acceptance criteria. Record the starting ch
 
 The engine is being rewritten in Rust on Direct3D 12, for the graphics card only and without ray tracing. [ADR 0004](docs/adr/0004-rust-engine-direct3d12.md) has the decisions, the crate layout, and the proof each stage needs; [ADR 0005](docs/adr/0005-game-architecture.md) has the game side: how the world is stored, threads, and the interface; [ADR 0006](docs/adr/0006-content-tools-and-remastered-world.md) has content, tools that agents can use, animation, and the remastered world. There are two tracks, renderer (F, R) and game (G). In each, a stage starts when the one before it is proven.
 
-To start: [crates/README.md](crates/README.md) has the commands and the rules for the code. [ADR 0007](docs/adr/0007-dependencies.md): no crates from crates.io, we write what we need or fork it after reading and optimising it. C or C++ only where Rust has no equal: DirectStorage, AMD's FSR SDK, FFmpeg's Bink decoder.
+To start: [crates/README.md](crates/README.md) has the commands and the rules for the code. [ADR 0007](docs/adr/0007-dependencies.md): no crates from crates.io, we write what we need or fork it after reading and optimising it. C or C++ only where Rust has no equal: DirectStorage, AMD's FSR SDK.
 
 **Foundation**
 
 - [x] Automatic checks on GitHub for every push: format, lints, build and every Rust test that needs no game files. Graphics tests use the software adapter there.
 - [x] No crates from crates.io (ADR 0007). A test in `xtask` fails when one appears. The one fork, Microsoft's `windows`, is cut down to the calls we use and checked against Microsoft's headers (`forks/windows/NOTES.md` says how to add a call).
-- [ ] F1, device layer (`crates/ke-gpu`). Written and tested: device, queues, memory, bindless heaps, uploads, HLSL build, pipeline cache on disk, swap chain. Left: open a window on the graphics card, clear and present; Agility SDK files beside the program; GPU upload heap checked on the card.
-  - when the card fails or a driver resets: a clear message and a log with the driver's reason and the last work it did (DRED), never a black screen. The error is already detected. Add DirectX dump files where the driver has them
+- [x] F1, device layer (`crates/ke-gpu`, `crates/ke-platform`): proven on the software adapter and on the RX 9070 XT (steady 180 Hz at 2560x1440, about 10 ms from input to display). A lost device or a panic ends in a message and a report with the driver's reason, the last work of the card and the log.
+  - to look at once: variable refresh rate seems to be off in this monitor or driver; with it on, `--full-screen --cap 100 --frames 500` must log a refresh every 10 ms
+  - a dump file of Direct3D appears only after a real GPU timeout; none has happened yet
 - [ ] F2: job system, render graph with resource aliasing and enhanced barriers, command lists recorded on many threads, async compute.
   - `ke-reflect`: one description of every type, used by saves, replays, console, inspector, editor and file checks
   - `ke`, the command line and MCP server that let an agent drive the engine: describe, pictures without a window, picture comparison, timings, change and undo. Every later feature adds its commands
   - profiler with CPU and GPU time per pass, and debug views of every buffer the graph holds
   - shader hot reload in development builds: an edited shader shows in the running game
-  - frame delivery: frame cap, even pacing, AMD Anti-Lag 2 where the driver has it. The swap chain already supports variable refresh rate
-  - video memory budget: read what Windows grants, count every allocation against it, give memory back before it runs out
   - drawing size separate from display size in every pass, for dynamic resolution and FSR
 - [ ] F3: GPU scene, meshlets and mesh shaders, GPU skinning, interface drawing, Classic frame. Needs the file formats of G1. Then the OpenGL renderer and the Linux builds go.
   - game logic in fixed steps of 1/60 s, the step the C++ tests use; the renderer blends the last two snapshots, so play is the same at any frame rate
@@ -64,7 +63,7 @@ To start: [crates/README.md](crates/README.md) has the commands and the rules fo
 
 - [x] G1: file formats and resource search order of both games. Every reader is also fed damaged and cut-off files, so that a broken mod can't crash the game. All 146,000 resources of both installs read; archives, 2DA and GFF files and the original's K1 saves are written back byte for byte. Not tried: an install in another language than English, and saves of K2.
 - [x] G2: script virtual machine and action tables, separate from the game world. Every script of both games runs as on the C++ engine.
-- [ ] G3: rules, character sheets, items.
+- [ ] G3: rules, character sheets, items (`crates/ke-rules`). Written for both games and compared with every creature and item template; being finished.
 - [ ] G4: areas, objects, pathfinding, actions, dialogue, combat, party, saves. All state in one `World`, objects by id.
   - developer console: go to any area, set a quest state, give an item, change the party
   - object inspector: click anything to see its state, action queue, effects and variables
