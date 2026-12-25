@@ -4,6 +4,7 @@ mod common;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
 use std::{env, fs, io};
 
@@ -11,12 +12,14 @@ use common::saved::{module_files, new_module, read, save_files, saves};
 use common::{Play, resref};
 use ke_formats::gff::{Gff, Struct, Value};
 use ke_formats::{Archive, ArchiveWriter, Game, Install, ResId, ResType, RimLayout, made_up};
+use ke_game::area::Destination;
 use ke_game::movement::Order;
 use ke_game::object::Object;
 use ke_game::save::{Export, Header, OriginalSave};
 use ke_game::task::Task;
-use ke_game::{Content, Output, World, journal, view};
+use ke_game::{Content, Output, World, journal, module, view};
 use ke_math::Vec3;
+use ke_rules::testing::sheet;
 
 /// The files of a save by their names.
 type Files = BTreeMap<&'static str, Vec<u8>>;
@@ -24,7 +27,10 @@ type Files = BTreeMap<&'static str, Vec<u8>>;
 /// Writes a world. `source` is the save that it comes from.
 fn write(world: &World, content: &Content, install: &Install, source: Option<&OriginalSave>) -> Files {
     let header = Header::of(world, content, "a name");
-    let export = Export { world, content, install, source, header: &header, picture: &[], date: [0, 0] };
+    // A black picture of 256 by 256 pixels.
+    let mut picture = vec![0; 18 + 256 * 256 * 3];
+    [picture[2], picture[13], picture[15], picture[16]] = [2, 1, 1, 24];
+    let export = Export { world, content, install, source, header: &header, picture: &picture, date: [126, 1] };
     export.files().expect("the files of a save")
 }
 /// The fields in which structs differ, by their labels: how often, and the first time.
@@ -294,6 +300,54 @@ fn what_has_happened_since_is_in_the_save() {
     for file in from_the_mod {
         assert_eq!(file.i32("OF_A_MOD"), Some(5), "{:?}", file.fields.first());
     }
+}
+
+/// Writes a save to a folder and lets the project's checker of original saves look at it (tools/resources/kotor_save.py).
+fn check_with_tool(folder: &str, files: &Files) {
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(folder);
+    fs::create_dir_all(&folder).expect("the folder can be written");
+    for (name, bytes) in files {
+        fs::write(folder.join(name), bytes).expect("the folder can be written");
+    }
+    let tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/resources/kotor_save.py");
+    let run = Command::new("python").arg(tool).args(["validate", "--redact"]).arg(&folder).output();
+    let run = run.expect("Python is there");
+    let said = String::from_utf8_lossy(&run.stdout);
+    println!("{}: {said}", folder.display());
+    assert!(run.status.success(), "{said}{}", String::from_utf8_lossy(&run.stderr));
+}
+
+/// A campaign that has seen two modules, which the original's files don't stand behind.
+fn check_campaign(install: &Install, [first, second]: [&str; 2]) {
+    let content = common::load(install, first);
+    let mut play = Play { world: common::begin(&content, first), content, output: Output::default() };
+    let player = play.world.party.player;
+    let player = play.world.objects.get_mut(player).and_then(Object::creature_mut).expect("a creature");
+    player.sheet = sheet(0, 5);
+    (0..300).for_each(|_| drop(play.step()));
+    play.content = common::load(install, second);
+    let way = Destination::entry(resref(second));
+    module::open(&mut play.world, &play.content, &way).expect("the module opens");
+    (0..300).for_each(|_| drop(play.step()));
+    let files = write(&play.world, &play.content, install, None);
+    check_with_tool(&format!("000002 - {second}"), &files);
+    let save = read(&files).expect("a whole save");
+    let again = save.world(&play.content).expect("a whole world");
+    assert_eq!(again.visits.modules.len(), 1);
+    let count = |world: &World| world.objects.placed().len();
+    assert!(count(&again).abs_diff(count(&play.world)) < 2, "{} {}", count(&again), count(&play.world));
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL and Python"]
+fn the_checker_accepts_a_campaign_of_the_first_game() {
+    check_campaign(&common::install("KOTOR_INSTALL"), ["end_m01aa", "tar_m02ac"]);
+}
+
+#[test]
+#[ignore = "needs KOTOR2_INSTALL and Python"]
+fn the_checker_accepts_a_campaign_of_the_second_game() {
+    check_campaign(&common::install("KOTOR2_INSTALL"), ["101per", "102per"]);
 }
 
 /// Every save of the original is written again right after it was read. Whatever isn't the same then is a gap.
