@@ -2,15 +2,17 @@
 
 use ke_formats::gff::Gender;
 use ke_frame::{
-    ChoiceView, ContainerView, Fit, GoodsView, HandView, ItemView, ObjectId, PlaceView, PropertyView, StoreView,
-    VisitView, WorkbenchView,
+    ActionView, ChoiceView, ContainerView, Fit, GoodsView, HandView, Hindrance, ItemView, ObjectId, PlaceView,
+    PlayerAction, PropertyView, StoreView, VisitView, Words, WorkbenchView,
 };
 use ke_rules::{Creature, Equipment, Hand, Race, Slot, Station, Wearer, Wield};
 
 use super::inventory::{carried, item};
 use super::screen::Screen;
-use super::{Item, Property, base, bench, craft, store, task, usage, wear};
+use super::usage::Use;
+use super::{Property, base, bench, craft, store, task, usage, wear};
 use crate::content::Content;
+use crate::messages::{self, words};
 use crate::object::{Object, by_rules, by_rules_wearing};
 use crate::world::World;
 
@@ -46,7 +48,7 @@ pub(crate) fn pack(world: &World, content: &Content) -> Vec<ItemView> {
 /// An item. What it says about its use is meant for the leader.
 pub(crate) fn view(world: &World, content: &Content, id: ObjectId) -> Option<ItemView> {
     let leader = world.party.leader();
-    let is_usable = usage::is_usable(world, content, leader, id, usage::Use::Any);
+    let is_usable = usage::is_usable(world, content, leader, id, Use::Any);
     let refusal = usage::refusal(world, content, leader, id, is_usable);
     Some(ItemView { object: id, is_usable, refusal, ..look(content, world.objects.get(id)?)? })
 }
@@ -66,7 +68,11 @@ pub(super) fn look(content: &Content, object: &Object) -> Option<ItemView> {
         base: part.base.0,
         count: part.count.max(0) as u32,
         charges: part.charges,
-        uses: part.active().filter(|property| property.what.name == Property::POWER).map(|it| uses(part, it)).collect(),
+        uses: part
+            .active()
+            .filter(|property| property.what.name == Property::POWER)
+            .map(|it| usage::uses(part, it))
+            .collect(),
         properties: part.active().map(property).collect(),
         is_new: part.is_new,
         is_plot: object.plot,
@@ -74,23 +80,6 @@ pub(super) fn look(content: &Content, object: &Object) -> Option<ItemView> {
         is_usable: false,
         refusal: None,
     })
-}
-
-/// How often a power of an item can be used now, and at most. 0 at most means that it never runs out (K1 0x00555a60,
-/// 0x0055a510).
-fn uses(item: &Item, property: &Property) -> [u16; 2] {
-    let (now, full) = (u16::from(item.charges), u16::from(item.max_charges));
-    let [left, most] = match property.what.cost_value {
-        // These take 5, 4 and 3 charges each time.
-        cost @ 2..=4 => [now / (7 - cost), full / (7 - cost)],
-        // This takes 2, but the original says how often it could be used if it took 1.
-        5 => [now / 2, full],
-        6 => [now, full],
-        cost @ 8..=12 => [property.left_today.unwrap_or(0).into(), cost - 7],
-        14..=18 => [1, 1],
-        _ => [0, 0],
-    };
-    [if property.ready { left } else { 0 }, most]
 }
 
 /// Something that an item does, for the screen to put into words.
@@ -103,6 +92,55 @@ pub(super) fn property(property: &Property) -> PropertyView {
         parameter_table: property.parameter_table,
         parameter: property.what.param1_value,
     }
+}
+
+/// What the leader can use without a target, for one of the slots of the display. What he wears on his arms and his belt
+/// comes first (K1 0x006197d0, 0x006193a0).
+pub(crate) fn uses(world: &World, content: &Content, for_: Use) -> Vec<ActionView> {
+    /// The word that says that something is for oneself.
+    const SELF: u32 = 38005;
+    let leader = world.party.leader();
+    let Some(creature) = world.objects.get(leader).and_then(Object::creature) else { return Vec::new() };
+    let places = [Slot::LeftArm, Slot::RightArm, Slot::Belt].into_iter().filter(|_| !world.area.restricted);
+    let worn = places.filter_map(|slot| creature.goods.worn.get(slot));
+    let entry = |id: ObjectId| {
+        if !usage::is_usable(world, content, leader, id, for_) {
+            return None;
+        }
+        let item = item(world, id)?;
+        let is_ready = item.properties.iter().find(|it| it.what.name == Property::POWER).is_none_or(|it| it.ready);
+        let hindrance = if usage::refusal(world, content, leader, id, true).is_some() {
+            Some(Hindrance::FullHealth)
+        } else {
+            (!is_ready).then_some(Hindrance::Unnamed)
+        };
+        let view = action(world, content, id)?;
+        let name =
+            format!("{} ({})", messages::name(world, content, world.objects.get(id)?), words(world, content, SELF));
+        Some(ActionView { name: Words::Own(name), hindrance, ..view })
+    };
+    worn.chain(world.supplies.items.items().iter().copied()).filter_map(entry).collect()
+}
+
+/// The grenades that the leader can throw (K1 0x006198e0, 0x006196a0).
+pub fn grenades(world: &World, content: &Content) -> Vec<ActionView> {
+    const GRENADE: u8 = 6;
+    let is_grenade =
+        |id: &ObjectId| item(world, *id).and_then(|it| base(content, it)).is_some_and(|it| it.item_type == GRENADE);
+    let items = world.supplies.items.items().iter().copied().filter(|_| !world.area.restricted);
+    items.filter(is_grenade).filter_map(|id| action(world, content, id)).collect()
+}
+
+/// The entry for an item in the slots of the display.
+pub fn action(world: &World, content: &Content, id: ObjectId) -> Option<ActionView> {
+    let (object, item) = (world.objects.get(id)?, item(world, id)?);
+    Some(ActionView {
+        action: PlayerAction::Item(id),
+        name: content.phrase(&object.name, Gender::Male),
+        icon: base(content, item)?.icon(item.model).unwrap_or_default(),
+        count: item.count.max(0) as u32,
+        hindrance: None,
+    })
 }
 
 /// What somebody wears, by the places of the page for equipment, and what else could go there (K1 0x006b9470, 0x006b8eb0).

@@ -4,7 +4,8 @@ use ke_frame::ObjectId;
 use ke_rules::{Creature, Dice, Equipment, Grip, Hand, Hit, Slot, Strike, Weighting};
 
 use super::inventory::{Stow, carried, item, stow};
-use super::{base, task, wear};
+use super::task::{self, When};
+use super::{base, wear};
 use crate::content::Content;
 use crate::object::{by_rules, by_rules_wearing};
 use crate::world::World;
@@ -133,7 +134,7 @@ pub(super) fn take_melee_weapon(world: &mut World, content: &Content, who: Objec
         }
     }
     if let Some((_, best)) = best {
-        task::put_on(world, content, who, best, slot);
+        task::put_on(world, content, who, best, slot, When::InRound);
     }
 }
 
@@ -161,7 +162,7 @@ pub(super) fn take_gun(world: &mut World, content: &Content, who: ObjectId, targ
         put_away(world, content, who, Slot::LeftWeapon);
     }
     let Some((_, best)) = best.filter(|(_, best)| Some(*best) != held) else { return false };
-    task::put_on(world, content, who, best, Slot::RightWeapon);
+    task::put_on(world, content, who, best, Slot::RightWeapon, When::InRound);
     true
 }
 
@@ -185,7 +186,7 @@ pub(super) fn put_on_armor(world: &mut World, content: &Content, who: ObjectId) 
         }
     }
     if let (_, Some(best)) = best {
-        task::put_on(world, content, who, best, Slot::Body);
+        task::put_on(world, content, who, best, Slot::Body, When::InRound);
     }
 }
 

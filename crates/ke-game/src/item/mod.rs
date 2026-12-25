@@ -42,6 +42,9 @@ pub use signal::{Disturbance, News, Signal};
 pub use store::Store;
 pub use task::Order;
 pub(crate) use task::work;
+pub use usage::{Usage, order_use};
+pub(crate) use usage::{Use, command_use, has_used};
+pub use view::{action, grenades};
 pub(crate) use wear::restore;
 pub use wear::{Look, Worn};
 
@@ -367,6 +370,8 @@ pub struct Goods {
     pub body_bag: u8,
     /// Whether it puts on plain clothes when it joins the party, because it can't wear the armor of its template.
     pub needs_clothes: bool,
+    /// Until when it can't use another item from the inventory, because it did so in a fight.
+    pub rests_until: Option<Time>,
     /// Whether something that it has worn gives points back. It stays so, for looking after them costs little.
     pub restores: bool,
     /// How the item on its body looks. A dead body still shows it when the item is gone (K1 0x0060e010).

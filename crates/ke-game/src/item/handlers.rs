@@ -10,7 +10,7 @@ use ke_rules::{Hand, Slot};
 use ke_script::{Action, Event, Location, Text};
 
 use super::inventory::{carried, carried_mut, hand_over, item, item_mut, make, make_credits, most_in_stack};
-use super::task::{self, Order};
+use super::task::{self, Order, When};
 use super::{
     Coin, Craft, Item, News, Screen, Workbench, base, choice, cost, kind, purse, purse_mut, screen, store, wear,
 };
@@ -29,7 +29,7 @@ pub(crate) fn register(table: &mut Table) {
     table.add(Action::CreateItemOnObject, create_item_on_object);
     table.add(Action::ActionEquipItem, action_equip_item);
     table.add(Action::ActionUnequipItem, |ctx: &mut Ctx<'_>, item: ObjectId, _: bool| {
-        task::take_off(ctx.world, ctx.content, ctx.caller(), item);
+        task::take_off(ctx.world, ctx.content, ctx.caller(), item, When::InRound);
     });
     table.add(Action::ActionPickUpItem, |ctx: &mut Ctx<'_>, item: ObjectId| {
         add(ctx, item, Order::PickUp { item, has_stooped: false });
@@ -236,7 +236,7 @@ fn action_equip_item(ctx: &mut Ctx<'_>, item: ObjectId, slot: i32, _instant: boo
     if of(ctx, item).is_some()
         && let Some(slot) = Slot::from_number(slot).filter(|slot| *slot as i32 <= last)
     {
-        task::put_on(ctx.world, ctx.content, ctx.caller(), item, slot);
+        task::put_on(ctx.world, ctx.content, ctx.caller(), item, slot, When::InRound);
     }
 }
 

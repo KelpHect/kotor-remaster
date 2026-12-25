@@ -9,10 +9,10 @@ use ke_formats::{Game, ResType};
 use ke_frame::{ItemCommand, ObjectId};
 use ke_game::ai::Senses;
 use ke_game::faction::Factions;
-use ke_game::object::{Hook, by_rules};
+use ke_game::object::{Hook, Object, by_rules};
 use ke_game::{item, view};
-use ke_rules::Ability;
 use ke_rules::testing::table;
+use ke_rules::{Ability, Slot};
 use ke_script::Action;
 
 const HEAD: i32 = 0;
@@ -159,6 +159,24 @@ fn what_is_worn_works() {
 }
 
 #[test]
+fn some_clothes_let_their_wearer_look_like_another() {
+    let mut play = Play::with_rules(Game::K1);
+    play.add_people();
+    play.uti("robe", ROBE, &[("PropertiesList", Value::List(vec![property(59, 2, 0, 0)]))]);
+    let soldier = play.fighter("soldier", 0.0);
+    let robe = play.give(soldier, "robe", 1);
+    let looks = |play: &Play| {
+        let soldier = play.world.objects.get(soldier).and_then(Object::creature).expect("he is there");
+        (soldier.appearance, soldier.own_appearance)
+    };
+    play.put_on(soldier, robe, BODY);
+    assert_eq!(looks(&play), (2, Some(0)));
+    let undress = Code::new().int(0).with_call(play.the(robe)).call(Action::ActionUnequipItem);
+    choose(&mut play, soldier, undress);
+    assert_eq!(looks(&play), (0, None));
+}
+
+#[test]
 fn hit_points_move_along_with_what_is_worn() {
     let mut play = Play::with_rules(Game::K1);
     // Four more points of constitution are two more hit points for each level.
@@ -215,6 +233,23 @@ fn nobody_changes_his_armor_in_a_fight() {
     let view = view(&play.world, &play.content, &play.output);
     let place = view.menu.people[0].places.iter().find(|place| place.slot == 1).expect("the body");
     assert_eq!(place.refusal, Some(1506));
+
+    // Whoever is attacked takes another weapon in one of his rounds, and that keeps him busy.
+    let back = Code::new().int(0).with_call(play.the(soldier)).call(Action::ActionAttack);
+    play.printed(hero, back);
+    (0..60).for_each(|_| drop(play.step()));
+    let knife = play.give(soldier, "knife", 1);
+    let order = Code::new().int(0).int(RIGHT).with_call(play.the(knife)).call(Action::ActionEquipItem);
+    play.printed(soldier, order);
+    let mut state = || {
+        play.step();
+        let creature = play.world.objects.get(soldier).and_then(Object::creature).expect("he is there");
+        (creature.goods.worn.get(Slot::RightWeapon) == Some(knife), creature.combat.round.is_held())
+    };
+    let waits = (0..400).take_while(|_| !state().0).count();
+    assert!((10..200).contains(&waits), "{waits} steps until the round is over");
+    let busy = (0..400).take_while(|_| state().1).count();
+    assert!((175..185).contains(&busy), "a second and a half for the knife, and the same for a blow with it: {busy}");
 }
 
 #[test]

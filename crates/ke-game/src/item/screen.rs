@@ -7,8 +7,8 @@ use ke_rules::{Slot, Station};
 
 use super::craft::{self, Craft};
 use super::inventory::{carried, item_mut};
-use super::task::{self, Order};
-use super::{bench, loot, store, wear};
+use super::task::{self, Order, When};
+use super::{bench, loot, store, usage, wear};
 use crate::area;
 use crate::combat::{self, Assault};
 use crate::content::Content;
@@ -174,7 +174,7 @@ pub(crate) fn obey(ctx: &mut Ctx<'_>, command: &ItemCommand) {
             put_on(ctx, creature, item, slot);
         }
         (ItemCommand::TakeOff { creature, item }, _) if world.party.contains(creature) => {
-            first(ctx, creature, |world, content| task::take_off(world, content, creature, item));
+            first(ctx, creature, |world, content| task::take_off(world, content, creature, item, When::AtOnce));
         }
         (ItemCommand::Take(item), Some(Screen::Container(container))) => {
             loot::take(ctx.world, ctx.content, container, leader, item);
@@ -202,6 +202,7 @@ pub(crate) fn obey(ctx: &mut Ctx<'_>, command: &ItemCommand) {
         }
         (ItemCommand::Close, Some(Screen::Container(container))) => close(ctx, container, leader),
         (ItemCommand::Close, Some(_)) => hide(ctx.world),
+        (ItemCommand::Use(item), _) => usage::use_now(ctx, item),
         (ItemCommand::See(item), _) => {
             if let Some(item) = item_mut(ctx.world, item) {
                 item.is_new = false;
@@ -220,7 +221,7 @@ fn put_on(ctx: &mut Ctx<'_>, creature: ObjectId, item: ObjectId, slot: Option<u8
         None => Slot::ALL.into_iter().find(fits),
     };
     if let Some(slot) = slot {
-        first(ctx, creature, |world, content| task::put_on(world, content, creature, item, slot));
+        first(ctx, creature, |world, content| task::put_on(world, content, creature, item, slot, When::AtOnce));
     }
 }
 

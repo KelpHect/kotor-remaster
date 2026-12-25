@@ -12,14 +12,20 @@ use crate::world::World;
 
 pub(crate) fn register(table: &mut Table) {
     table.add(Action::DuplicateHeadAppearance, duplicate_head);
-    // Nothing happens to somebody in a disguise (K2 0x00585120).
     table.k2(Action::ChangeObjectAppearance, |ctx: &mut Ctx<'_>, id: ObjectId, appearance: i32| {
-        let creature = ctx.world.objects.get(id).and_then(Object::creature);
-        if creature.is_some_and(|creature| creature.own_appearance.is_none()) {
-            take_body(ctx.world, ctx.content, id, appearance);
-            make_room(ctx.world, ctx.content, id);
-        }
+        change_body(ctx.world, ctx.content, id, appearance);
     });
+}
+
+/// Gives a creature another body for good. Nothing happens to somebody in a disguise (K2 0x00585120).
+pub(crate) fn change_body(world: &mut World, content: &Content, id: ObjectId, appearance: i32) {
+    let creature = world.objects.get(id).and_then(Object::creature);
+    if creature.is_some_and(|creature| creature.own_appearance.is_none()) {
+        take_body(world, content, id, appearance);
+        if world.objects.placed().contains(&id) {
+            make_room(world, content, id);
+        }
+    }
 }
 
 /// Lets a creature look like another, and be as large and as fast (K1 0x004ee010). Loading a game brings its disguises

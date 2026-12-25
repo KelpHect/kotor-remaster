@@ -264,7 +264,7 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {
                 Progress::Over
             }
             Task::Animate(own) => animation::work(ctx, id, own, begun),
-            Task::Item(order) => item::work(ctx, id, order),
+            Task::Item(order) => item::work(ctx, id, order, begun),
             Task::Walk(walk) => movement::work(ctx, id, walk, begun),
             Task::FaceObject(object) => {
                 movement::face(ctx.world, id, *object);

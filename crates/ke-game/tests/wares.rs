@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use common::{Code, Play, begin, install, load, resref};
 use ke_formats::{Install, ResId, ResRef, ResType};
-use ke_frame::{ItemCommand, ObjectId, VisitView};
+use ke_frame::{Command, ItemCommand, ObjectId, PlayerAction, VisitView};
 use ke_game::item::{self, Screen, Workbench, store};
 use ke_game::object::{Object, ObjectType};
 use ke_game::{Output, view};
@@ -174,6 +174,38 @@ fn the_party_trades_on_taris() {
     play.command(ItemCommand::Close);
     assert_eq!(play.world.supplies.items.items().len(), count);
     check_items(&play, "tar_m02ac");
+}
+
+/// Uses real items with their real scripts: medicine on oneself, and a grenade on somebody some way off.
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn medicine_heals_and_a_grenade_explodes() {
+    let mut play = visit(&install("KOTOR_INSTALL"), "tar_m02ac");
+    steps(&mut play, 60);
+    let player = play.world.party.player;
+    let give = |play: &mut Play, template: &str| {
+        let code = Code::new().int(2).object(0).string(template).call(Action::CreateItemOnObject);
+        play.script("giving", code.end());
+        play.run("giving", player);
+        item::find_template(&play.world, player, resref(template)).expect("the player has it")
+    };
+    let medpac = give(&mut play, "g_i_medeqpmnt01");
+    play.object(player).creature_mut().expect("a creature").sheet = common::goods::fighter();
+    (play.object(player).hit_points, play.object(player).max_hit_points) = (1, 30);
+    play.command(ItemCommand::Use(medpac));
+    steps(&mut play, 2);
+    assert!(play.object(player).hit_points > 1 && play.output.failed.is_empty(), "{:?}", play.output.failed);
+    assert_eq!(item::count_of(&play.world, player, resref("g_i_medeqpmnt01")), 1);
+
+    let grenade = give(&mut play, "g_w_fraggren01");
+    let from = play.object(player).position();
+    let victims = play.world.objects.of_type(ObjectType::Creature).filter(|victim| victim.id() != player);
+    let victim = victims.min_by(|a, b| a.position().distance(from).total_cmp(&b.position().distance(from)));
+    let victim = victim.expect("somebody is there").id();
+    play.step_with(vec![Command::Act { action: PlayerAction::Item(grenade), target: victim }]);
+    let explodes = |play: &mut Play| play.step().iter().any(|(script, _)| script == "k_sup_grenade");
+    assert!((0..1200).any(|_| explodes(&mut play)));
+    assert_eq!(item::count_of(&play.world, player, resref("g_w_fraggren01")), 1);
 }
 
 #[test]

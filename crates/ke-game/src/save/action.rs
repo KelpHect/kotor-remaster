@@ -12,7 +12,7 @@ use super::numbers::{Numbers, change_script};
 use crate::animation::{self, Animation};
 use crate::content::Content;
 use crate::dialogue::{self, Start, Volume};
-use crate::item::Order;
+use crate::item::{Order, Usage};
 use crate::movement::{self, Gait, Line, Target, Walk};
 use crate::object::handling::{self, Deed};
 use crate::power::{self, Cast, Casting, Means, Stage};
@@ -68,6 +68,7 @@ mod number {
     /// The same as `CHECK_FLIGHT`, for a place.
     pub(super) const CHECK_FLIGHT_FROM_PLACE: u32 = 44;
     pub(super) const WANDER: u32 = 45;
+    pub(super) const USE_ITEM: u32 = 46;
     pub(super) const JUMP_TO_OBJECT: u32 = 48;
     pub(super) const FACE_PLACE: u32 = 49;
     pub(super) const FOLLOW_LEADER: u32 = 61;
@@ -242,6 +243,11 @@ impl Entry {
                 }
                 Order::Take { item, from } => (number::TAKE, vec![Object(item), Object(from), Int(1)]),
                 Order::SwitchWeapons => (number::SWITCH_WEAPONS, vec![]),
+                Order::Use(Usage { item, property, target, place, .. }) => {
+                    let place = place.to_array().map(Float);
+                    let what = [Object(item), Int(property as i32), Int(0), Object(target)];
+                    (number::USE_ITEM, what.into_iter().chain(place).collect())
+                }
             },
         };
         Some(Self { id, parameters })
@@ -319,6 +325,9 @@ impl Entry {
                 Task::Item(Order::Give { item: object(0)?, to: object(1)?, count })
             }
             number::TAKE => Task::Item(Order::Take { item: object(0)?, from: object(1)? }),
+            number::USE_ITEM => {
+                Task::Item(Order::Use(Usage::new(object(0)?, u32::try_from(int(1)?).ok()?, object(3)?, place(4)?)))
+            }
             number::SPEAK => {
                 let volume = VOLUMES.iter().find(|(number, _)| Some(*number) == int(1))?.1;
                 Task::Dialogue(dialogue::Order::Say(ke_script::Text::new(text(0)?), volume))
@@ -492,6 +501,7 @@ mod tests {
             Task::Item(Order::Give { item: thing, to: somebody, count: Some(3) }),
             Task::Item(Order::Take { item: thing, from: somebody }),
             Task::Item(Order::SwitchWeapons),
+            Task::Item(Order::Use(Usage::new(thing, 1, somebody, place))),
             Task::Dialogue(dialogue::Order::Start(talk)),
             Task::Dialogue(dialogue::Order::Resume),
             Task::Dialogue(dialogue::Order::Bark(1234)),

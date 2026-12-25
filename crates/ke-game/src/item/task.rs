@@ -6,9 +6,11 @@ use ke_reflect::Reflect;
 use ke_rules::Slot;
 
 use super::inventory::{self, item, split};
+use super::usage::{self, Usage};
 use super::{Coin, base, choice, kind, purse_mut, wear};
 use crate::animation::{self, Animation};
 use crate::area::{self, Arrival};
+use crate::clock::Time;
 use crate::combat;
 use crate::content::Content;
 use crate::messages::tell;
@@ -70,6 +72,8 @@ pub enum Order {
     },
     /// K2: change the weapons for those of the second set.
     SwitchWeapons,
+    /// Use a power of it.
+    Use(Usage),
 }
 
 impl Order {
@@ -93,34 +97,55 @@ pub(super) fn is_fighting(world: &World, who: ObjectId) -> bool {
     combat::state(&world.objects, who).and_then(|state| state.alert).is_some_and(|alert| alert.is_involved)
 }
 
+/// When somebody who fights puts something on or takes it off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum When {
+    /// In his next round, of which it takes a part.
+    InRound,
+    /// As soon as he has done his other tasks. The player does that on a page, while the time stands still.
+    AtOnce,
+}
+
+fn dress(world: &mut World, who: ObjectId, when: When, is_old: impl Fn(&Task) -> bool, order: Order) {
+    if when == When::InRound && is_fighting(world, who) {
+        combat::enlist_first(world, who, is_old, Task::Item(order));
+    } else if let Some(object) = world.objects.get_mut(who) {
+        object.tasks.replace_or_push(is_old, Task::Item(order));
+    }
+}
+
 /// Lets a creature put on an item when its turn for that comes (K1 0x004f0420). Another order for the same item or place is
 /// forgotten.
-pub(super) fn put_on(world: &mut World, content: &Content, who: ObjectId, item: ObjectId, slot: Slot) {
+pub(super) fn put_on(world: &mut World, content: &Content, who: ObjectId, item: ObjectId, slot: Slot, when: When) {
     if slot == Slot::Body && is_fighting(world, who) {
         return tell(world, content, who, NO_ARMOR_ON, &[]);
     }
-    let Some(object) = world.objects.get_mut(who).filter(|object| object.commandable) else { return };
+    let Some(object) = world.objects.get(who).filter(|object| object.commandable) else { return };
     let is_worn = object.creature().is_none_or(|creature| creature.goods.worn.slot_of(item).is_some());
     if is_worn && matches!(slot, Slot::Head | Slot::Body | Slot::RightWeapon | Slot::LeftWeapon) {
         return;
     }
     let is_old = |task: &Task| matches!(task, Task::Item(Order::PutOn { item: old, slot: place }) if *place == slot || *old == item);
-    object.tasks.replace_or_push(is_old, Task::Item(Order::PutOn { item, slot }));
+    dress(world, who, when, is_old, Order::PutOn { item, slot });
 }
 
 /// Lets a creature take off an item when its turn for that comes (K1 0x004f06d0).
-pub(super) fn take_off(world: &mut World, content: &Content, who: ObjectId, item: ObjectId) {
+pub(super) fn take_off(world: &mut World, content: &Content, who: ObjectId, item: ObjectId, when: When) {
     let worn = world.objects.get(who).and_then(Object::creature).map(|creature| &creature.goods.worn);
     if worn.is_some_and(|worn| worn.get(Slot::Body) == Some(item)) && is_fighting(world, who) {
         return tell(world, content, who, NO_ARMOR_OFF, &[]);
     }
-    let Some(object) = world.objects.get_mut(who).filter(|object| object.commandable) else { return };
-    let is_old = |task: &Task| matches!(task, Task::Item(Order::TakeOff { item: old }) if *old == item);
-    object.tasks.replace_or_push(is_old, Task::Item(Order::TakeOff { item }));
+    if world.objects.get(who).is_some_and(|object| object.commandable) {
+        let is_old = |task: &Task| matches!(task, Task::Item(Order::TakeOff { item: old }) if *old == item);
+        dress(world, who, when, is_old, Order::TakeOff { item });
+    }
 }
 
-/// Works on an order.
-pub(crate) fn work(ctx: &mut Ctx<'_>, who: ObjectId, order: &Order) -> Progress {
+/// Works on an order, which was at the front of the tasks first at `begun`.
+pub(crate) fn work(ctx: &mut Ctx<'_>, who: ObjectId, order: &mut Order, begun: Time) -> Progress {
+    if let Order::Use(usage) = order {
+        return usage::work(ctx, who, usage, begun);
+    }
     if !can_reach(ctx, who, order) {
         return Progress::Over;
     }
@@ -155,6 +180,7 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, who: ObjectId, order: &Order) -> Progress 
             }
         }
         Order::SwitchWeapons => choice::switch_weapons(world, content, who),
+        Order::Use(_) => {}
     }
     Progress::Over
 }

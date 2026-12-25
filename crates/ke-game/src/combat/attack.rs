@@ -13,6 +13,7 @@ use super::{
 use crate::animation::{self, Animation};
 use crate::content::Content;
 use crate::faction::{FRIEND, reputation};
+use crate::item;
 use crate::movement::{self, Gait, Walk};
 use crate::object::{Object, Solid, by_rules};
 use crate::script::Ctx;
@@ -99,6 +100,9 @@ pub(super) fn begin_list(game: Game, object: &mut Object) {
     }
 }
 
+/// How long it takes in a fight to put something on or take it off, in milliseconds (K1 0x004d3c30).
+pub(super) const DRESSING: i32 = 1500;
+
 /// Takes the next entry of the list when the round before is over (K1 0x005b6210).
 pub(super) fn take_entry(ctx: &mut Ctx<'_>, id: ObjectId) -> Progress {
     let Some(state) = state_mut(&mut ctx.world.objects, id) else { return Progress::Over };
@@ -111,6 +115,10 @@ pub(super) fn take_entry(ctx: &mut Ctx<'_>, id: ObjectId) -> Progress {
     let Some(task) = state.list.pop_front() else { return Progress::Over };
     let goes = match &task {
         Task::Combat(Order::Attack(assault)) => set_out(ctx, id, assault.target),
+        Task::Item(item::Order::PutOn { .. } | item::Order::TakeOff { .. }) => {
+            state.round.hold(id, DRESSING);
+            true
+        }
         _ => true,
     };
     if goes && let Some(object) = ctx.world.objects.get_mut(id) {
@@ -332,6 +340,25 @@ pub fn begin_deed(
         state.round.shorten(millis);
     }
     true
+}
+
+/// Lets a creature use an item in a round of its own, in which it is busy for `millis`. A round that runs goes on as it is,
+/// and whoever it fights with doesn't wait for it (K1 0x0050f170).
+pub(crate) fn begin_use(ctx: &mut Ctx<'_>, id: ObjectId, target: ObjectId, millis: i32, is_thrown: bool) {
+    if state(&ctx.world.objects, id).is_none_or(|state| state.round.is_running()) {
+        return;
+    }
+    let role = match is_thrown {
+        true => Some(Role::First),
+        false => is_engaged(ctx.world, id, target).then(|| role(ctx.world, id, target)),
+    };
+    let purpose = Purpose::Deed { is_silent: false };
+    begin_round(ctx, id, target, role, purpose);
+    if let Some(state) = state_mut(&mut ctx.world.objects, id) {
+        state.deed = Deed { kind: Some(DeedKind::Power), power: Some(PowerId(0)), ..state.deed };
+        state.round.hold(id, millis);
+        state.round.shorten(millis);
+    }
 }
 
 /// Whether two take turns: the other one has nobody else to fight (K1 0x004d2c30).

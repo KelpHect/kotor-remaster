@@ -38,8 +38,8 @@ use ke_rules::{FeatId, PowerId};
 
 pub use alert::{Alert, hates, stand_down};
 pub(crate) use alert::{alarm, announce};
-pub(crate) use attack::range;
 pub use attack::{Assault, Scripted, begin_deed, order_attack, use_feat};
+pub(crate) use attack::{begin_use, range};
 pub use blow::{Blow, Outcome, Swing};
 pub(crate) use forfeit::put_on;
 pub use forfeit::{Forbidden, Terms};
@@ -257,6 +257,19 @@ pub fn enlist(ctx: &mut Ctx<'_>, id: ObjectId, task: Task) {
     let Some(creature) = object.creature_mut() else { return };
     creature.combat.add(task);
     attack::begin_list(ctx.content.game(), object);
+}
+
+/// Lets a creature put something on or take it off in a fight, before everything else that it is to do. An order that it
+/// takes the place of is forgotten; otherwise the round gets shorter by the time that it takes (K1 0x004d3c30, 0x004f0310).
+pub(crate) fn enlist_first(world: &mut World, id: ObjectId, is_old: impl Fn(&Task) -> bool, task: Task) {
+    let Some(state) = state_mut(&mut world.objects, id) else { return };
+    match state.list.iter_mut().find(|task| is_old(task)) {
+        Some(old) => *old = task,
+        None => {
+            state.round.shorten(attack::DRESSING);
+            state.list.push_front(task);
+        }
+    }
 }
 
 /// Takes back the blows of a creature that haven't landed (K1 0x004d37e0). Everybody who takes all tasks from it does so.

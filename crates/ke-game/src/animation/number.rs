@@ -264,6 +264,8 @@ animations! {
     PUSHED = 10401;
     /// Lying after a fall by a power.
     THROWN_DOWN = 10402;
+    /// Firing a grenade or a rocket from the wrist. Only K2.
+    FIRE_LAUNCHER = 10417;
     /// Casting a power with the third gesture.
     CAST_WIDE = 11000;
     /// Cutting a door open with a lightsaber. Only K2.

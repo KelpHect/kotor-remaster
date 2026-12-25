@@ -1,6 +1,6 @@
 //! What creatures wear, and what that does to them.
 
-use ke_formats::{Game, TwoDa};
+use ke_formats::Game;
 use ke_frame::ObjectId;
 use ke_reflect::Reflect;
 use ke_rules::{BaseItemId, Effect, Equipment, Grip, Person, Rules, Slot, WearError};
@@ -11,7 +11,7 @@ use super::{Item, Property, base};
 use crate::combat;
 use crate::content::Content;
 use crate::effect;
-use crate::object::{Object, by_rules, by_rules_wearing};
+use crate::object::{Object, by_rules, by_rules_wearing, look};
 use crate::party::stealth;
 use crate::script::Ctx;
 use crate::world::World;
@@ -251,6 +251,14 @@ fn change(world: &mut World, content: &Content, who: ObjectId, id: ObjectId, cha
     }
 }
 
+/// As whom an item disguises its wearer: a row of `appearance.2da`.
+fn disguise(world: &World, id: ObjectId) -> Option<i32> {
+    /// `itempropdef.2da`: a disguise.
+    const DISGUISE: u16 = 59;
+    let mut properties = item(world, id)?.active();
+    properties.find(|property| property.what.name == DISGUISE).map(|property| property.what.subtype.into())
+}
+
 /// The rows of `itempropdef.2da` for items that give back hit points and Force points.
 const RESTORING: [u16; 2] = [35, 54];
 
@@ -311,6 +319,12 @@ pub(super) fn dress(world: &mut World, content: &Content, who: ObjectId, id: Obj
     if let Some(creature) = world.objects.get_mut(who).and_then(|object| object.creature_mut()) {
         creature.goods.restores |= restores;
     }
+    let is_there = world.objects.placed().contains(&who);
+    if let Some(appearance) = disguise(world, id).filter(|_| !world.is_dead(who)) {
+        // It takes the place of the one before (K1 0x004e31d0).
+        look::undisguise(world, content, who);
+        look::disguise(world, content, who, appearance, is_there);
+    }
     if slot == Slot::Body {
         change_body(world, content, who, look);
     }
@@ -329,6 +343,9 @@ pub(super) fn undress(world: &mut World, content: &Content, who: ObjectId, id: O
             creature.goods.show(slot, None);
         }
     });
+    if disguise(world, id).is_some() {
+        look::undisguise(world, content, who);
+    }
     if slot == Slot::Body {
         change_body(world, content, who, None);
     }
@@ -345,27 +362,29 @@ fn change_body(world: &mut World, content: &Content, who: ObjectId, armor: Optio
         return;
     }
     let kind = armor.and_then(|look| content.rules()?.base_item(look.base)).map_or(1, |base| base.body);
-    let Some(object) = world.objects.get_mut(who) else { return };
-    let is_handmaiden = object.tag().as_bytes() == b"handmaiden";
-    let Some(creature) = object.creature_mut() else { return };
-    if is_handmaiden && armor.is_some() {
+    let Some(object) = world.objects.get(who) else { return };
+    let Some(creature) = object.creature() else { return };
+    if armor.is_some() && object.tag().as_bytes() == b"handmaiden" {
         // She has her own rows: for her underwear, by her alignment, and for everything else.
-        creature.appearance = match kind {
+        let row = match kind {
             2 if creature.sheet.alignment.value() > 40 => 454,
             2 => 669,
             _ => 638,
         };
+        look::change_body(world, content, who, row);
         if kind == 2 {
             return;
         }
     }
-    let cell = |table: &TwoDa| {
+    let row = || {
+        let table = content.table("appearance")?;
+        let row = usize::try_from(world.objects.get(who)?.creature()?.appearance).ok()?;
         let letter = char::from(b'a' + kind.clamp(1, 12) - 1);
-        let cell = table.text(usize::try_from(creature.appearance).ok()?, table.column(&format!("model{letter}")))?;
-        cell.strip_prefix('&')?.trim().parse::<i32>().ok()
+        let cell = table.text(row, table.column(&format!("model{letter}")))?;
+        cell.strip_prefix('&')?.trim().parse::<i32>().ok().filter(|row| *row != 0)
     };
-    if let Some(row) = content.table("appearance").and_then(cell).filter(|row| *row != 0) {
-        creature.appearance = row;
+    if let Some(row) = row() {
+        look::change_body(world, content, who, row);
     }
 }
 

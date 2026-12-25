@@ -79,6 +79,12 @@ pub fn view(world: &World, content: &Content, output: &Output) -> InterfaceView 
         playing: PlayingView {
             fight: combat::fight(world, content),
             way_out: trigger::way_out(world, content),
+            actions: [
+                Vec::new(),
+                item::view::uses(world, content, item::Use::Medicine),
+                item::view::uses(world, content, item::Use::Other),
+                item::view::uses(world, content, item::Use::Mine),
+            ],
             ..party::playing(world, content)
         },
         creation: creation::view(world, content).map(Arc::new),
@@ -91,6 +97,7 @@ fn menu(world: &World, content: &Content) -> MenuView {
         is_home: party::people::is_home(world, content),
         hero: messages::hero(world, content),
         credits: world.supplies.purse.credits,
+        has_used_item: item::has_used(world, world.party.leader()),
         quests: world.journal.open.view(content),
         ended_quests: world.journal.ended.view(content),
         items: item::view::pack(world, content),
@@ -99,7 +106,6 @@ fn menu(world: &World, content: &Content) -> MenuView {
         companions: party::choice::companions(world, content),
         choice: party::choice::view(&world.party),
         choice_refusal: party::choice::why_not(world, content.game()),
-        ..MenuView::default()
     }
 }
 

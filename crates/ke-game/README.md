@@ -30,8 +30,8 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 | encounters and AI | `ai/` | heartbeats, who notices whom |
 | party, companions, journal | `party/`, `journal.rs` | who can come along, who does, who leads or hides, what is kept of companions who are away, playing another character; alignment and the influence of K2; the galaxy map; the quests; the summary of gains and losses |
 | movement, pathfinding | `movement/` | walls, floors and the view through them, path finding, walks, ways around others, the player's steering, jumps, getting away, strolling, companions on the leader's trail; clicks on the ground and the moves of cutscenes come next |
-| items, inventory, stores | `item/` | who has which items, stacks, money, what is worn and what it does, containers and bags, shops, the choice of the best weapon, the workbench and the lab; nobody uses items yet |
-| combat | `combat/` | rounds and who takes turns with whom, attacks and their blows, calls for help and giving up, damage, healing, death and getting up again, the combat log; in K2 also the strikes of droids, Echani and assassins, pretended fights and what duels forbid; jumps to a target and thrown grenades are missing |
+| items, inventory, stores | `item/` | who has which items, stacks, money, what is worn and what it does, containers and bags, shops, the choice of the best weapon, the workbench and the lab, using items; mines can't be laid yet |
+| combat | `combat/` | rounds and who takes turns with whom, attacks and their blows, calls for help and giving up, damage, healing, death and getting up again, the combat log; in K2 also the strikes of droids, Echani and assassins, pretended fights and what duels forbid; jumps to a target are missing |
 | effects, Force powers | `effect/`, `power/` | how effects come, last and end; states such as sleep; poison, shields, what the renderer shows; casting a power: range, cost, time, what the target hears of it; what creatures choose by themselves. Not yet: areas of effect, pushing, jumping, dispelling, disguises, what is seen of casting |
 | dialogue | `dialogue/`, `lengths.rs` | who calls whom (`call.rs`), the lines and replies (`talk.rs`, `line.rs`), tokens in texts (`words.rs`), bubbles and listening (`speech.rs`); cameras, fades and movies follow |
 | saves | `save/`, `campaign.rs` | the folder with our saves and its list, reading and writing saves of the original, when the game saves itself |
@@ -98,7 +98,8 @@ one blends into the other, needs no help.
 containers of it as the original does; nothing else writes `Item::holder`. An item can join a stack and be gone afterwards,
 so go on with what the function gives back. `item::find`, `item::belongings` and `item::purse` look at what somebody has:
 members of the party have one inventory and one purse. Whoever makes an object from a template calls `Furnish::furnish` on
-the template between `World::add` and `area::enter`. What somebody wears works through `by_rules`.
+the template between `World::add` and `area::enter`. What somebody wears works through `by_rules`. `item::order_use` lets
+somebody use an item in one of his next rounds.
 
 **Let a creature walk.** `Task::Walk(Walk::to(place))` is the task; `at`, `within`, `toward` and others of `Walk` say how. A task
 for which its creature has to be somewhere puts itself back with `Tasks::push_front`, then `Task::FaceObject` if it needs that,
