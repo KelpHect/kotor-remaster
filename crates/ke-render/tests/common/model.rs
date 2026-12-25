@@ -57,7 +57,7 @@ pub struct Source {
     pub numbers: &'static [(u32, &'static [f32])],
 }
 
-/// A light with one lens flare.
+/// A light that shines five metres far, with one lens flare.
 #[derive(Clone, Copy, Debug)]
 pub struct Lamp {
     pub texture: &'static str,
@@ -201,6 +201,8 @@ impl Writer {
         self.list(light, 40, 1, &floats([0.0; 3]));
         let texture = self.add(&text(lamp.texture));
         self.list(light, 52, 1, &bytes![texture]);
+        // It shines on everything.
+        self.set(light, 72, &bytes![1_u32]);
         self.constants(node, &[(76, &lamp.color.to_array())]);
         node
     }

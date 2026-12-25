@@ -7,8 +7,8 @@ mod show;
 mod surface;
 
 use ke_gpu::{Device, Format};
-use ke_graph::{Frame, TextureId};
-use ke_math::Vec3;
+use ke_graph::{Extent, Frame, TextureId};
+use ke_math::{Vec3, Vec4};
 
 use crate::effects::Effects;
 use crate::scene::{Canvas, Piece, Scene, SceneTables, View};
@@ -51,25 +51,45 @@ impl Classic {
         let color = frame.texture("picture", COLOR, size);
         let depth = frame.texture("depth", DEPTH, size);
         let canvas = Canvas { tables, view: &view, color, depth };
-        let draw = |pieces: &mut dyn Iterator<Item = Piece>| {
-            let mut draw = Draw::default();
-            pieces.for_each(|piece| draw.add(&piece, scene.material(piece.material)));
-            draw
-        };
         // The original fills the picture with the colour of the fog (K1 0x0045bea0).
         let background = view.fog.map_or(Vec3::ZERO, |fog| fog.color);
         self.surfaces.add(
             frame,
             "rooms",
             &canvas,
-            &draw(&mut scene.solid_pieces().iter().copied()),
-            Some(background),
+            &draw(scene, scene.solid_pieces().iter().copied()),
+            Some(background.extend(1.0)),
         )?;
         effects.add_grass(frame, &canvas, scene)?;
         // The place of shadows.
-        self.surfaces.add(frame, "objects", &canvas, &draw(&mut scene.moving_pieces(view.camera.eye)), None)?;
+        self.surfaces.add(frame, "objects", &canvas, &draw(scene, scene.moving_pieces(view.camera.eye)), None)?;
         effects.add(frame, &canvas, scene.textures())?;
         self.show.add(frame, color, output);
         Ok(())
     }
+
+    /// Adds the pass that draws a stage of the interface, and returns its picture. Its colours are multiplied with their
+    /// alpha, and it is empty where nothing stands. There is no picture before the stage has its camera.
+    pub(crate) fn add_stage<'f>(
+        &self,
+        frame: &mut Frame<'f>,
+        scene: &Scene,
+        tables: SceneTables<'f>,
+        stage: usize,
+        size: Extent,
+    ) -> Result<Option<TextureId<'f>>, RenderError> {
+        let Some((camera, pieces)) = scene.stage(stage) else { return Ok(None) };
+        let view = View { camera, aspect: size.width as f32 / size.height as f32, fog: None };
+        let color = frame.texture("stage", COLOR, size);
+        let depth = frame.texture("depth of the stage", DEPTH, size);
+        let canvas = Canvas { tables, view: &view, color, depth };
+        self.surfaces.add(frame, "stage", &canvas, &draw(scene, pieces.into_iter()), Some(Vec4::ZERO))?;
+        Ok(Some(color))
+    }
+}
+
+fn draw(scene: &Scene, pieces: impl Iterator<Item = Piece>) -> Draw {
+    let mut draw = Draw::default();
+    pieces.for_each(|piece| draw.add(&piece, scene.material(piece.material)));
+    draw
 }

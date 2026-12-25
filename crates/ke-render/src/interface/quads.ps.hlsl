@@ -24,6 +24,11 @@ float4 main(Corner corner, Which which) : SV_Target
     if (any(place < quad.clip_low) || any(place >= quad.clip_high)) {
         discard;
     }
+    if (quad.picture_sampler == STAGE) {
+        // It is as large as its place, and its colours are multiplied with its alpha already.
+        Texture2D<float4> stage = ResourceDescriptorHeap[push.stage];
+        return stage[uint2(place - quad.corners[0])];
+    }
     float4 color = float4(quad.color & 0xff, quad.color >> 8 & 0xff, quad.color >> 16 & 0xff, quad.color >> 24) / 255.0;
     if (quad.picture != NONE) {
         Texture2D<float4> picture = ResourceDescriptorHeap[NonUniformResourceIndex(quad.picture)];

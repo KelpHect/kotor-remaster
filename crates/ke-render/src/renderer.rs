@@ -1,12 +1,12 @@
 use ke_assets::{Assets, Handle, Texture};
-use ke_frame::DrawList;
+use ke_frame::{DrawItem, DrawList, StageView};
 use ke_gpu::{Device, Format};
 use ke_graph::{Contents, Frame, TextureId};
 use ke_movie::Picture;
 
 use crate::classic::Classic;
 use crate::effects::Effects;
-use crate::interface::Interface;
+use crate::interface::{self, Interface, Pictures};
 use crate::remaster::{Remaster, RemasterSettings};
 use crate::scene::Scene;
 use crate::{RenderError, Shot};
@@ -103,9 +103,9 @@ impl Renderer {
         }
     }
 
-    /// Adds the pass that draws what the screens want over `output`, or over one colour when there is nothing else.
+    /// Adds the passes that draw what the screens want over `output`, or over one colour when there is nothing else.
     ///
-    /// A picture in the list is a place in `pictures`. One that isn't loaded yet is left out.
+    /// A picture in the list is a place in `pictures`. What isn't loaded yet is left out.
     ///
     /// # Errors
     ///
@@ -118,8 +118,22 @@ impl Renderer {
         output: TextureId<'f>,
         contents: Contents<[f32; 4]>,
     ) -> Result<(), RenderError> {
-        self.scene.take_in_assets()?;
-        self.interface.add(frame, self.scene.textures(), list, pictures, output, contents)
+        let views = list.items.iter().filter_map(|item| match item {
+            DrawItem::Stage(view) => Some(&**view),
+            DrawItem::Quad(_) => None,
+        });
+        let views: Vec<&StageView> = views.collect();
+        self.scene.update_stages(&views.iter().map(|view| &view.stage).collect::<Vec<_>>())?;
+        let mut stages = Vec::with_capacity(views.len());
+        if !views.is_empty() {
+            let tables = self.scene.send(frame, 0.0)?;
+            for (stage, view) in views.into_iter().enumerate() {
+                let (_, size) = interface::place_of(view);
+                stages.push(self.classic.add_stage(frame, &self.scene, tables, stage, size)?);
+            }
+        }
+        let pictures = Pictures { textures: pictures, loaded: self.scene.textures(), stages: &stages };
+        self.interface.add(frame, list, &pictures, output, contents)
     }
 
     /// Adds the passes that fill `output` with a picture of a movie, as large as it fits, and black around it.

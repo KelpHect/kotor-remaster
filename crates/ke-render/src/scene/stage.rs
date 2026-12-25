@@ -1,0 +1,136 @@
+use ke_anim::{Moment, Pose, STEPS_PER_SECOND};
+use ke_formats::ResRef;
+use ke_frame::{Camera, Motion, RaiseAxis, StageClip, StageModel};
+use ke_math::{Affine3, Mat3, Quat, Vec3};
+
+use super::figure::{Dress, Figure, Piece, Stance};
+use super::{Stock, in_order};
+
+/// A stage of the interface with its models. There is no area around it: only the lights of the models shine (K1
+/// 0x00458790).
+#[derive(Debug, Default)]
+pub(super) struct Stage {
+    figures: Vec<Figure>,
+    camera: Option<Camera>,
+}
+
+/// The step of the game that is now on a stage. Its clips say how long they have been playing, not since which step.
+const NOW: u64 = 1 << 32;
+
+impl Stage {
+    /// Puts the models on the stage, and takes others off.
+    pub(super) fn cast(&mut self, stage: &ke_frame::Stage, stock: &mut Stock) {
+        let dress = |model: &StageModel| Dress {
+            model: ResRef::new(&model.model).unwrap_or_default(),
+            texture: model.texture,
+            ..Dress::default()
+        };
+        self.figures.drain(stage.models.len().min(self.figures.len())..).for_each(|mut figure| figure.leave(stock));
+        for (place, model) in stage.models.iter().enumerate() {
+            let dress = dress(model);
+            match self.figures.get_mut(place) {
+                Some(figure) if *figure.dress() == dress => {}
+                Some(figure) => std::mem::replace(figure, Figure::new(dress, stock)).leave(stock),
+                None => self.figures.push(Figure::new(dress, stock)),
+            }
+            self.figures[place].wear(&model.attachments, stock);
+        }
+    }
+
+    pub(super) fn update(&mut self, stock: &mut Stock) {
+        self.figures.iter_mut().for_each(|figure| figure.update(stock));
+    }
+
+    /// Brings the models to the moment that the stage shows, with their lights.
+    pub(super) fn pose(&mut self, stage: &ke_frame::Stage, stock: &mut Stock) {
+        stock.lamps.clear();
+        for (place, model) in stage.models.iter().enumerate() {
+            let turn = Affine3::from_rotation_translation(Quat::from_rotation_z(model.turn.to_radians()), Vec3::ZERO);
+            let hook = model.stands_on.as_ref();
+            let hook = hook.and_then(|hook| self.figures.get(hook.model)?.node_place(&hook.node));
+            let stands_at = hook.map_or(Affine3::IDENTITY, |hook| ke_anim::attach(&hook)) * turn;
+            let figure = &mut self.figures[place];
+            let motions = motions(&model.clips, figure);
+            let moment = Moment { step: NOW, fraction: 0.0 };
+            figure.pose(&Stance { motions: &motions, ..Stance::at(stands_at, moment) }, stock);
+        }
+        let lamps = std::mem::take(&mut stock.lamps);
+        // The lamps have had their time to come up.
+        self.figures.iter_mut().for_each(|figure| figure.light(&lamps, Vec3::ZERO, 1.0, stock));
+        stock.lamps = lamps;
+        self.camera = self.look(&stage.camera);
+    }
+
+    /// The camera, once the model with its node is loaded.
+    fn look(&self, camera: &ke_frame::StageCamera) -> Option<Camera> {
+        let node = self.figures.get(camera.model)?.node_place(&camera.node)?;
+        // It looks against the third axis of its node, and the second is up.
+        let [_, up, back] = node.matrix3.to_cols().map(Vec3::normalize_or_zero);
+        let raise = camera.raise.map_or(Vec3::ZERO, |raise| {
+            let way = if raise.along == RaiseAxis::Stage { Vec3::Z } else { up };
+            way * self.figures.get(raise.by).map_or(0.0, height)
+        });
+        Some(Camera {
+            eye: node.translation + raise,
+            forward: -back,
+            up,
+            field_of_view: camera.field_of_view,
+            ..Camera::default()
+        })
+    }
+
+    pub(super) fn camera(&self) -> Option<Camera> {
+        self.camera
+    }
+
+    /// What is seen of the models, in the order in which it is drawn.
+    pub(super) fn pieces(&self, stock: &Stock) -> Vec<Piece> {
+        let eye = self.camera.map_or(Vec3::ZERO, |camera| camera.eye);
+        let mut figures = Vec::new();
+        let mut add = |figure| figures.push(figure);
+        self.figures.iter().for_each(|figure| figure.each(&mut add));
+        in_order(figures, eye).into_iter().flat_map(|figure| figure.moving_pieces(stock)).collect()
+    }
+
+    pub(super) fn leave(self, stock: &mut Stock) {
+        self.figures.into_iter().for_each(|mut figure| figure.leave(stock));
+    }
+}
+
+/// The clips of a stage as those of the game. Each takes the place of the one before it.
+fn motions(clips: &[StageClip], figure: &Figure) -> Vec<Motion> {
+    let Some(skeleton) = figure.skeleton() else { return Vec::new() };
+    let mut motions: Vec<Motion> = Vec::with_capacity(clips.len());
+    for clip in clips {
+        // A model without the clip plays nothing, not even its clip `default`.
+        let known = skeleton.find_clip(&clip.name).map(|id| skeleton.clip(id));
+        let Some(known) = known.filter(|known| known.name.eq_ignore_ascii_case(&clip.name)) else { continue };
+        let steps = clip.seconds.max(0.0) * f32::from(STEPS_PER_SECOND);
+        let since = NOW - steps as u64;
+        if let Some(last) = motions.last_mut() {
+            last.cut = Some(since);
+        }
+        motions.push(Motion {
+            clip: ResRef::new(&clip.name).unwrap_or_default(),
+            since,
+            from: steps.fract() / f32::from(STEPS_PER_SECOND),
+            speed: 1.0,
+            looping: clip.looping,
+            overlay: false,
+            blend: known.transition,
+            weight: 0.0,
+            fade: None,
+            cut: None,
+        });
+    }
+    motions
+}
+
+/// How high the eyes of a character are when it rests (K1 0x006974d0, 0x006973b0).
+fn height(figure: &Figure) -> f32 {
+    let Some(skeleton) = figure.skeleton() else { return 0.0 };
+    let node = skeleton.find_node("camerahook").or_else(|| skeleton.find_node("head_g"));
+    let mut nodes = vec![Affine3 { matrix3: Mat3::IDENTITY, translation: Vec3::ZERO }; skeleton.model().nodes.len()];
+    Pose::new(skeleton, &[], None, Moment::default()).places(&mut nodes);
+    node.map_or(0.0, |node| nodes[node].translation.z)
+}

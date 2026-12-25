@@ -1,4 +1,4 @@
-use ke_frame::{Blend, Filter, Quad};
+use ke_frame::{Blend, Filter, Quad, Rect};
 use ke_gpu::{
     BlendMode, DepthTest, Device, Filter as Reading, Format, MeshDesc, Outside, Pipeline, SamplerDesc, SamplerIndex,
     Sampling, ViewIndex, shader_data,
@@ -29,7 +29,7 @@ rows! {
         clip: Vec4,
         /// `ViewIndex::NONE` for a plain colour.
         picture: ViewIndex,
-        /// How the picture is read, or `SHARP`.
+        /// How the picture is read, or `SHARP`, or `STAGE`.
         sampler: u32,
         /// Red, green, blue and alpha, a byte each.
         color: u32,
@@ -43,12 +43,18 @@ shader_data! {
         rows: ViewIndex,
         first_byte: u32,
         count: u32,
+        /// The picture for the row that says `STAGE`.
+        stage: ViewIndex,
         size: Vec2,
     }
 }
 
 /// Stands for [`Filter::Sharp`] in the place of a sampler: `SHARP` in `quads.hlsli`.
 const SHARP: u32 = u32::MAX;
+
+/// Stands in the place of a sampler for the picture of a stage, which is there only for this frame: `STAGE` in
+/// `quads.hlsli`.
+const STAGE: u32 = u32::MAX - 1;
 
 /// How many quads a mesh shader group makes: `GROUP` in `quads.hlsli`.
 const GROUP: u32 = 64;
@@ -91,11 +97,28 @@ impl Quads {
         }
     }
 
-    /// Draws the rows over `output`. Mesh shader groups keep the order: what an earlier one makes lies below.
+    /// The picture of a stage, whose `place` has whole numbers.
+    pub(super) fn stage(place: &Rect, clip: &Rect) -> QuadRow {
+        let pair = |a: Vec2, b: Vec2| Vec4::new(a.x, a.y, b.x, b.y);
+        let Rect { min, max } = *place;
+        QuadRow {
+            corners: [pair(min, Vec2::new(max.x, min.y)), pair(max, Vec2::new(min.x, max.y))],
+            uv: [Vec4::ZERO; 2],
+            clip: pair(clip.min, clip.max),
+            picture: ViewIndex::NONE,
+            sampler: STAGE,
+            color: u32::MAX,
+            covers: 1.0,
+        }
+    }
+
+    /// Draws the rows over `output`. Mesh shader groups keep the order: what an earlier one makes lies below. `stages` has
+    /// the rows of stages with their pictures.
     pub(super) fn add<'f>(
         &self,
         frame: &mut Frame<'f>,
         rows: &[QuadRow],
+        stages: &[(usize, TextureId<'f>)],
         output: TextureId<'f>,
         contents: Contents<[f32; 4]>,
     ) -> Result<(), RenderError> {
@@ -117,16 +140,24 @@ impl Quads {
         let push = Push {
             rows: memory.buffer().read_view(),
             first_byte: memory.offset() as u32,
-            count: rows.len() as u32,
+            count: 0,
+            stage: ViewIndex::NONE,
             size: Vec2::new(size.width as f32, size.height as f32),
         };
         let pipeline = self.pipeline.clone();
         let mut pass = frame.pass("interface");
         pass.color(output, contents);
+        // Every stage starts a new run, because a run has the picture of only one.
+        let mut runs = vec![(0, ViewIndex::NONE)];
+        runs.extend(stages.iter().map(|(row, picture)| (*row, pass.read(*picture))));
+        let ends: Vec<usize> = runs.iter().skip(1).map(|(first, _)| *first).chain([rows.len()]).collect();
         pass.record(move |commands| {
             commands.pipeline(&pipeline);
-            commands.push(&push);
-            commands.dispatch_mesh([push.count.div_ceil(GROUP), 1, 1]);
+            for ((first, stage), end) in runs.into_iter().zip(ends).filter(|((first, _), end)| end > first) {
+                let (count, first_byte) = ((end - first) as u32, push.first_byte + (first * QuadRow::SIZE) as u32);
+                commands.push(&Push { first_byte, count, stage, ..push });
+                commands.dispatch_mesh([count.div_ceil(GROUP), 1, 1]);
+            }
         });
         Ok(())
     }

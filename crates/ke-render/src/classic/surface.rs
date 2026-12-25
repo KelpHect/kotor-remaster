@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use ke_gpu::{BlendMode, DepthTest, Device, MeshDesc, Pipeline, ViewIndex, shader_data};
 use ke_graph::{Contents, Frame};
-use ke_math::Vec3;
+use ke_math::Vec4;
 
 use super::{COLOR, DEPTH};
 use crate::RenderError;
@@ -95,24 +95,21 @@ impl Surfaces {
         Ok(Self { pipelines: State::ALL.into_iter().map(pipeline).collect::<Result<_, _>>()? })
     }
 
-    /// Draws into the picture. The first pass of a frame gives the `background` that fills it before.
+    /// Draws into the picture. The first pass gives the `background` that fills it before.
     pub(super) fn add<'f>(
         &self,
         frame: &mut Frame<'f>,
         name: &'static str,
         canvas: &Canvas<'_, 'f>,
         draw: &Draw,
-        background: Option<Vec3>,
+        background: Option<Vec4>,
     ) -> Result<(), RenderError> {
         let bytes: Vec<u8> = draw.tasks.as_flattened().iter().flat_map(|word| word.to_le_bytes()).collect();
         let tasks = frame.upload(if bytes.is_empty() { &[0; 8] } else { &bytes })?;
         let mut pass = frame.pass(name);
         canvas.tables.read_in(&mut pass);
         pass.constants(&canvas.view.constants());
-        pass.color(
-            canvas.color,
-            background.map_or(Contents::Keep, |color| Contents::Clear(color.extend(1.0).to_array())),
-        );
+        pass.color(canvas.color, background.map_or(Contents::Keep, |color| Contents::Clear(color.to_array())));
         pass.depth(canvas.depth, if background.is_some() { Contents::Clear(()) } else { Contents::Keep });
         let runs: Vec<(Pipeline, Range<u32>)> =
             draw.runs.iter().map(|(state, run)| (self.pipelines[state.number()].clone(), run.clone())).collect();

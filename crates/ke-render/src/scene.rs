@@ -12,11 +12,11 @@ mod models;
 mod moved;
 mod plays;
 mod rigs;
+mod stage;
 mod tasks;
 mod textures;
 mod view;
 
-use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -24,7 +24,7 @@ use ke_anim::{Moment, Speech};
 use ke_assets::{AnyHandle, Assets, Layers};
 use ke_formats::model::ModelClass;
 use ke_formats::{Lip, ResRef, ResType};
-use ke_frame::{Instance, ObjectId, Snapshot};
+use ke_frame::{Camera, Instance, ObjectId, Snapshot};
 use ke_gpu::{Device, ViewIndex};
 use ke_graph::{BufferId, Frame, Pass, TextureId};
 use ke_math::{Affine3, Vec3};
@@ -39,6 +39,7 @@ use materials::Materials;
 use models::Models;
 use moved::{MovedBuffers, MovedVertices};
 use rigs::Rigs;
+use stage::Stage;
 
 pub(crate) use figure::{Figure, FigureId, PartRow, Piece};
 pub(crate) use materials::{Cover, MaterialRow};
@@ -56,6 +57,9 @@ pub(crate) struct Scene {
     stock: Stock,
     area: Area,
     objects: BTreeMap<ObjectId, Object>,
+    stages: Vec<Stage>,
+    /// Whether the world has been brought up to this frame, and not yet the stages.
+    has_world: bool,
     /// The lamps that shine on the rooms.
     shine: Shine,
     /// When the last frame was, in the seconds of [`Shot::seconds`].
@@ -175,6 +179,8 @@ impl Scene {
             },
             area: Area::default(),
             objects: BTreeMap::new(),
+            stages: Vec::new(),
+            has_world: false,
             shine: Shine::default(),
             seconds: 0.0,
         })
@@ -191,16 +197,44 @@ impl Scene {
         let figures = self.stock.figures;
         self.enter(shot.after);
         self.cast(shot.after);
-        let is_changed = self.take_in_assets()?;
+        self.refresh(figures)?;
         let Stock { materials, assets, textures, step, .. } = &mut self.stock;
         materials.animate(*step, assets, textures);
-        if is_changed || self.stock.figures != figures {
-            self.area.update(&mut self.stock);
-            self.objects.values_mut().for_each(|object| object.figure.update(&mut self.stock));
-        }
         self.stock.moved.begin(&self.device)?;
+        self.has_world = true;
         self.pose(shot);
         self.light(shot);
+        Ok(())
+    }
+
+    /// Takes in the stages that the interface shows in this frame. The world, if there is one, comes before.
+    pub(crate) fn update_stages(&mut self, stages: &[&ke_frame::Stage]) -> Result<(), RenderError> {
+        let has_world = std::mem::take(&mut self.has_world);
+        let figures = self.stock.figures;
+        self.stages.drain(stages.len().min(self.stages.len())..).for_each(|stage| stage.leave(&mut self.stock));
+        self.stages.resize_with(stages.len(), Stage::default);
+        for (shown, stage) in self.stages.iter_mut().zip(stages) {
+            shown.cast(stage, &mut self.stock);
+        }
+        self.refresh(figures)?;
+        if has_world {
+            self.stock.moved.go_on(&self.device)?;
+        } else {
+            self.stock.moved.begin(&self.device)?;
+        }
+        for (shown, stage) in self.stages.iter_mut().zip(stages) {
+            shown.pose(stage, &mut self.stock);
+        }
+        Ok(())
+    }
+
+    /// Takes in what was loaded, and gives new figures their bodies. There were `figures` before the new ones.
+    fn refresh(&mut self, figures: u32) -> Result<(), RenderError> {
+        if self.take_in_assets()? || self.stock.figures != figures {
+            self.area.update(&mut self.stock);
+            self.objects.values_mut().for_each(|object| object.figure.update(&mut self.stock));
+            self.stages.iter_mut().for_each(|stage| stage.update(&mut self.stock));
+        }
         Ok(())
     }
 
@@ -354,7 +388,7 @@ impl Scene {
         self.area.solid_pieces()
     }
 
-    /// Everything else, in the order in which the original draws it (K1 0x00450270).
+    /// Everything else, in the order in which the original draws it.
     pub(crate) fn moving_pieces(&self, eye: Vec3) -> impl Iterator<Item = Piece> {
         let mut figures = Vec::new();
         self.area.rooms().for_each(|room| figures.push(room));
@@ -365,10 +399,14 @@ impl Scene {
         };
         self.area.rooms().for_each(|room| room.each_child(&mut add));
         self.objects.values().for_each(|object| object.figure.each(&mut add));
-        let mut figures: Vec<(&Figure, f32)> =
-            figures.into_iter().map(|figure| (figure, figure.middle().distance_squared(eye))).collect();
-        figures.sort_by(in_order);
-        figures.into_iter().flat_map(|(figure, _)| figure.moving_pieces(&self.stock)).collect::<Vec<_>>().into_iter()
+        let pieces = in_order(figures, eye).into_iter().flat_map(|figure| figure.moving_pieces(&self.stock));
+        pieces.collect::<Vec<_>>().into_iter()
+    }
+
+    /// The camera of a stage and what it sees, in the order in which it is drawn. Nothing until its camera is loaded.
+    pub(crate) fn stage(&self, place: usize) -> Option<(Camera, Vec<Piece>)> {
+        let stage = self.stages.get(place)?;
+        Some((stage.camera()?, stage.pieces(&self.stock)))
     }
 
     /// Whether a room isn't hidden.
@@ -444,16 +482,22 @@ impl<'f> SceneTables<'f> {
     }
 }
 
-/// Which of two figures is drawn first. The second number is how far they are away, squared.
-fn in_order((a, a_distance): &(&Figure, f32), (b, b_distance): &(&Figure, f32)) -> Ordering {
+/// Puts figures into the order in which the original draws them, seen from `eye` (K1 0x00450270).
+fn in_order(figures: Vec<&Figure>, eye: Vec3) -> Vec<&Figure> {
     let is = |figure: &Figure, class| figure.class() == class;
-    b.opacity()
-        .total_cmp(&a.opacity())
-        .then(is(a, ModelClass::Effect).cmp(&is(b, ModelClass::Effect)))
-        .then(is(b, ModelClass::Character).cmp(&is(a, ModelClass::Character)))
-        .then(is(a, ModelClass::Lightsaber).cmp(&is(b, ModelClass::Lightsaber)))
-        .then(is(a, ModelClass::Door).cmp(&is(b, ModelClass::Door)))
-        .then(b_distance.total_cmp(a_distance))
+    let compare = |(a, a_distance): &(&Figure, f32), (b, b_distance): &(&Figure, f32)| {
+        b.opacity()
+            .total_cmp(&a.opacity())
+            .then(is(a, ModelClass::Effect).cmp(&is(b, ModelClass::Effect)))
+            .then(is(b, ModelClass::Character).cmp(&is(a, ModelClass::Character)))
+            .then(is(a, ModelClass::Lightsaber).cmp(&is(b, ModelClass::Lightsaber)))
+            .then(is(a, ModelClass::Door).cmp(&is(b, ModelClass::Door)))
+            .then(b_distance.total_cmp(a_distance))
+    };
+    let mut figures: Vec<(&Figure, f32)> =
+        figures.into_iter().map(|figure| (figure, figure.middle().distance_squared(eye))).collect();
+    figures.sort_by(compare);
+    figures.into_iter().map(|(figure, _)| figure).collect()
 }
 
 /// The sun or the moon: two lamps far away, one that shines on all sides and one that doesn't (K1 0x00607610).

@@ -6,6 +6,8 @@ struct Push {
     uint rows;
     uint first_byte;
     uint count;
+    // The picture for quads that say `STAGE`.
+    uint stage;
     float2 size;
 };
 ConstantBuffer<Push> push : register(b0);
@@ -23,6 +25,7 @@ struct Quad {
 
 static const uint NONE = 0xffffffff;
 static const uint SHARP = 0xffffffff;
+static const uint STAGE = 0xfffffffe;
 static const uint GROUP = 64;
 
 struct Corner {

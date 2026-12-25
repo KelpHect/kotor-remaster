@@ -10,9 +10,12 @@ mod painter;
 
 use std::io::Cursor;
 
-use common::{SIZE, Studio, tga};
-use ke_frame::{Blend, DrawItem, DrawList, Filter, ImageId, Quad, Rect};
-use ke_math::Vec2;
+use common::model::{Lamp, Sheet, model, model_with};
+use common::{SIZE, Studio, color, tga};
+use ke_frame::{
+    Blend, DrawItem, DrawList, Filter, ImageId, Quad, Rect, Stage, StageCamera, StageHook, StageModel, StageView,
+};
+use ke_math::{Vec2, Vec3};
 use ke_movie::{Movie, VideoDecoder, testing};
 use painter::{Picture, paint};
 
@@ -181,4 +184,68 @@ fn a_movie_has_the_colours_of_the_originals_decoder() {
         };
         assert_eq!(drawn.texel(x, y), expected, "at {x}, {y}");
     }
+}
+
+#[test]
+fn a_stage_lies_between_the_quads_around_it_in_the_light_of_its_own_models() {
+    let plain = |min: Vec2, max: Vec2, color: [u8; 4]| {
+        DrawItem::Quad(Quad {
+            corners: corners(min, max),
+            uv: corners(Vec2::ZERO, Vec2::ONE),
+            image: None,
+            filter: Filter::Linear,
+            color,
+            blend: Blend::Alpha,
+            clip: EVERYWHERE,
+        })
+    };
+    // The camera is at the light, which looks down, and the black light is the hook.
+    let light = Lamp {
+        texture: "white",
+        position: Vec3::new(0.0, 0.0, 3.0),
+        color: Vec3::new(1.0, 0.5, 0.0),
+        radius: 0.0,
+        size: 0.0,
+        along: 0.0,
+    };
+    let hook = Lamp { position: Vec3::new(0.5, 0.0, 0.0), color: Vec3::ZERO, ..light };
+    let [stage, stage_mdx] = model_with(&[], &[], &[light, hook]);
+    let [thing, thing_mdx] = model(&[Sheet::floor("white", Vec3::ZERO)]);
+    let mut studio = Studio::new(
+        "a_stage",
+        &[
+            ("stage.mdl", stage),
+            ("stage.mdx", stage_mdx),
+            ("thing.mdl", thing),
+            ("thing.mdx", thing_mdx),
+            ("white.tga", tga(1, 1, |_, _| [255; 4])),
+        ],
+    );
+    let stands_on = Some(StageHook { model: 0, node: "node2".into() });
+    let stage = Stage {
+        models: vec![
+            StageModel { model: "stage".into(), ..StageModel::default() },
+            StageModel { model: "thing".into(), stands_on, ..StageModel::default() },
+        ],
+        camera: StageCamera { model: 0, node: "node1".into(), field_of_view: 90.0, raise: None },
+    };
+    let view = StageView {
+        place: Rect::new(Vec2::new(20.0, 30.0), Vec2::new(84.0, 94.0)),
+        clip: Rect::new(Vec2::ZERO, Vec2::new(60.0, 128.0)),
+        stage,
+    };
+    let items = vec![
+        plain(Vec2::ZERO, EVERYWHERE.max, [255, 0, 0, 255]),
+        DrawItem::Stage(Box::new(view)),
+        plain(Vec2::new(50.0, 60.0), Vec2::new(54.0, 64.0), [0, 0, 255, 255]),
+    ];
+    let picture = studio.interface(&DrawList { items }, &[]);
+    studio.assert_clean();
+    // The middle of the stage is at 52, 62, and a metre is 64 / 6 pixels. The thing is half a metre to the right of it.
+    assert_eq!(color(&picture, 45, 62), [255, 0, 0], "the ground shows beside the thing");
+    assert_eq!(color(&picture, 52, 62), [0, 0, 255], "what comes after lies on top");
+    assert_eq!(color(&picture, 61, 62), [255, 0, 0], "the rest is cut off");
+    let [red, green, blue] = color(&picture, 48, 62);
+    assert!((40..250).contains(&red), "the light of the stage falls on it: {red}");
+    assert!(green.abs_diff(red / 2) <= 1 && blue == 0, "in its colour: {green}, {blue}");
 }

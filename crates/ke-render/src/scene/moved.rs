@@ -23,6 +23,8 @@ pub(crate) struct MovedVertices {
     frame: u64,
     /// The first frame that wrote into these buffers.
     first_frame: u64,
+    /// Whether a pass of this frame has written into them.
+    is_written: bool,
     skins: Skins,
 }
 
@@ -45,7 +47,14 @@ impl MovedVertices {
     const VERTEX: u64 = 24;
 
     pub(crate) fn new(device: &Device) -> Result<Self, RenderError> {
-        Ok(Self { slots: Slots::default(), buffers: None, frame: 0, first_frame: 0, skins: Skins::new(device)? })
+        Ok(Self {
+            slots: Slots::default(),
+            buffers: None,
+            frame: 0,
+            first_frame: 0,
+            is_written: false,
+            skins: Skins::new(device)?,
+        })
     }
 
     /// Makes room for vertices.
@@ -61,6 +70,12 @@ impl MovedVertices {
     /// Starts a frame, after everybody has taken room.
     pub(crate) fn begin(&mut self, device: &Device) -> Result<(), RenderError> {
         self.frame += 1;
+        self.is_written = false;
+        self.go_on(device)
+    }
+
+    /// Lets more be moved in a frame that has been started, after those who come now have taken room.
+    pub(crate) fn go_on(&mut self, device: &Device) -> Result<(), RenderError> {
         self.skins.clear();
         let needed = self.slots.len() as u64 * Self::VERTEX;
         if needed == 0 || self.buffers.as_ref().is_some_and(|[buffer, _]| buffer.size() >= needed) {
@@ -71,6 +86,7 @@ impl MovedVertices {
             |name| device.create_buffer(&BufferDesc { name, size, memory: MemoryKind::Gpu, shader_writes: true });
         self.buffers = Some([buffer("moved vertices")?, buffer("moved vertices, too")?]);
         self.first_frame = self.frame;
+        self.is_written = false;
         Ok(())
     }
 
@@ -104,10 +120,11 @@ impl MovedVertices {
 
     /// Adds the pass that moves the vertices. The constants of the frame have to be set.
     pub(crate) fn add_pass<'f>(
-        &self,
+        &mut self,
         frame: &mut Frame<'f>,
         meshes: BufferId<'f>,
     ) -> Result<Option<MovedBuffers<'f>>, RenderError> {
+        let is_first = !std::mem::replace(&mut self.is_written, true);
         let Some([now, before]) = self.in_order() else { return Ok(None) };
         let target = frame.import_buffer("moved vertices", now);
         let before =
@@ -115,7 +132,7 @@ impl MovedVertices {
         let skins = self.skins.prepare(frame)?;
         let mut pass = frame.pass("move vertices");
         pass.read(meshes);
-        let view = pass.write(target);
+        let view = if is_first { pass.write(target) } else { pass.modify(target) };
         pass.record(move |commands| skins.record(commands, view));
         Ok(Some(MovedBuffers { now: target, before }))
     }

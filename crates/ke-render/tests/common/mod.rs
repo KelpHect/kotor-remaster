@@ -97,12 +97,17 @@ impl Studio {
     pub fn interface(&mut self, list: &DrawList, pictures: &[&str]) -> Picture {
         let hold = |name: &&str| self.assets.hold(self.assets.handle(name), Priority::Now);
         let holds: Vec<Hold<ke_assets::Texture>> = pictures.iter().map(hold).collect();
+        let pictures: Vec<_> = holds.iter().map(Hold::handle).collect();
+        let draw = |studio: &mut Self| {
+            studio.draw(|renderer, frame, output| {
+                renderer.draw_interface(frame, list, &pictures, output, Contents::Clear([0.0; 4]))
+            })
+        };
+        // The first frame asks for the models.
+        draw(self);
         assert!(self.assets.wait(Duration::from_secs(30)), "still loading: {:?}", self.assets);
         assert_eq!(self.assets.problems(), []);
-        let pictures: Vec<_> = holds.iter().map(Hold::handle).collect();
-        self.draw(|renderer, frame, output| {
-            renderer.draw_interface(frame, list, &pictures, output, Contents::Clear([0.0; 4]))
-        })
+        draw(self)
     }
 
     /// The picture that some passes make.
