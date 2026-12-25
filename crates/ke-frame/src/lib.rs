@@ -17,12 +17,13 @@ mod settings;
 mod snapshot;
 mod sound;
 mod view;
+mod visit;
 mod words;
 
 pub use command::Command;
 pub use draw::{
-    Blend, DrawItem, DrawList, Filter, ImageId, Quad, RaiseAxis, Rect, Stage, StageCamera, StageClip, StageModel,
-    StageRaise, StageView,
+    Blend, DrawItem, DrawList, Filter, ImageId, Quad, RaiseAxis, Rect, Stage, StageCamera, StageClip, StageHook,
+    StageModel, StageRaise, StageView,
 };
 pub use input::StepInput;
 pub use menu::{
@@ -48,4 +49,8 @@ pub use sound::{
     SoundTimes, TimeOfDay, Voice,
 };
 pub use view::{InterfaceView, MemberMark, MemberView};
+pub use visit::{
+    BenchItem, BenchKind, BenchPart, BenchResult, BenchSlot, ContainerView, GalaxyMapView, GoodsView, PlanetCommand,
+    PlanetView, StoreView, VisitView, WorkbenchView,
+};
 pub use words::Words;

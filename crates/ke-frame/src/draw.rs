@@ -112,12 +112,23 @@ pub struct StageModel {
     /// How far it is turned about the vertical axis from how it was made, in degrees against the clock. Characters are made
     /// looking along +Y; the original lets them look along +X on its stages, which is -90.
     pub turn: f32,
+    /// The node of another model that it hangs on. Without one it stands in the middle of the stage.
+    pub stands_on: Option<StageHook>,
     /// The clips it plays and for how many seconds each has been playing. A later one wins over an earlier one.
     pub clips: Vec<StageClip>,
 }
 
-/// A clip that plays on a stage.
-#[derive(Clone, Debug, PartialEq)]
+/// The place on a stage where a model hangs on another one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StageHook {
+    /// The position of the other model in [`Stage::models`]. It comes before the one that hangs on it.
+    pub model: usize,
+    /// The name of the node. A model whose node is missing stands in the middle of the stage.
+    pub node: String,
+}
+
+/// A clip that plays on a stage. A model without a clip of this name plays nothing.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct StageClip {
     /// The name of the clip in the model.
     pub name: String,
@@ -125,6 +136,8 @@ pub struct StageClip {
     pub seconds: f32,
     /// Whether it starts again at its end.
     pub looping: bool,
+    /// Whether it begins only when the clip before it in the list has ended, and since when `seconds` counts then.
+    pub follows: bool,
 }
 
 /// A camera that is fixed to a node of a model.

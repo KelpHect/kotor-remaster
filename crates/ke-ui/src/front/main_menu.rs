@@ -45,7 +45,7 @@ impl Screen for MainMenu {
 
 /// The model behind the menu, seen from the camera that hangs on it.
 fn stage(seconds: f32) -> Stage {
-    let clip = StageClip { name: "default".into(), seconds, looping: true };
+    let clip = StageClip { name: "default".into(), seconds, looping: true, ..StageClip::default() };
     Stage {
         models: vec![StageModel { model: "mainmenu".into(), clips: vec![clip], ..StageModel::default() }],
         camera: StageCamera {
