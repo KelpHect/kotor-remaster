@@ -56,10 +56,11 @@ That is `front/movies.rs`, but for its first row and the look of the rows.
 
 | To | use |
 |---|---|
-| show something else | `text`, `color`, `picture`, `alpha`, `place`, `hide`, `disable`, `progress`, `background` |
+| show something else | `text`, `color`, `picture`, `frame`, `alpha`, `place`, `hide`, `disable`, `progress`, `background` |
+| draw the eye to a control | `light`, `pulse` |
 | show a 3D picture | `stage` in the place of a label |
 | know what was pressed | `pressed`, `goes_back`, `toggle`, `check`, `choice`, `slider`, `edit`, `list`, `key`, `pad_pressed` |
-| work with a list | `list` fills it and says which row was pressed; `chosen`, `choose`, `Adjust::choose_by_click` |
+| work with a list | `list` fills it and says which row was pressed; `chosen`, `choose`, `scroll_to`, `Adjust::choose_by_click`, `uneven` |
 | show things, skills or abilities in it | `RowLook::Item`, `Skill`, `Chain`; `column` says which ability of a row is chosen |
 | know what was just lit | `entered`, for explanations that follow the pointer and the keys |
 | use texts and tables | `string`, `phrase` (with values in the places `<CUSTOM0>` and so on), `table` |

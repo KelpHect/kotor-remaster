@@ -1,7 +1,7 @@
 use ke_math::Vec3;
 
 use crate::canvas::{Canvas, Turn};
-use crate::face::{Face, FaceKind, FaceState};
+use crate::face::{Face, FaceKind, FaceState, Frame};
 use crate::source::Library;
 use crate::text::{Across, Alignment, Down, Text};
 use crate::{Border, Extent, FillStyle, Image, Pulse, color};
@@ -41,6 +41,8 @@ pub enum RowLook {
     Layout,
     /// With a frame in the colors of the interface, which pulses when the row is lit (K1 0x006cc680, 0x006dd910).
     Framed,
+    /// The same for something that the player hasn't seen yet (K1 0x00644790).
+    New,
     /// A check box of the options.
     Check,
     /// An action, and the key for it in a box of its own (K1 0x006ec250).
@@ -159,7 +161,7 @@ impl Row {
         };
         let mut state = RowState { text: with(&self.text), ..RowState::default() };
         match &self.look {
-            RowLook::Layout | RowLook::Framed | RowLook::Check => {}
+            RowLook::Layout | RowLook::Framed | RowLook::New | RowLook::Check => {}
             RowLook::Key { key, .. } => state.second = with(key),
             RowLook::Item { icon, count, .. } => {
                 state.icons = vec![library.image(icon)];
@@ -214,22 +216,27 @@ impl Row {
         abilities.iter().zip(places)
     }
 
-    /// Draws it. `chosen` is the number of the ability that is lit, if the row is.
+    /// Draws it.
     pub(crate) fn draw(
         &self,
         state: &mut RowState,
         face: &Face,
-        chosen: Option<usize>,
+        light: RowLight,
         canvas: &mut Canvas,
         place: Extent,
         pulse: &Pulse,
     ) {
-        let lit = chosen.is_some();
+        let lit = light.chosen.is_some();
         let look = FaceState { lit, on: self.on, color: self.color, alpha: 1.0, ..FaceState::default() };
         match &self.look {
             RowLook::Layout => face.draw(&mut state.text, &look, canvas, place, pulse),
             RowLook::Framed => {
-                framed(face, color::PLAIN, color::LIT).draw(&mut state.text, &look, canvas, place, pulse);
+                let look = FaceState { frame: Some(USUAL), ..look };
+                face.draw(&mut state.text, &look, canvas, place, pulse);
+            }
+            RowLook::New => {
+                let look = FaceState { frame: Some(NEW), ..look };
+                face.draw(&mut state.text, &look, canvas, place, pulse);
             }
             RowLook::Check => {
                 let face = Face { kind: FaceKind::Check, ..face.clone() };
@@ -248,20 +255,28 @@ impl Row {
                 face.draw(&mut state.second, &FaceState { lit: false, ..look }, canvas, key_place, pulse);
             }
             RowLook::Item { state: item, .. } => {
-                let (plain, lit, plain_alpha) = match item {
-                    ItemState::Usual => (color::PLAIN, color::LIT, 1.0),
-                    ItemState::Refused => (color::REFUSED, color::REFUSED, 1.0),
-                    ItemState::New => (color::CHANGED, color::CHANGED, 0.5),
+                let frame = match item {
+                    ItemState::Usual => USUAL,
+                    ItemState::Refused => REFUSED,
+                    ItemState::New => NEW,
                 };
-                let icon = IconLook { side: ITEM_HEIGHT, style: FillStyle::Stretched, plain, lit, plain_alpha };
-                icon.draw(state, face, &look, canvas, place, pulse);
+                let icon = IconLook { side: ITEM_HEIGHT, style: FillStyle::Stretched, frame };
+                // K1 0x006b7680.
+                let strength = if light.is_usable { frame.strength } else { 0.0 };
+                icon.draw(
+                    state,
+                    face,
+                    &FaceState { frame: Some(Frame { strength, ..frame }), ..look },
+                    canvas,
+                    place,
+                    pulse,
+                );
             }
             RowLook::Skill(_) => {
-                let (plain, lit) = (color::PLAIN, color::LIT);
-                let icon = IconLook { side: SKILL_HEIGHT, style: FillStyle::Centered, plain, lit, plain_alpha: 1.0 };
-                icon.draw(state, face, &look, canvas, place, pulse);
+                let icon = IconLook { side: SKILL_HEIGHT, style: FillStyle::Centered, frame: USUAL };
+                icon.draw(state, face, &FaceState { frame: Some(USUAL), ..look }, canvas, place, pulse);
             }
-            RowLook::Chain(_) => self.draw_chain(state, chosen, canvas, place, pulse),
+            RowLook::Chain(_) => self.draw_chain(state, light.chosen, canvas, place, pulse),
         }
     }
 
@@ -302,14 +317,19 @@ impl Row {
     }
 }
 
-/// A row whose frame has other colors than in the layout, and pulses when it is lit.
-fn framed(face: &Face, plain: Vec3, lit: Vec3) -> Face {
-    Face {
-        plain: Border { color: plain, ..face.plain.clone() },
-        lit: Border { color: lit, frame_pulses: true, ..face.lit.clone() },
-        ..face.clone()
-    }
+/// What the list does with a row at the moment.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RowLight {
+    /// The number of the ability that is lit, if the row is. In rows without abilities it means nothing.
+    pub chosen: Option<usize>,
+    /// Whether the list can be used now. Things in one that can't have no frame around their names.
+    pub is_usable: bool,
 }
+
+/// The frame of a row that has nothing special about it, of something the character can't use, and of something new.
+const USUAL: Frame = Frame { plain: color::PLAIN, strength: 1.0, lit: color::LIT };
+const REFUSED: Frame = Frame { plain: color::REFUSED, strength: 1.0, lit: color::REFUSED };
+const NEW: Frame = Frame { plain: color::CHANGED, strength: 0.5, lit: color::CHANGED };
 
 /// How a row looks that has an icon in a hexagon at its left end.
 struct IconLook {
@@ -317,11 +337,8 @@ struct IconLook {
     side: i32,
     /// How the icon lies in it.
     style: FillStyle,
-    /// The color of hexagon and frame.
-    plain: Vec3,
-    lit: Vec3,
-    /// How strong the hexagon is while the row isn't lit.
-    plain_alpha: f32,
+    /// The colors of the hexagon.
+    frame: Frame,
 }
 
 impl IconLook {
@@ -336,14 +353,14 @@ impl IconLook {
         pulse: &Pulse,
     ) {
         let side = self.side;
-        let (color, alpha) = if look.lit { (self.lit, 1.0) } else { (self.plain, self.plain_alpha) };
+        let (color, alpha) = if look.lit { (self.frame.lit, 1.0) } else { (self.frame.plain, self.frame.strength) };
         let square = Extent { width: side, height: side, ..place };
         let ground = Border { fill: state.ground, color, fill_pulses: look.lit, ..Border::picture(FillStyle::Tiled) };
         ground.draw(canvas, square, alpha, pulse);
         let icon = Border { fill: state.icons[0], ..Border::picture(self.style) };
         icon.draw(canvas, square, 1.0, pulse);
         let text_place = Extent { left: place.left + side, width: place.width - side, ..place };
-        framed(face, self.plain, self.lit).draw(&mut state.text, look, canvas, text_place, pulse);
+        face.draw(&mut state.text, look, canvas, text_place, pulse);
         // The number of things lies in a box that is part of the hexagon's picture.
         let width = if state.second.len() <= 2 { 21 } else { 42 };
         let count_place = Extent::new(place.left + side - width, place.top + 37, width, 19);

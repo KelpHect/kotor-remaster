@@ -1,10 +1,11 @@
 //! What the rows with pictures look like, on a layout made in code.
 
+use ke_formats::gff::Value;
 use ke_frame::{DrawItem, Quad, Rect};
 use ke_math::{Vec2, Vec3};
 use ke_ui::{Ability, AbilityState, Input, Interface, ItemState, Look, Row, RowLook, Screen, Sound, Ui, color};
 
-use crate::memory::{self, Memory, list};
+use crate::memory::{self, Memory, list, with};
 
 /// Shows rows in a list, and says in its name which ability is chosen.
 struct Rows(Vec<Row>);
@@ -18,6 +19,20 @@ impl Screen for Rows {
         ui.list("LIST", &self.0);
         let (row, column) = (ui.chosen("LIST"), ui.column("LIST"));
         ui.name("LIST", format!("row {}, ability {column}", row.unwrap_or(99)));
+    }
+}
+
+/// Shows rows in a list that can't be used now.
+struct Closed(Vec<Row>);
+
+impl Screen for Closed {
+    fn look(&self) -> Look {
+        Look { layout: "list", ..Look::default() }
+    }
+
+    fn update(&mut self, ui: &mut Ui) {
+        ui.list("LIST", &self.0);
+        ui.disable("LIST");
     }
 }
 
@@ -35,12 +50,21 @@ const PICTURES: [(&str, [u32; 2]); 9] = [
 
 /// A list 250 wide and `height` tall, which is 240 wide without its bar, and the names of the pictures in it.
 fn open(height: i32, rows: Vec<Row>) -> (Interface, impl Fn(&Quad) -> &'static str) {
-    let mut files = Memory::with_layout("list", [640, 480], vec![list(0, "LIST", [0, 0, 250, height], 6)]);
+    open_screen(height, Rows(rows))
+}
+
+fn open_screen(height: i32, screen: impl Screen + 'static) -> (Interface, impl Fn(&Quad) -> &'static str) {
+    let mut list = list(0, "LIST", [0, 0, 250, height], 6);
+    if let Some(Value::Struct(row)) = list.get_mut("PROTOITEM") {
+        let framed = with(row.clone(), "BORDER", "CORNER", Value::ResRef(b"border2d".into()));
+        *row = with(framed, "HILIGHT", "CORNER", Value::ResRef(b"border2d".into()));
+    }
+    let mut files = Memory::with_layout("list", [640, 480], vec![list]);
     files.images.extend(PICTURES.map(|(name, size)| (name.to_owned(), size)));
     let ids = PICTURES.map(|(name, _)| (files.id(name), name));
     let name = move |quad: &Quad| ids.iter().find(|(id, _)| Some(*id) == quad.image).map_or("", |(_, name)| *name);
     let mut interface = Interface::new(files);
-    interface.open(Rows(rows));
+    interface.open(screen);
     (interface, name)
 }
 
@@ -79,6 +103,38 @@ fn a_thing_has_its_picture_in_a_hexagon() {
     assert_eq!(hexagons, expected, "the first row is lit and pulses");
     let icons = quads.iter().filter(|quad| name(quad) == "sword");
     assert_eq!(icons.map(|quad| quad.corners[2]).next(), Some(Vec2::new(56.0, 56.0)), "as large as the hexagon");
+}
+
+/// The colors of the frames around the names in the rows, from the top.
+fn frames(quads: &[Quad], name: impl Fn(&Quad) -> &'static str) -> Vec<[u8; 4]> {
+    quads.iter().filter(|quad| name(quad) == "border2d").step_by(4).map(|quad| quad.color).collect()
+}
+
+#[test]
+fn a_frame_says_what_is_special_about_a_row() {
+    let thing = |state| Row::new("Sword").looking(RowLook::Item { icon: "sword".into(), count: 1, state });
+    let rows = || {
+        let text = |look| Row::new("Quest").looking(look);
+        vec![
+            thing(ItemState::Usual),
+            thing(ItemState::Usual),
+            thing(ItemState::New),
+            text(RowLook::Framed),
+            text(RowLook::New),
+        ]
+    };
+    let (mut interface, name) = open(280, rows());
+    let (drawn, _) = quads(&mut interface, &[], 0.75);
+    let news = ink(color::CHANGED, 0.5);
+    assert_eq!(
+        frames(&drawn, &name),
+        [ink(color::LIT, 0.4), ink(color::PLAIN, 1.0), news, ink(color::PLAIN, 1.0), news]
+    );
+    let (mut interface, name) = open_screen(280, Closed(rows()));
+    let (drawn, _) = quads(&mut interface, &[], 0.75);
+    let nothing = ink(color::PLAIN, 0.0);
+    let expected = [nothing, nothing, ink(color::CHANGED, 0.0), ink(color::PLAIN, 1.0), news];
+    assert_eq!(frames(&drawn, &name), expected, "things in a list that can't be used have none");
 }
 
 #[test]

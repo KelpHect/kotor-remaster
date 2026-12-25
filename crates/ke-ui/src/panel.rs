@@ -228,9 +228,16 @@ impl Panel {
                 // A list that gets the keys without a chosen row chooses the first one (K1 0x0041c3b0).
                 if list.list.selected.is_none() {
                     list.list.select(Some(0));
+                } else {
+                    list.list.settle();
                 }
             }
         }
+    }
+
+    /// Whether the player holds the mouse button down on a control.
+    pub(crate) fn is_held(&self, index: usize) -> bool {
+        self.held.is_some_and(|held| held.control == index)
     }
 
     /// Turns off a control that is lit only while the pointer is over it.

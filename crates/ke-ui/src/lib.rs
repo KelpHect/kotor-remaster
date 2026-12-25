@@ -43,6 +43,7 @@ mod tooltip;
 pub use border::{Border, FillStyle};
 pub use describe::{Node, Role};
 pub use extent::Extent;
+pub use face::Frame;
 pub use fit::Placement;
 pub use font::Font;
 pub use image::Image;

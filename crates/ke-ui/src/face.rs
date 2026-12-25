@@ -37,18 +37,31 @@ pub(crate) struct Face {
     pub text: Text,
 }
 
+/// Other colors for a frame, and for what it is filled with, than the layout has.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frame {
+    /// The color while the control isn't lit.
+    pub plain: Vec3,
+    /// How strong it is then, from 0 to 1.
+    pub strength: f32,
+    /// The color while it is lit. The frame pulses then.
+    pub lit: Vec3,
+}
+
 /// What a [`Face`] looks like at the moment.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct FaceState {
     pub lit: bool,
     pub on: bool,
     pub disabled: bool,
+    /// Whether the filling brightens and dims while it isn't lit.
+    pub pulses: bool,
     /// Instead of the color of the text.
     pub color: Option<Vec3>,
     /// Instead of the filling.
     pub fill: Option<Option<Image>>,
-    /// Instead of the color of the frame and the filling.
-    pub fill_color: Option<Vec3>,
+    /// Instead of the colors of the frame.
+    pub frame: Option<Frame>,
     pub alpha: f32,
 }
 
@@ -72,9 +85,13 @@ impl Face {
     }
 
     /// How tall the original makes it for `text` when it is `place.width` wide. It forgets the frame of a label (K1
-    /// 0x006ddc80), but not that of a button (0x0067bc40).
+    /// 0x006ddc80), but not that of a button (0x0067bc40) or the one that a lit label gets (0x00626920).
     pub(crate) fn height_of(&self, text: &mut Text, place: Extent) -> i32 {
-        let frame = if self.kind == FaceKind::Label { 0 } else { 2 * self.plain.dimension };
+        let frame = match self.kind {
+            FaceKind::Label => 0,
+            FaceKind::LabelHilight => 2 * self.lit.dimension,
+            FaceKind::Button | FaceKind::Toggle | FaceKind::Check => 2 * self.plain.dimension,
+        };
         text.height(self.text_place(place).width) + frame
     }
 
@@ -88,17 +105,22 @@ impl Face {
             (_, false, true) => &self.plain,
         };
         let frame_place = self.frame_place(place);
-        // K1 0x006de160.
-        let own_color = if state.lit { color::LIT } else { color::PLAIN };
-        let frame_color = state.fill_color.or((self.kind == FaceKind::Check).then_some(own_color));
-        if state.fill.is_some() || frame_color.is_some() {
-            let mut border = border.clone();
-            border.fill = state.fill.unwrap_or(border.fill);
-            border.color = frame_color.unwrap_or(border.color);
-            border.draw(canvas, frame_place, state.alpha, pulse);
-        } else {
-            border.draw(canvas, frame_place, state.alpha, pulse);
+        let mut border = border.clone();
+        let mut alpha = state.alpha;
+        border.fill = state.fill.unwrap_or(border.fill);
+        border.fill_pulses |= state.pulses && !state.lit;
+        if let Some(frame) = state.frame {
+            if state.lit {
+                (border.color, border.frame_pulses) = (frame.lit, true);
+            } else {
+                border.color = frame.plain;
+                alpha *= frame.strength;
+            }
+        } else if self.kind == FaceKind::Check {
+            // K1 0x006de160.
+            border.color = if state.lit { color::LIT } else { color::PLAIN };
         }
+        border.draw(canvas, frame_place, alpha, pulse);
         // K1 0x00418e00 gives a lit button its color and lets its text pulse, 0x00418db0 takes both from a disabled one.
         let is_button = matches!(self.kind, FaceKind::Button | FaceKind::Toggle | FaceKind::Check);
         let glows = state.lit && !state.disabled && is_button;

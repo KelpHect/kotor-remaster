@@ -4,9 +4,9 @@ use ke_frame::Stage;
 use ke_math::Vec3;
 
 use crate::canvas::{Canvas, Turn};
-use crate::face::{Face, FaceKind, FaceState};
+use crate::face::{Face, FaceKind, FaceState, Frame};
 use crate::list::ListBox;
-use crate::row::{Row, RowState};
+use crate::row::{Row, RowLight, RowState};
 use crate::source::Library;
 use crate::{Border, Extent, Image, Pulse};
 
@@ -60,8 +60,12 @@ pub(crate) struct Wish {
     pub text: Option<Arc<str>>,
     pub color: Option<Vec3>,
     pub fill: Option<Option<Image>>,
-    pub fill_color: Option<Vec3>,
+    pub frame: Option<Frame>,
     pub alpha: Option<f32>,
+    /// Shown as lit, whatever the player does.
+    pub lit: bool,
+    /// Whether what it is filled with brightens and dims.
+    pub pulses: bool,
     /// What it is called when it has no text of its own.
     pub name: Option<Arc<str>>,
     /// What is said about it when the pointer rests on it.
@@ -154,8 +158,12 @@ impl List {
         }
         rows.clone_into(&mut self.content);
         self.states = self.content.iter().map(|row| row.state(&self.face, library)).collect();
-        // The rows are measured as wide as the layout makes them, not as wide as the box will (K1 0x006ddc80).
-        let place = self.row_extent;
+        // The rows are measured as wide as the layout makes them, not as wide as the box will (K1 0x006ddc80), but for those
+        // of different heights (0x00626b10).
+        let mut place = self.row_extent;
+        if self.list.is_uneven {
+            place.width = self.list.inside().width - 2 * self.list.padding;
+        }
         let heights =
             self.content.iter().zip(&mut self.states).map(|(row, state)| row.height(state, &self.face, place));
         let line_height = self.face.text.font.as_ref().map_or(0, |font| font.line_height());
@@ -241,12 +249,13 @@ impl Control {
         let place = self.extent();
         let alpha = self.wish.alpha.unwrap_or(1.0);
         let state = FaceState {
-            lit: self.lit,
+            lit: self.lit || self.wish.lit,
             on: self.wish.on,
             disabled: self.wish.disabled,
+            pulses: self.wish.pulses,
             color: self.wish.color,
             fill: self.wish.fill,
-            fill_color: self.wish.fill_color,
+            frame: self.wish.frame,
             alpha,
         };
         match &mut self.kind {
@@ -296,8 +305,9 @@ impl Control {
                 let mut inside = canvas.within(list.list.inside(), alpha);
                 for row in list.list.seen() {
                     let chosen = (list.list.selected == Some(row)).then_some(list.column);
+                    let light = RowLight { chosen, is_usable: !self.wish.disabled };
                     let place = list.list.rows()[row];
-                    list.content[row].draw(&mut list.states[row], &list.face, chosen, &mut inside, place, pulse);
+                    list.content[row].draw(&mut list.states[row], &list.face, light, &mut inside, place, pulse);
                 }
             }
             Kind::Stage(face, stage) => {

@@ -5,7 +5,7 @@ use ke_frame::{Command, InterfaceView, ProgramCommand, ProgramView, Stage};
 use ke_math::{Vec2, Vec3};
 
 use crate::control::{Control, Kind};
-use crate::face::FaceKind;
+use crate::face::{FaceKind, Frame};
 use crate::message_box::MessageBox;
 use crate::panel::{Event, Outcome, Panel};
 use crate::source::Library;
@@ -81,6 +81,27 @@ impl Adjust<'_> {
     pub fn choose_by_click(&mut self, tag: &str) {
         if let Some(list) = self.control(tag).and_then(Control::as_list_mut) {
             list.list.needs_click = true;
+        }
+    }
+
+    /// Lets every row of a list be as tall as it wants to be, instead of as tall as the tallest one.
+    pub fn uneven(&mut self, tag: &str) {
+        if let Some(list) = self.control(tag).and_then(Control::as_list_mut) {
+            list.list.is_uneven = true;
+        }
+    }
+
+    /// Leaves out the rows of a list that don't fit into it as a whole.
+    pub fn whole_rows(&mut self, tag: &str) {
+        if let Some(list) = self.control(tag).and_then(Control::as_list_mut) {
+            list.list.whole_rows = true;
+        }
+    }
+
+    /// Turns what a control is filled with, in degrees against the clock.
+    pub fn turn(&mut self, tag: &str, angle: f32) {
+        if let Some(Control { kind: Kind::Face(face), .. }) = self.control(tag) {
+            (face.plain.angle, face.lit.angle) = (angle, angle);
         }
     }
 
@@ -262,6 +283,38 @@ impl Ui<'_> {
         }
     }
 
+    /// Gives the frame of a control other colors.
+    pub fn frame(&mut self, tag: &str, frame: Frame) {
+        if let Some(wish) = self.wish(tag) {
+            wish.frame = Some(frame);
+        }
+    }
+
+    /// Shows a control as lit, wherever the player is.
+    pub fn light(&mut self, tag: &str) {
+        if let Some(wish) = self.wish(tag) {
+            wish.lit = true;
+        }
+    }
+
+    /// Lets the picture of a control that isn't lit brighten and dim.
+    pub fn pulse(&mut self, tag: &str) {
+        if let Some(wish) = self.wish(tag) {
+            wish.pulses = true;
+        }
+    }
+
+    /// Whether the player holds the mouse button down on a control.
+    pub fn is_held(&mut self, tag: &str) -> bool {
+        self.control(tag).is_some_and(|control| self.panel.is_held(control))
+    }
+
+    /// Lets the keys act on a control from now on.
+    pub fn activate(&mut self, tag: &str) {
+        let control = self.control(tag);
+        self.panel.activate(control);
+    }
+
     /// Fills the whole screen with another picture than its layout says. A picture that doesn't exist changes nothing.
     pub fn background(&mut self, name: &str) {
         if let Some(image) = self.library.image(name) {
@@ -364,6 +417,12 @@ impl Ui<'_> {
         {
             list.list.select(Some(row));
         }
+    }
+
+    /// The place that a list is scrolled to.
+    pub fn scrolled(&mut self, tag: &str) -> i32 {
+        let list = self.control(tag).and_then(|control| self.panel.controls[control].as_list());
+        list.map_or(0, |list| list.list.first())
     }
 
     /// Scrolls a list to a place. Says whether the list has it.

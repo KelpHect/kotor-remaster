@@ -25,9 +25,15 @@ pub(crate) struct ListBox {
     pub needs_click: bool,
     /// Whether a row that is too tall is scrolled by pixels instead of lines.
     pub scrolls_by_pixel: bool,
+    /// Whether every row is as tall as it wants to be, instead of as tall as the tallest.
+    pub is_uneven: bool,
+    /// Whether only those rows are drawn that lie in the box as a whole.
+    pub whole_rows: bool,
     pub selected: Option<usize>,
     /// The first row that is seen, or the first line when a single row is taller than the box.
     first: i32,
+    /// The row at the lower end of an uneven list that was scrolled down to it.
+    last: Option<usize>,
     /// Where each row is, seen from the inside of the box.
     rows: Vec<Extent>,
     /// How tall the tallest row wants to be.
@@ -94,7 +100,8 @@ impl ListBox {
         self.rows.extend(heights.map(|height| Extent { height, ..Extent::default() }));
         self.row_height = self.rows.iter().map(|row| row.height).max().unwrap_or(0);
         self.line_height = if self.scrolls_by_pixel { 1 } else { line_height };
-        self.first = 0;
+        (self.first, self.last) = (0, None);
+        self.organize();
         self.select(self.selected);
     }
 
@@ -104,7 +111,7 @@ impl ListBox {
 
     /// Whether one row is too tall for the box and is scrolled line by line (K1 0x0041a290).
     pub(crate) fn is_oversized(&self) -> bool {
-        self.step() > self.inside.height && !self.rows.is_empty()
+        self.step() > self.inside.height && !self.rows.is_empty() && !self.is_uneven
     }
 
     /// How many rows fit.
@@ -119,6 +126,9 @@ impl ListBox {
 
     /// How many places there are to scroll to.
     fn places(&self) -> i32 {
+        if self.is_uneven {
+            return (self.rows.len() as i32 - self.bar.visible + 1).max(1);
+        }
         if !self.is_oversized() {
             return (self.rows.len() as i32 - self.per_page() + 1).max(1);
         }
@@ -133,6 +143,9 @@ impl ListBox {
 
     /// Puts the rows where they belong for the place the list is scrolled to (K1 0x0041b140, 0x0041a2d0).
     fn organize(&mut self) {
+        if self.is_uneven && !self.rows.is_empty() {
+            return self.organize_uneven();
+        }
         let (padding, inside) = (self.padding, self.inside);
         let width = inside.width - 2 * padding;
         let row = |top, height| Extent { left: padding, top, width, height };
@@ -183,9 +196,56 @@ impl ListBox {
         }
     }
 
+    /// Puts rows of different heights where they belong: one lies at the upper or the lower end of the box, and the others
+    /// go on from it in both directions (K1 0x00419ee0).
+    fn organize_uneven(&mut self) {
+        let (padding, inside) = (self.padding, self.inside);
+        let count = self.rows.len();
+        let fixed = self.last.unwrap_or(self.first.max(0) as usize).min(count - 1);
+        let start = if self.last.is_some() { inside.height - self.rows[fixed].height - padding } else { padding };
+        let (before, after) = self.rows.split_at_mut(fixed);
+        let place = |row: &mut Extent, top| (row.left, row.top, row.width) = (padding, top, inside.width - 2 * padding);
+        let mut top = start;
+        for row in before.iter_mut().rev() {
+            top -= row.height + padding;
+            place(row, top);
+        }
+        let mut top = start;
+        for row in after {
+            place(row, top);
+            top += row.height + padding;
+        }
+        let (first, last) = if self.last.is_some() {
+            let cut_off = self.rows[..fixed].iter().rposition(|row| row.top < 0);
+            (cut_off.map_or(0, |row| row + 1), fixed)
+        } else {
+            let mut below = self.rows.iter().enumerate().skip(fixed + 1);
+            let cut_off = below.find(|(_, row)| row.top + row.height > inside.height);
+            (fixed, cut_off.map_or(count, |(row, _)| row) - 1)
+        };
+        self.first = first as i32;
+        self.bar.visible = (last - first + 1) as i32;
+        self.bar.max = self.places();
+        self.bar.value = self.first;
+    }
+
+    /// Lays the first row at the upper end of the box, as happens when the player comes to the list (K1 0x0041c3b0).
+    pub(crate) fn settle(&mut self) {
+        self.last = None;
+        self.organize();
+    }
+
     /// Scrolls so that the selected row is seen.
     fn follow_selection(&mut self) {
         let (Some(selected), false) = (self.selected, self.is_oversized()) else { return };
+        if self.is_uneven {
+            if (selected as i32) < self.first {
+                (self.first, self.last) = (selected as i32, None);
+            } else if selected as i32 >= self.first + self.bar.visible {
+                self.last = Some(selected);
+            }
+            return;
+        }
         let (selected, per_page) = (selected as i32, self.per_page());
         if selected < self.first {
             self.first = selected;
@@ -226,7 +286,8 @@ impl ListBox {
     /// Scrolls by so many places. Says whether anything moved.
     pub(crate) fn scroll(&mut self, places: i32) -> bool {
         let before = self.first;
-        self.first += places;
+        self.first = (before + places).clamp(0, self.places() - 1);
+        self.last = None;
         self.organize();
         self.first != before
     }
@@ -237,7 +298,8 @@ impl ListBox {
         let way = self.bar.way();
         if way > 0 {
             let part = f64::from(moved) / f64::from(way);
-            self.first = (part * f64::from(self.places() - 1) + f64::from(start) + 0.5) as i32;
+            let first = (part * f64::from(self.places() - 1) + f64::from(start) + 0.5) as i32;
+            (self.first, self.last) = (first.clamp(0, self.places() - 1), None);
             self.organize();
         }
     }
@@ -272,7 +334,11 @@ impl ListBox {
 
     /// The rows of which something is seen.
     pub(crate) fn seen(&self) -> Range<usize> {
-        let is_seen = |row: &Extent| row.top + row.height > 0 && row.top <= self.inside.height && row.height > 0;
+        let is_seen = |row: &Extent| {
+            let bottom = row.top + row.height;
+            let is_whole = row.top >= 0 && bottom < self.inside.height;
+            bottom > 0 && row.top <= self.inside.height && row.height > 0 && (is_whole || !self.whole_rows)
+        };
         let start = self.rows.iter().position(is_seen).unwrap_or(0);
         let end = self.rows.iter().rposition(is_seen).map_or(start, |row| row + 1);
         start..end

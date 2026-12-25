@@ -19,6 +19,8 @@ struct Rows {
     rows: Vec<Row>,
     pressed: String,
     needs_click: bool,
+    is_uneven: bool,
+    whole_rows: bool,
 }
 
 impl Screen for Rows {
@@ -29,6 +31,12 @@ impl Screen for Rows {
     fn adjust(&self, layout: &mut Adjust) {
         if self.needs_click {
             layout.choose_by_click("LIST");
+        }
+        if self.is_uneven {
+            layout.uneven("LIST");
+        }
+        if self.whole_rows {
+            layout.whole_rows("LIST");
         }
     }
 
@@ -176,6 +184,41 @@ fn a_text_that_is_too_tall_is_scrolled_line_by_line() {
     let (places, _) = frame(&mut interface, &[key(DOWN); 20], 0.0);
     let last = places.iter().map(|place| place.max.y).fold(0.0, f32::max);
     assert_eq!(last, 60.0, "the end of the text lies at the end of the box");
+}
+
+/// Where each line of text begins from the top.
+fn lines(places: &[Rect]) -> Vec<f32> {
+    let mut tops: Vec<f32> = places.iter().map(|place| place.min.y).collect();
+    tops.dedup();
+    tops
+}
+
+#[test]
+fn rows_can_have_heights_of_their_own() {
+    // Three words fit into a line, and a line is 16 tall.
+    let text = |lines: usize| Row::fitting(vec!["words"; 3 * lines].join(" "));
+    let rows = || Rows { rows: [1, 2, 1, 3, 1].map(text).to_vec(), is_uneven: true, ..Rows::default() };
+    let mut interface = open_with(LABEL, 100, rows());
+    let (places, _) = frame(&mut interface, &[], 0.0);
+    // The fourth row begins at 64 and goes on to 112.
+    assert_eq!(lines(&places), [0.0, 16.0, 32.0, 48.0, 64.0, 80.0, 96.0]);
+    let (places, _) = frame(&mut interface, &[key(DOWN), key(DOWN), key(DOWN)], 0.0);
+    assert_eq!(state(&interface), "pressed , chosen 3");
+    assert_eq!(lines(&places), [-12.0, 4.0, 20.0, 36.0, 52.0, 68.0, 84.0], "the fourth row ends where the box ends");
+    let (places, _) = frame(&mut interface, &[key(DOWN), key(UP), key(UP), key(UP)], 0.0);
+    assert_eq!(state(&interface), "pressed , chosen 1");
+    assert_eq!(lines(&places)[0], 0.0, "the second row begins where the box begins");
+    // The wheel goes from one row to the next, and stops when the last ones fit.
+    frame(&mut interface, &[at(50.0, 5.0), Input::Wheel(10.0)], 0.0);
+    assert_eq!(state(&interface), "pressed , chosen 0");
+    frame(&mut interface, &[Input::Wheel(-1.0)], 0.0);
+    assert_eq!(state(&interface), "pressed , chosen 1");
+    frame(&mut interface, &[Input::Wheel(-10.0)], 0.0);
+    assert_eq!(state(&interface), "pressed , chosen 2");
+
+    let mut interface = open_with(LABEL, 100, Rows { whole_rows: true, ..rows() });
+    let (places, _) = frame(&mut interface, &[], 0.0);
+    assert_eq!(lines(&places), [0.0, 16.0, 32.0, 48.0], "without the row that is cut off");
 }
 
 #[test]
