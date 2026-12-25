@@ -2,8 +2,9 @@
 
 use std::fmt::Write as _;
 
+use ke_formats::ResRef;
 use ke_game::object::{Object, ObjectType};
-use ke_game::{Global, World};
+use ke_game::{Global, World, item};
 
 use super::Sight;
 use crate::route::{Creatures, Expectation};
@@ -51,6 +52,16 @@ pub(super) fn check(what: &Expectation, sight: Sight<'_>, troubles: &Troubles) -
         Expectation::Near(tag, limit) => {
             let distance = distance(world, first(world, tag)?);
             verdict(distance <= *limit, format!("it is {distance:.1} m away"))
+        }
+        Expectation::Item(template, wanted) => {
+            let name = ResRef::new(template).ok_or_else(|| format!("{template} is no name of a file"))?;
+            // What nobody wears belongs to all of them, so it is counted with the first one only.
+            let leader = item::count_of(world, sight.leader(), name);
+            let others = world.party.members().iter().skip(1).filter_map(|id| world.objects.get(*id)?.creature());
+            let worn = others.flat_map(|member| member.goods.worn.iter());
+            let worn = worn.filter(|(_, id)| world.objects.get(*id).is_some_and(|item| item.template == name)).count();
+            let count = leader as f32 + worn as f32;
+            verdict(wanted.holds(count), format!("the party has {count}"))
         }
         Expectation::Party(tag) => {
             let is_in = world.party.members().iter().filter_map(|id| world.objects.get(*id)).any(|o| has_tag(o, tag));

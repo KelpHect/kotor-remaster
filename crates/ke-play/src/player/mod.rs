@@ -4,11 +4,15 @@
 //! the inputs and commands that a person's hands and screens would give. It never changes anything itself.
 
 mod look;
+mod things;
+
+use std::fmt;
 
 use ke_formats::ResRef;
-use ke_frame::{Command, StepInput};
+use ke_frame::{Command, ObjectId, StepInput};
 use ke_game::module::Stage;
 use ke_game::{Clock, Content, Output, World};
+use ke_math::Vec3;
 use ke_reflect::Reflect;
 
 use crate::route::{Expectation, Line, Policy, Route, Step};
@@ -20,6 +24,8 @@ pub struct Player {
     route: Route,
     /// The position of the line that is worked on.
     at: usize,
+    /// What it takes to get this line done, once it has begun.
+    work: Option<Box<dyn Work>>,
     /// How many steps of the game were made since the route began, and up to the beginning of this line.
     steps: u32,
     begun: u32,
@@ -46,7 +52,7 @@ pub struct LineReport {
     pub module: ResRef,
     /// Where the player was then.
     #[reflect(unit = "m")]
-    pub place: [f32; 3],
+    pub place: Vec3,
     /// What there is to say about it.
     pub detail: String,
 }
@@ -62,11 +68,53 @@ pub struct Sight<'a> {
     pub output: &'a Output,
 }
 
+impl Sight<'_> {
+    /// The member of the party that the player controls.
+    fn leader(self) -> ObjectId {
+        self.world.party.leader()
+    }
+
+    fn place(self) -> Vec3 {
+        self.world.objects.get(self.leader()).map(|leader| leader.position()).unwrap_or_default()
+    }
+}
+
+/// What the player does in a step.
+#[derive(Debug, Default)]
+struct Hands {
+    input: StepInput,
+    /// Whether this needed the developer's console.
+    is_helped: bool,
+}
+
+impl Hands {
+    /// Gives a command that a screen or a key gives, too.
+    fn give(&mut self, command: Command) {
+        self.input.commands.push(command);
+    }
+
+    /// Gives a command of the developer's console.
+    fn help(&mut self, command: Command) {
+        self.is_helped = true;
+        self.give(command);
+    }
+}
+
 /// How far a line got.
+#[derive(Debug)]
 enum Progress {
+    /// It needs another step.
     Going,
+    /// It is done, with what there is to say about it.
     Done(String),
+    /// It can't be done, for this reason.
     Failed(String),
+}
+
+/// What it takes to get a line done.
+trait Work: fmt::Debug + Send {
+    /// Goes on with it before a step. The line began `elapsed` seconds ago.
+    fn go_on(&mut self, sight: Sight<'_>, hands: &mut Hands, elapsed: f32) -> Progress;
 }
 
 impl Player {
@@ -75,6 +123,7 @@ impl Player {
         Self {
             route,
             at: 0,
+            work: None,
             steps: 0,
             begun: 0,
             policy: None,
@@ -87,32 +136,37 @@ impl Player {
     /// What the player does in the next step. Nothing any more when the route is over.
     pub fn act(&mut self, sight: Sight<'_>) -> Option<StepInput> {
         self.troubles.collect(sight.content.game(), sight.world, sight.output);
-        let mut input = StepInput::default();
-        if sight.world.module.stage == Stage::Opening && !self.has_failed() && self.at < self.route.lines.len() {
-            // Nobody can do anything before the party has arrived.
-            return Some(input);
-        }
+        let mut hands = Hands::default();
         // Several lines can be done at once, such as checks. The next step of the game only follows one that isn't.
         while let Some(line) = self.route.lines.get(self.at).filter(|_| !self.has_failed()) {
+            if sight.world.module.stage == Stage::Opening {
+                // Nobody can do anything before the party has arrived.
+                return Some(hands.input);
+            }
             let line = line.clone();
-            let progress = self.work(&line, sight, &mut input);
+            let progress = self.work(&line, sight, &mut hands);
+            if hands.is_helped {
+                self.helped.push(format!("line {}: {}", line.number, line.text));
+                hands.is_helped = false;
+            }
             let (passed, detail) = match progress {
                 Progress::Going => {
                     self.steps += 1;
-                    return Some(input);
+                    return Some(hands.input);
                 }
                 Progress::Done(detail) => (true, detail),
                 Progress::Failed(detail) => (false, detail),
             };
             let report = self.report(line, sight, passed, detail);
-            ke_log::info!("{}", report);
+            ke_log::info!("{report}");
             self.done.push(report);
             self.at += 1;
+            self.work = None;
             self.begun = self.steps;
-            if !input.commands.is_empty() {
+            if !hands.input.commands.is_empty() {
                 // What was asked for needs a step before the next line can see what came of it.
                 self.steps += 1;
-                return Some(input);
+                return Some(hands.input);
             }
         }
         None
@@ -143,7 +197,7 @@ impl Player {
         seconds(self.steps)
     }
 
-    /// The commands of the developer's console that the route used. A person has no such help, so they prove less.
+    /// The lines that used the developer's console. A person has no such help, so they prove less.
     pub fn helped(&self) -> &[String] {
         &self.helped
     }
@@ -153,62 +207,59 @@ impl Player {
         &self.troubles
     }
 
-    fn work(&mut self, line: &Line, sight: Sight<'_>, input: &mut StepInput) -> Progress {
+    /// Works on a line.
+    fn work(&mut self, line: &Line, sight: Sight<'_>, hands: &mut Hands) -> Progress {
         let elapsed = seconds(self.steps - self.begun);
-        match &line.step {
-            Step::Idle { seconds } => {
-                if elapsed < *seconds {
-                    Progress::Going
-                } else {
-                    Progress::Done(String::new())
-                }
-            }
+        if let Some(work) = &mut self.work {
+            return work.go_on(sight, hands, elapsed);
+        }
+        let work: Box<dyn Work> = match &line.step {
+            Step::Idle { seconds } if elapsed < *seconds => return Progress::Going,
+            Step::Idle { .. } | Step::Note => return Progress::Done(String::new()),
             Step::Module { name, timeout } => {
-                wait(look::check(&Expectation::Module(*name), sight, &self.troubles), elapsed, *timeout)
+                return wait(look::check(&Expectation::Module(*name), sight, &self.troubles), elapsed, *timeout);
             }
-            Step::Expect { what, timeout } => wait(look::check(what, sight, &self.troubles), elapsed, *timeout),
+            Step::Expect { what, timeout } => {
+                return wait(look::check(what, sight, &self.troubles), elapsed, *timeout);
+            }
             Step::AutoDialogue(policy) => {
                 self.policy.clone_from(policy);
-                Progress::Done(String::new())
+                return Progress::Done(String::new());
             }
-            Step::Note => Progress::Done(String::new()),
-            Step::List { kinds, range } => Progress::Done(look::list(sight, kinds, *range)),
-            Step::Globals { words } => Progress::Done(look::globals(sight.world, words)),
+            Step::List { kinds, range } => return Progress::Done(look::list(sight, kinds, *range)),
+            Step::Globals { words } => return Progress::Done(look::globals(sight.world, words)),
             Step::Script { name } => {
-                let command = Command::RunScript { script: *name, object: sight.world.party.leader() };
-                self.help(line, input, command)
+                hands.help(Command::RunScript { script: *name, object: sight.leader() });
+                return Progress::Done(String::new());
             }
-            _ => Progress::Failed("this engine can't do that yet".to_owned()),
-        }
-    }
-
-    /// Gives a command that no screen gives.
-    fn help(&mut self, line: &Line, input: &mut StepInput, command: Command) -> Progress {
-        self.helped.push(format!("line {}: {}", line.number, line.text));
-        input.commands.push(command);
-        Progress::Done(String::new())
+            Step::Loot { wanted, timeout } => return things::loot(wanted, *timeout, sight, hands, elapsed),
+            Step::Deposit { item } => return things::deposit(item, sight, hands),
+            Step::CloseLoot => return things::close(sight, hands),
+            Step::Equip { item } => Box::new(things::Dressing::new(item.as_deref(), sight)),
+            _ => return Progress::Failed("this engine can't do that yet".to_owned()),
+        };
+        self.work.insert(work).go_on(sight, hands, elapsed)
     }
 
     fn report(&self, line: Line, sight: Sight<'_>, passed: bool, detail: String) -> LineReport {
-        let world = sight.world;
-        let place = world.objects.get(world.party.leader()).map(|leader| leader.position()).unwrap_or_default();
         LineReport {
             line: line.number,
             text: line.text,
             passed,
             seconds: seconds(self.steps - self.begun),
-            module: world.module.name,
-            place: place.to_array(),
+            module: sight.world.module.name,
+            place: sight.place(),
             detail,
         }
     }
 }
 
-impl std::fmt::Display for LineReport {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Self { line, text, passed, seconds, module, place: [x, y, z], detail } = self;
+impl fmt::Display for LineReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { line, text, passed, seconds, module, place, detail } = self;
         let result = if *passed { "done" } else { "FAILED" };
-        write!(f, "line {line} {result}: {text} | {seconds:.1} s, {module} at {x:.2},{y:.2},{z:.2}")?;
+        write!(f, "line {line} {result}: {text} | {seconds:.1} s, {module} at ")?;
+        write!(f, "{:.2},{:.2},{:.2}", place.x, place.y, place.z)?;
         if detail.is_empty() { Ok(()) } else { write!(f, " | {detail}") }
     }
 }
