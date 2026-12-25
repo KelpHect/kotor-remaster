@@ -20,7 +20,7 @@ use ke_formats::objects::SpecialAbility;
 use ke_frame::ObjectId;
 use ke_math::Vec3;
 use ke_reflect::Reflect;
-use ke_rules::{FlightPath, Power, PowerId};
+use ke_rules::{FlightPath, PowerId, Price};
 
 pub use cast::{Casting, Order, Stage, approach, order};
 
@@ -31,7 +31,7 @@ use crate::combat;
 use crate::content::Content;
 use crate::effect;
 use crate::event::{Event, What};
-use crate::object::{Creature, Hook, Object, ObjectType, by_rules};
+use crate::object::{Hook, Object, ObjectType, by_rules};
 use crate::script::Ctx;
 use crate::world::World;
 
@@ -57,6 +57,8 @@ pub struct Arrival {
     pub cast: Cast,
     /// The script that does what the power does.
     pub script: ResRef,
+    /// The Force points that it cost.
+    pub cost: i32,
 }
 
 /// By what means somebody casts a power. That decides what it costs and on which level it counts.
@@ -100,10 +102,14 @@ pub struct Memory {
     pub means: Means,
     /// Whether an item does it. This is over as soon as the power has arrived.
     pub is_by_item: bool,
+    /// The Force points that it cost.
+    pub cost: i32,
     /// The power whose script runs on it right now. The effects that this script makes belong to the power.
     pub running: Option<PowerId>,
     /// The last power that was cast at it.
     pub heard: Option<Heard>,
+    /// K2: the form that a creature has taken on, a row in `spells.2da`.
+    pub form: Option<PowerId>,
 }
 
 /// What an object hears of a power that is cast at it.
@@ -126,28 +132,35 @@ fn has_ability(world: &World, id: ObjectId, power: PowerId) -> bool {
 
 /// Whether a creature has the Force points for a power now, whether it knows it or not (K1 0x005a5550).
 pub(crate) fn can_afford(world: &World, content: &Content, id: ObjectId, power: PowerId) -> bool {
-    let cost = content.rules().and_then(|rules| rules.power(power)).and_then(|power| cost(world, content, id, power));
-    let points = world.objects.get(id).and_then(Object::creature).map(Creature::all_force_points);
-    cost.zip(points).is_some_and(|(cost, points)| cost <= points)
+    let Some(object) = world.objects.get(id) else { return false };
+    let points = object.creature().map(|creature| (creature.all_force_points(), object.all_hit_points()));
+    let Some((power, (force, hits))) = content.rules().and_then(|rules| rules.power(power)).zip(points) else {
+        return false;
+    };
+    by_rules(world, content, id, |it| it.can_pay(power, force, hits)).unwrap_or(false)
 }
 
-fn cost(world: &World, content: &Content, id: ObjectId, power: &Power) -> Option<i32> {
-    by_rules(world, content, id, |it| it.power_cost(power))
-}
-
-/// Takes the Force points for a power, first those that effects have lent. Whoever has too few has none afterwards (K1
-/// 0x005a55c0).
-fn pay(ctx: &mut Ctx<'_>, id: ObjectId, power: PowerId) {
+/// Takes the points for a power, first those that effects have lent, and says how many Force points that were. Whoever has
+/// too few has none afterwards (K1 0x005a55c0, K2 0x006b91b0).
+fn pay(ctx: &mut Ctx<'_>, id: ObjectId, power: PowerId) -> i32 {
     let power = ctx.content.rules().and_then(|rules| rules.power(power));
-    let Some(cost) = power.and_then(|power| cost(ctx.world, ctx.content, id, power)) else { return };
-    let Some(creature) = ctx.world.objects.get_mut(id).and_then(Object::creature_mut) else { return };
-    let lent = creature.condition.lent_force_points;
-    if lent >= cost {
-        creature.condition.lent_force_points = lent - cost;
-    } else {
-        creature.condition.lent_force_points = 0;
-        creature.force_points = (creature.force_points + lent - cost).max(0);
+    let price = power.and_then(|power| by_rules(ctx.world, ctx.content, id, |it| it.price(power)));
+    let Some(Price { force_points, hit_points }) = price else { return 0 };
+    let Some(object) = ctx.world.objects.get_mut(id) else { return 0 };
+    if let Some(creature) = object.creature_mut() {
+        let missing = take(&mut creature.condition.lent_force_points, force_points);
+        creature.force_points = (creature.force_points - missing).max(0);
+        let missing = take(&mut creature.condition.lent_hit_points, hit_points);
+        object.hit_points -= missing.min(object.hit_points.max(0));
     }
+    force_points
+}
+
+/// Takes points from those that are lent, and says how many are missing then.
+fn take(lent: &mut i32, points: i32) -> i32 {
+    let missing = points - *lent;
+    *lent = (-missing).max(0);
+    missing.max(0)
 }
 
 /// On which level somebody casts what he casts (K1 0x00536ad0).
@@ -187,14 +200,15 @@ pub fn release(ctx: &mut Ctx<'_>, caster: ObjectId, cast: &Cast) {
     let Some(object) = ctx.world.objects.get_mut(caster) else { return };
     object.powers.last = Some(*cast);
     object.powers.is_by_item = cast.item.is_valid();
-    send(ctx, caster, cast, None);
+    send(ctx, caster, cast, None, 0);
 }
 
 /// Lets it arrive after the time of its flight.
-fn send(ctx: &mut Ctx<'_>, caster: ObjectId, cast: &Cast, path: Option<FlightPath>) {
+fn send(ctx: &mut Ctx<'_>, caster: ObjectId, cast: &Cast, path: Option<FlightPath>, cost: i32) {
     let due = ctx.world.clock.now() + u64::from(flight_time(ctx, caster, cast, path));
     let power = ctx.content.rules().and_then(|rules| rules.power(cast.power));
-    let arrival = Arrival { cast: *cast, script: power.map_or(ResRef::default(), |power| power.impact_script) };
+    let script = power.map_or(ResRef::default(), |power| power.impact_script);
+    let arrival = Arrival { cast: *cast, script, cost };
     ctx.world.events.post(Event { due, caller: caster, target: caster, what: What::Power(arrival) });
 }
 
@@ -209,7 +223,7 @@ fn flight_time(ctx: &Ctx<'_>, caster: ObjectId, cast: &Cast, path: Option<Flight
 
 /// A power arrives: its script runs on the caster (K1 0x004fece0).
 pub(crate) fn arrive(ctx: &mut Ctx<'_>, caster: ObjectId, arrival: Arrival) {
-    let Arrival { mut cast, script } = arrival;
+    let Arrival { mut cast, script, cost } = arrival;
     // A target that has moved meanwhile is hit where it is now.
     let target = ctx.world.objects.get(cast.target).map(Object::position);
     if ctx.world.objects.placed().contains(&cast.target) {
@@ -220,7 +234,7 @@ pub(crate) fn arrive(ctx: &mut Ctx<'_>, caster: ObjectId, arrival: Arrival) {
             change(&mut object.powers);
         }
     };
-    memory(ctx, &|memory| (memory.last, memory.running) = (Some(cast), Some(cast.power)));
+    memory(ctx, &|memory| (memory.last, memory.running, memory.cost) = (Some(cast), Some(cast.power), cost));
     ctx.run(script, caster);
     memory(ctx, &|memory| (memory.running, memory.is_by_item) = (None, false));
 }

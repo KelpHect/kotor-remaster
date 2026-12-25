@@ -11,17 +11,21 @@
 //! | `kind.rs` | the kinds of effects and the states of creatures, with the original's numbers |
 //! | `make.rs` | the script actions that make effects |
 //! | `handlers.rs` | the script actions that apply effects, look at them and take them away |
+//! | `change.rs` | another body, another faction, and fury |
 //! | `numbers.rs` | what effects change, in the words of the rules |
 //! | `state.rs` | stunned, asleep, frightened: what a creature can't do then |
 //! | `points.rs` | hit points and Force points that come, go or are lent |
 //! | `harm.rs` | damage, death, coming back to life, and what they do to other effects |
+//! | `mastery.rs` | what comes with being as light or as dark as one can be |
 //! | `poison.rs` | poison |
 //! | `sight.rs` | what the renderer has to show, and the mark beside a portrait |
 
+mod change;
 mod handlers;
 mod harm;
 mod kind;
 mod make;
+mod mastery;
 mod numbers;
 mod points;
 mod poison;
@@ -40,16 +44,18 @@ pub use points::moving_points;
 pub use sight::Sight;
 pub use state::{Condition, Faculties};
 
+pub(crate) use change::count_kill;
 pub(crate) use harm::{end_at_death, plain_damage, wear};
+pub(crate) use mastery::settle;
 pub(crate) use numbers::{ALL_DAMAGE, ALL_RACES};
-pub(crate) use points::absorb;
+pub(crate) use points::{absorb, recover};
 pub(crate) use sight::{fade, flash, icons, keep_showing, mark, stop_showing};
 pub(crate) use state::{come_out, is_debilitated, is_poisoned, run_state_script};
 
 use crate::combat;
 use crate::content::Content;
 use crate::event::{Event, What};
-use crate::object::{Object, Objects, by_rules, look};
+use crate::object::{Object, Objects, by_rules};
 use crate::script::{Ctx, Table};
 use crate::world::World;
 
@@ -79,6 +85,8 @@ pub struct Field {
     sight_numbers: u32,
     /// Where `GetNextObjectInShape` goes on among the objects of the area. All scripts share it.
     pub(crate) shape_cursor: u32,
+    /// K2: whether hit points don't come back by themselves: `DisableHealthRegen`.
+    pub(crate) is_healing_off: bool,
 }
 
 /// How long an effect lasts, in the lowest bits of its subtype.
@@ -330,7 +338,10 @@ fn begin(ctx: &mut Ctx<'_>, target: ObjectId, kind: Kind, effect: &mut Effect, a
         Kind::Link => link(ctx, target, effect, arrival),
         Kind::State => state::enter(ctx, target, effect, arrival),
         Kind::RulingState => state::rule(ctx, target, effect, arrival),
-        Kind::Disguise => disguise(ctx, target, effect, arrival),
+        Kind::Disguise => change::disguise(ctx, target, effect, arrival),
+        Kind::FactionChange => change::convert(ctx, target, effect, arrival),
+        Kind::Fury => change::enrage(ctx.world, target),
+        Kind::Blindness => state::blind(ctx, target, effect, arrival),
         Kind::LostFaculties => state::lose_faculties(ctx.world, target, effect),
         Kind::Entangled => state::entangle(ctx, target, effect, arrival),
         Kind::Knockdown => state::knock_down(ctx, target, effect, arrival),
@@ -350,6 +361,7 @@ fn begin(ctx: &mut Ctx<'_>, target: ObjectId, kind: Kind, effect: &mut Effect, a
         Kind::ForceDrain | Kind::ForcePointsLoss => points::lose_force_points(ctx.world, target, effect),
         Kind::ForcePointsGain => points::gain_force_points(ctx, target, effect),
         Kind::Poison => poison::enter(ctx, target, effect, arrival),
+        Kind::PureLight | Kind::PureDark => mastery::enter(ctx, target, effect, arrival),
         Kind::Visual => sight::show(ctx, target, effect),
         Kind::Beam => sight::show_beam(ctx, target, effect, arrival),
         Kind::Icon => sight::show_icon(ctx, target, effect),
@@ -388,7 +400,9 @@ fn end(ctx: &mut Ctx<'_>, target: ObjectId, kind: Kind, effect: &Effect) {
     match kind {
         Kind::State => state::leave(ctx, target, effect),
         Kind::RulingState => state::stop_ruling(ctx, target, effect),
-        Kind::Disguise => undisguise(ctx, target),
+        Kind::Disguise => change::undisguise(ctx, target),
+        Kind::FactionChange => change::revert(ctx, target, effect),
+        Kind::Fury => change::soothe(ctx.world, target, effect),
         Kind::LostFaculties => state::regain_faculties(ctx.world, target, effect),
         Kind::Entangled => state::look_again(ctx, target),
         Kind::Knockdown => state::get_up(ctx, target),
@@ -420,27 +434,6 @@ fn link(ctx: &mut Ctx<'_>, target: ObjectId, link: &Effect, arrival: Arrival) ->
         add(ctx, target, part, arrival);
     }
     Fate::Gone
-}
-
-/// A disguise takes the place of the one before. The dead don't put one on (K1 0x004e31d0).
-fn disguise(ctx: &mut Ctx<'_>, target: ObjectId, effect: &Effect, arrival: Arrival) -> Fate {
-    let is_new = arrival == Arrival::New;
-    let object = ctx.world.objects.get(target).filter(|object| object.creature().is_some());
-    let Some(object) = object.filter(|_| !is_new || !ctx.world.is_dead(target)) else { return Fate::Gone };
-    let other = object.effects.of(Kind::Disguise).map(|other| other.id).find(|other| *other != effect.id);
-    if let Some(other) = other {
-        remove(ctx, target, other);
-    }
-    look::disguise(ctx.world, ctx.content, target, int(effect, 0), is_new);
-    Fate::Stays
-}
-
-/// A body that will vanish keeps its disguise until then (K1 0x004dcac0).
-fn undisguise(ctx: &mut Ctx<'_>, target: ObjectId) {
-    let vanishes = ctx.world.objects.get(target).is_some_and(|object| object.remains.destroyable);
-    if !(vanishes && ctx.world.is_dead(target)) {
-        look::undisguise(ctx.world, ctx.content, target);
-    }
 }
 
 /// An effect that changes a number stays unless it changes nothing or the target is protected.
@@ -533,10 +526,15 @@ pub(crate) fn clear(ctx: &mut Ctx<'_>, id: ObjectId) {
 ///
 /// Whenever something changed, the original starts again with the first effect.
 pub(crate) fn update(ctx: &mut Ctx<'_>, id: ObjectId) {
-    let now = ctx.world.clock.now();
-    let calendar = ctx.world.clock.day_and_time(now);
-    let mut place = 0;
-    while let Some(effect) = at(ctx.world, id, place) {
+    let calendar = ctx.world.clock.day_and_time(ctx.world.clock.now());
+    let is_over =
+        |effect: &Effect| lasts(effect, Lasting::Temporary) && calendar > [effect.expire_day, effect.expire_time];
+    let works = |effect: &Effect| [Kind::Regenerate, Kind::Poison].iter().any(|kind| *kind as u16 == effect.kind);
+    let mut first = 0;
+    while let Some(object) = ctx.world.objects.get(id) {
+        let mut rest = object.effects.list.iter().enumerate().skip(first);
+        let Some((place, effect)) = rest.find(|(_, effect)| works(effect) || is_over(effect)) else { return };
+        let effect = Arc::clone(effect);
         let has_changed = match Kind::from_number(effect.kind) {
             Some(Kind::Regenerate) => points::regenerate(ctx, id, place, &effect),
             Some(Kind::Poison) => {
@@ -545,13 +543,38 @@ pub(crate) fn update(ctx: &mut Ctx<'_>, id: ObjectId) {
             }
             _ => false,
         };
-        if lasts(&effect, Lasting::Temporary) && calendar > [effect.expire_day, effect.expire_time] {
+        first = if is_over(&effect) {
             remove(ctx, id, effect.id);
-            place = 0;
+            0
         } else if has_changed {
-            place = 0;
+            0
         } else {
+            place + 1
+        };
+    }
+}
+
+/// How many effects one object can have.
+const MOST: usize = 1000;
+/// How many of those that last for a time go when there are more, and how many of those that stay.
+const TOO_MANY: usize = 21;
+
+/// Takes some effects away from an object that has too many of them (K1 0x0057f4a0, 0x004d0870). There are scripts that
+/// give somebody the same effect again and again.
+pub(crate) fn thin_out(ctx: &mut Ctx<'_>, id: ObjectId) {
+    if ctx.world.objects.get(id).is_none_or(|object| object.effects.list.len() <= MOST) {
+        return;
+    }
+    for lasting in [Lasting::Temporary, Lasting::Permanent] {
+        let (mut place, mut gone) = (0, 0);
+        while let Some(effect) = at(ctx.world, id, place).filter(|_| gone < TOO_MANY) {
             place += 1;
+            if lasts(&effect, lasting) {
+                remove(ctx, id, effect.id);
+                // The original goes on with the second effect of the list.
+                place = 1;
+                gone += 1;
+            }
         }
     }
 }

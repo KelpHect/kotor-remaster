@@ -8,6 +8,7 @@ use ke_script::Action;
 use super::known;
 use super::summary::{self, News};
 use crate::content::Content;
+use crate::effect;
 use crate::globals::Global;
 use crate::messages;
 use crate::object::{Creature, Object, by_rules};
@@ -27,8 +28,10 @@ pub(crate) fn register(table: &mut Table) {
     });
     table.add(Action::AdjustAlignment, adjust_alignment);
     table.add(Action::SetGoodEvilValue, |ctx: &mut Ctx<'_>, creature: ObjectId, value: i32| {
-        if let Some(creature) = ctx.world.objects.get_mut(creature).and_then(Object::creature_mut) {
-            creature.sheet.alignment = Alignment::new(value);
+        change(ctx.world, creature, |creature| creature.sheet.alignment = Alignment::new(value));
+        // K2 forgets what comes with being as light or as dark as one can be (K1 0x00547be0, K2 0x006993b0).
+        if ctx.content.game() == Game::K1 {
+            effect::settle(ctx.world, ctx.content, creature);
         }
     });
     table.k2(Action::GetInfluence, |ctx: &mut Ctx<'_>, number: i32| {
@@ -62,6 +65,7 @@ fn adjust_alignment(ctx: &mut Ctx<'_>, id: ObjectId, side: i32, amount: i32, alo
         }
         Game::K2 => shift_k2(ctx.world, ctx.content, id, shift, is_alone),
     }
+    effect::settle(ctx.world, ctx.content, id);
     if is_alone {
         return;
     }
@@ -164,6 +168,7 @@ pub(crate) fn follow_player(world: &mut World, content: &Content, id: ObjectId) 
     let player = Alignment::new(number(world, PLAYER));
     let drawn = own.beside(player, influence.saturating_add(3 * charisma), strength);
     change(world, id, |creature| creature.sheet.alignment = drawn);
+    effect::settle(world, content, id);
 }
 
 /// The influence on a companion before anything has asked for it.

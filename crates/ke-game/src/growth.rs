@@ -7,6 +7,7 @@ use ke_script::{Action, Text};
 
 use crate::combat;
 use crate::content::Content;
+use crate::effect;
 use crate::event::Signal;
 use crate::faction::{ENEMY, PLAYER};
 use crate::globals::Global;
@@ -154,7 +155,11 @@ pub fn take_level(world: &mut World, content: &Content, id: ObjectId, sheet: She
     let Some((_, force_before)) = most(world) else { return };
     let Some(creature) = world.objects.get_mut(id).and_then(Object::creature_mut) else { return };
     let levels = sheet.level().saturating_sub(creature.sheet.level());
+    let has_new_class = sheet.classes.len() != creature.sheet.classes.len();
     creature.sheet = sheet;
+    if has_new_class {
+        effect::settle(world, content, id);
+    }
     let Some((hits, force)) = most(world) else { return };
     let Some(object) = world.objects.get_mut(id) else { return };
     (object.max_hit_points, object.hit_points) = (hits, hits);
@@ -244,6 +249,8 @@ fn add_multi_class(ctx: &mut Ctx<'_>, class: i32, id: ObjectId) {
     let Some(rules) = content.rules() else { return };
     let Some(creature) = world.objects.get_mut(id).and_then(Object::creature_mut) else { return };
     let experience = rules.add_class(&mut creature.sheet, ClassId(class as u8));
+    effect::settle(world, content, id);
+    let Some(creature) = world.objects.get_mut(id).and_then(Object::creature_mut) else { return };
     if content.game() == Game::K1 || creature.membership.made_by_player {
         return distribute(world, content, experience as i32);
     }

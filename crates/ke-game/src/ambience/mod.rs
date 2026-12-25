@@ -4,8 +4,9 @@ mod sky;
 mod sound;
 
 use ke_formats::area::{Are, AreaRoom};
-use ke_formats::{ResId, ResType};
+use ke_formats::{Lyt, ResId, ResType};
 use ke_frame::SoundEvent;
+use ke_math::Vec3;
 
 pub use sky::{Daytime, Phase, Sky};
 pub(crate) use sky::{fall, pass_time, settings};
@@ -40,6 +41,19 @@ pub(crate) fn enter_room(ctx: &mut Ctx<'_>) {
     {
         ctx.output.sounds.push(SoundEvent::Room(sound));
     }
+}
+
+/// K2: how strong the Force is in the room at a place (K2 0x0054b4f0).
+pub(crate) fn force_at(world: &World, content: &Content, place: Vec3) -> i32 {
+    let Some(rooms) = header(world, content).map(|area| &area.rooms) else { return 0 };
+    if rooms.iter().all(|room| room.force_rating == 0) {
+        return 0;
+    }
+    let layout = content.get::<Lyt>(ResId::new(world.area.name, ResType::LYT));
+    let floor = content.ground().and_then(|ground| ground.floor(place.truncate()));
+    let model = layout.zip(floor).and_then(|(layout, floor)| layout.rooms.get(floor.room)).map(|room| room.model);
+    let is_it = |room: &&AreaRoom| model.is_some_and(|model| model.as_str().eq_ignore_ascii_case(&room.name));
+    rooms.iter().find(is_it).map_or(0, |room| room.force_rating)
 }
 
 /// What the area says about the room that the leader is in.

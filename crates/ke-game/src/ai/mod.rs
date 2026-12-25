@@ -126,6 +126,7 @@ pub(crate) fn take_turn(ctx: &mut Ctx<'_>, id: ObjectId) {
     task::work(ctx, id);
     trap::look_out(ctx, id);
     combat::calm_down(ctx, id, elapsed);
+    effect::recover(ctx, id, elapsed);
     unseen::pass_time(ctx.world, id, elapsed.max(0) as u64);
 }
 

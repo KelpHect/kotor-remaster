@@ -33,8 +33,14 @@ pub struct Condition {
     pub lent_hit_points: i32,
     /// Force points on top of its own. Below 0 when it has used up lent ones and had to give them back.
     pub lent_force_points: i32,
+    /// The part of a hit point that has come back by itself, until it is a whole one.
+    pub due_hit_points: f32,
+    /// The same of a Force point.
+    pub due_force_points: f32,
     /// The effect that poisons it. There is one at a time.
     pub poison: Option<u64>,
+    /// K2: how many enemies it has killed since its fury began, up to 6.
+    pub fury: Option<u8>,
 }
 
 /// What a creature is able to do, as a set of bits.
@@ -369,6 +375,28 @@ pub(super) fn entangle(ctx: &mut Ctx<'_>, id: ObjectId, effect: &Effect, arrival
     add(ctx, id, part_of(effect, Kind::AttackDecrease, &[2, 0, ALL_RACES]), arrival);
     add(ctx, id, part_of(effect, Kind::AbilityDecrease, &[DEXTERITY, 4]), arrival);
     add(ctx, id, part_of(effect, Kind::LostFaculties, &[lost::LEGS]), arrival);
+    Fate::Stays
+}
+
+/// In an effect that blinds: that it does so to a creature. The other number of the original, for darkness, is never used.
+pub(super) const BLIND: i32 = 16;
+
+/// Blinds a creature. Half of its attacks miss then, and all of them are at somebody whom it doesn't see (K2 0x005a5990).
+pub(super) fn blind(ctx: &mut Ctx<'_>, id: ObjectId, effect: &Effect, arrival: Arrival) -> Fate {
+    /// A row of `visualeffects.2da`.
+    const PICTURE: i32 = 5002;
+    let Some(object) = ctx.world.objects.get(id).filter(|object| object.creature().is_some()) else {
+        return Fate::Gone;
+    };
+    if int(effect, 0) != BLIND
+        || object.plot
+        || is_immune(ctx.world, ctx.content, id, Immunity::Blindness, effect.creator)
+    {
+        return Fate::Gone;
+    }
+    for (kind, number) in [(Kind::MissChance, 50), (Kind::Vision, 4), (Kind::Visual, PICTURE)] {
+        add(ctx, id, part_of(effect, kind, &[number]), arrival);
+    }
     Fate::Stays
 }
 

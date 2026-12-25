@@ -8,7 +8,7 @@ use ke_formats::objects::{
 };
 use ke_formats::{Game, ResRef, TwoDa};
 use ke_frame::ObjectId;
-use ke_rules::{Alignment, Equipment, Sheet};
+use ke_rules::{Alignment, Equipment, PowerId, Sheet};
 
 use super::{Creature, Hook, Hooks, Kind, Lock, Object, Remains, direction};
 use crate::ai::{Routine, Senses};
@@ -131,6 +131,7 @@ pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Op
     };
     (object.hit_points, object.max_hit_points) = (points.hits, points.most_hits);
     object.animation = animation::State::stored(from.state.animation);
+    object.powers.form = Some(PowerId(from.k2.form as u16)).filter(|form| form.0 != 0);
     Some(object)
 }
 

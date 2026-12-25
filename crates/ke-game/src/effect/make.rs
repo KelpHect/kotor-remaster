@@ -12,6 +12,7 @@ use ke_script::{Action, Effect};
 use super::harm::damage_ints;
 use super::numbers::{ALL_RACES, ALL_SKILLS};
 use super::sight::is_beam;
+use super::state::BLIND;
 use super::{Kind, MAGICAL, NATURE, State, make, part_of};
 use crate::script::{Ctx, Table};
 
@@ -49,7 +50,7 @@ pub(crate) fn register(table: &mut Table) {
 fn register_plain(table: &mut Table) {
     /// Marks a state as one of a cutscene, from which almost nothing protects.
     const SCRIPTED: i32 = 1;
-    let without: [(Action, Origin, Kind); 10] = [
+    let without: [(Action, Origin, Kind); 11] = [
         (Action::EffectAssuredHit, magical, Kind::AssuredHit),
         (Action::EffectEntangle, magical, Kind::Entangled),
         (Action::EffectKnockdown, magical, Kind::Knockdown),
@@ -58,6 +59,7 @@ fn register_plain(table: &mut Table) {
         (Action::EffectBodyFuel, magical, Kind::BodyFuel),
         (Action::EffectPsychicStatic, magical, Kind::PsychicStatic),
         (Action::EffectTrueSeeing, magical, Kind::TrueSeeing),
+        (Action::EffectFury, plain, Kind::Fury),
         (Action::EffectSeeInvisible, magical, Kind::SeeInvisible),
         (Action::EffectForceSight, plain, Kind::ForceSight),
     ];
@@ -86,7 +88,9 @@ fn register_plain(table: &mut Table) {
     }
     table.k2(Action::EffectCrush, |ctx: &mut Ctx<'_>| nobodys(ctx, Kind::State, &[State::Crushed as i32]));
 
-    let with_number: [(Action, Origin, Kind); 15] = [
+    table.k2(Action::EffectBlind, |ctx: &mut Ctx<'_>| plain(ctx, Kind::Blindness, &[BLIND]));
+
+    let with_number: [(Action, Origin, Kind); 16] = [
         (Action::EffectMovementSpeedIncrease, magical, Kind::SpeedIncrease),
         (Action::EffectMovementSpeedDecrease, magical, Kind::SpeedDecrease),
         (Action::EffectForceResistanceIncrease, magical, Kind::ForceResistanceIncrease),
@@ -102,6 +106,7 @@ fn register_plain(table: &mut Table) {
         (Action::EffectFPRegenModifier, plain, Kind::ForceRecovery),
         (Action::EffectVPRegenModifier, plain, Kind::HitPointRecovery),
         (Action::EffectDisguise, magical, Kind::Disguise),
+        (Action::EffectFactionModifier, plain, Kind::FactionChange),
     ];
     for (action, origin, kind) in with_number {
         table.add(action, move |ctx: &mut Ctx<'_>, number: i32| origin(ctx, kind, &[number]));

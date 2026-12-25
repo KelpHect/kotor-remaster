@@ -157,6 +157,10 @@ pub(super) fn resolve(ctx: &mut Ctx<'_>, id: ObjectId, assault: &Assault, is_due
     let any_hit = swing.blows.iter().any(|blow| blow.result != Outcome::Miss);
     let criticals = swing.blows.iter().filter(|blow| blow.result == Outcome::Critical).count();
     let (target, is_shot) = (swing.target, swing.is_shot);
+    let damage: i32 = swing.blows.iter().map(|blow| blow.harm.damage.total).sum();
+    if !is_shot && ctx.world.objects.get(target).is_some_and(|target| damage >= target.all_hit_points()) {
+        effect::count_kill(ctx.world, id);
+    }
     let Some(state) = state_mut(&mut ctx.world.objects, id) else { return };
     if !is_shot {
         state.deed.feat = swing.blows.back().and_then(|blow| blow.feat);

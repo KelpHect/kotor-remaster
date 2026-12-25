@@ -1,7 +1,8 @@
 //! Hit points and Force points that come, go or are lent.
 
+use ke_formats::Game;
 use ke_frame::ObjectId;
-use ke_rules::EffectKind;
+use ke_rules::{EffectKind, Pool, Respite};
 use ke_script::Effect;
 
 use super::numbers::FORCE_POINTS;
@@ -61,8 +62,55 @@ pub(super) fn heal(ctx: &mut Ctx<'_>, id: ObjectId, effect: &Effect) -> Fate {
     Fate::Gone
 }
 
+/// Gives a member of the party back what comes back by itself in so many milliseconds: whole points, as soon as there are
+/// some (K1 0x004fe210, K2 0x0056a230, 0x0056a800).
+pub(crate) fn recover(ctx: &mut Ctx<'_>, id: ObjectId, elapsed: i32) {
+    if elapsed <= 0 || !ctx.world.party.contains(id) || combat::is_out(ctx.world, id) {
+        return;
+    }
+    let alert = combat::state(&ctx.world.objects, id).and_then(|state| state.alert);
+    let Some(creature) = ctx.world.objects.get(id).and_then(Object::creature) else { return };
+    let respite = Respite {
+        is_fighting: alert.is_some_and(|alert| alert.is_involved),
+        extra_force_points: creature.condition.lent_force_points,
+    };
+    let rules = by_rules(ctx.world, ctx.content, id, |it| {
+        ([Pool::HitPoints, Pool::ForcePoints].map(|pool| it.recovery(pool, &respite)), it.max_force_points())
+    });
+    let Some((rates, most_force)) = rules else { return };
+    let [hit_points, force_points] =
+        rates.map(|rate| (f64::from(elapsed) * f64::from(0.001_f32) * f64::from(rate)) as f32);
+    let is_k2 = ctx.content.game() == Game::K2;
+    let is_healing_off = is_k2 && ctx.world.effects.is_healing_off;
+    let Some(object) = ctx.world.objects.get_mut(id) else { return };
+    let (now, most) = (object.hit_points, object.max_hit_points);
+    let mut healed = None;
+    let Some(creature) = object.creature_mut() else { return };
+    if !is_k2 || now != most && !is_healing_off {
+        healed = Some(now + whole_points(&mut creature.condition.due_hit_points, hit_points));
+    }
+    if most_force > 0 {
+        // Lent points become the creature's own thereby, and it still has them.
+        let force_points = whole_points(&mut creature.condition.due_force_points, force_points);
+        creature.force_points =
+            (creature.all_force_points() + force_points).min(most_force + respite.extra_force_points);
+    }
+    if let Some(healed) = healed {
+        // In K2 they can also go away, but the last one stays.
+        set_hit_points(object, if is_k2 { healed.min(most).max(1) } else { healed.min(most) });
+    }
+}
+
+/// Adds a part of a point to what there is of it, and takes the whole ones out (K1 0x005a5c70).
+fn whole_points(due: &mut f32, more: f32) -> i32 {
+    *due += more;
+    let whole = due.floor();
+    *due -= whole;
+    whole as i32
+}
+
 /// Sets the hit points. An object that always keeps one keeps it (K1 0x004cc280).
-fn set_hit_points(object: &mut Object, points: i32) {
+pub(super) fn set_hit_points(object: &mut Object, points: i32) {
     object.hit_points = if object.immortal { points.max(1) } else { points };
 }
 

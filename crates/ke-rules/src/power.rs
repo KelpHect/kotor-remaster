@@ -3,7 +3,7 @@ use crate::chain::{ChainPlace, Purpose};
 use crate::class::{Rank, recommended};
 use crate::table::{Column, Table, TableError};
 use crate::talent::{Talent, read_talents};
-use crate::{Ability, AlignmentGroup, BaseItem, ClassId, Creature, Form, PowerId};
+use crate::{Ability, AlignmentGroup, BaseItem, ClassId, Creature, EffectKind, Form, PowerId};
 use ke_formats::ResRef;
 
 /// A row of `spells.2da`: a Force power, or another ability that works like one.
@@ -49,6 +49,8 @@ pub struct Power {
     pub forbidden_items: u32,
     /// The kinds of items, as a set of bits, of which one must be worn.
     pub required_items: u32,
+    /// K2: the forms, as a set of bits, that make it stronger. Only scripts ask for them.
+    pub forms: u32,
     pub light_rank: Rank,
     pub dark_rank: Rank,
     /// Where the screens show it. Some powers of K2 have no place.
@@ -84,7 +86,47 @@ impl Power {
     }
 }
 
+/// What casting a power takes from a creature.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Price {
+    pub force_points: i32,
+    /// K2: only while Force Body works on it.
+    pub hit_points: i32,
+}
+
 impl Creature<'_> {
+    /// What it pays for `power`. With Force Body it pays a part of the cost in Force points and as much in hit points. K1
+    /// 0x005a55c0, K2 0x006b91b0.
+    pub fn price(&self, power: &Power) -> Price {
+        let cost = self.power_cost(power);
+        match self.body_share(cost) {
+            Some(share) => Price { force_points: share, hit_points: share },
+            None => Price { force_points: cost, hit_points: 0 },
+        }
+    }
+
+    /// Whether so many Force points and hit points are enough to cast `power`. K1 0x005a5550.
+    ///
+    /// The later stages of Force Body make the price lower, but the original still wants all the Force points that the hit
+    /// points don't stand for, K2 0x006b8f40.
+    pub fn can_pay(&self, power: &Power, force_points: i32, hit_points: i32) -> bool {
+        let cost = self.power_cost(power);
+        match self.body_share(cost) {
+            Some(share) => cost - share <= force_points && hit_points - share >= 1,
+            None => cost <= force_points,
+        }
+    }
+
+    /// The part of a cost that Force Body lets the body bear.
+    fn body_share(&self, cost: i32) -> Option<i32> {
+        let stage = self.effects.iter().find_map(|effect| match effect.kind {
+            EffectKind::ForceBody { stage } => Some(stage),
+            _ => None,
+        })?;
+        let percent = [50, 40, 30].get(usize::from(stage)).copied().unwrap_or(0);
+        Some(percent * cost / 100)
+    }
+
     /// What `power` costs it now. The alignment makes one side cheap and the other dear, but only for the party. K1
     /// 0x0059b8a0, K2 0x006c4120.
     ///
@@ -195,6 +237,8 @@ pub(crate) fn read_powers(
     let catch_time = table.column("catchtime")?;
     let forbidden = table.column("forbiditemmask")?;
     let required = table.column("requireitemmask")?;
+    // K1 has no such column.
+    let forms = table.column("formmask").ok();
     let light = table.column("light_recom")?;
     let dark = table.column("dark_recom")?;
     // The first of them that isn't empty counts.
@@ -255,6 +299,7 @@ pub(crate) fn read_powers(
             innate_level: innate_level.find(row).map_or(u8::MAX, |level| level as u8),
             forbidden_items: forbidden.number(row)?,
             required_items: required.number(row)?,
+            forms: forms.as_ref().map_or(Ok(0), |forms| forms.number(row))?,
             light_rank: rank(light, row)?,
             dark_rank: rank(dark, row)?,
             chain: purposes.iter().find_map(|(purpose, column)| {
@@ -277,7 +322,7 @@ pub(crate) fn read_powers(
 mod tests {
     use super::*;
     use crate::testing::{creature, k2_rules, rules, sheet};
-    use crate::{Alignment, Equipment, Rules, Sheet};
+    use crate::{Alignment, Effect, Equipment, Rules, Sheet, Source};
 
     /// What a power costs a member of the party with this charisma.
     fn cost(rules: &Rules, power: u16, alignment: i32, charisma: u8, change: impl FnOnce(&mut Creature)) -> i32 {
@@ -291,6 +336,26 @@ mod tests {
 
     const HEAL: u16 = 1;
     const PUSH: u16 = 3;
+
+    #[test]
+    fn force_body_lets_the_hit_points_pay_a_part() {
+        let (rules, sheet, equipment) = (k2_rules(), sheet(3, 1), Equipment::default());
+        // The Force points and hit points that it takes, and whether these many are enough.
+        let ask = |stage: Option<u8>, points, hits| {
+            let kind = stage.map(|stage| EffectKind::ForceBody { stage });
+            let effects: Vec<_> = kind.map(|kind| Effect { kind, source: Source::default() }).into_iter().collect();
+            let creature = creature(&rules, &sheet, &equipment, &effects);
+            let heal = rules.power(PowerId(HEAL)).expect("a made-up power");
+            let Price { force_points, hit_points } = creature.price(heal);
+            ([force_points, hit_points], creature.can_pay(heal, points, hits))
+        };
+        assert_eq!(ask(None, 10, 1), ([10, 0], true));
+        assert_eq!(ask(None, 9, 1), ([10, 0], false));
+        assert_eq!(ask(Some(0), 5, 6), ([5, 5], true));
+        assert_eq!(ask(Some(0), 5, 5), ([5, 5], false), "one hit point has to stay");
+        assert_eq!(ask(Some(2), 7, 6), ([3, 3], true));
+        assert_eq!(ask(Some(2), 6, 6), ([3, 3], false), "although that is more than it pays");
+    }
 
     #[test]
     fn alignment_makes_powers_cheap_or_dear_for_the_party() {

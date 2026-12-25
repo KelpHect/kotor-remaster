@@ -109,7 +109,7 @@ impl Sheet {
     }
 
     /// Adds a feat unless it is known.
-    pub(crate) fn learn(&mut self, feat: FeatId) {
+    pub fn learn(&mut self, feat: FeatId) {
         if !self.feats.contains(&feat) {
             self.feats.push(feat);
         }

@@ -102,6 +102,8 @@ fn change(effect: &Effect, rules: &Rules) -> Option<EffectKind> {
             weak_to: types(3),
             is_shield: ints(4) != 0,
         },
+        Kind::ForceBody => EffectKind::ForceBody { stage: u8::try_from(ints(0)).unwrap_or(u8::MAX) },
+        Kind::PureDark if ints(0) != 0 => EffectKind::MaxForcePoints(ints(0)),
         Kind::SpeedIncrease => EffectKind::Speed { change: Increase, percent: ints(0) },
         Kind::SpeedDecrease => EffectKind::Speed { change: Decrease, percent: ints(0) },
         Kind::ForceRecovery => EffectKind::RecoveryRate { pool: Pool::ForcePoints, percent: ints(0) },

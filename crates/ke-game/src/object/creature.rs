@@ -3,11 +3,12 @@ use ke_formats::gff::LocString;
 use ke_formats::objects::Portrait;
 use ke_frame::ObjectId;
 use ke_reflect::Reflect;
-use ke_rules::{ClassLevels, Equipment, PowerId, Sheet};
+use ke_rules::{ClassLevels, Equipment, Form, PowerId, Sheet};
 use ke_script::Action;
 
 use super::Object;
 use crate::ai::Routine;
+use crate::ambience;
 use crate::animation::Manner;
 use crate::appearance::Face;
 use crate::combat;
@@ -137,6 +138,10 @@ pub fn by_rules_wearing<T>(
         is_in_party: world.party.contains(id),
         is_helpless: effect::is_debilitated(world, id),
         is_blind: object.effects.has(effect::Kind::Blindness),
+        hit_points: Some(object.all_hit_points()),
+        form: object.powers.form.and_then(Form::from_power),
+        fury: creature.condition.fury.map_or(0, i32::from),
+        room_force: ambience::force_at(world, content, object.position()),
         ..ke_rules::Creature::new(rules, &creature.sheet, equipment, &effects)
     };
     Some(ask(&creature))
@@ -202,6 +207,11 @@ fn get_has_spell(ctx: &mut Ctx<'_>, power: i32, id: ObjectId) -> bool {
     let Some(power) = u16::try_from(power).ok().map(PowerId).filter(|power| creature.sheet.knows(*power)) else {
         return false;
     };
-    let cost = |power| by_rules(ctx.world, ctx.content, id, |it| it.power_cost(power));
-    rules.power(power).and_then(cost).is_some_and(|cost| cost <= creature.all_force_points())
+    let hit_points = ctx.world.objects.get(id).map_or(0, Object::all_hit_points);
+    let price = |power| by_rules(ctx.world, ctx.content, id, |it| it.price(power));
+    // Here the body needs one point more than it does for casting (K2 0x006bd9c0).
+    rules.power(power).and_then(price).is_some_and(|price| {
+        price.force_points <= creature.all_force_points()
+            && (price.hit_points == 0 || hit_points - price.hit_points > 1)
+    })
 }

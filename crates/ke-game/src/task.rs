@@ -14,6 +14,7 @@ use crate::animation;
 use crate::clock::Time;
 use crate::combat;
 use crate::dialogue;
+use crate::effect;
 use crate::item;
 use crate::movement::{self, Walk};
 use crate::object::handling;
@@ -200,7 +201,15 @@ impl Task {
 /// Takes all tasks of an object away, and its attacks, unless it isn't commandable. What the tasks would have done for
 /// others counts as done (K1 0x004ccd80).
 pub fn clear(world: &mut World, id: ObjectId) {
-    let Some(object) = world.objects.get_mut(id).filter(|object| object.commandable) else { return };
+    if world.objects.get(id).is_some_and(|object| object.commandable) {
+        drop_all(world, id);
+        combat::forget_attacks(world, id);
+        movement::begin_anew(world, id);
+    }
+}
+
+fn drop_all(world: &mut World, id: ObjectId) {
+    let Some(object) = world.objects.get_mut(id) else { return };
     object.tasks.begun = None;
     for entry in std::mem::take(&mut object.tasks.waiting) {
         match entry.task {
@@ -210,16 +219,27 @@ pub fn clear(world: &mut World, id: ObjectId) {
             Task::Combat(_) | Task::Handle(_) | Task::Power(_) | Task::Mine(_) => {}
         }
     }
-    combat::forget_attacks(world, id);
-    movement::begin_anew(world, id);
 }
 
-/// Works on the tasks of an object until one of them takes longer than this turn (K1 0x0057f4a0).
+/// How many tasks can wait. The original takes them all away when there are more.
+const MOST: usize = 500;
+
+/// Works on the tasks of an object until one of them takes longer than this turn, and sees to it that neither they nor its
+/// effects become too many (K1 0x0057f4a0).
+pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {
+    go_on(ctx, id);
+    if ctx.world.objects.get(id).is_some_and(|object| object.tasks.waiting.len() > MOST) {
+        drop_all(ctx.world, id);
+    }
+    effect::thin_out(ctx, id);
+}
+
+/// Works on one task after the other.
 ///
 /// The original also stops when it has spent a millisecond on one object. For some pieces of scripts that is the only end:
 /// they ask for themselves again without waiting, like one of `k_ptar_alien_ud` in K1 while nobody talks, or after a task
 /// that ends at once because it can't be done. Here such a piece runs once in a turn.
-pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {
+fn go_on(ctx: &mut Ctx<'_>, id: ObjectId) {
     let now = ctx.world.clock.now();
     if let Some(object) = ctx.world.objects.get_mut(id).filter(|object| object.tasks.is_empty()) {
         movement::rest(object);

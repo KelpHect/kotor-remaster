@@ -54,8 +54,8 @@ impl Order {
 pub struct Stage {
     /// Whether the round is his.
     has_round: bool,
-    /// Whether he has paid for it.
-    is_paid: bool,
+    /// The Force points that he has paid for it, once he has.
+    paid: Option<i32>,
     /// Whether the power is on its way.
     is_released: bool,
 }
@@ -227,7 +227,7 @@ fn cast(ctx: &mut Ctx<'_>, id: ObjectId, casting: &Casting, stage: &mut Stage, b
             stage.is_released = true;
             if !casting.is_fake {
                 combat::count_deed(ctx.world, id);
-                send(ctx, id, &casting.what, casting.path);
+                send(ctx, id, &casting.what, casting.path, stage.paid.unwrap_or(0));
             }
         }
         return Progress::Going;
@@ -265,11 +265,9 @@ fn look_at(ctx: &mut Ctx<'_>, id: ObjectId, what: &Cast) {
 
 /// The caster pays, once. A net that he hangs in stops him after that.
 fn ready(ctx: &mut Ctx<'_>, id: ObjectId, casting: &Casting, stage: &mut Stage) -> bool {
-    if !stage.is_paid {
-        stage.is_paid = true;
-        if matches!(casting.means, Means::Force(_)) {
-            super::pay(ctx, id, casting.what.power);
-        }
+    if stage.paid.is_none() {
+        let costs = matches!(casting.means, Means::Force(_));
+        stage.paid = Some(if costs { super::pay(ctx, id, casting.what.power) } else { 0 });
     }
     let Some(object) = ctx.world.objects.get_mut(id) else { return false };
     if object.effects.has(Kind::Entangled) {
@@ -292,7 +290,7 @@ fn cast_by_thing(ctx: &mut Ctx<'_>, id: ObjectId, casting: &Casting) -> Progress
         object.powers.last = Some(cast);
     }
     if !casting.is_fake {
-        send(ctx, id, &cast, casting.path);
+        send(ctx, id, &cast, casting.path, 0);
     }
     Progress::Over
 }

@@ -5,14 +5,15 @@ use std::sync::Arc;
 use ke_formats::Game;
 use ke_frame::ObjectId;
 use ke_math::Vec3;
-use ke_rules::{FeatId, FlightPath, PowerId, PowerKind, force_resistance};
+use ke_rules::{ClassId, FeatId, FlightPath, Form, Power, PowerId, PowerKind, force_resistance};
 use ke_script::{Action, Event, Location, Talent};
 
 use super::shape::Shape;
 use super::talent::{self, Wish};
 use super::{Cast, Casting, Heard, Means, Memory, Order, Stage, can_afford, caster_level, has_ability, order};
 use crate::combat::{self, Assault};
-use crate::effect::{Kind, int};
+use crate::content::Content;
+use crate::effect::{self, Kind, int};
 use crate::event::Signal;
 use crate::object::{Object, by_rules};
 use crate::script::{Ctx, Table};
@@ -82,6 +83,7 @@ pub(crate) fn register(table: &mut Table) {
         },
     );
     register_talents(table);
+    register_k2(table);
     for (action, goes_on) in [(Action::GetFirstObjectInShape, false), (Action::GetNextObjectInShape, true)] {
         table.add(
             action,
@@ -123,6 +125,87 @@ fn register_talents(table: &mut Table) {
             use_talent(ctx, &talent, ObjectId::INVALID, to.position);
         }
     });
+}
+
+/// What only the scripts of K2 ask and do.
+fn register_k2(table: &mut Table) {
+    table.k2(Action::GetSpellForcePointCost, |ctx: &mut Ctx<'_>| own(ctx).cost);
+    table.k2(Action::GetSpellBaseForcePointCost, |ctx: &mut Ctx<'_>, power: i32| {
+        row(ctx, power).map_or(0, |(_, power)| i32::from(power.cost))
+    });
+    table.k2(Action::GetSpellFormMask, |ctx: &mut Ctx<'_>, power: i32| {
+        row(ctx, power).map_or(0, |(_, power)| power.forms as i32)
+    });
+    table.k2(Action::GetSpellAcquired, |ctx: &mut Ctx<'_>, power: i32, id: ObjectId| {
+        let power = u16::try_from(power).ok().map(PowerId);
+        creature(ctx, id).zip(power).is_some_and(|(creature, power)| creature.sheet.knows(power))
+    });
+    table.k2(Action::GrantSpell, |ctx: &mut Ctx<'_>, power: i32, id: ObjectId| {
+        let Some((power, _)) = row(ctx, power) else { return };
+        let Some(creature) = ctx.world.objects.get_mut(id).and_then(Object::creature_mut) else { return };
+        // The original lets the player's character learn one only while its last class uses the Force.
+        let is_player = creature.sheet.is_player();
+        if let Some(entry) = creature.sheet.classes.last_mut()
+            && !entry.powers.contains(&power)
+            && (!is_player || uses_force(ctx.content, entry.class))
+        {
+            entry.powers.push(power);
+        }
+    });
+    table.k2(Action::GrantFeat, |ctx: &mut Ctx<'_>, feat: i32, id: ObjectId| {
+        let Some(feat) = u16::try_from(feat).ok().map(FeatId) else { return };
+        if ctx.content.rules().is_none_or(|rules| rules.feat(feat).is_none()) {
+            return;
+        }
+        effect::moving_points(ctx.world, ctx.content, id, |world| {
+            if let Some(creature) = world.objects.get_mut(id).and_then(Object::creature_mut) {
+                creature.sheet.learn(feat);
+            }
+        });
+    });
+    table.k2(Action::GetBonusForcePoints, |ctx: &mut Ctx<'_>, id: ObjectId| {
+        creature(ctx, id).map_or(0, |creature| creature.sheet.bonus_force_points)
+    });
+    table.k2(Action::SetBonusForcePoints, |ctx: &mut Ctx<'_>, id: ObjectId, points: i32| {
+        if let Some(creature) = ctx.world.objects.get_mut(id).and_then(Object::creature_mut) {
+            creature.sheet.bonus_force_points = points;
+        }
+    });
+    table.k2(Action::AddBonusForcePoints, |ctx: &mut Ctx<'_>, id: ObjectId, points: i32| {
+        if let Some(creature) = ctx.world.objects.get_mut(id).and_then(Object::creature_mut) {
+            creature.sheet.bonus_force_points = creature.sheet.bonus_force_points.wrapping_add(points);
+        }
+    });
+    table.k2(Action::DisableHealthRegen, |ctx: &mut Ctx<'_>, is_off: bool| {
+        ctx.world.effects.is_healing_off = is_off;
+    });
+    table.k2(Action::SetCurrentForm, |ctx: &mut Ctx<'_>, id: ObjectId, form: i32| {
+        let Some(form) = u16::try_from(form).ok().map(PowerId) else { return };
+        let knows = creature(ctx, id).is_some_and(|creature| creature.sheet.knows(form));
+        if knows && let Some(object) = ctx.world.objects.get_mut(id) {
+            object.powers.form = Some(form);
+        }
+    });
+    table.k2(Action::IsFormActive, |ctx: &mut Ctx<'_>, id: ObjectId, form: i32| {
+        let taken = ctx.world.objects.get(id).and_then(|object| object.powers.form);
+        let is_it = taken.is_some_and(|taken| i32::from(taken.0) == form);
+        let is_idle = taken
+            .and_then(Form::from_power)
+            .is_some_and(|form| by_rules(ctx.world, ctx.content, id, |it| it.active_form()).flatten() != Some(form));
+        is_it && !is_idle
+    });
+    // It asks for total defence instead, which nothing in the game orders (K2 0x0068bd70).
+    table.k2(Action::IsMeditating, |_: &mut Ctx<'_>, _: ObjectId| false);
+}
+
+/// A row of `spells.2da` by the number that a script has for it.
+fn row<'a>(ctx: &Ctx<'a>, number: i32) -> Option<(PowerId, &'a Power)> {
+    let power = PowerId(u16::try_from(number).ok()?);
+    Some((power, ctx.content.rules()?.power(power)?))
+}
+
+fn uses_force(content: &Content, class: ClassId) -> bool {
+    content.rules().and_then(|rules| rules.class(class)).is_some_and(|class| class.uses_force)
 }
 
 /// Lets the object that runs the script do what it has chosen (K1 0x00500ca0, 0x004fd070).
@@ -228,8 +311,7 @@ pub(super) fn usual_means(ctx: &Ctx<'_>, id: ObjectId, power: PowerId) -> Option
     let classes = &creature(ctx, id)?.sheet.classes;
     let is_learned_by = |place: &usize| {
         let class = classes[*place].class;
-        let is_force_user = rules.class(class).is_some_and(|class| class.uses_force);
-        is_force_user && rules.power(power).is_some_and(|power| power.min_level(class).is_some())
+        uses_force(ctx.content, class) && rules.power(power).is_some_and(|power| power.min_level(class).is_some())
     };
     let class = (0..classes.len()).find(is_learned_by).filter(|_| can_afford(ctx.world, ctx.content, id, power));
     let by_class = class.map(|place| Means::Force(place as u8));

@@ -10,7 +10,7 @@ use ke_game::effect::{Effects, Kind, State};
 use ke_game::object::{Creature, Hook, Object, by_rules};
 use ke_game::{Clock, World, snapshot, view};
 use ke_rules::testing::sheet;
-use ke_rules::{Damage, DamageTypes};
+use ke_rules::{Alignment, ClassId, Damage, DamageTypes, Growth, Sheet};
 use ke_script::Action;
 
 /// The constitution among the abilities.
@@ -306,6 +306,150 @@ fn points_come_back_again_and_again_until_there_are_enough() {
     assert_eq!(steps_until(&mut play, |play| points(play) == 47), 61);
     assert_eq!(steps_until(&mut play, |play| points(play) == 49), 61);
     assert_eq!(steps_until(&mut play, |play| points(play) == 50), 61);
+}
+
+/// Gives a creature all its abilities, classes and levels, and as many points as it can have.
+fn become_(play: &mut Play, id: ObjectId, sheet: Sheet) {
+    object_mut(play, id).creature_mut().expect("a creature").sheet = sheet;
+    let (hits, force) = most(play, id);
+    let object = object_mut(play, id);
+    (object.hit_points, object.max_hit_points) = (hits, hits);
+    object.creature_mut().expect("a creature").force_points = force;
+}
+
+/// The most hit points and Force points that somebody can have.
+fn most(play: &Play, id: ObjectId) -> (i32, i32) {
+    by_rules(&play.world, &play.content, id, |it| (it.max_hit_points(), it.max_force_points())).expect("a creature")
+}
+
+fn points(play: &Play, id: ObjectId) -> (i32, i32) {
+    (object(play, id).hit_points, creature(play, id).force_points)
+}
+
+#[test]
+fn points_come_back_by_themselves_to_the_party_alone() {
+    let (mut play, stranger) = play();
+    let player = play.world.party.player;
+    for id in [stranger, player] {
+        become_(&mut play, id, sheet(3, 5));
+        object_mut(&mut play, id).creature_mut().expect("a creature").force_points = 0;
+    }
+    let force = most(&play, player).1;
+    for _ in 0..606 {
+        play.step();
+    }
+    assert_eq!(points(&play, player).1, force * 10 / 50, "2 percent in each second");
+    assert_eq!(points(&play, stranger).1, 0);
+}
+
+#[test]
+fn scripts_of_the_second_game_can_keep_hit_points_from_coming_back() {
+    let mut play = Play::with_rules(Game::K2);
+    let player = play.player(0.0);
+    become_(&mut play, player, sheet(0, 5));
+    let set_healing_off = |play: &mut Play, off: i32| {
+        play.printed(player, Code::new().int(off).call(Action::DisableHealthRegen));
+        object_mut(play, player).hit_points = 10;
+        (0..500).for_each(|_| drop(play.step()));
+        points(play, player).0
+    };
+    assert_eq!(set_healing_off(&mut play, 1), 10);
+    assert_eq!(set_healing_off(&mut play, 0), 12, "one in every four seconds");
+}
+
+#[test]
+fn who_is_as_light_as_can_be_is_stronger_as_long_as_that_lasts() {
+    let mut play = Play::with_rules(Game::K2);
+    let player = play.player(0.0);
+    let mut sentinel = sheet(3, 5);
+    sentinel.classes[0].class = ClassId::JEDI_SENTINEL;
+    sentinel.alignment = Alignment::new(99);
+    become_(&mut play, player, sentinel);
+    object_mut(&mut play, player).creature_mut().expect("a creature").membership.made_by_player = true;
+    let before = most(&play, player).0;
+    let shift = |play: &mut Play, side, amount| {
+        let code = Code::new().int(0).int(amount).int(side).with_call(find("player"));
+        play.printed(player, code.call(Action::AdjustAlignment));
+    };
+    shift(&mut play, 2, 1);
+    assert_eq!(kinds(&object(&play, player).effects), [Kind::AbilityIncrease, Kind::Icon, Kind::PureLight]);
+    let after = before + 5;
+    assert_eq!(most(&play, player).0, after, "a constitution of 13 gives one more on each level");
+    play.step();
+    assert_eq!(object(&play, player).hit_points, after, "what is too much goes again");
+    shift(&mut play, 3, 1);
+    assert!(kinds(&object(&play, player).effects).is_empty());
+    assert_eq!((most(&play, player).0, object(&play, player).hit_points), (before, before));
+}
+
+#[test]
+fn the_dark_side_gives_the_player_force_points_at_once() {
+    let mut play = Play::with_rules(Game::K2);
+    let (player, friend) = (play.player(0.0), play.creature("friend", 3.0));
+    let mut consular = sheet(3, 5);
+    consular.classes[0].class = ClassId::JEDI_CONSULAR;
+    consular.alignment = Alignment::new(1);
+    become_(&mut play, player, consular.clone());
+    object_mut(&mut play, player).creature_mut().expect("a creature").membership.made_by_player = true;
+    consular.growth = Growth::Total { hit_points: 20, force_points: 20 };
+    become_(&mut play, friend, consular);
+    for id in [player, friend] {
+        let (before, had) = (most(&play, id).1, points(&play, id).1 - 60);
+        object_mut(&mut play, id).creature_mut().expect("a creature").force_points = had;
+        let tag = object(&play, id).tag().to_string();
+        let code = Code::new().int(0).int(1).int(3).with_call(find(&tag)).call(Action::AdjustAlignment);
+        play.printed(id, code);
+        assert!(object(&play, id).effects.has(Kind::PureDark), "{tag}");
+        assert_eq!(most(&play, id).1, before + 50, "{tag}");
+        let gain = if id == player { 50 } else { 0 };
+        assert_eq!(points(&play, id).1, had + gain, "{tag}");
+    }
+}
+
+#[test]
+fn an_object_with_too_many_effects_loses_some() {
+    let (mut play, hero) = play();
+    let mut give_many = |count: usize, how| {
+        let one = || put(effect(Action::EffectAttackIncrease, &[1, 0]), how, "hero");
+        play.printed(hero, (0..count).fold(Code::new(), |code, _| code.with_call(one())));
+        play.step();
+        object(&play, hero).effects.iter().len()
+    };
+    assert_eq!(give_many(980, For::Good), 980);
+    assert_eq!(give_many(20, For::Seconds(60.0)), 1000);
+    assert_eq!(give_many(1, For::Good), 1001 - 20 - 21, "all that last for a time, and 21 of the others");
+}
+
+#[test]
+fn somebody_changes_sides_for_a_time() {
+    let mut play = Play::with_rules(Game::K2);
+    play.rows("repute", "label friendly\n0 Player 50\n1 Hostile_1 0\n2 Friendly_1 100");
+    let (player, beast) = (play.player(0.0), play.creature("beast", 3.0));
+    let faction = |play: &Play, id| object(play, id).faction;
+    become_(&mut play, player, sheet(0, 5));
+    let own = [faction(&play, player), faction(&play, beast)];
+    let side = |play: &mut Play, faction, on| {
+        give(play, beast, effect(Action::EffectFactionModifier, &[faction]), For::Seconds(1.0), on);
+    };
+    side(&mut play, 2, beast);
+    side(&mut play, 2, player);
+    assert_eq!([faction(&play, player), faction(&play, beast)], [own[0], 2], "the player stays who he is");
+    side(&mut play, 77, beast);
+    assert_eq!(faction(&play, beast), 2, "there is no such faction");
+    (0..70).for_each(|_| drop(play.step()));
+    assert_eq!(faction(&play, beast), own[1]);
+}
+
+#[test]
+fn the_blind_miss_half_of_the_time() {
+    let mut play = Play::with_rules(Game::K2);
+    play.rows("visualeffects", "type_fd\n5002 D");
+    let hero = play.creature("hero", 0.0);
+    give(&mut play, hero, effect(Action::EffectBlind, &[]), For::Seconds(5.0), hero);
+    let effects = &object(&play, hero).effects;
+    assert_eq!(kinds(effects), [Kind::Visual, Kind::Vision, Kind::Blindness, Kind::MissChance]);
+    assert_eq!(effects.of(Kind::MissChance).next().map(|effect| effect.ints[0]), Some(50));
+    assert_eq!(by_rules(&play.world, &play.content, hero, |it| it.is_blind), Some(true));
 }
 
 #[test]

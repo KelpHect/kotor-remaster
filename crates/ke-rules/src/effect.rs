@@ -116,6 +116,10 @@ pub enum EffectKind {
     },
     /// Raises the most Force points that the creature can have.
     MaxForcePoints(i32),
+    /// K2: the body bears a part of what powers cost, less in each of the three stages.
+    ForceBody {
+        stage: u8,
+    },
     /// Attacks of the main hand on top of the usual ones in each round.
     ExtraAttacks(i32),
     /// Gives a feat as long as it lasts.

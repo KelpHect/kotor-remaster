@@ -104,6 +104,8 @@ kinds! {
     PowerAbsorption = 65,
     /// A row of `effecticon.2da` beside the portrait.
     Icon = 67,
+    /// How far it sees. Nothing asks for it.
+    Vision = 69,
     SeeInvisible = 70,
     TrueSeeing = 72,
     Blindness = 73,

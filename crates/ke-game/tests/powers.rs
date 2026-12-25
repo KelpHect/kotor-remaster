@@ -176,6 +176,52 @@ fn what_effects_have_lent_is_spent_first() {
 }
 
 #[test]
+fn with_force_body_a_power_takes_hit_points_too() {
+    let (mut play, jedi, _) = play(Game::K2, 5.0);
+    play.script("sp_hea", print(Code::new().call(Action::GetSpellForcePointCost)).end());
+    play.printed(jedi, cast(HEAL, "jedi"));
+    assert_eq!(until_told(&mut play).map(|(_, told)| told), Some(vec!["10".into()]));
+    play.printed(jedi, put(Code::new().int(0).call(Action::EffectForceBody), "jedi"));
+    play.printed(jedi, cast(HEAL, "jedi"));
+    assert_eq!(until_told(&mut play).map(|(_, told)| told), Some(vec!["5".into()]));
+    assert_eq!((creature(&play, jedi).force_points, object(&play, jedi).hit_points), (15, 45));
+}
+
+#[test]
+fn scripts_of_the_second_game_teach_powers_and_feats() {
+    let (mut play, jedi, _) = play(Game::K2, 5.0);
+    let about = |number, action| find("jedi").int(number).call(action);
+    let ask = |play: &mut Play, number, action| play.printed(jedi, print(about(number, action)));
+    for (teach, ask_for) in [(Action::GrantSpell, Action::GetSpellAcquired), (Action::GrantFeat, Action::GetHasFeat)] {
+        assert_eq!(ask(&mut play, 1, ask_for), ["0"], "{ask_for:?}");
+        play.printed(jedi, about(1, teach).with_call(about(1, teach)));
+        assert_eq!(ask(&mut play, 1, ask_for), ["1"], "{ask_for:?}");
+    }
+    let sheet = &creature(&play, jedi).sheet;
+    assert_eq!((&sheet.classes[0].powers[..], &sheet.feats[..]), (&[PowerId(1)][..], &[FeatId(1)][..]), "once each");
+    assert_eq!(play.printed(jedi, print(Code::new().int(HEAL).call(Action::GetSpellBaseForcePointCost))), ["10"]);
+}
+
+#[test]
+fn a_form_for_lightsabers_does_nothing_without_one() {
+    /// Rows of `spells.2da` of the second game.
+    const SORESU: i32 = 260;
+    const FORCE_FOCUS: i32 = 265;
+    let (mut play, jedi, _) = play(Game::K2, 5.0);
+    let form = |number, action| Code::new().int(number).with_call(find("jedi")).call(action);
+    let is_active = |play: &mut Play, number| play.printed(jedi, print(form(number, Action::IsFormActive)));
+    play.printed(jedi, form(FORCE_FOCUS, Action::SetCurrentForm));
+    assert_eq!(is_active(&mut play, FORCE_FOCUS), ["0"], "nobody takes on a form that he hasn't learned");
+    let powers = &mut play.object(jedi).creature_mut().expect("a creature").sheet.classes[0].powers;
+    powers.extend([SORESU, FORCE_FOCUS].map(|form| PowerId(form as u16)));
+    for (number, works) in [(FORCE_FOCUS, "1"), (SORESU, "0")] {
+        play.printed(jedi, form(number, Action::SetCurrentForm));
+        assert_eq!(is_active(&mut play, number), [works]);
+        assert_eq!(object(&play, jedi).powers.form, Some(PowerId(number as u16)));
+    }
+}
+
+#[test]
 fn a_power_that_needs_a_lightsaber_fails_without_one() {
     let (mut play, jedi, _) = play(Game::K1, 5.0);
     play.printed(jedi, cast(PUSH, "foe"));

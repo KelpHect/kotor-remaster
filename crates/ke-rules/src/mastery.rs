@@ -23,8 +23,7 @@ impl Creature<'_> {
     /// What it gains from being as light or as dark as one can be. The effects last as long as its alignment stays at 100 or
     /// at 0, and each of its classes adds its own. K1 0x004dee90 and 0x004df160, K2 0x005a9730 and 0x005a9ba0.
     ///
-    /// Everybody gets the Force points of the dark side, the rest is for the player's own character. When the effects come,
-    /// the player also gets the points that his most hit points and Force points grow by.
+    /// Everybody gets the Force points of the dark side, the rest is for the player's own character.
     pub fn mastery(&self) -> Vec<EffectKind> {
         let ways = || self.sheet.classes.iter().filter_map(|entry| Way::of(entry.class));
         let is_player = self.sheet.is_player();
@@ -54,6 +53,18 @@ impl Creature<'_> {
             }
             _ => vec![],
         }
+    }
+
+    /// The hit points and Force points that the player's character gets at once with that, when it could have `before` at
+    /// most until then. On the dark side each of its classes counts.
+    pub fn mastery_points(&self, before: (i32, i32)) -> (i32, i32) {
+        if !self.sheet.is_player() {
+            return (0, 0);
+        }
+        let consulars = self.sheet.classes.iter().filter(|entry| Way::of(entry.class) == Some(Way::Consular)).count();
+        let force_points =
+            if self.sheet.alignment.value() == 0 { 50 * consulars as i32 } else { self.max_force_points() - before.1 };
+        (self.max_hit_points() - before.0, force_points)
     }
 
     fn dark_blow(&self, place: WeaponPlace) -> EffectKind {
@@ -116,6 +127,24 @@ mod tests {
         assert_eq!(mastery(&rules(), 1, &ways, None), []);
         let lords = [ClassId::JEDI_CONSULAR, ClassId::SITH_LORD];
         assert_eq!(mastery(&k2_rules(), 0, &lords, None).len(), 1, "it doesn't come twice");
+    }
+
+    #[test]
+    fn the_player_gets_the_points_of_a_mastery_at_once() {
+        let rules = k2_rules();
+        let points = |alignment, growth: Option<Growth>, before| {
+            let mut sheet = Sheet { alignment: Alignment::new(alignment), ..sheet(3, 1) };
+            let entry = |class| ClassLevels { class, ..sheet.classes[0].clone() };
+            sheet.classes = [ClassId::JEDI_CONSULAR, ClassId::SITH_LORD].map(entry).to_vec();
+            sheet.growth = growth.unwrap_or(sheet.growth);
+            let equipment = Equipment::default();
+            let creature = creature(&rules, &sheet, &equipment, &[]);
+            let most = (creature.max_hit_points(), creature.max_force_points());
+            creature.mastery_points((most.0 - before, most.1 - before))
+        };
+        assert_eq!(points(100, None, 7), (7, 7), "as many as it can have more now");
+        assert_eq!(points(0, None, 0), (0, 100), "once for each class");
+        assert_eq!(points(0, Some(Growth::Total { hit_points: 1, force_points: 1 }), 7), (0, 0));
     }
 
     #[test]

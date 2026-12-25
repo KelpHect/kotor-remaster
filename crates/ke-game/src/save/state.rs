@@ -103,12 +103,13 @@ fn read_arrival(from: &Struct, numbers: &Numbers) -> Option<Arrival> {
         place: place.into(),
         item: object("ItemId"),
     };
-    Some(Arrival { cast, script: ResRef::from_bytes(from.string("Script")?).unwrap_or_default() })
+    let script = ResRef::from_bytes(from.string("Script")?).unwrap_or_default();
+    Some(Arrival { cast, script, cost: 0 })
 }
 
 /// The struct that [`read_arrival`] reads (K1 0x004ee230).
 fn write_arrival(world: &World, caster: ObjectId, arrival: &Arrival, numbers: &Numbers) -> Struct {
-    let Arrival { cast: Cast { power, target, place, item }, script } = arrival;
+    let Arrival { cast: Cast { power, target, place, item }, script, .. } = arrival;
     let object = |id: ObjectId| Value::U32(numbers.in_file(id).raw());
     let mut data = Struct::new(26_214);
     data.set("SpellId", Value::I32(power.0.into()));

@@ -88,7 +88,7 @@ pub use item::{Equipment, Grip, Item, ItemProperty, Person, WearError, item_pric
 pub use level_up::LevelUp;
 pub use lock::LockGrade;
 pub use on_hit::OnHitRoll;
-pub use power::{Power, PowerKind, Side};
+pub use power::{Power, PowerKind, Price, Side};
 pub use property::{OnHit, OnHitKind, Property, RawProperty, Uses};
 pub use recovery::Respite;
 pub use rules::Rules;
