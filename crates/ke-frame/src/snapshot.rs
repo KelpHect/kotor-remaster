@@ -173,10 +173,14 @@ pub struct Attachment {
     pub node: &'static str,
     /// The texture that takes the place of the model's own.
     pub texture: Option<ResRef>,
+    /// What all of its surface reflects, whatever its texture says.
+    pub environment: Option<ResRef>,
     /// Whether it also plays the clips of the body it hangs on, as heads do.
     pub follows: bool,
     /// The clips of its own, in the order of [`Instance::motions`].
     pub motions: Vec<Motion>,
+    /// What hangs on it in turn, such as a mask on a head.
+    pub attachments: Vec<Attachment>,
 }
 
 impl Default for Instance {

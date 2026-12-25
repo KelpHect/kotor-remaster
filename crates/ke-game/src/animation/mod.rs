@@ -17,6 +17,7 @@
 mod body;
 mod clips;
 pub(crate) mod handlers;
+pub(crate) mod hands;
 mod manner;
 mod number;
 mod plays;
@@ -38,6 +39,7 @@ pub(crate) use handlers::{Task, work};
 pub(crate) use number::Stance;
 
 use body::Body;
+use hands::{Hands, Scene, Switching};
 use state::Moment;
 
 use crate::content::Content;
@@ -131,11 +133,32 @@ pub fn millis_to(content: &Content, object: &Object, animation: Animation, event
     found.map_or_else(|| millis(content, object, animation), |event| (event.time * 1000.0) as u32)
 }
 
+/// Forgets what the picture showed of an object, because it comes into the area.
+pub(crate) fn begin_anew(object: &mut Object) {
+    object.animation.begin_anew();
+    if let Some(creature) = object.creature_mut() {
+        creature.manner.hands = Hands::default();
+    }
+}
+
+/// Lets a script decide about the blades in somebody's hands, or gives that back to the fights (K1 0x0060fb80).
+fn override_blades(ctx: &mut Ctx<'_>, id: ObjectId, overrides: bool, is_on: bool, switching: Switching) {
+    let now = Moment { time: ctx.world.clock.now(), step: ctx.world.clock.step() };
+    let Some(object) = ctx.world.objects.get_mut(id) else { return };
+    let place = object.position();
+    let Some(hands) = object.creature_mut().map(|creature| &mut creature.manner.hands) else { return };
+    if overrides {
+        hands.switch(is_on, switching, &mut Scene { now, content: ctx.content, place, sounds: &mut ctx.output.sounds });
+    }
+    hands.is_overridden = overrides;
+}
+
 /// Lets every body in the area go on with what it does, also those that are gone and still to be seen.
 pub(crate) fn advance(ctx: &mut Ctx<'_>) {
     let now = Moment { time: ctx.world.clock.now(), step: ctx.world.clock.step() };
     for id in ctx.world.objects.placed().to_vec() {
         let is_down = is_down(ctx.world, id);
+        hold(ctx, id, is_down, now);
         let World { objects, random, .. } = &mut *ctx.world;
         if let Some(object) = objects.get_mut(id) {
             go_on(object, is_down, now, ctx.content, &mut random.motions);
@@ -143,6 +166,29 @@ pub(crate) fn advance(ctx: &mut Ctx<'_>) {
     }
     let World { ghosts, random, .. } = &mut *ctx.world;
     ghosts.objects_mut().for_each(|object| go_on(object, true, now, ctx.content, &mut random.motions));
+}
+
+/// Lets a creature show what it holds in its hands.
+fn hold(ctx: &mut Ctx<'_>, id: ObjectId, is_down: bool, now: Moment) {
+    let Some(object) = ctx.world.objects.get(id) else { return };
+    let Some(creature) = object.creature() else { return };
+    let (hands, is_ready) = (&creature.manner.hands, creature.manner.is_ready() && !is_down);
+    let is_outdated = hands.is_outdated(creature);
+    if !is_outdated && !hands.is_busy() && !hands.hums() && !hands.expects(is_ready) {
+        return;
+    }
+    let place = object.position();
+    let mut scene = Scene { now, content: ctx.content, place, sounds: &mut ctx.output.sounds };
+    let mut hands = if is_outdated {
+        hands.taking_up(creature, &ctx.world.objects, object.animation.is_there(), &mut scene)
+    } else {
+        hands.clone()
+    };
+    hands.get_ready(is_ready, &mut scene);
+    hands.advance(&mut scene);
+    if let Some(creature) = ctx.world.objects.get_mut(id).and_then(Object::creature_mut) {
+        creature.manner.hands = hands;
+    }
 }
 
 fn go_on(object: &mut Object, is_down: bool, now: Moment, content: &Content, random: &mut Random) {
@@ -163,6 +209,10 @@ fn go_on(object: &mut Object, is_down: bool, now: Moment, content: &Content, ran
         state.want(shown, 1.0, &body);
     }
     state.advance(now, &body);
+    let hides_items = body.traits(state.now()).hides_items;
+    if let Some(creature) = object.creature_mut() {
+        creature.manner.hands.is_hidden = hides_items;
+    }
     if !is_down {
         let is_wounded = is_wounded(object, content);
         if let Some(creature) = object.creature_mut() {

@@ -1,5 +1,5 @@
 use std::any::Any;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
@@ -15,7 +15,7 @@ use ke_frame::Words;
 use ke_rules::{Bodies, Rules};
 use ke_script::{Program, Text};
 
-use crate::animation::{Models, Rows};
+use crate::animation::{Models, Rows, hands};
 use crate::appearance::Looks;
 use crate::module;
 use crate::movement::{Ground, Shapes, Surfaces};
@@ -38,6 +38,8 @@ pub struct Content {
     animations: OnceLock<Rows>,
     models: Models,
     shapes: OnceLock<Shapes>,
+    /// The names of all textures.
+    textures: BTreeSet<ResRef>,
 }
 
 struct Entry {
@@ -156,6 +158,7 @@ impl Content {
             animations: OnceLock::new(),
             models: Models::default(),
             shapes: OnceLock::new(),
+            textures: BTreeSet::new(),
         }
     }
 
@@ -178,10 +181,13 @@ impl Content {
         Ok(content)
     }
 
-    /// Reads what the models say about their clips that creatures, doors and placeables can have. A script can make any of
-    /// them, or change the looks of somebody.
+    /// Reads what the models say about their clips that creatures, doors, placeables and lightsabers can have. A script can
+    /// make any of them, or change the looks of somebody.
     fn read_models(&mut self, resources: &Resources) -> Result<(), ReadError> {
-        let mut open: Vec<ResRef> = self.looks().models().collect();
+        self.textures = [ResType::TPC, ResType::TGA].into_iter().flat_map(|kind| resources.names(kind)).collect();
+        let is_there = |model| resources.find(ResId::new(model, ResType::MDL)).is_some();
+        let weapons = self.rules().map(|rules| hands::models(rules, is_there)).unwrap_or_default();
+        let mut open: Vec<ResRef> = self.looks().models().chain(weapons).collect();
         while let Some(model) = open.pop() {
             let id = ResId::new(model, ResType::MDL);
             if self.models.contains(model) || resources.find(id).is_none() {
@@ -325,6 +331,16 @@ impl Content {
     /// The clips of the models.
     pub(crate) fn models(&self) -> &Models {
         &self.models
+    }
+
+    /// Whether the game has a texture with this name.
+    pub(crate) fn has_texture(&self, name: ResRef) -> bool {
+        self.textures.contains(&name)
+    }
+
+    /// Takes in the name of a texture.
+    pub fn insert_texture(&mut self, name: ResRef) {
+        self.textures.insert(name);
     }
 
     /// Takes in what a model says about its clips.

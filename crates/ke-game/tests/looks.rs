@@ -1,0 +1,233 @@
+//! What somebody looks like: bodies, clothes, heads, and what is in the hands.
+
+mod common;
+
+use common::goods::{ARMOR, ROBE, SWORD};
+use common::{Code, Play, resref};
+use ke_formats::model::{Clip, ClipList};
+use ke_formats::{Game, ResRef};
+use ke_frame::{Attachment, FigureView, Instance, ObjectId, SoundEvent};
+use ke_game::animation;
+use ke_game::appearance::{Clothes, Face, Guise, figure};
+use ke_game::{Content, snapshot};
+use ke_rules::Alignment;
+use ke_script::Action;
+
+/// The row of the lightsaber in the made-up table.
+const SABER: i32 = 8;
+const BODY: i32 = 1;
+const RIGHT: i32 = 4;
+
+/// A person with a head and many clothes, and a creature in one piece.
+fn world(game: Game) -> Play {
+    let mut play = Play::with_rules(game);
+    let columns = "moverate perspace creperspace height driveaccl drivemaxspeed driveanimwalk driveanimrun modeltype race \
+                   racetex modela texa texaevil modelb texb texbevil modeld texd texdevil modeli texi normalhead \
+                   backuphead envmap";
+    let person = "PLAYER 0.35 0.4 1.6 50 5.4 1.7 5.4 B p_race **** p_a t_a t_adark p_b t_b t_bdark p_d t_d t_ddark p_i \
+                  t_i 1 2 DEFAULT";
+    let creature = "PLAYER 0.35 0.4 1.6 50 5.4 1.7 5.4 S n_droid t_droid **** **** **** **** **** **** **** **** **** \
+                    **** **** **** **** cm_gold";
+    play.table("appearance", &format!("2DA V2.0\n\n{columns}\n0 {person}\n1 {creature}\n"));
+    let heads = "head alttexture headtexvvve headtexvve headtexve headtexe\n0 h_nobody **** **** **** **** ****\n\
+                 1 h_usual **** t_dark3 t_dark2 t_dark1 t_dark0\n2 h_second t_other **** **** **** ****\n";
+    play.table("heads", &format!("2DA V2.0\n\n{heads}"));
+    let rows = (0..=356).map(|row| match row {
+        6 => format!("{row} pause1 1 1 1 0\n"),
+        47 => format!("{row} unlock 1 0 0 1 1\n"),
+        296 => format!("{row} powerup 1 0 0 1\n"),
+        297 => format!("{row} powered 1 0 1 0\n"),
+        298 => format!("{row} powerdown 1 0 0 1\n"),
+        356 => format!("{row} off 1 0 1 0\n"),
+        _ => format!("{row} **** 0 0 0 0\n"),
+    });
+    let rows: String = rows.collect();
+    play.table(
+        "animations",
+        &format!("2DA V2.0\n\nname stationary pause looping fireforget hideequippeditems\n{rows}"),
+    );
+    for texture in ["t_a01", "t_adark01", "t_b01", "t_bdark01", "t_d01", "t_d03", "t_ddark01", "t_i01"] {
+        play.content.insert_texture(resref(texture));
+    }
+    for texture in ["t_dark3", "t_dark1", "t_other", "t_droid"] {
+        play.content.insert_texture(resref(texture));
+    }
+    let clip = |(name, length): (&str, f32)| Clip { name: name.into(), length, transition: 0.0, events: Vec::new() };
+    let clips = [("powerup", 0.8), ("powered", 0.0), ("powerdown", 0.4), ("off", 0.0)].map(clip);
+    play.content.insert_clips(resref("w_saber_001"), ClipList { supermodel: None, clips: clips.to_vec() });
+    play
+}
+
+fn name(name: Option<ResRef>) -> String {
+    name.map(|name| name.to_string()).unwrap_or_default()
+}
+
+/// The model and texture of the body and of the head.
+fn looks(content: &Content, guise: Guise) -> [String; 4] {
+    let FigureView { model, texture, attachments } = figure(content, &guise).expect("it has a body");
+    let head = attachments.first().map(|head| [head.model.to_string(), name(head.texture)]).unwrap_or_default();
+    let [head, face] = head;
+    [model.to_string(), name(texture), head, face]
+}
+
+#[test]
+fn clothes_are_bodies_with_textures_of_their_own() {
+    let play = world(Game::K1);
+    let wearing =
+        |body, texture| looks(&play.content, Guise { clothes: Some(Clothes { body, texture }), ..Guise::default() });
+    assert_eq!(looks(&play.content, Guise::default()), ["p_a", "t_a01", "h_usual", ""]);
+    assert_eq!(wearing(4, 3), ["p_d", "t_d03", "h_usual", ""]);
+    assert_eq!(wearing(4, 7), ["p_d", "t_d01", "h_usual", ""], "without the texture it has the first one");
+    assert_eq!(wearing(0, 0), ["p_a", "t_a01", "h_usual", ""]);
+    let droid = looks(&play.content, Guise { appearance: 1, ..Guise::default() });
+    assert_eq!(droid, ["n_droid", "t_droid", "", ""]);
+    assert_eq!(figure(&play.content, &Guise { appearance: 7, ..Guise::default() }), None);
+}
+
+#[test]
+fn some_have_another_head_and_something_before_it() {
+    let play = world(Game::K2);
+    let with = |head, is_second| Guise { face: Face { head, is_second }, ..Guise::default() };
+    assert_eq!(looks(&play.content, with(None, true))[2..], ["h_second", "t_other"]);
+    assert_eq!(looks(&play.content, with(Some(0), true))[2..], ["h_nobody", ""], "the template goes first");
+    let figure = figure(&play.content, &Guise { mask: Some(resref("i_mask_001")), ..Guise::default() });
+    let head = &figure.expect("a body").attachments[0];
+    let mask = Attachment { model: resref("i_mask_001"), node: "gogglehook", ..Attachment::default() };
+    assert_eq!((head.node, head.follows, &head.attachments[..]), ("headhook", true, &[mask][..]));
+}
+
+/// K1 0x00698150, K2 0x0085d430.
+#[test]
+fn the_dark_side_shows_in_face_and_clothes() {
+    let play = world(Game::K1);
+    let fallen = |play: &Play, alignment, clothes: Option<u8>| {
+        let clothes = clothes.map(|body| Clothes { body, texture: 1 });
+        let [_, body, _, face] =
+            looks(&play.content, Guise { alignment: Alignment::new(alignment), clothes, ..Guise::default() });
+        format!("{body} {face}")
+    };
+    let course = [50, 40, 31, 30, 21, 20, 11, 10, 0].map(|alignment| fallen(&play, alignment, None));
+    // The game has no textures for the first step and the third.
+    let expected = ["t_a01 ", "t_a01 ", "t_a01 ", "t_adark01 t_dark1", "t_adark01 t_dark1"];
+    assert_eq!(course[..5], expected);
+    assert_eq!(course[5..], ["t_adark01 ", "t_adark01 ", "t_adark01 t_dark3", "t_adark01 t_dark3"]);
+    assert_eq!(fallen(&play, 0, Some(2)), "t_b01 t_dark3", "clothes stay as they are");
+    let play = world(Game::K2);
+    let bodies = [None, Some(1), Some(2), Some(4)].map(|clothes| fallen(&play, 40, clothes));
+    assert_eq!(bodies, ["t_adark01 ", "t_a01 ", "t_bdark01 ", "t_ddark01 "]);
+    assert_eq!(fallen(&play, 41, None), "t_a01 ");
+}
+
+impl Play {
+    fn picture(&self, id: ObjectId) -> Instance {
+        let picture = snapshot(&self.world, &self.content);
+        picture.instances.into_iter().find(|instance| instance.object == id).expect("it is in the picture")
+    }
+
+    /// The clips of what is in the right hand.
+    fn blade(&self, id: ObjectId) -> Vec<String> {
+        let held = self.picture(id).attachments.into_iter().find(|held| held.node == "rhand");
+        let motions = held.expect("something in the hand").motions;
+        motions.iter().filter(|motion| motion.cut.is_none()).map(|motion| motion.clip.to_string()).collect()
+    }
+
+    fn sounds(&mut self) -> Vec<String> {
+        let sounds = self.output.sounds.iter().map(|event| match event {
+            SoundEvent::Play(sound) => sound.name.to_string(),
+            SoundEvent::Start(_, sound) => format!("start {}", sound.name),
+            SoundEvent::Stop(_) => "stop".to_owned(),
+            other => format!("{other:?}"),
+        });
+        sounds.collect()
+    }
+}
+
+#[test]
+fn everybody_shows_what_it_wears_and_holds() {
+    let mut play = world(Game::K1);
+    play.uti("armor", ARMOR, &[]);
+    play.uti("robe", ROBE, &[]);
+    play.uti("sword", SWORD, &[]);
+    let soldier = play.fighter("soldier", 0.0);
+    play.step();
+    let look = |play: &Play| {
+        let Instance { model, attachments, .. } = play.picture(soldier);
+        let hangs: Vec<_> = attachments.iter().map(|part| format!("{} {}", part.node, part.model)).collect();
+        (model.to_string(), hangs)
+    };
+    assert_eq!(look(&play), ("p_a".into(), vec!["headhook h_usual".into()]));
+    for (template, slot) in [("armor", BODY), ("sword", RIGHT)] {
+        let item = play.give(soldier, template, 1);
+        play.put_on(soldier, item, slot);
+    }
+    play.step();
+    let armed = vec!["headhook h_usual".to_owned(), "rhand w_sword_001".to_owned()];
+    assert_eq!(look(&play), ("p_d".into(), armed));
+    let robe = play.give(soldier, "robe", 1);
+    play.put_on(soldier, robe, BODY);
+    play.step();
+    assert_eq!(look(&play).0, "p_i");
+
+    // Whoever opens a lock needs both hands.
+    animation::set(&mut play.world, &play.content, soldier, animation::Animation(47), 1.0);
+    play.step();
+    assert_eq!(look(&play).1, ["headhook h_usual"]);
+    (0..120).for_each(|_| drop(play.step()));
+    assert_eq!(look(&play).1.len(), 2);
+}
+
+#[test]
+fn a_blade_is_lit_for_a_fight_and_when_a_script_says_so() {
+    let mut play = world(Game::K1);
+    play.uti("saber", SABER, &[("ModelVariation", ke_formats::gff::Value::U8(1))]);
+    let jedi = play.fighter("jedi", 0.0);
+    let saber = play.give(jedi, "saber", 1);
+    play.step();
+    play.put_on(jedi, saber, RIGHT);
+    assert_eq!(play.blade(jedi), ["powerup"], "whoever takes it into the hand lights it");
+    (0..60).for_each(|_| drop(play.step()));
+    assert_eq!(play.blade(jedi), ["powered"]);
+
+    let ready = |play: &mut Play, is_ready| {
+        animation::set_ready(&mut play.world, &play.content, jedi, is_ready);
+        play.step();
+    };
+    ready(&mut play, true);
+    assert_eq!((play.blade(jedi), play.sounds()), (vec!["powered".to_owned()], vec![]), "it is lit already");
+    ready(&mut play, false);
+    assert_eq!((play.blade(jedi), play.sounds()), (vec!["powerdown".into()], vec!["stop".into(), "saber_down".into()]));
+    (0..60).for_each(|_| drop(play.step()));
+    assert_eq!(play.blade(jedi), ["off"]);
+    ready(&mut play, true);
+    assert_eq!(
+        (play.blade(jedi), play.sounds()),
+        (vec!["powerup".into()], vec!["start saber_hum".into(), "saber_up".into()])
+    );
+
+    // A script decides: off, at once, whatever the fight says.
+    let power = |override_, on, slowly| {
+        Code::new().int(slowly).int(on).int(override_).object(0).call(Action::SetLightsaberPowered)
+    };
+    play.printed(jedi, power(1, 0, 0));
+    assert_eq!((play.blade(jedi), play.sounds()), (vec!["off".to_owned()], vec!["stop".to_owned()]));
+    ready(&mut play, false);
+    ready(&mut play, true);
+    assert_eq!(play.blade(jedi), ["off"]);
+    play.printed(jedi, power(0, 0, 0));
+    ready(&mut play, false);
+    ready(&mut play, true);
+    assert_eq!(play.blade(jedi), ["powerup"]);
+}
+
+#[test]
+fn whoever_was_there_before_holds_a_blade_that_is_out() {
+    let mut play = world(Game::K1);
+    play.uti("saber", SABER, &[("ModelVariation", ke_formats::gff::Value::U8(1))]);
+    let jedi = play.fighter("jedi", 0.0);
+    let saber = play.give(jedi, "saber", 1);
+    play.put_on(jedi, saber, RIGHT);
+    ke_game::area::leave(&mut play.world, jedi);
+    ke_game::area::enter(&mut play.world, jedi, ke_game::area::Arrival::Quiet);
+    play.step();
+    assert_eq!((play.blade(jedi), play.sounds()), (vec!["off".to_owned()], vec![]));
+}

@@ -37,7 +37,7 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 | saves | `save/`, `campaign.rs` | the folder with our saves and its list, loading the saves of the original, when the game saves itself |
 | minigames | `minigames/` | nothing yet |
 | character creation, level-up | `growth/` | nothing yet, apart from `module::add_player` |
-| bodies | `animation/`, `appearance.rs` | which clips play on creatures, doors and placeables, one after the other, and which models they have; no speeds of walking and no weapons yet |
+| bodies | `animation/`, `appearance.rs` | which clips play on creatures, doors and placeables, one after the other; bodies by clothes, faces, masks, weapons and lit blades; no speeds of walking yet |
 | what others see | `output.rs`, `frame.rs`, `trace.rs` | models with their places and clips, party, first sounds, the record of a run |
 
 ## How to

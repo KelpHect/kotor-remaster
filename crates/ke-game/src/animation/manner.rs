@@ -2,8 +2,11 @@ use ke_reflect::Reflect;
 
 use super::Animation;
 use super::body::{Body, Kind};
+use super::hands::Hands;
+use super::number::Stance;
 use super::state::{Moment, State};
 use crate::clock::Time;
+use crate::content::Content;
 use crate::random::Random;
 
 /// How a creature holds itself when nothing is asked of it.
@@ -15,6 +18,8 @@ pub struct Manner {
     pub(super) is_ready: bool,
     /// Whether it sneaks.
     pub sneaks: bool,
+    /// What it holds.
+    pub(crate) hands: Hands,
     /// When it began to stand about.
     idle_since: Time,
     /// For how many milliseconds it stands about before it does something with its head or its arms. 0 before it stood
@@ -116,6 +121,11 @@ impl Manner {
     /// The manner of a creature that comes from a file, where `ambient` is a number.
     pub(crate) fn stored(ambient: u8) -> Self {
         Self { ambient: Ambient::from_number(ambient), ..Self::default() }
+    }
+
+    /// How its weapons change the way in which it moves.
+    pub(crate) fn stance(&self, content: &Content) -> Stance {
+        self.hands.stance(content)
     }
 
     /// Whether it stands ready for a fight, with its weapons out.

@@ -7,7 +7,7 @@
 
 pub mod ai;
 pub mod animation;
-mod appearance;
+pub mod appearance;
 pub mod area;
 mod campaign;
 mod clock;

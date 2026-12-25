@@ -13,6 +13,7 @@ use ke_rules::{Equipment, Sheet};
 use super::{Creature, Hook, Hooks, Kind, Lock, Object, Remains, direction};
 use crate::ai::{Routine, Senses};
 use crate::animation::{self, Manner};
+use crate::appearance::Face;
 use crate::combat;
 use crate::content::Content;
 use crate::door::{Door, Leaf};
@@ -51,6 +52,7 @@ pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Op
     routine.senses = senses(from, content);
     let part = Creature {
         appearance: from.appearance.into(),
+        face: Face { head: from.duplicating_head, is_second: from.use_backup_head },
         last_name: from.last_name.clone(),
         gender: from.gender.into(),
         size: from.state.size,

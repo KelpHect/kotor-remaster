@@ -6,7 +6,8 @@ use ke_reflect::Reflect;
 use ke_script::Action;
 
 use super::body::Body;
-use super::{Animation, is_down, set};
+use super::hands::Switching;
+use super::{Animation, is_down, override_blades, set};
 use crate::clock::Time;
 use crate::script::{Ctx, Table};
 use crate::task::{self, Progress};
@@ -96,6 +97,13 @@ fn tool(animation: Animation, game: Game) -> Option<(ResRef, u64)> {
 
 pub(crate) fn register(table: &mut Table) {
     super::scenery::register(table);
+    table.add(
+        Action::SetLightsaberPowered,
+        |ctx: &mut Ctx<'_>, id: ObjectId, overrides: bool, is_on: bool, slowly: bool| {
+            let switching = if slowly { Switching::Slowly } else { Switching::AtOnce };
+            override_blades(ctx, id, overrides, is_on, switching);
+        },
+    );
     table.add(Action::ActionPlayAnimation, |ctx: &mut Ctx<'_>, constant: i32, speed: f32, seconds: f32| {
         play(ctx, constant, speed, seconds, Place::Behind);
     });

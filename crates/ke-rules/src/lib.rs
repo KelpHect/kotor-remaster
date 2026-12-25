@@ -54,7 +54,7 @@ mod upgrade;
 pub use ability::{Abilities, Ability, modifier};
 pub use aid::PartyAid;
 pub use alignment::{Alignment, AlignmentGroup};
-pub use base_item::{BaseItem, Wearer, Wield};
+pub use base_item::{BaseItem, SwitchSounds, Wearer, Wield};
 pub use body::{Bodies, Body, Drive, Speed, SpeedFactor};
 pub use bonus::{DefenceBonus, damage_immunity, force_resistance};
 pub use class::{Class, ClassFeat, ClassSkill, FeatGain, FeatOffer, Rank};

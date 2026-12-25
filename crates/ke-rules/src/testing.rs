@@ -189,8 +189,8 @@ label name spelldesc iconresref forcepoints goodevil usertype prerequisites mast
         }
         "baseitems" => {
             "
-label equipableslots weaponwield weapontype rangedweapon damageflags weaponsize numdice dietoroll critthreat crithitmult maxattackrange stacking modeltype baseac dexbonus ac_enchant itemtype reqfeat0 reqfeat1 reqfeat2 reqfeat3 reqfeat4 focfeat specfeat droidorhuman denysubrace chargesstarting name itemclass genderspecific bodyvar storepanelsort
-0 Sword    0x00030 2    1    **** 4    3    1    8    2    2    **** 1     0 0 -1 0 2  1    **** **** **** **** 2    3    1 0x0 0 700 w_Sword  0 **** 20
+label equipableslots weaponwield weapontype rangedweapon damageflags weaponsize numdice dietoroll critthreat crithitmult maxattackrange stacking modeltype baseac dexbonus ac_enchant itemtype reqfeat0 reqfeat1 reqfeat2 reqfeat3 reqfeat4 focfeat specfeat droidorhuman denysubrace chargesstarting name itemclass genderspecific bodyvar storepanelsort partenvmap powereditem powerupsnd powerdownsnd poweredsnd
+0 Sword    0x00030 2    1    **** 4    3    1    8    2    2    **** 1     0 0 -1 0 2  1    **** **** **** **** 2    3    1 0x0 0 700 w_Sword  0 **** 20 1
 1 Armor    0x00002 **** **** **** **** **** **** **** **** **** **** 1     1 5 3  0 32 1    **** **** **** **** **** **** 1 0x2 0 701 a_Armor  0 D    10
 2 Plating  0x00002 **** **** **** **** **** **** **** **** **** **** 1     0 4 3  0 15 **** **** **** **** **** **** **** 2 0x0 0 702 I_Plate  0 **** 90
 3 Robe     0x00002 **** **** **** **** **** **** **** **** **** **** 1     1 0 8  0 38 **** **** **** **** **** **** **** 1 0x2 0 703 a_Robe   0 I    5
@@ -198,7 +198,7 @@ label equipableslots weaponwield weapontype rangedweapon damageflags weaponsize 
 5 Staff    0x00010 3    1    **** 1    4    2    6    1    2    **** 1     0 0 -1 0 0  1    **** **** **** **** 2    3    1 0x0 0 705 w_Staff  0 **** 20
 6 Gloves   0x00008 **** **** **** **** **** **** **** **** **** **** 1     0 0 -1 0 19 **** **** **** **** **** **** **** 1 0x0 0 706 I_Glove  1 **** 60
 7 Medpac   ****    **** **** **** **** **** **** **** **** **** **** 99    0 0 -1 0 45 **** **** **** **** **** **** **** 1 0x0 0 707 I_Med    0 **** 1
-8 Saber    0x00030 2    3    **** 4    2    2    8    1    2    **** 1     0 0 -1 0 1  1    **** **** **** **** **** **** 1 0x0 0 708 w_Saber  0 **** 30
+8 Saber    0x00030 2    3    **** 4    2    2    8    1    2    **** 1     0 0 -1 0 1  1    **** **** **** **** **** **** 1 0x0 0 708 w_Saber  0 **** 30 0 1 saber_up saber_down saber_hum
 9 Blade    0x00030 2    1    **** 4    3    1    8    2    2    **** 99    0 0 -1 0 2  **** **** **** **** **** **** **** 0 0x0 0 709 w_Blade  0 **** 25
 10 Credits ****    **** **** **** **** **** **** **** **** **** **** 15000 0 0 -1 0 23 **** **** **** **** **** **** **** 0 0x0 0 710 I_Cash   0 **** ****
 11 Grenade ****    **** **** **** **** **** **** **** **** **** **** 99    0 0 -1 0 6  **** **** **** **** **** **** **** 0 0x0 0 711 w_Bang   0 **** 50

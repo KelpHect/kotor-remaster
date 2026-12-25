@@ -9,29 +9,33 @@ use ke_formats::area::Are;
 use ke_formats::gff::Gender;
 use ke_formats::{Lyt, ResId, ResRef, ResType, Rgb};
 use ke_frame::{
-    AreaSettings, Attachment, Fog, Instance, InterfaceView, MemberMark, MemberView, MenuView, Motion, ObjectId,
+    AreaSettings, Attachment, FigureView, Fog, Instance, InterfaceView, MemberMark, MemberView, MenuView, Motion, ObjectId,
     PersonView, Place, Room, Snapshot, Words,
 };
 use ke_math::real::atan2;
 use ke_math::{Quat, Vec3};
 
 use crate::animation::Play;
+use crate::appearance::{self, Guise};
 use crate::content::Content;
 use crate::item;
 use crate::object::{Creature, Object, by_rules};
 use crate::output::Output;
 use crate::world::World;
-use crate::{appearance, combat, effect};
+use crate::{combat, effect};
 
 /// The picture of the world after the last step.
 pub fn snapshot(world: &World, content: &Content) -> Snapshot {
     let placed = world.objects.placed().iter().filter_map(|id| world.objects.get(*id));
     let ghosts = world.ghosts.visible(world.clock.now());
     let all = placed.map(|object| (object, 1.0)).chain(ghosts);
-    let instances = all.filter_map(|(object, opacity)| Some(Instance { opacity, ..instance(object, content)? }));
+    let area = area(world.area.name, content);
+    let surroundings = Some(area.surroundings).filter(|name| !name.is_empty());
+    let instances =
+        all.filter_map(|(object, opacity)| Some(Instance { opacity, ..instance(object, content, surroundings)? }));
     Snapshot {
         step: world.clock.step(),
-        area: area(world.area.name, content),
+        area,
         rooms: rooms(world, content),
         instances: instances.collect(),
         focus: world.objects.get(world.party.leader()).map_or(world.module.entry, Object::position),
@@ -128,27 +132,41 @@ fn area(name: ResRef, content: &Content) -> AreaSettings {
     }
 }
 
-/// How an object is drawn. Waypoints, sounds and the like aren't.
-fn instance(object: &Object, content: &Content) -> Option<Instance> {
-    let (model, head) = if let Some(creature) = object.creature() {
-        (appearance::body_model(creature, content)?, appearance::head_model(creature, content))
+/// How an object is drawn. Waypoints, sounds and the like aren't. Creatures and placeables reflect the area around them,
+/// unless their looks name something else (K1 0x0063cb70, 0x0064d500).
+fn instance(object: &Object, content: &Content, surroundings: Option<ResRef>) -> Option<Instance> {
+    let (figure, environment) = if let Some(guise) = Guise::of(object, content) {
+        let own = content.looks().creature(guise.appearance).and_then(|look| look.environment);
+        (appearance::figure(content, &guise)?, own.or(surroundings))
     } else if let Some(door) = object.door() {
-        (appearance::door_model(door, content)?, None)
+        (FigureView { model: appearance::door_model(door, content)?, ..FigureView::default() }, None)
     } else {
-        (appearance::placeable_model(object.placeable()?, content)?, None)
+        let model = appearance::placeable_model(object.placeable()?, content)?;
+        (FigureView { model, ..FigureView::default() }, surroundings)
     };
+    let FigureView { model, texture, mut attachments } = figure;
+    attachments.iter_mut().for_each(|head| head.environment = environment);
+    let weapons = object.creature().into_iter().flat_map(|creature| creature.manner.hands.weapons(content));
+    attachments.extend(weapons.map(|weapon| Attachment {
+        model: weapon.model,
+        node: weapon.node,
+        environment: surroundings.filter(|_| weapon.is_shiny),
+        motions: weapon.plays.iter().map(motion).collect(),
+        ..Attachment::default()
+    }));
     let place = if object.animation.now().is_out_of_place() {
         Place::default()
     } else {
         Place { position: object.position(), turn: turn(object.orientation) }
     };
-    let head = head.map(|model| Attachment { model, node: "headhook", follows: true, ..Attachment::default() });
     Some(Instance {
         object: object.id(),
         model,
+        texture,
         place,
+        environment,
         motions: object.animation.plays().iter().map(motion).collect(),
-        attachments: head.into_iter().collect(),
+        attachments,
         ..Instance::default()
     })
 }

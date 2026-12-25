@@ -59,6 +59,21 @@ pub struct BaseItem {
     pub denied_subraces: u32,
     /// How many charges a new one has.
     pub charges: u8,
+    /// Whether its surface reflects what is around it.
+    pub is_shiny: bool,
+    /// The sounds of an item that is switched on and off, such as a lightsaber.
+    pub switch: Option<SwitchSounds>,
+}
+
+/// What is heard of an item that is switched on and off.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SwitchSounds {
+    /// When it is switched on.
+    pub on: Option<ResRef>,
+    /// When it is switched off.
+    pub off: Option<ResRef>,
+    /// As long as it is on, again and again.
+    pub hum: Option<ResRef>,
 }
 
 /// How a weapon is held.
@@ -150,6 +165,9 @@ pub(crate) fn read_base_items(table: &Table) -> Result<Vec<BaseItem>, TableError
     let wearer = table.column("droidorhuman")?;
     let denied = table.column("denysubrace")?;
     let charges = table.column("chargesstarting")?;
+    let shiny = table.column("partenvmap")?;
+    let switched = table.column("powereditem")?;
+    let sounds = [table.column("powerupsnd")?, table.column("powerdownsnd")?, table.column("poweredsnd")?];
     let read = |row| {
         // Row 0 of the feats is empty, and the original takes 0 for no feat.
         let feat = |column: Column| Ok(column.row_number(row)?.filter(|feat| *feat != 0).map(FeatId));
@@ -210,6 +228,11 @@ pub(crate) fn read_base_items(table: &Table) -> Result<Vec<BaseItem>, TableError
             },
             denied_subraces: denied.number(row)?,
             charges: charges.number(row)?,
+            is_shiny: shiny.int(row) == 1,
+            switch: (switched.int(row) == 1).then(|| {
+                let [on, off, hum] = sounds.map(|column| column.text(row).and_then(ResRef::new));
+                SwitchSounds { on, off, hum }
+            }),
         })
     };
     (0..table.rows()).map(read).collect()
@@ -218,7 +241,7 @@ pub(crate) fn read_base_items(table: &Table) -> Result<Vec<BaseItem>, TableError
 #[cfg(test)]
 mod tests {
     use crate::testing::rules;
-    use crate::{BaseItem, BaseItemId, Rules};
+    use crate::{BaseItem, BaseItemId, Rules, SwitchSounds};
 
     fn base(rules: &Rules, row: u16) -> &BaseItem {
         rules.base_item(BaseItemId(row)).expect("a kind of item")
@@ -240,5 +263,14 @@ mod tests {
         let rules = rules();
         let look = |row| (base(&rules, row).is_body, base(&rules, row).body);
         assert_eq!([look(1), look(3), look(2)], [(true, 4), (true, 9), (false, 1)]);
+    }
+
+    #[test]
+    fn a_blade_of_light_is_switched_on_and_a_sword_shines() {
+        let rules = rules();
+        let name = |name| ke_formats::ResRef::new(name);
+        let sounds = SwitchSounds { on: name("saber_up"), off: name("saber_down"), hum: name("saber_hum") };
+        assert_eq!((base(&rules, 8).switch, base(&rules, 8).is_shiny), (Some(sounds), false));
+        assert_eq!((base(&rules, 0).switch, base(&rules, 0).is_shiny), (None, true));
     }
 }

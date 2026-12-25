@@ -7,6 +7,7 @@ use ke_script::Action;
 use super::Object;
 use crate::ai::Routine;
 use crate::animation::Manner;
+use crate::appearance::Face;
 use crate::combat;
 use crate::content::Content;
 use crate::effect::{self, Condition};
@@ -21,6 +22,8 @@ use crate::world::World;
 pub struct Creature {
     /// The row in `appearance.2da`.
     pub appearance: i32,
+    /// Its head, when it isn't the usual one.
+    pub face: Face,
     /// What the player reads behind its first name.
     pub last_name: LocString,
     /// 0 male, 1 female, 2 both, 3 other, 4 none.
@@ -59,6 +62,7 @@ impl Default for Creature {
     fn default() -> Self {
         Self {
             appearance: 0,
+            face: Face::default(),
             last_name: LocString::default(),
             gender: 0,
             size: 3,

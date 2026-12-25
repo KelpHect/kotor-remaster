@@ -1,16 +1,52 @@
-//! Which models a creature, a door or a placeable is made of.
+//! What creatures, doors and placeables look like: their models, the textures on them, and what hangs on them.
 
-use ke_formats::{ResRef, TwoDa};
+use ke_formats::{Game, ResRef, TwoDa};
+use ke_frame::{Attachment, FigureView};
+use ke_reflect::Reflect;
+use ke_rules::{Alignment, FeatId};
 
-use crate::animation::{Stance, Wield};
+use crate::animation::Stance;
 use crate::content::Content;
-use crate::object::{Creature, Door, Placeable};
+use crate::object::{Creature, Door, Object, Placeable};
+
+/// The head of a creature, when it isn't the usual one of its appearance.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
+pub struct Face {
+    /// The row in `heads.2da` that its template gives it.
+    pub head: Option<u8>,
+    /// Whether it has the second head of its appearance.
+    pub is_second: bool,
+}
+
+/// What decides how somebody looks.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Guise {
+    /// The row in `appearance.2da`.
+    pub appearance: i32,
+    /// Its head.
+    pub face: Face,
+    /// The dark side shows in the face.
+    pub alignment: Alignment,
+    /// The clothes or the armor that it wears.
+    pub clothes: Option<Clothes>,
+    /// The model of what it wears before its face.
+    pub mask: Option<ResRef>,
+}
+
+/// A body that somebody wears in the place of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Clothes {
+    /// Which of the bodies of its appearance, from 1.
+    pub body: u8,
+    /// Which of the textures of that body, from 1.
+    pub texture: u8,
+}
 
 /// What the tables say about looks, by row.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Looks {
     creatures: Vec<Look>,
-    heads: Vec<Option<ResRef>>,
+    heads: Vec<Head>,
     doors: Vec<Option<ResRef>>,
     placeables: Vec<Option<ResRef>>,
 }
@@ -19,16 +55,38 @@ pub(crate) struct Looks {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Look {
     pub kind: Kind,
-    /// The model of a creature in one piece.
+    /// The model of a creature in one piece, and the texture that takes the place of its own.
     model: Option<ResRef>,
-    /// The models of a creature with a separate head, by what it wears: `modela` first.
-    bodies: Vec<Option<ResRef>>,
-    /// The row of `heads.2da`.
-    head: Option<i32>,
+    texture: Option<ResRef>,
+    /// The bodies of a creature with a separate head, by what it wears. The first is that without clothes.
+    bodies: Vec<Dress>,
+    /// The rows of `heads.2da`: the usual head, and one for those who shouldn't look like somebody else.
+    heads: [Option<i32>; 2],
+    /// What it reflects, when that isn't the area around it.
+    pub environment: Option<ResRef>,
     /// How many metres one round of its clip for walking covers, and one for running.
     pub strides: [f32; 2],
     /// Whether it doesn't show that it is wounded.
     pub hides_wounds: bool,
+}
+
+/// A body of a creature with a separate head. The names of textures go on with a number of two digits.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Dress {
+    model: Option<ResRef>,
+    texture: Option<ResRef>,
+    /// The texture for those who have fallen to the dark side.
+    dark: Option<ResRef>,
+}
+
+/// A row of `heads.2da`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Head {
+    model: Option<ResRef>,
+    /// The texture that takes the place of the model's own. Only K2.
+    texture: Option<ResRef>,
+    /// The textures for those on the dark side, the darkest first.
+    dark: [Option<ResRef>; 4],
 }
 
 /// How the model of a creature is made (K1 0x00696d40, K2 0x0085c150).
@@ -68,7 +126,7 @@ impl Looks {
         };
         Self {
             creatures: find("appearance").map(Self::creatures).unwrap_or_default(),
-            heads: models("heads", "head"),
+            heads: find("heads").map(Self::heads).unwrap_or_default(),
             doors: models("genericdoors", "modelname"),
             placeables: models("placeables", "modelname"),
         }
@@ -77,9 +135,16 @@ impl Looks {
     fn creatures(table: &TwoDa) -> Vec<Look> {
         let kind = table.column("modeltype");
         let model = table.column("race");
+        let texture = table.column("racetex");
         // K2 has more bodies than K1.
-        let bodies: Vec<_> = ('a'..='n').map(|letter| table.column(&format!("model{letter}"))).collect();
-        let head = table.column("normalhead");
+        let bodies: Vec<_> = ('a'..='n')
+            .map(|letter| {
+                let columns = [format!("model{letter}"), format!("tex{letter}"), format!("tex{letter}evil")];
+                columns.map(|column| table.column(&column))
+            })
+            .collect();
+        let heads = ["normalhead", "backuphead"].map(|column| table.column(column));
+        let environment = table.column("envmap");
         let strides = ["driveanimwalk", "driveanimrun"].map(|name| table.column(name));
         // K2 has a column each for the two machines it was made for.
         let run_in_k2 = table.column("driveanimrun_pc");
@@ -90,8 +155,16 @@ impl Looks {
             Look {
                 kind: Kind::of(table.text(row, kind).unwrap_or_default()),
                 model: name(model),
-                bodies: bodies.iter().map(|column| name(*column)).collect(),
-                head: table.int(row, head),
+                texture: name(texture),
+                bodies: bodies
+                    .iter()
+                    .map(|columns| {
+                        let [model, texture, dark] = columns.map(name);
+                        Dress { model, texture, dark }
+                    })
+                    .collect(),
+                heads: heads.map(|column| table.int(row, column)),
+                environment: name(environment).filter(|name| !name.as_str().eq_ignore_ascii_case("default")),
                 strides: [walk.unwrap_or(0.0), run.or_else(|| table.float(row, run_in_k2)).unwrap_or(0.0)],
                 hides_wounds: table.int(row, hides_wounds).is_some_and(|value| value != 0),
             }
@@ -99,13 +172,23 @@ impl Looks {
         (0..table.rows()).map(look).collect()
     }
 
+    fn heads(table: &TwoDa) -> Vec<Head> {
+        let [model, texture] = ["head", "alttexture"].map(|column| table.column(column));
+        let dark = ["headtexvvve", "headtexvve", "headtexve", "headtexe"].map(|column| table.column(column));
+        let head = |row: usize| {
+            let name = |column| table.text(row, column).and_then(ResRef::new);
+            Head { model: name(model), texture: name(texture), dark: dark.map(name) }
+        };
+        (0..table.rows()).map(head).collect()
+    }
+
     /// The look of an appearance.
     pub fn creature(&self, row: i32) -> Option<&Look> {
         self.creatures.get(usize::try_from(row).ok()?)
     }
 
-    fn head(&self, row: i32) -> Option<ResRef> {
-        *self.heads.get(usize::try_from(row).ok()?)?
+    fn head(&self, row: i32) -> Option<&Head> {
+        self.heads.get(usize::try_from(row).ok()?)
     }
 
     fn door(&self, row: i32) -> Option<ResRef> {
@@ -119,26 +202,114 @@ impl Looks {
     /// Every model that a table names, with clips for the simulation to know.
     pub fn models(&self) -> impl Iterator<Item = ResRef> {
         let creatures = self.creatures.iter().flat_map(|look| match look.kind {
-            Kind::PersonWithHead => look.bodies.clone(),
+            Kind::PersonWithHead => look.bodies.iter().map(|body| body.model).collect(),
             _ => vec![look.model],
         });
         creatures.chain(self.doors.iter().copied()).chain(self.placeables.iter().copied()).flatten()
     }
 }
 
-/// The model of a creature's body. One with a separate head has a body for each kind of clothes (K1 0x00698a40).
-pub(crate) fn body_model(creature: &Creature, content: &Content) -> Option<ResRef> {
-    let look = content.looks().creature(creature.appearance)?;
-    match look.kind {
-        Kind::PersonWithHead => *look.bodies.first()?,
-        _ => look.model,
+impl Clothes {
+    /// What a creature wears. Something that isn't a body of its own, such as the plating of a droid, leaves it in the first.
+    fn of(creature: &Creature, content: &Content) -> Option<Self> {
+        let look = creature.goods.clothes.as_ref()?;
+        let base = content.rules().and_then(|rules| rules.base_item(look.base)).filter(|base| base.is_body);
+        Some(base.map_or(Self { body: 1, texture: 1 }, |base| Self { body: base.body, texture: look.texture }))
+    }
+
+    /// The place of the body among those of the appearance. K1 has ten of them and K2 fourteen (K1 0x00697610, K2 0x0085e320).
+    fn place(self, game: Game) -> usize {
+        let most = if game == Game::K1 { 10 } else { 14 };
+        usize::from(self.body.clamp(1, most)) - 1
     }
 }
 
-/// The model of a creature's head, when that is a separate one.
-pub(crate) fn head_model(creature: &Creature, content: &Content) -> Option<ResRef> {
+impl Guise {
+    /// How a creature looks as it is now.
+    pub(crate) fn of(object: &Object, content: &Content) -> Option<Self> {
+        let creature = object.creature()?;
+        let clothes = Clothes::of(creature, content);
+        let mask = creature.goods.mask.as_ref();
+        let mask = mask.and_then(|look| content.rules()?.base_item(look.base)?.model(look.model, creature.is_female()));
+        Some(Self {
+            appearance: disguise(object, creature, clothes, content.game()).unwrap_or(creature.appearance),
+            face: creature.face,
+            alignment: creature.sheet.alignment,
+            clothes,
+            mask,
+        })
+    }
+}
+
+/// The Handmaiden has other bodies for her robes, and another one again when she has fallen to the dark side
+/// (K2 0x0085d430).
+fn disguise(object: &Object, creature: &Creature, clothes: Option<Clothes>, game: Game) -> Option<i32> {
+    let is_she = game == Game::K2 && object.tag().as_bytes().eq_ignore_ascii_case(b"handmaiden");
+    Some(match clothes.filter(|_| is_she)?.body {
+        2 if creature.sheet.alignment.value() <= 40 => 669,
+        2 => 454,
+        _ => 638,
+    })
+}
+
+/// What somebody looks like, apart from what it holds in its hands (K1 0x00698b10, K2 0x0085c490).
+pub fn figure(content: &Content, guise: &Guise) -> Option<FigureView> {
+    let look = content.looks().creature(guise.appearance)?;
+    let is_there = |texture: &ResRef| content.has_texture(*texture);
+    if look.kind != Kind::PersonWithHead {
+        let texture = look.texture.filter(is_there);
+        return Some(FigureView { model: look.model?, texture, attachments: Vec::new() });
+    }
+    let place = guise.clothes.map_or(0, |clothes| clothes.place(content.game()));
+    let body = look.bodies.get(place)?;
+    let numbered = |name: ResRef, number: u8| ResRef::new(&format!("{name}{number:02}"));
+    let own = body.texture.and_then(|name| {
+        let wanted = numbered(name, guise.clothes.map_or(1, |clothes| clothes.texture.max(1)));
+        wanted.filter(is_there).or_else(|| numbered(name, 1))
+    });
+    // K1 0x00698150, K2 0x0085d430. Only K2 has dark clothes, and there the first ones have none.
+    let is_k2 = content.game() == Game::K2;
+    let is_dark = guise.alignment.value() <= if is_k2 { 40 } else { 30 };
+    let dark = body.dark.filter(|_| is_dark && (guise.clothes.is_none() || is_k2 && place > 0));
+    Some(FigureView {
+        model: body.model?,
+        texture: dark.and_then(|name| numbered(name, 1)).filter(is_there).or(own),
+        attachments: head(content, look, guise).into_iter().collect(),
+    })
+}
+
+/// The head, with what is before its face (K1 0x006964c0, 0x00698150, K2 0x0085a9e0, 0x0085d430).
+fn head(content: &Content, look: &Look, guise: &Guise) -> Option<Attachment> {
+    let [usual, second] = look.heads;
+    let row = guise.face.head.map(i32::from).or(if guise.face.is_second { second } else { usual });
+    let head = content.looks().head(row?)?;
+    let dark = match guise.alignment.value() {
+        0..=10 => head.dark[0],
+        11..=20 => head.dark[1],
+        21..=30 => head.dark[2],
+        31..=40 => head.dark[3],
+        _ => None,
+    };
+    let is_there = |texture: &ResRef| content.has_texture(*texture);
+    let mask = guise.mask.map(|model| Attachment { model, node: "gogglehook", ..Attachment::default() });
+    Some(Attachment {
+        model: head.model?,
+        node: "headhook",
+        texture: dark.filter(is_there).or(head.texture.filter(is_there)),
+        follows: true,
+        attachments: mask.into_iter().collect(),
+        ..Attachment::default()
+    })
+}
+
+/// The model that moves a creature: its body.
+pub(crate) fn body_model(creature: &Creature, content: &Content) -> Option<ResRef> {
     let look = content.looks().creature(creature.appearance)?;
-    look.head.filter(|_| look.kind == Kind::PersonWithHead).and_then(|row| content.looks().head(row))
+    if look.kind != Kind::PersonWithHead {
+        return look.model;
+    }
+    let place = Clothes::of(creature, content).map_or(0, |clothes| clothes.place(content.game()));
+    look.bodies.get(place)?.model
 }
 
 /// The model of a door.
@@ -153,8 +324,14 @@ pub(crate) fn placeable_model(placeable: &Placeable, content: &Content) -> Optio
 
 /// What decides which clips a creature has for what it does.
 pub(crate) fn stance(creature: &Creature, content: &Content) -> Stance {
+    /// Who has it fights with bare hands in the way of the Echani (K2 0x0076d590).
+    const ECHANI_STRIKE: FeatId = FeatId(207);
     let kind = content.looks().creature(creature.appearance).map(|look| look.kind).unwrap_or_default();
-    Stance { person: kind.is_person(), wield: Wield::Unarmed, ..Stance::default() }
+    Stance {
+        person: kind.is_person(),
+        echani: creature.sheet.feats.contains(&ECHANI_STRIKE),
+        ..creature.manner.stance(content)
+    }
 }
 
 #[cfg(test)]

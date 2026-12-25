@@ -6,7 +6,7 @@ use ke_math::Vec3;
 use ke_reflect::Reflect;
 use ke_script::{Action, Text};
 
-use crate::animation::Scenery;
+use crate::animation::{self, Scenery};
 use crate::clock::Time;
 use crate::event::{Event, Signal, What};
 use crate::item;
@@ -99,7 +99,8 @@ pub enum Arrival {
 /// The area hears of every new creature, not only of the player's: its script for entering runs once for each. Triggers
 /// around the place don't notice it before it moves; [`jump`](crate::trigger::jump) there tells them at once.
 pub fn enter(world: &mut World, id: ObjectId, arrival: Arrival) {
-    let Some(object) = world.objects.get(id) else { return };
+    let Some(object) = world.objects.get_mut(id) else { return };
+    animation::begin_anew(object);
     let kind = object.object_type();
     world.objects.place(id);
     if kind != ObjectType::Creature {

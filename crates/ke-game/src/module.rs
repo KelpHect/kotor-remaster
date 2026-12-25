@@ -552,7 +552,6 @@ fn come_back(world: &mut World, visited: Visited) -> ObjectId {
 /// events and whose ground it stands on. Members of the party even run their scripts for coming to life again.
 pub(crate) fn start_anew(object: &mut Object, random: &mut Random) {
     (object.heartbeat, object.last) = (None, Last::default());
-    object.animation.begin_anew();
     if let Some(creature) = object.creature_mut() {
         creature.inside.clear();
         let senses = std::mem::take(&mut creature.routine.senses);
