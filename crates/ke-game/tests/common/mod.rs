@@ -2,6 +2,8 @@
 
 #![allow(dead_code, reason = "each test program uses a part of it")]
 
+pub mod goods;
+
 use ke_formats::{Game, ResId, ResRef, ResType, TwoDa};
 use ke_frame::{Command, ObjectId, StepInput};
 use ke_game::area::{self, Arrival};

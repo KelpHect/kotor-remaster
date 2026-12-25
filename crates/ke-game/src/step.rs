@@ -7,6 +7,7 @@ use crate::combat;
 use crate::content::Content;
 use crate::door;
 use crate::globals::Global;
+use crate::item;
 use crate::module;
 use crate::output::Output;
 use crate::script::Ctx;
@@ -54,6 +55,7 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
         }
         Command::SetDifficulty(difficulty) => ctx.world.combat.difficulty = *difficulty,
         Command::Party(command) => ke_log::warn!("the game can't obey {command:?} yet"),
+        Command::Item(command) => item::obey(ctx, *command),
         // These wait for the families that can do them.
         Command::SetTarget(_)
         | Command::NextTarget { .. }

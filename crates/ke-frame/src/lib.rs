@@ -8,6 +8,7 @@
 mod command;
 mod draw;
 mod input;
+mod item;
 mod menu;
 mod object;
 mod party;
@@ -26,6 +27,7 @@ pub use draw::{
     StageModel, StageRaise, StageView,
 };
 pub use input::StepInput;
+pub use item::ItemCommand;
 pub use menu::{
     AbilityView, ChoiceOfParty, ChoiceView, ClassView, CompanionView, FigureView, Fit, HandView, ItemView, MapNoteView,
     MapView, MenuView, NoticeView, NumberView, PersonView, PlaceView, PowerView, PropertyView, QuestList, QuestOrder,

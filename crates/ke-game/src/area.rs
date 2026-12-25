@@ -8,6 +8,7 @@ use ke_script::{Action, Text};
 
 use crate::clock::Time;
 use crate::event::{Event, Signal, What};
+use crate::item;
 use crate::module::Stage;
 use crate::object::{Object, ObjectType, remains};
 use crate::script::{Ctx, Table};
@@ -34,6 +35,8 @@ pub struct Module {
     pub dusk: u8,
     /// How far the visit of the party is.
     pub stage: Stage,
+    /// What it has heard of items.
+    pub news: item::News,
 }
 
 /// Another module that the party goes to.

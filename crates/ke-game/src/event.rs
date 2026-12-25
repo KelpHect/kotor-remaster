@@ -12,6 +12,7 @@ use crate::ai;
 use crate::clock::Time;
 use crate::combat;
 use crate::door;
+use crate::item;
 use crate::module;
 use crate::object::remains::{self, End};
 use crate::object::{Hook, ObjectType, Touch};
@@ -81,6 +82,8 @@ pub enum Signal {
     Combat(combat::News),
     /// Somebody did something to it, as one does with doors and boxes.
     Touched(Touch),
+    /// Something happened to an item.
+    Item(item::Signal),
 }
 
 /// How a creature noticed or lost another.
@@ -120,6 +123,8 @@ pub struct Last {
     pub unlocked_by: ObjectId,
     /// Who used it last.
     pub used_by: ObjectId,
+    /// The last change of what is in it.
+    pub disturbance: Option<item::Disturbance>,
 }
 
 impl Events {
@@ -230,6 +235,7 @@ fn hear(ctx: &mut Ctx<'_>, caller: ObjectId, target: ObjectId, signal: Signal) {
             Some(hook) => hook,
             None => return,
         },
+        Signal::Item(signal) => return item::hear(ctx, caller, target, signal),
     };
     ctx.run_hook(target, hook);
 }
@@ -303,6 +309,10 @@ fn event_user_defined(_: &mut Ctx<'_>, number: i32) -> ke_script::Event {
 fn signal_event(ctx: &mut Ctx<'_>, target: ObjectId, event: Arc<ke_script::Event>) {
     let signal = match (event.kind, event.ints.as_slice()) {
         (USER_DEFINED, [number, ..]) => Signal::UserDefined(*number),
+        (item::ACTIVATED, _) => match item::activated(&event) {
+            Some(signal) => Signal::Item(signal),
+            None => return,
+        },
         _ => return,
     };
     if ctx.world.objects.contains(target) {

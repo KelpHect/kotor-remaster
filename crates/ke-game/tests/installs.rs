@@ -162,7 +162,10 @@ fn the_ebon_hawk_of_the_second_game_comes_to_life() {
     assert_eq!(content.game(), Game::K2);
     let course = play(&content, "001ebo", 600);
     assert_eq!(course.count(&TYPES), [3, 11, 17, 0, 24, 78, 43, 0]);
-    let first: Vec<_> = course.steps[0].iter().map(|(script, tag)| (script.as_str(), tag.as_str())).collect();
+    let first = course.steps[0].iter().map(|(script, tag)| (script.as_str(), tag.as_str()));
+    // The module hears of every item that a creature has, and twice of those that join others in a container.
+    let (items, first): (Vec<_>, Vec<_>) = first.partition(|(script, _)| *script == "k_getitem");
+    assert_eq!(items.len(), 24);
     let expected = [
         ("a_bet3m4", "untitled"),
         ("a_bet3m4", "untitled"),
@@ -224,11 +227,11 @@ fn list_missing(install: &Install, before: usize) {
 #[test]
 #[ignore = "needs KOTOR_INSTALL"]
 fn actions_of_the_first_game_without_a_handler() {
-    list_missing(&install("KOTOR_INSTALL"), 342);
+    list_missing(&install("KOTOR_INSTALL"), 300);
 }
 
 #[test]
 #[ignore = "needs KOTOR2_INSTALL"]
 fn actions_of_the_second_game_without_a_handler() {
-    list_missing(&install("KOTOR2_INSTALL"), 387);
+    list_missing(&install("KOTOR2_INSTALL"), 345);
 }

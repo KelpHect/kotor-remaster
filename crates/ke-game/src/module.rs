@@ -19,10 +19,11 @@ use ke_script::Text;
 use crate::ai::{self, Routine};
 use crate::area::{self, Area, Arrival, Destination, Module};
 use crate::clock::Clock;
-use crate::content::{Content, Template};
+use crate::content::Content;
 use crate::event::{Event, Events, Last, Signal, What};
 use crate::faction::Factions;
 use crate::globals::{Global, Globals};
+use crate::item::{Furnish, News};
 use crate::object::{Ghosts, Hook, Hooks, Kind, Object, ObjectType, template};
 use crate::random::Random;
 use crate::script::Ctx;
@@ -185,6 +186,8 @@ pub fn open(world: &mut World, content: &Content, destination: &Destination) -> 
             let mut module = Object::new(Kind::Module, content.encode(&information.tag));
             module.hooks = module_hooks(&information.scripts);
             let module = world.objects.add(module);
+            // It hears of the items in the area while they are made.
+            world.module.object = module;
             make_area(world, content, area_name, header);
             add_objects(world, content, objects);
             module
@@ -199,6 +202,7 @@ pub fn open(world: &mut World, content: &Content, destination: &Destination) -> 
         dawn: information.dawn_hour,
         dusk: information.dusk_hour,
         stage: Stage::Opening,
+        news: News::default(),
     };
     // Only waypoints count, not doors with the same tag (K1 0x004b3d10).
     let same_tag = world.objects.by_tag(destination.waypoint.as_bytes()).iter().filter_map(|id| world.objects.get(*id));
@@ -302,7 +306,8 @@ fn add_objects(world: &mut World, content: &Content, area: &Git) {
         world.area.regions.push(Region::new(id, around(place.position, &place.corners)));
     }
     for entry in &area.waypoints {
-        add(world, template::waypoint(&entry.waypoint, content));
+        let waypoint = world.add(template::waypoint(&entry.waypoint, content));
+        area::enter(world, waypoint, Arrival::New);
     }
     add_all(world, content, &area.sounds, |from, place, _| template::sound(from, content).at(place.position));
     add_all(world, content, &area.placeables, |from, place, _| {
@@ -322,7 +327,7 @@ fn add_objects(world: &mut World, content: &Content, area: &Git) {
 
 /// Makes the objects of a list, and gives back their numbers and what the area says about them. An entry whose template is
 /// missing or makes no sense makes none.
-fn add_all<'a, T: Template, P, O: Into<Option<Object>>>(
+fn add_all<'a, T: Furnish, P, O: Into<Option<Object>>>(
     world: &mut World,
     content: &Content,
     list: &'a [Placed<T, P>],
@@ -335,15 +340,12 @@ fn add_all<'a, T: Template, P, O: Into<Option<Object>>>(
         if let Source::Template(name) = &entry.source {
             object.template = *name;
         }
-        added.push((add(world, object), &entry.place));
+        let id = world.add(object);
+        from.furnish(world, content, id);
+        area::enter(world, id, Arrival::New);
+        added.push((id, &entry.place));
     }
     added
-}
-
-fn add(world: &mut World, object: Object) -> ObjectId {
-    let id = world.add(object);
-    area::enter(world, id, Arrival::New);
-    id
 }
 
 /// The ground under a closed door: a rectangle around its mesh, turned with it (K1 0x00588940, 0x00596e40).
@@ -416,7 +418,9 @@ fn leave_behind(world: &mut World, content: &Content, next: ResRef) {
 /// Whether an object goes with the party.
 fn travels(world: &World, object: &Object) -> bool {
     let party = &world.party;
-    party.contains(object.id()) || object.item().is_some_and(|item| party.contains(item.holder))
+    let is_shared = |id| world.supplies.items.contains(id);
+    party.contains(object.id())
+        || object.item().is_some_and(|item| party.contains(item.holder) || is_shared(object.id()))
 }
 
 /// Whether the game remembers what happened in a module (K1 0x004b20e0).

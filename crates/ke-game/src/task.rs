@@ -12,6 +12,7 @@ use ke_script::{Action, Continuation, Text};
 
 use crate::animation;
 use crate::clock::Time;
+use crate::item;
 use crate::script::{Ctx, Table};
 
 /// The tasks of an object, the next one first.
@@ -33,6 +34,8 @@ pub enum Task {
     Sound(ResRef),
     /// Do something with the body for as long as it takes: `ActionPlayAnimation`.
     Animate(animation::Task),
+    /// Do something with an item.
+    Item(item::Order),
 }
 
 /// How far a task got in one turn.
@@ -54,6 +57,14 @@ impl Tasks {
     pub(crate) fn leave_out(&mut self, is_one: impl Fn(&Task) -> bool) {
         while self.waiting.front().is_some_and(&is_one) {
             self.waiting.pop_front();
+        }
+    }
+
+    /// Puts a task in the place of the first one for which `is_old` holds, or behind the others when there is none.
+    pub(crate) fn replace_or_push(&mut self, is_old: impl Fn(&Task) -> bool, task: Task) {
+        match self.waiting.iter_mut().find(|task| is_old(task)) {
+            Some(old) => *old = task,
+            None => self.push(task),
         }
     }
 
@@ -103,6 +114,7 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {
                 Progress::Over
             }
             Task::Animate(own) => animation::work(ctx, id, own, begun),
+            Task::Item(order) => item::work(ctx, id, order),
         };
         let Some(object) = ctx.world.objects.get_mut(id) else { return };
         match progress {

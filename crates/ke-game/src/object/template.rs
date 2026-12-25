@@ -10,11 +10,12 @@ use ke_formats::{ResRef, TwoDa};
 use ke_frame::ObjectId;
 use ke_rules::{Equipment, Sheet};
 
-use super::{Creature, Hook, Hooks, Item, Kind, Lock, Object, Remains, direction};
+use super::{Creature, Hook, Hooks, Kind, Lock, Object, Remains, direction};
 use crate::ai::{Routine, Senses};
 use crate::animation::Manner;
 use crate::content::Content;
 use crate::door::{Door, Leaf};
+use crate::item::{Contents, Goods, Item, Store};
 use crate::module::Passage;
 use crate::placeable::{Placeable, Pose};
 use crate::random::Random;
@@ -55,6 +56,7 @@ pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Op
         routine,
         inside: Vec::new(),
         manner: Manner::stored(from.state.ambient_animation),
+        goods: Goods { body_bag: from.body_bag, ..Goods::default() },
     };
     let mut object = Object::new(Kind::Creature(Box::new(part)), content.encode(&from.tag));
     let CreatureScripts {
@@ -147,8 +149,7 @@ fn senses(from: &Utc, content: &Content) -> Senses {
 
 /// An item.
 pub(crate) fn item(from: &Uti, content: &Content) -> Object {
-    let part = Item { base: from.base_item, ..Item::default() };
-    let mut object = Object::new(Kind::Item(Box::new(part)), content.encode(&from.tag));
+    let mut object = Object::new(Kind::Item(Box::new(Item::read(from))), content.encode(&from.tag));
     object.name = from.name.clone();
     object.plot = from.plot;
     object
@@ -220,6 +221,7 @@ pub(crate) fn placeable(from: &Utp, content: &Content) -> Object {
         pose: if from.is_open { Pose::Open } else { Pose::from_file(from.animation_state) },
         lock: Lock::new(&from.lock, content),
         lit: from.light_is_on.unwrap_or_default(),
+        contents: Contents::read(from),
     };
     let mut object = Object::new(Kind::Placeable(Box::new(part)), content.encode(&from.tag));
     let PlaceableScripts {
@@ -318,7 +320,7 @@ pub(crate) fn sound(from: &Uts, content: &Content) -> Object {
 
 /// A shop.
 pub(crate) fn store(from: &Utm, content: &Content) -> Object {
-    let mut object = Object::new(Kind::Store, content.encode(&from.tag));
+    let mut object = Object::new(Kind::Store(Box::new(Store::read(from))), content.encode(&from.tag));
     object.name = from.name.clone();
     object.hooks = hooks([(Hook::Open, from.on_open)]);
     object

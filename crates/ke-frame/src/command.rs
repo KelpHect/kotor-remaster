@@ -1,7 +1,7 @@
 use ke_formats::ResRef;
 use ke_reflect::Reflect;
 
-use crate::{Lesson, ObjectId, PartyCommand, PlayerAction};
+use crate::{ItemCommand, Lesson, ObjectId, PartyCommand, PlayerAction};
 
 /// Something a screen, the console, a tool or a test route wants the game to do.
 ///
@@ -40,6 +40,8 @@ pub enum Command {
     SetDifficulty(u8),
     /// Do something with the party.
     Party(PartyCommand),
+    /// Do something with an item.
+    Item(ItemCommand),
     /// Make something near the leader its target.
     SetTarget(ObjectId),
     /// Make the next thing near the leader its target, or the one before.

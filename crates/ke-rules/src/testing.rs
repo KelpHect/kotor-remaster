@@ -15,24 +15,7 @@ pub fn rules() -> Rules {
 
 /// The made-up rules with what the tables of K2 have otherwise.
 pub fn k2_rules() -> Rules {
-    let find = |name: &str| {
-        match name {
-        "regeneration" => Some(table(
-            "label value\ntimeperhp x 4\noutofcombathpbase x 1\nincombathpbase x 0\nconmodbonus x 0.5\nskillrankbonus x 9
-fpregentime x 40\noutofcombatfpbase x 1\nincombatfpbase x 0.25\nwismodbonus x 0",
-        )),
-        "autobalance" => Some(table(
-            "vpmult tohitmult armormult damagemult savemult crmod levelmult\n0 0 0 0 0 0 0 0
-1 0.5 0.9 0.6 0.12 0.85 -3 0.75",
-        )),
-        "npc" => {
-            let rows = (0..12).map(|row| format!("\n{row} Friend 80")).collect::<String>();
-            Some(table(&format!("tag percentxp{rows}\n12 Remote 0\n13 All 100\n14 Each 0")))
-        }
-        _ => tables(name),
-    }
-    };
-    Rules::load(Game::K2, find).expect("the made-up tables are whole")
+    Rules::load(Game::K2, k2_tables).expect("the made-up tables are whole")
 }
 
 /// Someone with 10 in every ability and one class.
@@ -82,6 +65,25 @@ pub fn dice(shown: impl IntoIterator<Item = u16>) -> impl FnMut() -> u16 {
 /// The table with this name.
 pub fn tables(name: &str) -> Option<TwoDa> {
     table_text(name).map(table)
+}
+
+/// The same as K2 has it.
+pub fn k2_tables(name: &str) -> Option<TwoDa> {
+    match name {
+        "regeneration" => Some(table(
+            "label value\ntimeperhp x 4\noutofcombathpbase x 1\nincombathpbase x 0\nconmodbonus x 0.5\nskillrankbonus x 9
+fpregentime x 40\noutofcombatfpbase x 1\nincombatfpbase x 0.25\nwismodbonus x 0",
+        )),
+        "autobalance" => Some(table(
+            "vpmult tohitmult armormult damagemult savemult crmod levelmult\n0 0 0 0 0 0 0 0
+1 0.5 0.9 0.6 0.12 0.85 -3 0.75",
+        )),
+        "npc" => {
+            let rows = (0..12).map(|row| format!("\n{row} Friend 80")).collect::<String>();
+            Some(table(&format!("tag percentxp{rows}\n12 Remote 0\n13 All 100\n14 Each 0")))
+        }
+        _ => tables(name),
+    }
 }
 
 /// A table from rows of words; `****` is an empty cell. The first line has the columns.

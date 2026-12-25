@@ -18,6 +18,7 @@ pub mod faction;
 mod frame;
 mod globals;
 mod ground;
+pub mod item;
 pub mod module;
 pub mod object;
 mod output;
@@ -59,6 +60,7 @@ fn register(table: &mut script::Table) {
     ai::handlers::register(table);
     event::register(table);
     globals::register(table);
+    item::register(table);
     area::register(table);
     animation::handlers::register(table);
     party::register(table);

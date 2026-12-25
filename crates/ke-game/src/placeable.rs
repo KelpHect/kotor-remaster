@@ -4,6 +4,7 @@ use ke_frame::ObjectId;
 use ke_reflect::Reflect;
 use ke_script::Action;
 
+use crate::item::Contents;
 use crate::object::{Lock, Object};
 use crate::script::{Ctx, Table};
 
@@ -24,6 +25,8 @@ pub struct Placeable {
     pub lock: Lock,
     /// Whether its light is on. Only a few kinds have a light.
     pub lit: bool,
+    /// What is in it.
+    pub contents: Contents,
 }
 
 /// How a placeable stands.

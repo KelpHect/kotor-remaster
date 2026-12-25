@@ -48,7 +48,7 @@ use ke_script::Text;
 
 pub use crate::door::Door;
 pub use crate::placeable::Placeable;
-pub use creature::{Creature, by_rules};
+pub use creature::{Creature, by_rules, by_rules_wearing};
 pub use hook::{Hook, Hooks};
 pub use locals::Locals;
 pub use lock::Lock;
@@ -65,6 +65,7 @@ use crate::clock::Time;
 use crate::combat::Harm;
 use crate::content::Content;
 use crate::event::Last;
+use crate::item::{Item, Store};
 use crate::module::Passage;
 use crate::task::Tasks;
 use crate::trigger::Trigger;
@@ -276,7 +277,7 @@ kinds! {
     /// A thing that can be used, opened or broken.
     Placeable(Placeable, placeable, placeable_mut) = 64;
     /// A merchant's stock.
-    Store = 128;
+    Store(Store, store, store_mut) = 128;
     /// A piece of ground that brings in creatures.
     Encounter = 256;
     /// A sound.
@@ -302,13 +303,4 @@ impl Ears {
             None => self.patterns.push((number, pattern)),
         }
     }
-}
-
-/// What only items have.
-#[derive(Clone, Debug, Default, PartialEq, Reflect)]
-pub struct Item {
-    /// The row in `baseitems.2da`.
-    pub base: i32,
-    /// Who has it. Nobody has an item that lies in the area.
-    pub holder: ObjectId,
 }

@@ -15,5 +15,8 @@ ke-reflect.workspace = true
 ke-rules.workspace = true
 ke-script.workspace = true
 
+[dev-dependencies]
+ke-rules = { workspace = true, features = ["testing"] }
+
 [lints]
 workspace = true

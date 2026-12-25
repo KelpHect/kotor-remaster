@@ -9,6 +9,7 @@ use crate::clock::Time;
 use crate::content::Content;
 use crate::door::{self, Leaf};
 use crate::event::{Event, What};
+use crate::item;
 use crate::placeable::Pose;
 use crate::script::Ctx;
 
@@ -123,15 +124,15 @@ pub enum End {
 
 /// Takes an object out of the world for good.
 ///
-/// The player's character, members of the party and creatures and doors that a script has made indestructible stay
-/// (K1 0x004fece0, 0x0058b850). A door that leads somewhere stays as an open hole.
+/// The player's character, members of the party and creatures, doors and items that a script has made indestructible stay
+/// (K1 0x004fece0, 0x0058b850, 0x0055ee10). A door that leads somewhere stays as an open hole.
 pub(crate) fn destroy(ctx: &mut Ctx<'_>, id: ObjectId, end: End) {
     let world = &*ctx.world;
     let Some(object) = world.objects.get(id) else { return };
     let kind = object.object_type();
     let stays = match kind {
         ObjectType::Creature => world.party.player == id || world.party.contains(id) || !object.remains.destroyable,
-        ObjectType::Door => !object.remains.destroyable,
+        ObjectType::Door | ObjectType::Item => !object.remains.destroyable,
         _ => false,
     };
     if stays {
@@ -149,6 +150,7 @@ pub(crate) fn destroy(ctx: &mut Ctx<'_>, id: ObjectId, end: End) {
         }
         _ => None,
     };
+    item::let_go(ctx, id);
     area::leave(ctx.world, id);
     ctx.world.turns.remove(id);
     if let (Some(object), Some(stay)) = (ctx.world.objects.remove(id), stay) {

@@ -30,7 +30,7 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 | encounters and AI | `ai/` | heartbeats, who notices whom |
 | party, companions, journal | `party.rs` | who is in the party |
 | movement, pathfinding | `ground.rs` | the walkmeshes of the rooms, and the view through them |
-| items, inventory, stores | `items/` | nothing yet |
+| items, inventory, stores | `item/` | who has which items, stacks, money, what is worn and what it does, containers and bags, shops, the choice of the best weapon; nobody uses items yet, and there are no benches |
 | combat | `combat/` | damage, healing, death and getting up again (`harm.rs`); rounds and attacks follow |
 | effects, Force powers | `effects/` | nothing yet |
 | dialogue | `dialogue/` | nothing yet, apart from the parameters for scripts of K2 |
@@ -83,6 +83,12 @@ that a script or the party brings in. Who walks up to a door or a trigger to go 
 `set_ready` is for whoever draws its weapons, `set_ambient` for who lies, sleeps or sways instead of standing about.
 `millis` tells how long the clip takes, and `millis_to` when something happens in it. What plays between two loops, and how
 one blends into the other, needs no help.
+
+**Move items.** `item::hand_over` gives an item to a creature or into a container, wherever it is, and tells the module and the
+containers of it as the original does; nothing else writes `Item::holder`. An item can join a stack and be gone afterwards,
+so go on with what the function gives back. `item::find`, `item::belongings` and `item::purse` look at what somebody has:
+members of the party have one inventory and one purse. Whoever makes an object from a template calls `Furnish::furnish` on
+the template between `World::add` and `area::enter`. What somebody wears works through `by_rules`.
 
 **Cause something.** Where the original posts an event without delay, use `Events::signal` or `Events::post`: it happens in
 the same step, before the next object has its turn, and ends the round of the level. Where it runs a script directly, use

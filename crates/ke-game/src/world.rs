@@ -8,6 +8,7 @@ use crate::combat;
 use crate::event::Events;
 use crate::faction::Factions;
 use crate::globals::Globals;
+use crate::item::Supplies;
 use crate::module::Visits;
 use crate::object::{Ghosts, Object, ObjectType, Objects};
 use crate::party::Party;
@@ -44,6 +45,8 @@ pub struct World {
     pub visits: Visits,
     /// The player's character and its companions.
     pub party: Party,
+    /// What they have together.
+    pub supplies: Supplies,
     /// What the factions think of each other.
     pub factions: Factions,
     /// What fights keep.
@@ -72,6 +75,7 @@ impl World {
             destination: None,
             visits: Visits::default(),
             party: Party::default(),
+            supplies: Supplies::default(),
             factions: Factions::default(),
             combat: combat::Field::default(),
             globals: Globals::default(),

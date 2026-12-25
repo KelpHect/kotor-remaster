@@ -8,6 +8,7 @@ use super::Object;
 use crate::ai::Routine;
 use crate::animation::Manner;
 use crate::content::Content;
+use crate::item::{Goods, wear};
 use crate::script::{Ctx, Table};
 use crate::world::World;
 
@@ -36,6 +37,8 @@ pub struct Creature {
     pub inside: Vec<ObjectId>,
     /// How it holds itself.
     pub manner: Manner,
+    /// What it wears and carries, and its money.
+    pub goods: Goods,
 }
 
 impl Default for Creature {
@@ -52,6 +55,7 @@ impl Default for Creature {
             routine: Routine::default(),
             inside: Vec::new(),
             manner: Manner::default(),
+            goods: Goods::default(),
         }
     }
 }
@@ -71,8 +75,19 @@ pub fn by_rules<T>(
     id: ObjectId,
     ask: impl FnOnce(&ke_rules::Creature<'_>) -> T,
 ) -> Option<T> {
-    let sheet = &world.objects.get(id)?.creature()?.sheet;
-    Some(ask(&ke_rules::Creature::new(content.rules()?, sheet, &Equipment::default(), &[])))
+    by_rules_wearing(world, content, id, &wear::equipment(world, content.rules()?, id), ask)
+}
+
+/// Like [`by_rules`], but about the creature as it would be if it wore something else.
+pub fn by_rules_wearing<T>(
+    world: &World,
+    content: &Content,
+    id: ObjectId,
+    equipment: &Equipment,
+    ask: impl FnOnce(&ke_rules::Creature<'_>) -> T,
+) -> Option<T> {
+    let (rules, sheet) = (content.rules()?, &world.objects.get(id)?.creature()?.sheet);
+    Some(ask(&ke_rules::Creature::new(rules, sheet, equipment, &wear::effects(rules, equipment))))
 }
 
 pub(crate) fn register(table: &mut Table) {

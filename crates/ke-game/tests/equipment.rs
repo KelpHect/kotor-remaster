@@ -1,0 +1,281 @@
+//! What creatures wear, by themselves, by a script and by order of the player.
+
+mod common;
+
+use common::goods::{ARMOR, BLADE, GLOVES, PISTOL, ROBE, STAFF, SWORD, held, property};
+use common::{Code, Play};
+use ke_formats::gff::Value;
+use ke_formats::{Game, ResType};
+use ke_frame::{ItemCommand, ObjectId};
+use ke_game::object::{Hook, by_rules};
+use ke_rules::Ability;
+use ke_script::Action;
+
+const HEAD: i32 = 0;
+const BODY: i32 = 1;
+const HANDS: i32 = 3;
+const RIGHT: i32 = 4;
+const LEFT: i32 = 5;
+
+/// Lets somebody do what an action says that takes nothing but a target, and waits a step.
+fn choose(play: &mut Play, who: ObjectId, code: Code) {
+    play.printed(who, code);
+    play.step();
+}
+
+fn hands(play: &mut Play, who: ObjectId) -> [String; 2] {
+    [play.worn(who, RIGHT), play.worn(who, LEFT)]
+}
+
+fn carried(play: &mut Play, who: ObjectId) -> Vec<String> {
+    play.inventory(who).into_iter().map(|(tag, _)| tag).collect()
+}
+
+fn swords(play: &mut Play) {
+    for (template, base) in [("sword", SWORD), ("knife", SWORD), ("staff", STAFF), ("pistol", PISTOL), ("blade", BLADE)]
+    {
+        play.uti(template, base, &[]);
+    }
+}
+
+#[test]
+fn one_of_a_stack_is_put_on_and_the_rest_stays() {
+    let mut play = Play::with_rules(Game::K1);
+    swords(&mut play);
+    let soldier = play.fighter("soldier", 0.0);
+    let blades = play.give(soldier, "blade", 3);
+    play.put_on(soldier, blades, RIGHT);
+    assert_eq!(play.worn(soldier, RIGHT), "blade");
+    assert_eq!(play.inventory(soldier), [("blade".to_owned(), 2)]);
+    play.put_on(soldier, blades, RIGHT);
+    assert_eq!(play.inventory(soldier), [("blade".to_owned(), 2)], "another one of the stack would change nothing");
+}
+
+#[test]
+fn a_weapon_finds_its_hand() {
+    let mut play = Play::with_rules(Game::K1);
+    swords(&mut play);
+    let soldier = play.fighter("soldier", 0.0);
+    let [sword, knife, staff, pistol] =
+        ["sword", "knife", "staff", "pistol"].map(|template| play.give(soldier, template, 1));
+    play.put_on(soldier, knife, LEFT);
+    assert_eq!(hands(&mut play, soldier), ["knife", ""], "the right hand comes first");
+    play.put_on(soldier, sword, LEFT);
+    assert_eq!(hands(&mut play, soldier), ["knife", "sword"]);
+    play.put_on(soldier, staff, RIGHT);
+    assert_eq!(hands(&mut play, soldier), ["staff", ""]);
+    assert_eq!(carried(&mut play, soldier), ["sword", "knife", "pistol"]);
+    play.put_on(soldier, pistol, RIGHT);
+    assert_eq!(hands(&mut play, soldier), ["pistol", ""]);
+
+    play.put_on(soldier, knife, RIGHT);
+    play.put_on(soldier, sword, LEFT);
+    let take_off = play.the(knife).call(Action::ActionUnequipItem);
+    choose(&mut play, soldier, Code::new().int(0).with_call(take_off));
+    assert_eq!(hands(&mut play, soldier), ["sword", ""], "the other weapon moves over");
+}
+
+#[test]
+fn some_things_cannot_be_worn() {
+    let mut play = Play::with_rules(Game::K1);
+    swords(&mut play);
+    play.uti("armor", ARMOR, &[]);
+    let (soldier, peasant) = (play.fighter("soldier", 0.0), play.creature("peasant", 1.0));
+    let sword = play.give(peasant, "sword", 1);
+    play.put_on(peasant, sword, RIGHT);
+    assert_eq!(play.worn(peasant, RIGHT), "", "he never learned to use it");
+
+    let [sword, armor] = ["sword", "armor"].map(|template| play.give(soldier, template, 1));
+    play.put_on(soldier, sword, HEAD);
+    play.put_on(soldier, armor, RIGHT);
+    let it = play.the(armor);
+    let forbid = |flag: i32| Code::new().int(flag).with_call(it.clone()).call(Action::SetItemNonEquippable);
+    choose(&mut play, soldier, forbid(1));
+    play.put_on(soldier, armor, BODY);
+    let worn = [HEAD, BODY, RIGHT].map(|slot| play.worn(soldier, slot));
+    assert_eq!(worn, ["", "", ""]);
+    choose(&mut play, soldier, forbid(0));
+    play.object(soldier).commandable = false;
+    play.put_on(soldier, armor, BODY);
+    assert_eq!(play.worn(soldier, BODY), "", "nobody can tell him anything");
+    play.object(soldier).commandable = true;
+    play.put_on(soldier, armor, BODY);
+    assert_eq!(play.worn(soldier, BODY), "armor");
+}
+
+#[test]
+fn the_last_order_for_a_place_counts() {
+    let mut play = Play::with_rules(Game::K1);
+    swords(&mut play);
+    let soldier = play.fighter("soldier", 0.0);
+    let [sword, knife] = ["sword", "knife"].map(|template| play.give(soldier, template, 1));
+    let equip = |item: Code| Code::new().int(0).int(RIGHT).with_call(item).call(Action::ActionEquipItem);
+    let both = equip(play.the(sword)).with_call(equip(play.the(knife)));
+    play.printed(soldier, both);
+    assert_eq!(hands(&mut play, soldier), ["knife", ""]);
+    assert_eq!(carried(&mut play, soldier), ["sword"]);
+    play.put_on(soldier, sword, LEFT);
+    assert_eq!(hands(&mut play, soldier), ["knife", "sword"]);
+}
+
+#[test]
+fn the_module_hears_what_somebody_puts_on() {
+    let mut play = Play::with_rules(Game::K2);
+    swords(&mut play);
+    let tell = Code::new().call(Action::GetLastItemEquipped).call(Action::GetTag).call(Action::PrintString);
+    play.script("equipped", tell.end());
+    let (module, soldier) = (play.world.module.object, play.fighter("soldier", 0.0));
+    play.hook(module, Hook::EquipItem, "equipped");
+    let [sword, knife] = ["sword", "knife"].map(|template| play.give(soldier, template, 1));
+    play.put_on(soldier, sword, RIGHT);
+    assert_eq!(play.output.printed, ["sword"]);
+    play.put_on(soldier, knife, 18);
+    assert_eq!(play.output.printed.len(), 0, "the second pair of weapons only waits");
+    assert_eq!(play.worn(soldier, 18), "knife");
+}
+
+#[test]
+fn what_is_worn_works() {
+    let mut play = Play::with_rules(Game::K1);
+    let strength = Value::List(vec![property(0, 0, 1, 4)]);
+    play.uti("gloves", GLOVES, &[("PropertiesList", strength)]);
+    let training = Value::List(vec![property(9, 1, 0, 0)]);
+    play.uti("trainer", GLOVES, &[("PropertiesList", training)]);
+    play.uti("sword", SWORD, &[]);
+    let peasant = play.creature("peasant", 0.0);
+    let score = |play: &Play| by_rules(&play.world, &play.content, peasant, |it| it.score(Ability::Strength));
+    let [gloves, trainer, sword] = ["gloves", "trainer", "sword"].map(|template| play.give(peasant, template, 1));
+    let before = score(&play).expect("the rules");
+    play.put_on(peasant, gloves, HANDS);
+    assert_eq!(score(&play), Some(before + 4));
+    play.put_on(peasant, trainer, HANDS);
+    assert_eq!(score(&play), Some(before));
+    play.put_on(peasant, sword, RIGHT);
+    assert_eq!(play.worn(peasant, RIGHT), "sword", "the gloves know how to use it");
+}
+
+#[test]
+fn a_creature_picks_the_weapon_that_does_the_most_damage() {
+    let mut play = Play::with_rules(Game::K1);
+    swords(&mut play);
+    let sharp = Value::List(vec![property(11, 0, 4, 5)]);
+    play.uti("razor", SWORD, &[("PropertiesList", sharp)]);
+    let (soldier, enemy) = (play.fighter("soldier", 0.0), play.fighter("enemy", 5.0));
+    let pistol = play.give(soldier, "pistol", 1);
+    for template in ["knife", "razor", "sword"] {
+        play.give(soldier, template, 1);
+    }
+    play.put_on(soldier, pistol, RIGHT);
+    let melee = Code::new().int(0).with_call(play.the(enemy)).call(Action::ActionEquipMostDamagingMelee);
+    choose(&mut play, soldier, melee.clone());
+    assert_eq!(hands(&mut play, soldier), ["razor", ""]);
+    let ranged = play.the(enemy).call(Action::ActionEquipMostDamagingRanged);
+    choose(&mut play, soldier, ranged.clone());
+    assert_eq!(hands(&mut play, soldier), ["pistol", ""]);
+
+    let coward = play.fighter("coward", 1.0);
+    let pistol = play.give(coward, "pistol", 1);
+    play.put_on(coward, pistol, RIGHT);
+    choose(&mut play, coward, melee);
+    assert_eq!(hands(&mut play, coward), ["", ""], "the gun goes away even when there is nothing else");
+    choose(&mut play, coward, ranged);
+    assert_eq!(hands(&mut play, coward), ["pistol", ""]);
+}
+
+#[test]
+fn the_best_armor_has_the_highest_numbers() {
+    let mut play = Play::with_rules(Game::K1);
+    play.uti("armor", ARMOR, &[]);
+    play.uti("shirt", ROBE, &[]);
+    let magic = Value::List(vec![property(1, 0, 2, 6)]);
+    play.uti("robe", ROBE, &[("PropertiesList", magic)]);
+    let soldier = play.fighter("soldier", 0.0);
+    let armor = Code::new().call(Action::ActionEquipMostEffectiveArmor);
+    play.give(soldier, "shirt", 1);
+    choose(&mut play, soldier, armor.clone());
+    assert_eq!(play.worn(soldier, BODY), "", "a shirt is worth nothing");
+    play.give(soldier, "armor", 1);
+    choose(&mut play, soldier, armor.clone());
+    assert_eq!(play.worn(soldier, BODY), "armor");
+    play.give(soldier, "robe", 1);
+    choose(&mut play, soldier, armor);
+    assert_eq!(play.worn(soldier, BODY), "robe", "0 and 6 are more than 5");
+}
+
+#[test]
+fn a_weapon_is_effective_when_it_can_hurt() {
+    let mut play = Play::with_rules(Game::K1);
+    let (soldier, enemy) = (play.fighter("soldier", 0.0), play.fighter("enemy", 5.0));
+    let ask = Code::new().int(0).with_call(play.the(enemy)).call(Action::GetIsWeaponEffective);
+    let ask = ask.call(Action::PrintInteger);
+    assert_eq!(play.printed(soldier, ask.clone()), ["1"], "a fist will do");
+    play.object(enemy).plot = true;
+    assert_eq!(play.printed(soldier, ask), ["0"]);
+}
+
+#[test]
+fn the_second_game_has_two_pairs_of_weapons() {
+    let mut play = Play::with_rules(Game::K2);
+    swords(&mut play);
+    let soldier = play.fighter("soldier", 0.0);
+    let [sword, knife, pistol] = ["sword", "knife", "pistol"].map(|template| play.give(soldier, template, 1));
+    play.put_on(soldier, sword, RIGHT);
+    play.put_on(soldier, knife, LEFT);
+    play.put_on(soldier, pistol, 19);
+    let all = |play: &mut Play| [RIGHT, LEFT, 18, 19].map(|slot| play.worn(soldier, slot));
+    assert_eq!(all(&mut play), ["sword", "knife", "pistol", ""]);
+    let switch = Code::new().call(Action::ActionSwitchWeapons);
+    choose(&mut play, soldier, switch.clone());
+    assert_eq!(all(&mut play), ["pistol", "", "sword", "knife"]);
+    choose(&mut play, soldier, switch);
+    assert_eq!(all(&mut play), ["sword", "knife", "pistol", ""]);
+}
+
+#[test]
+fn a_creature_wears_what_its_template_says_and_carries_what_it_cannot_wear() {
+    let mut play = Play::with_rules(Game::K1);
+    swords(&mut play);
+    play.uti("armor", ARMOR, &[("Dropable", Value::U8(1))]);
+    let worn = [("sword", 16, true), ("knife", 32, false), ("armor", 2, false)];
+    play.utc("guard", &worn, &[("blade", true), ("pistol", false)], &[]);
+    play.utc("clerk", &worn, &[], &[("FeatList", held("", &[]))]);
+    let [guard, clerk] = play.open(&[("guard", ResType::UTC), ("clerk", ResType::UTC)])[..] else { panic!("two") };
+    play.step();
+    assert_eq!([RIGHT, LEFT, BODY].map(|slot| play.worn(guard, slot)), ["sword", "knife", "armor"]);
+    assert_eq!(carried(&mut play, guard), ["pistol", "blade"]);
+    let is_left = |play: &Play, tag: &[u8]| {
+        play.world
+            .objects
+            .by_tag(tag)
+            .iter()
+            .map(|id| play.world.objects.get(*id).expect("there").item().expect("an item").droppable)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(is_left(&play, b"sword"), [true, true]);
+    assert_eq!(is_left(&play, b"armor"), [false, false], "the creature says so, and not the item");
+    assert_eq!([RIGHT, LEFT, BODY].map(|slot| play.worn(clerk, slot)), ["", "", ""]);
+    assert_eq!(carried(&mut play, clerk), ["armor", "knife", "sword"]);
+    let needs_clothes = |id| play.world.objects.get(id).expect("there").creature().expect("one").goods.needs_clothes;
+    assert_eq!([guard, clerk].map(needs_clothes), [false, true]);
+}
+
+#[test]
+fn the_player_dresses_his_party_on_a_screen() {
+    let mut play = Play::with_rules(Game::K1);
+    swords(&mut play);
+    play.uti("armor", ARMOR, &[]);
+    let (hero, friend, stranger) = (play.hero(), play.fighter("friend", 1.0), play.fighter("stranger", 2.0));
+    play.world.party.join(friend);
+    let [armor, sword] = ["armor", "sword"].map(|template| play.give(hero, template, 1));
+    play.command(ItemCommand::PutOn { creature: friend, item: armor, slot: None });
+    play.command(ItemCommand::PutOn { creature: friend, item: sword, slot: Some(4) });
+    assert_eq!([RIGHT, BODY].map(|slot| play.worn(friend, slot)), ["sword", "armor"]);
+    assert_eq!(play.inventory(hero), []);
+    play.command(ItemCommand::TakeOff { creature: friend, item: armor });
+    assert_eq!(carried(&mut play, hero), ["armor"], "it is there for everybody");
+    play.command(ItemCommand::PutOn { creature: hero, item: armor, slot: Some(1) });
+    assert_eq!(play.worn(hero, BODY), "armor");
+    let own = play.give(stranger, "armor", 1);
+    play.command(ItemCommand::PutOn { creature: stranger, item: own, slot: Some(1) });
+    assert_eq!(play.worn(stranger, BODY), "", "he isn't one of them");
+}
