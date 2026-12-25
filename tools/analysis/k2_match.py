@@ -17,6 +17,7 @@ How to run it again, for these builds or others:
         --k2-exe swkotor2.exe --k2-features <file> --k2-pseudocode <file> \
         --k1-names artifacts/analysis/names/candidate_names.tsv --actions artifacts/analysis/k2/action_table.json \
         --pairs artifacts/analysis/k2/pairs.tsv --out artifacts/analysis/names/k2_names.tsv
+    --manual adds a table of names that were found by reading, --library the C library's (see --help).
     Three to six minutes and 6 GB. Needs numpy, scipy and pefile. With an existing --pairs file it only
     names again, in seconds; delete that file to match again.
  4. Put the names into a copy of the K2 project with tools/ghidra/ApplyNames.java and adopt it in
@@ -557,9 +558,12 @@ class Names:
         """The class of a virtual function is certain in K2; many public K1 names only guess it."""
         family = self._family(function)
         owner, _, method = name.rpartition("::")
+        deleting = name == "destructor'"  # what the K1 table keeps of `scalar deleting destructor'
+        if deleting:
+            owner, method = "?", "~"
         if not family or not owner or owner in family or len(self.classes[function]) > 12:
-            return name
-        if trust == "high":
+            return "deleting_destructor" if deleting else name
+        if trust == "high" and not deleting:
             return None
         nearest = min(self.classes[function], key=lambda table: len(self.second.image.rtti_bases(table)))
         owner = self.second.rtti[nearest][0]
@@ -641,7 +645,7 @@ class Names:
 def read_candidates(path: Path) -> dict[int, tuple[str, str]]:
     with path.open(encoding="utf-8") as handle:
         return {int(row["address"], 16): (row["name"], row["confidence"])
-                for row in csv.DictReader(handle, delimiter="\t") if row["name"]}
+                for row in csv.DictReader(handle, delimiter="\t") if row["name"] and "}'" not in row["name"]}
 
 
 def check(first: Program, second: Program) -> None:

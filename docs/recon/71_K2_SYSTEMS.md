@@ -208,6 +208,15 @@ wisdom (`skills.2da`). While a creature works at a console, the console's own bo
   (500 x level x (level - 1)).
 - Companions get 80 % of the experience (`npc.2da`, as in K1). One who was away gets the rest when he is made in an
   area (0x005fd480: the party's total is kept at +0x16c of the party table).
+- Skill points a level: the class's `skillpointbase` + intelligence modifier, at least 1, and four times that at level 1
+  (0x00846200). K1 halves: 4 x (base / 2 + modifier) at level 1, then (base + modifier) / 2. The bases in the table were
+  about halved for it (soldier 1, scout 3, scoundrel 4, guardian 1, consular 2, sentinel 3).
+- Feats 183 to 189 make awareness, computer use, demolitions, repair, security, stealth and treat injury a class skill
+  (0x00844ff0). A class skill costs 1 point and may reach level + 3, another one 2 points and half of that, as in K1.
+- All classes use the attack table `CLS_ATK_1`, so everybody's base attack is the level. K1 has the slower `CLS_ATK_2`
+  for scout, scoundrel, consular, sentinel and expert droid.
+- Feats and powers a level come from `featgain.2da` and `classpowergain.2da` by class level, now up to 50 (0x006bdf80,
+  0x006babd0). A power needs a level in the column of its class in `spells.2da`, which each prestige class has.
 - Experience goes to a second class with K1's penalty: 20 % less for each class two or more levels behind, except the
   highest one (0x006b7060). Prestige classes fall under it.
 - The first time the player's own character may level up outside of a dialogue, the script `k_level_dlg` runs once
@@ -268,8 +277,10 @@ for the companions, unless its last argument forbids it.
 
 ## Weapon sets and equipment
 
-20 equipment slots: 18 and 19 are the right and left hand of the second set. The number of slots is a constant in the
-loops (0x00681050 and others). ActionSwitchWeapons and the button in the interface queue AI action 71.
+20 equipment slots: 18 and 19 (bits 0x40000 and 0x80000) are the right and left hand of the second set. The number of
+slots is a constant in the loops (0x00681050 and others). ActionSwitchWeapons and the button in the interface queue AI
+action 71 (0x005df920). It takes no time: it clears the queues of the creature and of its round, takes all four weapons
+off, puts them on crosswise, and orders the attack on the target of the round again.
 
 ## Dialogue
 
@@ -302,7 +313,14 @@ The file format keeps K1's fields. The new ones, all optional:
 - The time a line stands is K1's (0x006c9770, K1 0x0059ff50): the voice, else the string's own time, else 0.1125 s for
   each character when that time is under 0.15 s; never less than `Delay` seconds.
 - If a script of a line made an object that hasn't reached the client yet, the line waits up to 1500 ms (0x006c9c00).
-- Camera: 0x007c41f0 picks the shots. It is much longer than K1's 0x006306e0 and has not been read in full.
+- Camera: 0x007c41f0 (K1 0x006306e0) works as in K1. Speaker and listener turn to each other, the body only as far as
+  the head can't; angle 1 moves back by `CU_PB_Range` of the running animation (K2: 0.25 more for appearance 565); angle
+  5 keeps the shot; angle 6 is the camera `CameraID` of the area.
+- A node's video effect of -1 now means "none" in every shot, as -2 does, so an effect ends with its line, unless a
+  script holds it (EnableVideoEffect, interface +0x1028). In K1 only a fixed camera can have an effect, and without a
+  number of its own it leaves the last one on.
+- The dialogue `carth` has shots of its own in the code: other distances for appearances 289, 290 and 363, and a moved
+  fixed camera. They only apply without mod folders (0x00545760 sets the flag 0x00a7fd1c).
 
 How often the shipped dialogues (1147 files) use them: 887 entries and 570 replies have a second script, 8,183 links
 give a first number, 1,960 links have a second condition, 161 links use `Logic` 1, 670 links use `Not` and 346 `Not2`,
@@ -530,5 +548,5 @@ The round (3 s), the heartbeats, the limits of the queues and the step of the se
 
 ## Not looked at
 
-The shots of dialogue cameras (0x007c41f0), the level-up screens in detail, the animation tables, sound and movies, and
-the drawing code. Differences there are likely.
+The level-up screens in detail, the animation tables, sound and movies, and the drawing code. Differences there are
+likely.
