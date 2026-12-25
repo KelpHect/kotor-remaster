@@ -46,6 +46,7 @@ fn area(name: ResRef, content: &Content) -> AreaSettings {
         ambient: color(area.light.dynamic_ambient),
         sun: color(sky.diffuse),
         fog: sky.fog.then(|| Fog { color: color(sky.fog_color), near, far }),
+        surroundings: area.environment_map,
     }
 }
 

@@ -33,6 +33,8 @@ pub struct AreaSettings {
     pub sun: Vec3,
     /// The fog, where there is any.
     pub fog: Option<Fog>,
+    /// What shiny surfaces reflect when their texture asks for the surroundings of the area.
+    pub surroundings: ResRef,
 }
 
 /// Fog that starts and ends at fixed distances from the camera.
