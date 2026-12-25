@@ -1,9 +1,11 @@
 use std::fmt;
 
+use ke_reflect::Reflect;
+
 /// Names an object of the game world, with the number that scripts use for it.
 ///
 /// An id is never used twice in a campaign, so an old one finds nothing instead of the wrong object.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
 pub struct ObjectId(u32);
 
 impl ObjectId {

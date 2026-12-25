@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 ke-math.workspace = true
+ke-reflect.workspace = true
 
 [lints]
 workspace = true

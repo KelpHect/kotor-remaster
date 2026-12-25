@@ -1,7 +1,9 @@
 use std::fmt;
 
+use ke_reflect::{DecodeError, Decoder, Encoder, Kind, Reflect, Type};
+
 /// Which of the two games a file or an install belongs to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Reflect)]
 pub enum Game {
     /// Knights of the Old Republic.
     K1,
@@ -38,6 +40,28 @@ impl ResRef {
     /// Whether this names nothing.
     pub fn is_empty(&self) -> bool {
         self.0[0] == 0
+    }
+}
+
+impl Reflect for ResRef {
+    fn describe() -> &'static Type {
+        const {
+            &Type {
+                name: "ResRef",
+                docs: "The name of a resource: up to 16 ASCII characters, without regard to case.",
+                ..Type::unnamed(Kind::Text)
+            }
+        }
+    }
+
+    fn encode(&self, out: &mut Encoder) {
+        out.text(self.as_str());
+    }
+
+    fn decode(input: &mut Decoder<'_>) -> Result<Self, DecodeError> {
+        let start = input.offset();
+        let text = input.text()?;
+        Self::new(text).ok_or_else(|| input.error(start, "a resource name has at most 16 ASCII characters"))
     }
 }
 
@@ -246,6 +270,17 @@ mod tests {
         assert!(ResRef::new("sixteen_letters_").is_some());
         assert_eq!(ResRef::new("seventeen_letters"), None);
         assert_eq!(ResRef::new("ação"), None);
+    }
+
+    #[test]
+    fn a_stored_name_keeps_to_the_rules() {
+        let mut out = Encoder::new();
+        "Seventeen_Letters".to_owned().encode(&mut out);
+        assert!(ResRef::decode(&mut Decoder::new(out.as_bytes())).is_err());
+        out.clear();
+        let name = ResRef::new("k_def_spawn01").expect("short");
+        name.encode(&mut out);
+        assert_eq!(ResRef::decode(&mut Decoder::new(out.as_bytes())), Ok(name));
     }
 
     #[test]

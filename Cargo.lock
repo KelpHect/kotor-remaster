@@ -32,11 +32,15 @@ name = "ke-formats"
 version = "0.1.0"
 dependencies = [
  "ke-math",
+ "ke-reflect",
 ]
 
 [[package]]
 name = "ke-frame"
 version = "0.1.0"
+dependencies = [
+ "ke-reflect",
+]
 
 [[package]]
 name = "ke-game"
@@ -82,6 +86,10 @@ dependencies = [
 [[package]]
 name = "ke-reflect"
 version = "0.1.0"
+dependencies = [
+ "ke-math",
+ "ke-reflect-derive",
+]
 
 [[package]]
 name = "ke-reflect-derive"
