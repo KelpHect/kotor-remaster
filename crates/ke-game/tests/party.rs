@@ -494,7 +494,8 @@ fn a_puppet_comes_and_goes_with_its_companion() {
     play.printed(remote, Code::new().float(2.5).call(Action::ActionFollowOwner));
     play.world.objects.set_position(friends[0], Vec3::X * 20.0);
     (0..60 * 10).for_each(|_| drop(play.step()));
-    let distance = object(&play, remote).position().distance(Vec3::X * 20.0);
+    // The companion itself has gone back to the leader meanwhile.
+    let distance = object(&play, remote).position().distance(object(&play, friends[0]).position());
     assert!(distance < 3.0, "it has come after its companion up to {distance} m");
     assert_eq!(ask_it(&mut play, Action::GetCurrentAction), "43");
 
