@@ -81,6 +81,7 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
         | Command::SetTarget(_)
         | Command::NextTarget { .. }
         | Command::SetHiding(_)
+        | Command::ShowPage(_)
         | Command::EndLesson(_) => ke_log::debug!("nobody obeys {command:?} yet"),
     }
 }

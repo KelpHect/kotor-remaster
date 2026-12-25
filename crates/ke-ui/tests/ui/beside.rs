@@ -68,6 +68,7 @@ const NOTHING: Look = Look {
     is_passive: false,
     is_beside: false,
     takes_keys: false,
+    takes_tab: false,
     stops_game: false,
 };
 const O: u8 = 0x18;

@@ -48,6 +48,13 @@ pub fn row(key: u8) -> Option<usize> {
     ROWS.iter().position(|other| *other == key)
 }
 
+/// Actions by their rows in `keymap.2da`: another leader, the first page of the menu, whose others follow in the order of
+/// its bar, and the pages beside the one on show (K1 0x00621210, 0x00624970).
+pub(crate) const CHANGE_LEADER: usize = 6;
+pub(crate) const FIRST_PAGE: usize = 9;
+pub(crate) const PAGE_BEFORE: usize = 43;
+pub(crate) const PAGE_AFTER: usize = 44;
+
 /// Which key does what: `keymap.2da` with the changes of the player.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct KeyMap {

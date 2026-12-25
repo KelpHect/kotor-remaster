@@ -1,0 +1,194 @@
+use ke_frame::{Command, NumberView, PartyCommand, PersonView};
+use ke_math::Vec3;
+
+use super::people::{self, People};
+use super::{Page, Style, bar};
+use crate::{Adjust, Answer, Look, Screen, Ui, color, figure};
+
+/// The character sheet (K1 0x006b0e40).
+#[derive(Debug, Default)]
+pub struct Character {
+    people: People,
+    /// For how long the page has been open.
+    seconds: f32,
+    /// How many degrees the player has turned the figure, and how long until it turns on while it is held.
+    turn: f32,
+    wait: f32,
+}
+
+/// The abilities in the order of [`PersonView::abilities`], by the end of the tags of their labels.
+const ABILITIES: [&str; 6] = ["STR", "DEX", "CON", "INT", "WIS", "CHA"];
+/// The saving throws in the order of [`PersonView::saves`].
+const SAVES: [&str; 3] = ["LBL_FORTITUDE_STAT", "LBL_REFLEX_STAT", "LBL_WILL_STAT"];
+
+/// While the button is held on the figure it turns by this many degrees each time (K1 0x006aed90).
+const TURN: f32 = 10.0;
+const TURN_SECONDS: f32 = 0.1;
+
+/// Texts by their places in the table of all texts: whether to go up by itself from this level to that one, and the dark
+/// side of the Force.
+const ASK_LEVEL_UP: u32 = 36811;
+const DARK_SIDE: u32 = 41890;
+
+/// The color of a number that something changes (K1 0x006aecd0).
+fn color(change: i32) -> Vec3 {
+    match change {
+        1.. => color::OWNED,
+        0 => color::PLAIN,
+        _ => color::REFUSED,
+    }
+}
+
+fn show(ui: &mut Ui, tag: &str, number: NumberView) {
+    ui.text(tag, number.value.to_string());
+    ui.color(tag, color(number.change));
+}
+
+/// Fills the sheet (K1 0x006afda0).
+fn show_person(ui: &mut Ui, person: &PersonView) {
+    let name = ui.words(&person.name);
+    ui.text("LBL_NAME", name);
+    let classes = ui.table("classes");
+    // The newest class comes first.
+    let mut lines = person.classes.iter().rev();
+    for number in 1..=2 {
+        let line = lines.next();
+        let name = line.and_then(|line| {
+            let table = classes.as_ref()?;
+            Some(ui.string(table.int(line.class.into(), table.column("name"))? as u32))
+        });
+        ui.text(&format!("LBL_CLASS{number}"), name.unwrap_or_default());
+        ui.text(&format!("LBL_LEVEL{number}"), line.map(|line| line.level.to_string()).unwrap_or_default());
+    }
+
+    ui.text("LBL_VITALITY_STAT", format!("{}/{}", person.hit_points.value, person.max_hit_points));
+    ui.color("LBL_VITALITY_STAT", color(person.hit_points.change));
+    match person.force_points {
+        Some(points) => {
+            ui.text("LBL_FORCE_STAT", format!("{}/{}", points.value, person.max_force_points));
+            ui.color("LBL_FORCE_STAT", color(points.change));
+        }
+        None => {
+            ui.hide("LBL_FORCE");
+            ui.hide("LBL_FORCE_STAT");
+        }
+    }
+    show(ui, "LBL_DEFENSE_STAT", person.defence);
+    for (tag, ability) in ABILITIES.into_iter().zip(&person.abilities) {
+        show(ui, &format!("LBL_{tag}"), ability.score);
+        let tag = format!("LBL_{tag}_MOD");
+        let modifier = ability.modifier;
+        ui.text(&tag, if modifier.value > 0 { format!("+{}", modifier.value) } else { modifier.value.to_string() });
+        ui.color(&tag, color(modifier.change));
+    }
+    for (tag, save) in SAVES.into_iter().zip(person.saves) {
+        show(ui, tag, save);
+    }
+    ui.text("LBL_EXPERIENCE_STAT", person.experience.to_string());
+    match person.next_level {
+        Some(experience) => ui.text("LBL_NEEDED_XP", experience.to_string()),
+        None => {
+            ui.hide("LBL_NEEDED_XP");
+            ui.hide("LBL_NEXT_LEVEL");
+        }
+    }
+    for number in 1..=10 {
+        let tag = format!("LBL_GOOD{number}");
+        match person.effects.get(number - 1) {
+            Some(icon) => ui.picture(&tag, icon.as_str()),
+            None => ui.hide(&tag),
+        }
+    }
+    if person.effects.len() <= 10 {
+        ui.hide("LBL_MORE");
+    }
+    // The light side is at the top.
+    ui.slider("SLD_ALIGN", 100 - i32::from(person.alignment));
+    ui.disable("SLD_ALIGN");
+    let name = ui.string(DARK_SIDE);
+    ui.name("SLD_ALIGN", name);
+}
+
+impl Character {
+    fn show_figure(&mut self, ui: &mut Ui, person: &PersonView) {
+        self.seconds += ui.seconds;
+        if ui.is_held("BTN_3DCHAR") {
+            self.wait -= ui.seconds;
+            while self.wait <= 0.0 {
+                self.wait += TURN_SECONDS;
+                self.turn -= TURN;
+            }
+        } else {
+            self.wait = 0.0;
+        }
+        let name = ui.words(&person.name);
+        ui.name("BTN_3DCHAR", name);
+        if let Some(figure) = &person.figure {
+            let clip = figure::stance(&person.tag, person.alignment, self.seconds);
+            let stage = figure::stage(figure, &person.tag, person.alignment, vec![clip], self.seconds, self.turn);
+            ui.stage("LBL_3DCHAR", stage);
+        }
+    }
+
+    /// Asks whether somebody should take his next levels by himself, or lets him do it (K1 0x006b0cb0).
+    fn level_up_by_itself(ui: &mut Ui, person: &PersonView) {
+        if ui.answer() == Some(Answer::Yes) {
+            ui.command(Command::Party(PartyCommand::LevelUp(person.object)));
+        } else if ui.pressed("BTN_AUTO") {
+            let level: u8 = person.classes.iter().map(|class| class.level).sum();
+            let question = ui.phrase(ASK_LEVEL_UP, &[&level.to_string(), &person.possible_level.to_string()]);
+            ui.ask(question);
+        }
+    }
+}
+
+impl Screen for Character {
+    fn look(&self) -> Look {
+        Look {
+            first: "",
+            fleeting: &["BTN_AUTO", "BTN_LEVELUP", "BTN_EXIT", "BTN_SCRIPTS"],
+            takes_tab: true,
+            ..bar::look("character")
+        }
+    }
+
+    fn adjust(&self, layout: &mut Adjust) {
+        bar::adjust(layout);
+        people::adjust(layout);
+        for number in 1..=10 {
+            layout.as_label(&format!("LBL_GOOD{number}"));
+        }
+        for tag in ["LBL_LIGHT", "LBL_DARK"] {
+            layout.outline(tag);
+        }
+        for tag in ["BTN_AUTO", "BTN_LEVELUP"] {
+            layout.pulse_text(tag);
+        }
+    }
+
+    fn update(&mut self, ui: &mut Ui) {
+        let game = ui.game;
+        self.people.choose(ui);
+        if let Some(person) = self.people.person(&game.menu) {
+            show_person(ui, person);
+            self.show_figure(ui, person);
+            // Only the leader goes up, so not somebody who is only looked at (K1 0x006afda0).
+            let is_leader = game.menu.people.first().is_some_and(|leader| leader.object == person.object);
+            if person.can_level_up && is_leader {
+                Self::level_up_by_itself(ui, person);
+                if ui.pressed("BTN_LEVELUP") {
+                    ui.command(Command::LevelUp(person.object));
+                }
+            } else {
+                ui.hide("BTN_AUTO");
+                ui.hide("BTN_LEVELUP");
+            }
+        }
+        if let (true, Some(leader)) = (ui.pressed("BTN_SCRIPTS"), game.menu.people.first()) {
+            ui.open(Style::new(leader));
+        }
+        if !bar::run(ui, Page::Character) {
+            bar::leave(ui, "BTN_EXIT");
+        }
+    }
+}

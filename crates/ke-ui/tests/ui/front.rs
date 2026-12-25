@@ -67,9 +67,7 @@ fn every_screen_finds_its_controls_and_pictures() {
     let screens = every_screen();
     for player in &screens {
         // Placeholders in the layout for the pictures of a save.
-        let missing: Vec<String> =
-            player.missing().into_iter().filter(|name| !["screen", "georgem"].contains(&&**name)).collect();
-        assert!(missing.is_empty(), "{}: {missing:?}", player.screen());
+        player.finds_everything_but(&["screen", "georgem"]);
     }
     let mut layouts: Vec<String> = screens.iter().map(Player::screen).collect();
     layouts.sort();
@@ -81,9 +79,7 @@ fn every_screen_finds_its_controls_and_pictures() {
 #[ignore = "needs KOTOR_INSTALL"]
 fn whoever_cannot_see_hears_a_name_for_everything_that_can_be_used() {
     for player in every_screen() {
-        for node in player.nodes().iter().filter(|node| node.role != Role::List) {
-            assert!(!node.name.is_empty(), "{} {node:?}", player.screen());
-        }
+        player.names_everything();
     }
 }
 
@@ -91,19 +87,7 @@ fn whoever_cannot_see_hears_a_name_for_everything_that_can_be_used() {
 #[ignore = "needs KOTOR_INSTALL"]
 fn everything_that_can_be_used_lies_on_the_display_at_every_size() {
     for mut player in every_screen() {
-        for size in
-            [[640, 480], [800, 600], [1280, 1024], [1366, 768], [1920, 1080], [3440, 1440], [3840, 2160], [720, 1280]]
-        {
-            player.size = size;
-            player.wait(0.0);
-            for node in player.nodes().iter().filter(|node| node.role != Role::Row) {
-                let is_inside = node.place.min.x >= 0.0
-                    && node.place.min.y >= 0.0
-                    && node.place.max.x <= size[0] as f32
-                    && node.place.max.y <= size[1] as f32;
-                assert!(is_inside, "{} at {size:?}: {node:?}", player.screen());
-            }
-        }
+        player.keeps_everything_on_the_display();
     }
 }
 

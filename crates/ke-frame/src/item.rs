@@ -40,4 +40,6 @@ pub enum ItemCommand {
     Close,
     /// The player has seen that an item is new.
     See(ObjectId),
+    /// The leader uses an item that he wears or that the party carries.
+    Use(ObjectId),
 }

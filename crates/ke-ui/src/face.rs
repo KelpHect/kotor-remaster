@@ -37,7 +37,12 @@ pub(crate) struct Face {
     /// Whether it stays as it is when it is lit, under the frame and the filling for that.
     pub glows: bool,
     pub text: Text,
+    /// Whether the text has a black line around it.
+    pub is_outlined: bool,
 }
+
+/// Where the black copies of a text lie that make a line around it, seen from the text (K1 0x006aeac0).
+const OUTLINE: [[i32; 2]; 4] = [[-1, 1], [1, 1], [1, -1], [-1, -1]];
 
 /// Other colors for a frame, and for what it is filled with, than the layout has.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -141,6 +146,11 @@ impl Face {
         };
         let alpha = if glows { pulse.lit * state.alpha } else { state.alpha };
         let place = self.text_place(place);
+        if self.is_outlined {
+            for way in OUTLINE {
+                text.draw(canvas, place.moved(way), Vec3::ZERO, alpha, pulse);
+            }
+        }
         text.draw(canvas, place, color, alpha, pulse);
     }
 }

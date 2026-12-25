@@ -7,6 +7,9 @@ and a drawing list. The crate knows neither the game nor the graphics card nor t
 - `Screen` is what one screen has to say for itself. It works with a `Ui`.
 - `Source` is where layouts, fonts, pictures, tables and texts come from. The program answers from the asset system.
 - `front` has the screens outside of a running game. They are examples for everything below.
+- `menu` has the pages behind the row of buttons at the top of a running game. `bar` lights the button of a page, opens the
+  others and answers the keys for them; `people` knows whose page it is.
+- `item` and `figure` say what things and characters look like, for every screen that shows some.
 
 Controls look and behave as in the original, whose rules are in the code with their addresses. At the original's sizes the
 picture is the original's; for all others `Placement` and the scale in `fit.rs` decide, once for all screens. Letters are
@@ -99,7 +102,7 @@ filled by its screen.
 | Where | for | needs a game |
 |---|---|---|
 | `tests/ui/controls.rs`, `mouse.rs`, `lists.rs`, `rows.rs`, `texts.rs`, `placement.rs`, `tooltips.rs` | the core, on layouts made in code | no |
-| `tests/ui/front.rs` | what the player does in a screen and what comes of it | yes |
+| `tests/ui/front.rs`, `menu.rs` with the made-up party of `party.rs` | what the player does in a screen and what comes of it | yes |
 | `tests/ui/pictures.rs` | pictures for a person to look at | yes |
 
 `Player` in `player.rs` sees screens and uses their controls by name:
@@ -110,8 +113,9 @@ player.press("BTN_OPTIONS");
 assert_eq!(player.screen(), "optionsmain");
 ```
 
-Add every new screen to `every_screen` in `front.rs`. Three tests go through that list: all controls and pictures exist,
-everything that can be used has a name, and everything lies on the display at every size.
+Add every new screen to a list such as `every_screen` in `front.rs` or `every_page` in `menu.rs`. Three checks of `Player`
+go through them: all controls and pictures exist, everything that can be used has a name, and everything lies on the
+display at every size.
 
 ```sh
 KOTOR_INSTALL=... KOTOR2_INSTALL=... cargo nextest run -p ke-ui --run-ignored all
@@ -137,25 +141,21 @@ picture you change.
 
 ## The remaining screens
 
-Five parts that can be done side by side. Each gets a module beside `front`, its own test file, and its own struct as one
-field of `InterfaceView`, so that they don't meet in the same lines. Sizes are guesses from the number of layouts and of
+Parts that can be done side by side. Each gets a module beside `front`, its own test file, and its own struct as one field
+of `InterfaceView`, so that they don't meet in the same lines. Sizes are guesses from the number of layouts and of
 functions in the executable; the front end is 1.
 
 | Part | Module | Layouts of K1 | Needs from the game | Size |
 |---|---|---|---|---|
 | Playing | `play` | `mipc2*`, `dialog`, `computer`, `computercamera`, `barkbubble`, `pause`, `areatransition`, `statussummary`, `fade`, tutorials in `confirm` | target, actions and queue, party, conversation, map | 1.5 |
-| Menu of a running game | `menu` | `top` with `equip`, `inventory`, `character`, `abilities`, `journal`, `questitem`, `map`, `messages`, `partyselection`, `optionsingame`; `scriptselect` for how a companion fights | sheet, items, feats and powers, quests, log | 2 |
 | Characters | `creation` | `maincg` with `qorcpnl`, `quickpnl`, `custpnl`, `leveluppnl`; `classsel`, `portcust`, `name`, `abchrgen`, `skchrgen`, `ftchrgen`, `pwrlvlup`, `skillinfo` | a character in the making, from `ke-rules` | 1.5 |
 | Places and games | `places` | `store`, `container`, `upgrade`, `upgradesel`, `upgradeitems`, `galaxymap`, `pazaakwager`, `pazaaksetup`, `pazaakgame` | stock and prices, upgrades, planets, the card game | 1.5 |
 | What is different in K2 | `k2` | `component`, `chemical`, `swoopup`, `datapad`, `gameover`, `titlemusic`, and its own main menu, options, sheets and level-up | the same, and influence | 2 |
 
-"Playing" and "Menu of a running game" come first: nothing can be played without them. The bar `top` belongs to the menu;
-its pages share one function that lights the tab, opens the other pages and answers the keys for them. The rows of things,
-skills and abilities that several parts need are there as `RowLook`; `pictures.rs` shows them on pages of the menu. A
-`Stage` only knows models by their names so far: whoever shows a character first adds what it wears. The part for K2 starts
-when the K1 screen it changes is done; until then K1's screen with K2's layout is the first picture to compare. Two things
-have to come from K2's executable then: the numbers of texts, which mean other texts there, and the colors in `color.rs`.
-K1 has them in a table (0x007a23b4), K2 doesn't, and its interface is green.
+"Playing" comes first: nothing can be played without it. The part for K2 starts when the K1 screen it changes is done; until
+then K1's screen with K2's layout is the first picture to compare. Two things have to come from K2's executable then: the
+numbers of texts, which mean other texts there, and the colors in `color.rs`. K1 has them in a table (0x007a23b4), K2
+doesn't, and its interface is green.
 
 Left out: `debug` is the list of the cheats that make items and go to modules, which our console does. Nothing in the
 executable names `mipc8x6` and its other sizes, `mi8x6`, `maininterface`, `optkeyentry`, `startscreen`, `splashscreen` and

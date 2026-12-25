@@ -8,6 +8,7 @@ use crate::backdrop::draw_backdrop;
 use crate::canvas::Canvas;
 use crate::fit::Fit;
 use crate::keys::{self, KeyMap};
+use crate::menu::Habits;
 use crate::panel::{Direction, Event, Outcome, Panel};
 use crate::screen::Change;
 use crate::source::Library;
@@ -41,6 +42,7 @@ pub struct Interface {
     /// A screen was opened that has never been filled.
     is_new: bool,
     unknown: Vec<String>,
+    habits: Habits,
 }
 
 /// What the screens show.
@@ -131,6 +133,7 @@ impl Interface {
             tooltip: Tooltip::default(),
             is_new: false,
             unknown: Vec::new(),
+            habits: Habits::default(),
         }
     }
 
@@ -368,7 +371,8 @@ impl Interface {
                     keys::LEFT => panel.go(Direction::Left, &mut outcome),
                     keys::RIGHT => panel.go(Direction::Right, &mut outcome),
                     keys::BACKSPACE => panel.type_letter(Event::Erased, &mut outcome),
-                    keys::TAB => panel.cycle(if is_shift_down { -1 } else { 1 }, &mut outcome),
+                    keys::TAB if is_shift_down => panel.cycle(-1, &mut outcome),
+                    keys::TAB if !layer.look.takes_tab => panel.cycle(1, &mut outcome),
                     _ => {}
                 }
             }
@@ -429,6 +433,7 @@ impl Interface {
                 changes: &mut asked,
                 output,
                 unknown: &mut self.unknown,
+                habits: &mut self.habits,
             };
             for tag in layer.look.unused {
                 ui.hide(tag);

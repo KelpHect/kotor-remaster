@@ -149,6 +149,7 @@ impl Loader<'_> {
             lit_on: self.border(structure, "HILIGHTSELECTED"),
             glows: false,
             text,
+            is_outlined: false,
         };
         (face, content)
     }

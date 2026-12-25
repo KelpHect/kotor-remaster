@@ -15,6 +15,10 @@ impl Sound {
     pub const OPEN: Self = Self(4);
     /// It went away.
     pub const CLOSE: Self = Self(5);
+    /// Somebody put something on.
+    pub const EQUIP: Self = Self(10);
+    /// Somebody took something off.
+    pub const DROP: Self = Self(11);
     /// The game asks something.
     pub const PROMPT: Self = Self(15);
     /// An item got its upgrades.

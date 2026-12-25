@@ -6,9 +6,10 @@ use ke_frame::{Command, InterfaceView, Notice, ProgramCommand, ProgramView, Stag
 use ke_math::{Vec2, Vec3};
 
 use crate::control::{Control, Kind};
-use crate::face::{FaceKind, Frame};
+use crate::face::{Face, FaceKind, Frame};
 use crate::keys::{self, KeyMap};
 use crate::mark::{Mark, Paint};
+use crate::menu::Habits;
 use crate::message_box::MessageBox;
 use crate::panel::{Direction, Event, Outcome, Panel};
 use crate::sight::project;
@@ -60,6 +61,9 @@ pub struct Look {
     /// Whether the keys and the buttons of a controller go straight to the screen, which has a meaning of its own for them,
     /// instead of leading from control to control. The key that leads back stays one.
     pub takes_keys: bool,
+    /// Whether Tab has a meaning of its own for the screen instead of leading to the next control. K1 gives it to the next
+    /// leader. With Shift it still leads from control to control.
+    pub takes_tab: bool,
     /// Whether the game is paused as long as it is open. Screens on top of it don't need to say so again.
     pub stops_game: bool,
 }
@@ -74,6 +78,45 @@ impl Adjust<'_> {
     fn control(&mut self, tag: &str) -> Option<&mut Control> {
         let control = self.panel.find(tag)?;
         Some(&mut self.panel.controls[control])
+    }
+
+    fn face(&mut self, tag: &str) -> Option<&mut Face> {
+        if let Kind::Face(face) = &mut self.control(tag)?.kind { Some(face) } else { None }
+    }
+
+    /// Lights a button only while the pointer is over it, like those in [`Look::fleeting`].
+    pub fn fleeting(&mut self, tag: &str) {
+        if let Some(control) = self.control(tag) {
+            control.is_fleeting = true;
+        }
+    }
+
+    /// Makes a label of something that the layout calls a button.
+    pub fn as_label(&mut self, tag: &str) {
+        if let Some(face) = self.face(tag) {
+            face.kind = FaceKind::Label;
+        }
+    }
+
+    /// Makes a button of something that the layout calls a toggle.
+    pub fn as_button(&mut self, tag: &str) {
+        if let Some(face) = self.face(tag) {
+            face.kind = FaceKind::Button;
+        }
+    }
+
+    /// Draws a black line around the text of a control.
+    pub fn outline(&mut self, tag: &str) {
+        if let Some(face) = self.face(tag) {
+            face.is_outlined = true;
+        }
+    }
+
+    /// Lets the text of a control always brighten and dim.
+    pub fn pulse_text(&mut self, tag: &str) {
+        if let Some(face) = self.face(tag) {
+            face.text.pulses = true;
+        }
     }
 
     /// Moves a control to the right and down.
@@ -131,7 +174,7 @@ impl Adjust<'_> {
 
     /// Lets the frame of a button pulse while it is lit.
     pub fn pulse_frame(&mut self, tag: &str) {
-        if let Some(Control { kind: Kind::Face(face), .. }) = self.control(tag) {
+        if let Some(face) = self.face(tag) {
             face.lit.frame_pulses = true;
         }
     }
@@ -175,7 +218,7 @@ impl Adjust<'_> {
 
     /// Turns what a control is filled with, in degrees against the clock.
     pub fn turn(&mut self, tag: &str, angle: f32) {
-        if let Some(Control { kind: Kind::Face(face), .. }) = self.control(tag) {
+        if let Some(face) = self.face(tag) {
             (face.plain.angle, face.lit.angle) = (angle, angle);
         }
     }
@@ -271,6 +314,8 @@ pub struct Ui<'a> {
     pub(crate) changes: &'a mut Vec<Change>,
     pub(crate) output: &'a mut Output,
     pub(crate) unknown: &'a mut Vec<String>,
+    /// What the player looked at last in the menu.
+    pub(crate) habits: &'a mut Habits,
 }
 
 impl Ui<'_> {
@@ -372,6 +417,12 @@ impl Ui<'_> {
     /// The tag of the topmost control under the pointer.
     pub fn hovered(&self) -> Option<&str> {
         self.panel.hovered.filter(|_| self.has_pointer).map(|control| &*self.panel.controls[control].tag)
+    }
+
+    /// Where the pointer is on a control, in units from its upper left corner, unless another control covers it there.
+    pub fn pointer_on(&mut self, tag: &str) -> Option<[i32; 2]> {
+        let control = self.control(tag)?;
+        self.panel.pointer_on(control).filter(|_| self.has_pointer)
     }
 
     /// Gives the pointer another look. It lasts for this frame.
@@ -640,6 +691,7 @@ impl Ui<'_> {
             && let Some(list) = self.panel.controls[control].as_list_mut()
         {
             list.list.select(Some(row));
+            list.column = 0;
         }
     }
 

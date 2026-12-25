@@ -112,10 +112,13 @@ impl Player {
         self.nodes().into_iter().filter(|node| node.tag == tag && node.role == Role::Row).collect()
     }
 
-    /// Points at a row, and turns the wheel until it is there.
+    /// Points at a row, and turns the wheel first until it is there.
     pub fn point_at_row(&mut self, tag: &str, row: usize) {
-        self.point_at(tag);
         let list = self.node(tag).place;
+        let place = self.rows(tag)[row].place;
+        if place.max.y > list.max.y || place.min.y < list.min.y {
+            self.point_at(tag);
+        }
         while self.rows(tag)[row].place.max.y > list.max.y {
             self.act(&[Input::Wheel(-1.0)]);
         }
@@ -144,6 +147,11 @@ impl Player {
         mem::take(&mut self.output.program)
     }
 
+    /// What the screens have told the game to do since the last time.
+    pub fn orders(&mut self) -> Vec<Command> {
+        mem::take(&mut self.output.commands)
+    }
+
     pub fn sounds(&mut self) -> Vec<Sound> {
         mem::take(&mut self.output.sounds)
     }
@@ -156,6 +164,36 @@ impl Player {
     /// Controls that a screen asked for and its layout doesn't have, and pictures that the game doesn't have.
     pub fn missing(&self) -> Vec<String> {
         [self.interface.unknown_tags(), &self.shipped.missing.borrow()].concat()
+    }
+
+    /// Whatever the screen asks for exists, but for these pictures.
+    pub fn finds_everything_but(&self, placeholders: &[&str]) {
+        let missing: Vec<String> = self.missing().into_iter().filter(|name| !placeholders.contains(&&**name)).collect();
+        assert!(missing.is_empty(), "{}: {missing:?}", self.screen());
+    }
+
+    /// Whoever can't see hears a name for everything that can be used.
+    pub fn names_everything(&self) {
+        for node in self.nodes().iter().filter(|node| node.role != Role::List) {
+            assert!(!node.name.is_empty(), "{} {node:?}", self.screen());
+        }
+    }
+
+    /// Everything that can be used lies on the display at every size.
+    pub fn keeps_everything_on_the_display(&mut self) {
+        for size in
+            [[640, 480], [800, 600], [1280, 1024], [1366, 768], [1920, 1080], [3440, 1440], [3840, 2160], [720, 1280]]
+        {
+            self.size = size;
+            self.wait(0.0);
+            for node in self.nodes().iter().filter(|node| node.role != Role::Row) {
+                let is_inside = node.place.min.x >= 0.0
+                    && node.place.min.y >= 0.0
+                    && node.place.max.x <= size[0] as f32
+                    && node.place.max.y <= size[1] as f32;
+                assert!(is_inside, "{} at {size:?}: {node:?}", self.screen());
+            }
+        }
     }
 
     pub fn key(&mut self, key: u8) {

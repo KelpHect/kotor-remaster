@@ -64,6 +64,31 @@ impl Options {
         Self::page(&MAIN)
     }
 
+    /// How the game plays.
+    pub fn gameplay() -> Self {
+        Self::page(&GAMEPLAY)
+    }
+
+    /// What the interface tells the player.
+    pub fn feedback() -> Self {
+        Self::page(&FEEDBACK)
+    }
+
+    /// When the game pauses by itself.
+    pub fn auto_pause() -> Self {
+        Self::page(&AUTO_PAUSE)
+    }
+
+    /// The picture.
+    pub fn graphics() -> Self {
+        Self::page(&GRAPHICS)
+    }
+
+    /// The sound.
+    pub fn sound() -> Self {
+        Self::page(&SOUND)
+    }
+
     fn page(page: &'static Page) -> Self {
         Self { page, help: 0, draft: None }
     }
@@ -162,6 +187,7 @@ const NOTHING: Page = Page {
         is_passive: false,
         is_beside: false,
         takes_keys: false,
+        takes_tab: false,
         stops_game: false,
     },
     help_list: "LB_DESC",
@@ -186,11 +212,11 @@ static MAIN: Page = Page {
         ("BTN_SOUND", 48012),
     ],
     pages: &[
-        ("BTN_GAMEPLAY", |ui| ui.open(Options::page(&GAMEPLAY))),
-        ("BTN_FEEDBACK", |ui| ui.open(Options::page(&FEEDBACK))),
-        ("BTN_AUTOPAUSE", |ui| ui.open(Options::page(&AUTO_PAUSE))),
-        ("BTN_GRAPHICS", |ui| ui.open(Options::page(&GRAPHICS))),
-        ("BTN_SOUND", |ui| ui.open(Options::page(&SOUND))),
+        ("BTN_GAMEPLAY", |ui| ui.open(Options::gameplay())),
+        ("BTN_FEEDBACK", |ui| ui.open(Options::feedback())),
+        ("BTN_AUTOPAUSE", |ui| ui.open(Options::auto_pause())),
+        ("BTN_GRAPHICS", |ui| ui.open(Options::graphics())),
+        ("BTN_SOUND", |ui| ui.open(Options::sound())),
     ],
     ..NOTHING
 };

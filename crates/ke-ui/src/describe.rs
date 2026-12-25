@@ -85,7 +85,8 @@ impl Control {
             name,
             value,
             help: self.wish.tooltip.as_deref().map(str::to_owned),
-            is_on: (role == Role::Toggle).then_some(self.wish.on),
+            // Buttons that choose something say so only while it is chosen.
+            is_on: (role == Role::Toggle || self.wish.on).then_some(self.wish.on),
             is_active,
             is_disabled: self.wish.disabled,
             place: place([extent.left, extent.top, extent.width, extent.height]),

@@ -48,6 +48,8 @@ pub enum Command {
     },
     /// Stop the game's time, or let it go on.
     SetPaused(bool),
+    /// The player opened a page of the menu, by its place at the top of it, or closed the menu.
+    ShowPage(Option<u8>),
     /// Make fights easier or harder: the row in `difficultyopt.2da`, which the player sets in the options.
     SetDifficulty(u8),
     /// Start with a new character: six figures to choose from.

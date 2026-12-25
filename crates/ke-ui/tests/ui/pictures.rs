@@ -1,10 +1,13 @@
-//! Paints the screens of the front end for a person to look at.
+//! Paints screens for a person to look at.
 
 use ke_frame::LoadingView;
 use ke_ui::front::{Credits, KeyMapping, Loading, MainMenu, Movies, Options, Resolution, Saves};
+use ke_ui::menu::{self, Abilities, Character, Equipment, Inventory, Journal, Map, Messages, Style};
 use ke_ui::{Ability, AbilityState, ItemState, Look, Row, RowLook, Screen, Ui};
 
+use crate::party;
 use crate::player::Player;
+use crate::scenery::Scenery;
 use crate::shipped::Shipped;
 
 const SIZE: [u32; 2] = [1024, 768];
@@ -99,6 +102,56 @@ fn screens_without_a_pointer() {
     player.view.seen_movies = player.view.movies.iter().cloned().collect();
     player.wait(0.0);
     player.show("plain-titlemovie");
+}
+
+fn in_menu(screen: impl Screen + 'static, size: [u32; 2]) -> Player {
+    Player::with(Shipped::k1(), screen, size, party::game(party::menu()), Scenery::default())
+}
+
+/// Every page of the menu of a running game, with a made-up party.
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn menu_of_a_running_game() {
+    for size in [[640, 480], [1920, 1080]] {
+        let mut player = in_menu(Equipment::default(), size);
+        player.show("menu-equip");
+        player.press("BTN_INV_WEAP_R");
+        player.show("menu-equip-list");
+        player.point_at_row("LB_ITEMS", 3);
+        player.show("menu-equip-refused");
+        let mut player = in_menu(Inventory::default(), size);
+        player.show("menu-inventory");
+        player.point_at_row("LB_ITEMS", 4);
+        player.show("menu-inventory-row");
+        let mut player = in_menu(Character::default(), size);
+        player.show("menu-character");
+        let mut player = in_menu(Abilities::default(), size);
+        player.show("menu-skills");
+        player.press("BTN_POWERS");
+        player.show("menu-powers");
+        player.press("BTN_FEATS");
+        player.show("menu-feats");
+        let mut player = in_menu(Messages, size);
+        player.show("menu-talk");
+        player.press("BTN_SHOW");
+        player.show("menu-notices");
+        let mut player = in_menu(Journal::default(), size);
+        player.show("menu-journal");
+        player.press("BTN_SWAPTEXT");
+        player.show("menu-journal-ended");
+        player.press("BTN_QUESTITEMS");
+        player.show("menu-quest-items");
+        let mut player = in_menu(Map::default(), size);
+        player.show("menu-map");
+        player.press("BTN_PRTYSLCT");
+        player.show("menu-party");
+        player.point_at("BTN_NPC2");
+        player.show("menu-party-lit");
+        let mut player = in_menu(menu::Options::default(), size);
+        player.show("menu-options");
+        let mut player = in_menu(Style::new(&party::hero()), size);
+        player.show("menu-style");
+    }
 }
 
 /// A page of the running game with rows that tests made up.

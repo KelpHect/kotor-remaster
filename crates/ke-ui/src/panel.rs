@@ -29,6 +29,8 @@ pub(crate) struct Panel {
     pub active: Option<usize>,
     /// The topmost control under the pointer.
     pub hovered: Option<usize>,
+    /// Where the pointer was seen last.
+    point: [i32; 2],
     /// The control that was lit last, until the screens have seen it.
     pub entered: Option<usize>,
     /// The control that the pointer has to be put on.
@@ -156,6 +158,7 @@ impl Panel {
             tags,
             active: None,
             hovered: None,
+            point: [0, 0],
             entered: None,
             pointer_target: None,
             corner: None,
@@ -269,6 +272,12 @@ impl Panel {
         }
     }
 
+    /// Where the pointer is on a control, from its upper left corner, unless another one covers it.
+    pub(crate) fn pointer_on(&self, index: usize) -> Option<[i32; 2]> {
+        let Extent { left, top, .. } = self.controls[index].extent();
+        (self.hovered == Some(index)).then(|| [self.point[0] - left, self.point[1] - top])
+    }
+
     /// Whether the player holds the mouse button down on a control.
     pub(crate) fn is_held(&self, index: usize) -> bool {
         self.held.is_some_and(|held| held.control == index)
@@ -292,6 +301,7 @@ impl Panel {
             }
             return;
         };
+        self.point = point;
         if let Some(held) = &mut self.held
             && self.controls[held.control].is_loose
         {
@@ -352,6 +362,7 @@ impl Panel {
 
     /// The panel came up or changed under a pointer that didn't move (K1 0x0040b870, 0x0040b300).
     pub(crate) fn settle_pointer(&mut self, point: Option<[i32; 2]>) {
+        self.point = point.unwrap_or(self.point);
         let hovered = point.and_then(|point| self.control_at(point));
         if hovered == self.hovered {
             return;
@@ -403,8 +414,10 @@ impl Panel {
                     if list.list.needs_click {
                         // The first click chooses the row and the second one presses it.
                         part = HeldPart::Button;
-                        if list.list.selected != Some(row) {
-                            list.list.select(Some(row));
+                        let was_chosen = list.list.selected == Some(row);
+                        list.list.select(Some(row));
+                        list.choose_column(point);
+                        if !was_chosen {
                             outcome.sounds.push(Sound::ENTER);
                         } else if is_double {
                             self.press(control, outcome);
