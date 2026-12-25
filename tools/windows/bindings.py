@@ -66,6 +66,8 @@ INVALID = re.compile(
 FROM = re.compile(
     r"impl From<(\w+)> for X \{ fn from\(value: \w+\) -> Self \{ Self\(value\.0\) \} \}"
 )
+# Records that our calls only take a pointer to, which is null. Their content has none of the shapes above and isn't written.
+OPAQUE = {"PROPVARIANT"}
 UNUSED = re.compile(r"impl windows_core::(?:Free for X |imp::CanInto<\w+> for X \{\})")
 
 
@@ -138,6 +140,8 @@ class Bindings:
         return function.write()
 
     def record(self, item: Item) -> list[str]:
+        if item.name in OPAQUE:
+            return ["#[repr(C)]", f"pub struct {item.name} {{", "    opaque: [u8; 0],", "}"]
         fields = record_fields(item)
         self.need_types(fields.values(), item.name)
         repr_ = [a for a in item.attributes if a.startswith("#[repr(")]

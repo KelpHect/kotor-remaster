@@ -35,6 +35,9 @@ VSWHERE = Path(r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswher
 KITS = Path(r"C:\Program Files (x86)\Windows Kits\10")
 DIRECT3D = "microsoft.direct3d.d3d12/build/native/include"
 
+# Constants that are the id of a class, which the headers give to the class itself.
+CLASSES = {"MMDeviceEnumerator"}
+
 # Headers beyond windows.h, by the module whose items they declare.
 HEADERS = {
     "Win32/Graphics/Direct3D12": ["d3d12.h", "d3d12sdklayers.h"],
@@ -44,6 +47,8 @@ HEADERS = {
     "Win32/Media/Multimedia": ["mmreg.h", "ks.h", "ksmedia.h"],
     "Win32/Security/Authorization": ["sddl.h"],
     "Win32/System/Com": ["objbase.h"],
+    "Win32/System/Com/StructuredStorage": ["propidl.h"],
+    "Win32/System/Threading": ["avrt.h"],
     "Win32/UI/HiDpi": ["shellscalingapi.h"],
     "Win32/UI/Input/XboxController": ["xinput.h"],
     "Win32/UI/Shell": ["shlobj.h"],
@@ -194,7 +199,7 @@ def rust_program(found: Declared) -> str:
             if inner and not inner[1].startswith("*"):
                 add(module, f'fact("constant type {plain}", "{last}");')
     for name, (module, _) in found.records.items():
-        if is_unnamed(found, name):
+        if is_unnamed(found, name) or is_opaque(found, name):
             continue
         add(module, f'fact_record::<{name}>("{name}");')
         for ours, theirs in leaves(found, name):
@@ -336,6 +341,12 @@ def cpp_programs(found: Declared) -> dict[str, str]:
         "namespace {",
         *known,
         'template <> struct Known<GUID> { static constexpr const char* name = "GUID"; };',
+        # Enums without a name of their own in C.
+        *(
+            f'template <> struct Known<{n}> {{ static constexpr const char* name = "enum {n}"; }};'
+            for n in ("EDataFlow", "ERole")
+            if n in found.newtypes
+        ),
         # Records in C, plain numbers here.
         'template <> struct Known<LARGE_INTEGER> { static constexpr const char* name = "i64"; };',
         'template <> struct Known<ULARGE_INTEGER> { static constexpr const char* name = "u64"; };',
@@ -344,13 +355,19 @@ def cpp_programs(found: Declared) -> dict[str, str]:
 
     facts = []
     for name in records:
+        if is_opaque(found, name):
+            continue
         facts.append(f'record<{name}>("{name}");')
         facts.append(f'fact("class {name}", raw<{name}>());')
         for _, path in leaves(found, name):
             if not path.startswith("_bitfield"):
                 kind = f"decltype((({name}*)0)->{path})"
                 facts.append(f'field<{kind}>("field {name}.{path}", offsetof({name}, {path}));')
-    facts += [f'constant("{n}", {n});' for n in (name.removeprefix("r#") for name in found.consts)]
+    for name in (name.removeprefix("r#") for name in found.consts):
+        if name in CLASSES:
+            facts.append(f'guid("const {name}", __uuidof({name}));')
+        else:
+            facts.append(f'constant("{name}", {name});')
     facts += [f'fact("callback {name}", type<{name}>());' for name in found.callbacks]
     facts += [f'guid("id {name}", __uuidof({name}));' for name in found.interfaces]
     facts += [f'fact("function {name}", type<decltype(&{name})>());' for name in found.imports]
@@ -519,7 +536,11 @@ def misplaced(calls: list[tuple[str, dict[str, str], list[str]]], report: str) -
         if any("count(" in a or "IID" in a or "as_ptr" in a for a in passed)
     }
     headers = {Path(path) for path in re.findall(r": +([A-Za-z]:.*\.h)\s*$", report, re.M)}
-    pattern = re.compile(rf"\b({'|'.join(names)})\s*\(((?:[^()]|\([^()]*\))*)\)")
+    # Annotations of parameters have parentheses of their own, up to three inside each other.
+    inside = r"[^()]"
+    for _ in range(3):
+        inside = rf"(?:[^()]|\({inside}*\))"
+    pattern = re.compile(rf"\b({'|'.join(names)})\s*\(({inside}*)\)")
     declared = defaultdict(list)
     for path in headers:
         text = re.sub(r"/\*.*?\*/|//[^\n]*", "", path.read_text("utf-8", "replace"), flags=re.S)
@@ -598,6 +619,7 @@ class Comparison:
             "windows::core::interface::GUID": "GUID",
             "windows::core::string::PCWSTR": "*const u16",
             "windows::core::string::PCSTR": "*const char",
+            "windows::core::string::PWSTR": "*mut u16",
             "isize": "i64",
             "usize": "u64",
         }
@@ -656,6 +678,11 @@ def flat(array: str) -> tuple[str, int]:
     return array, count
 
 
+def is_opaque(found: Declared, name: str) -> bool:
+    """Whether only the name of a record was written, because we have nothing but null pointers to it."""
+    return not found.records[name][1]
+
+
 def compare() -> None:
     """Raises Unsupported with every difference, or prints how much agrees."""
     WORK.mkdir(parents=True, exist_ok=True)
@@ -695,7 +722,7 @@ def compare() -> None:
         if not right:
             wrong.append(f"{key}\n    ours:    {mine}\n    header:  {its}")
     for name in found.records:
-        if is_unnamed(found, name):
+        if is_unnamed(found, name) or is_opaque(found, name):
             continue
         # Every byte of ours that starts a field, so that a field we lack can't hide in what looks like padding.
         places = {ours[f"field {name}.{path}"].split(" ")[0] for _, path in leaves(found, name)}
@@ -710,6 +737,9 @@ def compare() -> None:
     for name, (_, dll, _) in found.imports.items():
         library = newest(KITS / "Lib", "10.*") / "um/x64" / f"{Path(dll).stem}.lib"
         its = exports(library).get(name) if library.is_file() else None
+        if dll == "combase.dll" and exports(library.with_name("ole32.lib")).get(name):
+            # It does the work for ole32.dll and has no import library of its own.
+            its = dll
         counts["library"] += 1
         if not its or its.lower() != dll.lower():
             wrong.append(f"library of {name}\n    ours:    {dll}\n    import library:  {its}")

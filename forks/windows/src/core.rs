@@ -8,6 +8,6 @@ mod string;
 pub use error::{BOOL, Error, HRESULT, Result};
 pub use interface::{Extends, GUID, IUnknown, IUnknown_Vtbl, Interface, Param, Pass, count, from_abi};
 pub(crate) use macros::{flags, free_threaded, import, interface, zeroed};
-pub use string::{HSTRING, PCSTR, PCWSTR, utf16, utf16_len};
+pub use string::{HSTRING, PCSTR, PCWSTR, PWSTR, utf16, utf16_len};
 
 pub use crate::w;

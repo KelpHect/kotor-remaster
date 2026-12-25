@@ -2,6 +2,7 @@
 //!
 //! One module per device or service. Like `ke-gpu`, this crate may contain `unsafe`; the crates that use it may not.
 
+mod audio;
 mod error;
 mod input;
 mod message;
@@ -10,6 +11,7 @@ mod pipe;
 mod player;
 mod window;
 
+pub use audio::{SoundOutput, SoundTarget};
 pub use error::Error;
 pub use input::{Key, MouseButton};
 pub use message::show_error;

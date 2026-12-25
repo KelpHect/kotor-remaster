@@ -35,6 +35,23 @@ impl PCWSTR {
     }
 }
 
+/// Like [`PCWSTR`], for strings that Windows gives away.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PWSTR(pub *mut u16);
+
+impl PWSTR {
+    /// The units before the zero.
+    ///
+    /// # Safety
+    ///
+    /// The same as for [`PCWSTR::as_wide`].
+    pub unsafe fn as_wide(&self) -> &[u16] {
+        // SAFETY: the caller promises that everything up to the zero can be read and stays the same.
+        unsafe { std::slice::from_raw_parts(self.0, PCWSTR(self.0).as_wide().len()) }
+    }
+}
+
 /// A pointer to a string of bytes that ends with zero, or null.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

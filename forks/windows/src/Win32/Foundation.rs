@@ -76,6 +76,7 @@ pub struct RECT {
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct WAIT_EVENT(pub u32);
+pub const WAIT_OBJECT_0: WAIT_EVENT = WAIT_EVENT(0);
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct WPARAM(pub usize);

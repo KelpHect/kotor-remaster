@@ -4,6 +4,20 @@
 use crate::core as windows_core;
 
 #[inline]
+pub unsafe fn AvRevertMmThreadCharacteristics(avrthandle: super::super::Foundation::HANDLE) -> windows_core::Result<()> {
+    windows_core::import!("avrt.dll" "system" fn AvRevertMmThreadCharacteristics(_: super::super::Foundation::HANDLE) -> windows_core::BOOL);
+    unsafe { AvRevertMmThreadCharacteristics(avrthandle) }.ok()
+}
+#[inline]
+pub unsafe fn AvSetMmThreadCharacteristicsW<P0>(taskname: P0, taskindex: *mut u32) -> windows_core::Result<super::super::Foundation::HANDLE>
+where
+    P0: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::import!("avrt.dll" "system" fn AvSetMmThreadCharacteristicsW(_: windows_core::PCWSTR, _: *mut u32) -> super::super::Foundation::HANDLE);
+    let result__ = unsafe { AvSetMmThreadCharacteristicsW(taskname.abi(), taskindex) };
+    if result__.is_invalid() { Err(windows_core::Error::from_thread()) } else { Ok(result__) }
+}
+#[inline]
 pub unsafe fn CreateEventW<P3>(lpeventattributes: Option<*const super::super::Security::SECURITY_ATTRIBUTES>, bmanualreset: bool, binitialstate: bool, lpname: P3) -> windows_core::Result<super::super::Foundation::HANDLE>
 where
     P3: windows_core::Param<windows_core::PCWSTR>,

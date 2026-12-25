@@ -21,6 +21,8 @@ What the tool may say:
 - *the published crate has no windows::...*: check the name. If it is newer than the crate (Direct3D 12 after SDK version
   614), add it to `overrides/` in the crate's own shape; copy an item of the same kind from there or from the crate's source.
 - *the bindings differ from the headers*: believe the headers and correct the item through `overrides/`.
+- *zero is not valid for every field*, for a record that we only pass as a null pointer: add its name to `OPAQUE` in
+  `tools/windows/bindings.py`, and only the name is written.
 - a C++ error about an unknown name: the header that declares it is missing from `HEADERS` in `tools/windows/headers.py`.
 
 A method that no crate calls has no wrapper, and its slot in the table is a plain number.
