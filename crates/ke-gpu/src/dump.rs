@@ -1,54 +1,20 @@
 //! DirectX dump files.
 //!
 //! When a GPU hangs, Windows stops it and tells Direct3D. Direct3D then writes what it, the driver and the card know into a
-//! file for PIX. The `windows` crate has no bindings for this yet, so they are written down here, after `d3d12.idl` of the
-//! Agility SDK.
+//! file for PIX.
 
-use std::ffi::{OsString, c_void};
+use std::ffi::OsString;
 use std::fs;
 use std::os::windows::ffi::OsStringExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
-use windows::Win32::Graphics::Direct3D12::{D3D12_FEATURE, ID3D12Device10};
-use windows::core::{BOOL, GUID, IUnknown, IUnknown_Vtbl, Interface, PCWSTR};
-
-const D3D12_FEATURE_DUMP_FILE: D3D12_FEATURE = D3D12_FEATURE(71);
-
-/// `D3D12_FEATURE_DATA_DUMP_FILE`
-#[derive(Default)]
-#[repr(C)]
-struct Feature {
-    supported_by_windows: BOOL,
-    driver_tier: i32,
-    driver_options: u32,
-}
-
-/// `ID3D12DeviceDumpFile`
-#[repr(transparent)]
-#[derive(Clone)]
-struct DeviceDumpFile(IUnknown);
-
-/// Its functions, in their order.
-#[repr(C)]
-struct Functions {
-    unknown: IUnknown_Vtbl,
-    configure: usize,
-    set_callbacks: unsafe extern "system" fn(*mut c_void, Begin, End),
-    add_blob: usize,
-    retain: usize,
-    error_code: unsafe extern "system" fn(*mut c_void) -> i32,
-}
-
-type Begin = unsafe extern "system" fn(u64) -> u32;
-type End = unsafe extern "system" fn(PCWSTR);
-
-// SAFETY: `IUnknown` is a pointer that is never null and counts its references. Id and table are those of `d3d12.idl`.
-unsafe impl Interface for DeviceDumpFile {
-    type Vtable = Functions;
-    const IID: GUID = GUID::from_u128(0xdb82bfed_784d_40ea_aebf_08bcd7f0a9e4);
-}
+use windows::Win32::Graphics::Direct3D12::{
+    D3D12_DEVICE_ERROR_NONE, D3D12_DUMP_FILE_DRIVER_TIER_NOT_SUPPORTED, D3D12_FEATURE_DATA_DUMP_FILE,
+    D3D12_FEATURE_DUMP_FILE, ID3D12Device10, ID3D12DeviceDumpFile,
+};
+use windows::core::{Interface, PCWSTR};
 
 /// What a DirectX dump file holds after a hang.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,14 +46,13 @@ enum Progress {
 
 /// What dump files of this device hold.
 pub(crate) fn support(device: &ID3D12Device10) -> DumpFiles {
-    let mut feature = Feature::default();
+    let mut feature = D3D12_FEATURE_DATA_DUMP_FILE::default();
+    let size = size_of_val(&feature) as u32;
     // SAFETY: the struct is the one the feature is documented with.
-    let asked = unsafe {
-        device.CheckFeatureSupport(D3D12_FEATURE_DUMP_FILE, (&raw mut feature).cast(), size_of::<Feature>() as u32)
-    };
-    if asked.is_err() || !feature.supported_by_windows.as_bool() {
+    let asked = unsafe { device.CheckFeatureSupport(D3D12_FEATURE_DUMP_FILE, (&raw mut feature).cast(), size) };
+    if asked.is_err() || !feature.SupportedByOS.as_bool() {
         DumpFiles::Unsupported
-    } else if feature.driver_tier == 0 {
+    } else if feature.DumpFileDriverTier == D3D12_DUMP_FILE_DRIVER_TIER_NOT_SUPPORTED {
         DumpFiles::Direct3D
     } else {
         DumpFiles::Driver
@@ -97,19 +62,19 @@ pub(crate) fn support(device: &ID3D12Device10) -> DumpFiles {
 /// Has a copy of every dump file put into `folder`.
 pub(crate) fn keep(device: &ID3D12Device10, folder: &Path) {
     STATE.lock().expect("dump lock is never poisoned").folder = Some(folder.to_owned());
-    if let Ok(files) = device.cast::<DeviceDumpFile>() {
+    if let Ok(files) = device.cast::<ID3D12DeviceDumpFile>() {
         // SAFETY: the callbacks live as long as the program.
-        unsafe { (files.vtable().set_callbacks)(files.as_raw(), begin, end) };
+        unsafe { files.SetDumpFileCallbacks(Some(begin), Some(end)) };
     }
 }
 
 /// The dump file of a failure that was just noticed. Waits until Direct3D has written it.
 pub(crate) fn collect(device: &ID3D12Device10) -> Option<PathBuf> {
-    let files = device.cast::<DeviceDumpFile>().ok()?;
+    let files = device.cast::<ID3D12DeviceDumpFile>().ok()?;
     // SAFETY: a query without arguments.
-    let error = unsafe { (files.vtable().error_code)(files.as_raw()) };
-    // 0 is no error of the GPU: the device was removed for another reason, and there will be no file.
-    if error == 0 { None } else { wait_for_file(Duration::from_secs(5)) }
+    let error = unsafe { files.GetDeviceErrorCode() };
+    // Without an error of the GPU the device was removed for another reason, and there will be no file.
+    if error == D3D12_DEVICE_ERROR_NONE { None } else { wait_for_file(Duration::from_secs(5)) }
 }
 
 /// Gives Direct3D some time to begin a file and then as much as it needs to finish it, within reason.

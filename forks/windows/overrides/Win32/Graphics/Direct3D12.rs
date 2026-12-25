@@ -72,3 +72,45 @@ impl Default for D3D12_AUTO_BREADCRUMB_NODE1 {
         unsafe { core::mem::zeroed() }
     }
 }
+
+// The files that Direct3D writes when a GPU hangs are newer than the crate.
+pub const D3D12_FEATURE_DUMP_FILE: D3D12_FEATURE = D3D12_FEATURE(71);
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct D3D12_DUMP_FILE_DRIVER_TIER(pub i32);
+pub const D3D12_DUMP_FILE_DRIVER_TIER_NOT_SUPPORTED: D3D12_DUMP_FILE_DRIVER_TIER = D3D12_DUMP_FILE_DRIVER_TIER(0);
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct D3D12_FEATURE_DATA_DUMP_FILE {
+    pub SupportedByOS: windows_core::BOOL,
+    pub DumpFileDriverTier: D3D12_DUMP_FILE_DRIVER_TIER,
+    pub DumpFileDriverOptionsMask: u32,
+}
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct D3D12_DEVICE_ERROR_CODE(pub i32);
+pub const D3D12_DEVICE_ERROR_NONE: D3D12_DEVICE_ERROR_CODE = D3D12_DEVICE_ERROR_CODE(0);
+pub type D3D12_DUMPFILEBEGINCALLBACK = Option<unsafe extern "system" fn(flags: u64) -> u32>;
+pub type D3D12_DUMPFILEENDCALLBACK = Option<unsafe extern "system" fn(pdumppath: windows_core::PCWSTR)>;
+windows_core::imp::define_interface!(ID3D12DeviceDumpFile, ID3D12DeviceDumpFile_Vtbl, 0xdb82bfed_784d_40ea_aebf_08bcd7f0a9e4);
+windows_core::imp::interface_hierarchy!(ID3D12DeviceDumpFile, windows_core::IUnknown);
+impl ID3D12DeviceDumpFile {
+    pub unsafe fn SetDumpFileCallbacks(&self, pbegincallback: D3D12_DUMPFILEBEGINCALLBACK, pendcallback: D3D12_DUMPFILEENDCALLBACK) {
+        unsafe { (windows_core::Interface::vtable(self).SetDumpFileCallbacks)(windows_core::Interface::as_raw(self), pbegincallback, pendcallback) }
+    }
+    pub unsafe fn GetDeviceErrorCode(&self) -> D3D12_DEVICE_ERROR_CODE {
+        unsafe { (windows_core::Interface::vtable(self).GetDeviceErrorCode)(windows_core::Interface::as_raw(self)) }
+    }
+}
+#[repr(C)]
+#[doc(hidden)]
+pub struct ID3D12DeviceDumpFile_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub ConfigureDumpFile: usize,
+    pub SetDumpFileCallbacks: unsafe extern "system" fn(*mut core::ffi::c_void, D3D12_DUMPFILEBEGINCALLBACK, D3D12_DUMPFILEENDCALLBACK),
+    pub AddBlobToDumpFile: usize,
+    pub RetainDumpFile: usize,
+    pub GetDeviceErrorCode: unsafe extern "system" fn(*mut core::ffi::c_void) -> D3D12_DEVICE_ERROR_CODE,
+}
+unsafe impl Send for ID3D12DeviceDumpFile {}
+unsafe impl Sync for ID3D12DeviceDumpFile {}
