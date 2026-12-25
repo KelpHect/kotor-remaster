@@ -75,7 +75,11 @@ def core_names() -> set[str]:
     text = "\n".join(
         p.read_text("utf-8") for p in [FORK / "src/core.rs", *(FORK / "src/core").glob("*.rs")]
     )
-    return set(re.findall(r"^pub (?:unsafe )?(?:struct|trait|type|fn|const fn) (\w+)", text, re.M))
+    return set(
+        re.findall(
+            r"^(?:pub (?:unsafe )?(?:struct|trait|type|fn|const fn)|macro_rules!) (\w+)", text, re.M
+        )
+    )
 
 
 class Bindings:
@@ -114,6 +118,8 @@ class Bindings:
         found = re.fullmatch(r"pub const ((?:r#)?\w+): (.+?) = (.+);", item.text)
         if not found or not VALUE.fullmatch(found[3]):
             raise Unsupported(f"unknown value {item.text[:200]}")
+        if macro := re.match(r"windows_core::(\w+)!", found[3]):
+            self.need_types([Type("core", macro[1])], item.name)
         self.need_types([item.module.type(found[2])], item.name)
         return [item.text]
 

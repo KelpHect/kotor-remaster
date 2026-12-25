@@ -314,7 +314,8 @@ class TypeReader:
         module = self.module.path
         for part in path[:-1]:
             module = module[:-1] if part == "super" else (*module, part)
-        if args or name not in crate(module).items:
+        item = crate(module).items.get(name)
+        if args or not item or item.kind not in ("record", "alias", "interface"):
             raise Unsupported(f"{'::'.join(path)} in {self.text} of {'::'.join(self.module.path)}")
         return Type("item", name, module)
 
@@ -381,7 +382,8 @@ class Module:
                 raise Unsupported(f"unknown item in {'::'.join(self.path)}: {lines[0][:150]}")
             if kind == "impl":
                 impls.append((found[1], lines))
-            elif kind != "skip":
+            elif kind != "skip" and (found[1] not in items or items[found[1]].kind != "const"):
+                # A few records share their name with a constant, which is the one that is used: VK_F is a key.
                 items[found[1]] = Item(self, found[1], kind, lines, attributes)
         for name, lines in impls:
             if name in items:

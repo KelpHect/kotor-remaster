@@ -16,6 +16,7 @@ Needs the Windows SDK, a Visual Studio with the C++ tools, and the packages of "
 from __future__ import annotations
 
 import functools
+import hashlib
 import os
 import re
 import subprocess
@@ -23,6 +24,7 @@ import sys
 import tomllib
 from collections import Counter, defaultdict
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -31,6 +33,7 @@ from published import FORK, ROOT, Path_, Unsupported, bracket, split
 WORK = ROOT / "target" / "windows-headers"
 VSWHERE = Path(r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe")
 KITS = Path(r"C:\Program Files (x86)\Windows Kits\10")
+DIRECT3D = "microsoft.direct3d.d3d12/build/native/include"
 
 # Headers beyond windows.h, by the module whose items they declare.
 HEADERS = {
@@ -46,8 +49,8 @@ HEADERS = {
     "Win32/UI/Shell": ["shlobj.h"],
 }
 
-# Handles that Windows declares as another name for a handle.
-SAME_HANDLE = {"HMODULE": "HINSTANCE", "HCURSOR": "HICON"}
+# Names that the headers define as another name for something else.
+ALIASES = {"HMODULE": "HINSTANCE", "HCURSOR": "HICON", "ID3DBlob": "ID3D10Blob"}
 
 
 # ---- What the bindings declare ----------------------------------------------------------------------------------------
@@ -366,14 +369,13 @@ def cpp_programs(found: Declared) -> dict[str, str]:
     # With CINTERFACE the headers declare each interface as a plain struct of function pointers.
     slots = []
     for name in found.interfaces:
-        slots.append(f'fact("table {name}", std::to_string(sizeof({name}Vtbl)));')
+        table = f"{ALIASES.get(name, name)}Vtbl"
+        slots.append(f'fact("table {name}", std::to_string(sizeof({table})));')
         for slot in found.tables[name][1]:
             if slot != "base__":
                 plain = slot.removeprefix("r#")
-                kind = f"decltype((({name}Vtbl*)0)->{plain})"
-                slots.append(
-                    f'field<{kind}>("slot {name}.{plain}", offsetof({name}Vtbl, {plain}));'
-                )
+                kind = f"decltype((({table}*)0)->{plain})"
+                slots.append(f'field<{kind}>("slot {name}.{plain}", offsetof({table}, {plain}));')
     tables = [target, "#define CINTERFACE", include, CPP, *known, "void tables() {", *slots, "}"]
     return {"facts.cpp": "\n".join(main) + "\n", "tables.cpp": "\n".join(tables) + "\n"}
 
@@ -408,41 +410,20 @@ def run(command: list, **options) -> str:
         list(map(str, command)), capture_output=True, text=True, errors="replace", **options
     )
     if done.returncode:
-        raise Unsupported(f"{Path(command[0]).name} failed:\n{(done.stdout + done.stderr)[-4000:]}")
+        output = (done.stdout + done.stderr).splitlines()
+        errors = [line for line in output if re.search(r"\berror\b", line)] or output
+        raise Unsupported("\n".join([f"{Path(command[0]).name} failed:", *errors[:20]]))
     return done.stdout
 
 
-def rust_facts(found: Declared) -> dict[str, str]:
-    (WORK / "facts.rs").write_text(rust_program(found), "utf-8")
-    options = ["--edition", "2024", "--out-dir", WORK, "--cap-lints", "allow"]
-    # The crate has no dependencies, features or build script, so the compiler alone can build it.
-    run(
-        ["rustc", "--crate-name", "windows", "--crate-type", "rlib", *options, FORK / "src/lib.rs"],
-        cwd=ROOT,
-    )
-    run(
-        ["rustc", *options, "--extern", f"windows={WORK / 'libwindows.rlib'}", WORK / "facts.rs"],
-        cwd=ROOT,
-    )
-    return facts(run([WORK / "facts.exe"]))
-
-
-def cpp_facts(found: Declared) -> tuple[dict[str, str], str]:
-    """What the C++ program prints, and the compiler's report of all record layouts and included files."""
-    programs = cpp_programs(found)
-    for name, text in programs.items():
-        (WORK / name).write_text(text, "utf-8")
-    query = [
-        "-latest",
-        "-products",
-        "*",
-        "-requires",
-        "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
-    ]
-    studio = Path(run([VSWHERE, *query, "-property", "installationPath"]).strip())
-    tools = newest(studio / "VC/Tools/MSVC")
+@functools.cache
+def compiler() -> tuple[Path, dict[str, str]]:
+    """The newest C++ compiler, and the environment in which it finds the headers of our runtime before those of the SDK."""
+    needs = ["-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"]
+    studio = run([VSWHERE, "-latest", "-products", "*", *needs, "-property", "installationPath"])
+    tools = newest(Path(studio.strip()) / "VC/Tools/MSVC")
     sdk = newest(KITS / "Include", "10.*")
-    include = [directx() / "microsoft.direct3d.d3d12/build/native/include", tools / "include"]
+    include = [directx() / DIRECT3D, tools / "include"]
     include += [sdk / part for part in ("ucrt", "shared", "um", "winrt")]
     library = [
         tools / "lib/x64",
@@ -451,17 +432,49 @@ def cpp_facts(found: Declared) -> tuple[dict[str, str], str]:
     environment = os.environ | {
         "INCLUDE": ";".join(map(str, include)),
         "LIB": ";".join(map(str, library)),
+        "VSLANG": "1033",  # messages in English
     }
-    environment["VSLANG"] = "1033"  # messages in English
-    compiler = tools / "bin/Hostx64/x64/cl.exe"
-    options = [compiler, "/nologo", "/std:c++20", "/permissive-", "/EHsc", "/W0", "/bigobj"]
-    layouts = run(
-        [*options, "/c", "/d1reportAllClassLayout", "/showIncludes", "facts.cpp"],
-        cwd=WORK,
-        env=environment,
-    )
-    run([*options, "/Fe:headers.exe", "tables.cpp", "facts.obj"], cwd=WORK, env=environment)
-    return facts(run([WORK / "headers.exe"])), layouts
+    return tools / "bin/Hostx64/x64/cl.exe", environment
+
+
+def fingerprint() -> str:
+    """Stands for everything the comparison depends on: the bindings, these tools, and the compilers with their headers."""
+    program, environment = compiler()
+    digest = hashlib.sha256(f"{program};{environment['INCLUDE']}".encode())
+    sources = [*(FORK / "src").rglob("*.rs"), *Path(__file__).parent.glob("*.py")]
+    for path in [
+        *sorted(sources),
+        ROOT / "rust-toolchain.toml",
+        *sorted((directx() / DIRECT3D).glob("*.h")),
+    ]:
+        digest.update(f"{path.name}:{path.stat().st_size}:".encode() + path.read_bytes())
+    return digest.hexdigest()
+
+
+def rust_facts(found: Declared) -> dict[str, str]:
+    (WORK / "facts.rs").write_text(rust_program(found), "utf-8")
+    # The crate has no dependencies, features or build script, so the compiler alone can build it.
+    rustc = ["rustc", "--edition", "2024", "--out-dir", WORK, "--cap-lints", "allow"]
+    run([*rustc, "--crate-name", "windows", "--crate-type", "rlib", FORK / "src/lib.rs"], cwd=ROOT)
+    run([*rustc, "--extern", f"windows={WORK / 'libwindows.rlib'}", WORK / "facts.rs"], cwd=ROOT)
+    return facts(run([WORK / "facts.exe"]))
+
+
+def cpp_facts(found: Declared) -> tuple[dict[str, str], str]:
+    """What the C++ program prints, and the compiler's report of all record layouts and included files."""
+    for name, text in cpp_programs(found).items():
+        (WORK / name).write_text(text, "utf-8")
+    program, environment = compiler()
+    build = functools.partial(run, cwd=WORK, env=environment)
+    options = [program, "/nologo", "/std:c++20", "/permissive-", "/EHsc", "/W0", "/bigobj"]
+    with ThreadPoolExecutor() as pool:
+        report = pool.submit(
+            build, [*options, "/c", "/d1reportAllClassLayout", "/showIncludes", "facts.cpp"]
+        )
+        tables = pool.submit(build, [*options, "/c", "tables.cpp"])
+        report, _ = report.result(), tables.result()
+    build([*options, "/Fe:headers.exe", "facts.obj", "tables.obj"])
+    return facts(run([WORK / "headers.exe"])), report
 
 
 def facts(output: str) -> dict[str, str]:
@@ -573,8 +586,7 @@ class Comparison:
                 self.loose["pointers that differ only in const"] += 1
             return self.same(inner, target)
         if ours.startswith("[") and theirs.startswith("["):
-            element, count = ours[1:-1].rsplit("; ", 1)
-            its, length = theirs[1:-1].rsplit("; ", 1)
+            (element, count), (its, length) = flat(ours), flat(theirs)
             return count == length and self.same(element, its)
         if call := re.fullmatch(r'unsafe extern "(?:system|C)" fn\((.*)\)(?: -> (.*))?', ours):
             return self.same_call(split(call[1]), call[2] or "()", theirs)
@@ -601,7 +613,7 @@ class Comparison:
         if name in self.found.newtypes:
             inner = self.found.newtypes[name][1]
             if inner.startswith("*"):
-                return theirs in (f"*mut struct {SAME_HANDLE.get(name, name)}__", "*mut void")
+                return theirs in (f"*mut struct {ALIASES.get(name, name)}__", "*mut void")
             if is_enum(theirs, name):
                 return True
             number = simple.get(inner, inner)
@@ -611,7 +623,7 @@ class Comparison:
             return False
         if name in self.found.interfaces or ours == "windows::core::interface::IUnknown":
             # A pointer to a const interface can't be one we own or clone: such a field should be a plain address here.
-            return theirs == f"*mut interface {name}"
+            return theirs == f"*mut interface {ALIASES.get(name, name)}"
         return ours == theirs or (ours.startswith("windows::Win32::") and name == theirs)
 
     def same_call(self, ours: list[str], result: str, theirs: str) -> bool:
@@ -631,15 +643,31 @@ class Comparison:
 
 
 def is_enum(theirs: str, name: str) -> bool:
-    """Whether a C type is the enum of this name. Older ones have a tag with an underscore and the name in a typedef."""
-    return theirs in (f"enum {name}", f"enum _{name}")
+    """Whether a C type is the enum of this name. Older ones have a tag such as _NAME and the name in a typedef."""
+    return theirs in (f"enum {name}", f"enum _{name}", f"enum tag{name}")
+
+
+def flat(array: str) -> tuple[str, int]:
+    """The element and the length of an array, or of arrays in an array, which take the same memory."""
+    count = 1
+    while array.startswith("["):
+        array, length = array[1:-1].rsplit("; ", 1)
+        count *= int(length)
+    return array, count
 
 
 def compare() -> None:
     """Raises Unsupported with every difference, or prints how much agrees."""
     WORK.mkdir(parents=True, exist_ok=True)
+    stamp = WORK / "agreed.txt"
+    state = fingerprint()
+    if stamp.is_file() and (last := stamp.read_text("utf-8")).startswith(state):
+        print(last.removeprefix(state).strip())
+        return
     found = declared()
-    ours, (theirs, layouts) = rust_facts(found), cpp_facts(found)
+    with ThreadPoolExecutor() as pool:
+        ours, theirs = pool.submit(rust_facts, found), pool.submit(cpp_facts, found)
+        ours, (theirs, layouts) = ours.result(), theirs.result()
     comparison = Comparison(found)
     wrong = []
     counts = Counter()
@@ -689,11 +717,12 @@ def compare() -> None:
     counts["call"] = len(found.calls)
     if wrong:
         raise Unsupported("the bindings differ from the headers:\n" + "\n".join(wrong))
-    print(
-        "agree with Microsoft's headers: " + ", ".join(f"{n} {kind}" for kind, n in counts.items())
-    )
-    for note, n in comparison.loose.items():
-        print(f"    {n} {note}")
+    agreed = [
+        f"agree with Microsoft's headers: {', '.join(f'{n} {kind}' for kind, n in counts.items())}"
+    ]
+    agreed += [f"    {n} {note}" for note, n in comparison.loose.items()]
+    stamp.write_text("\n".join([state, *agreed]), "utf-8")
+    print("\n".join(agreed))
 
 
 if __name__ == "__main__":
