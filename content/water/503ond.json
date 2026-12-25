@@ -13,7 +13,7 @@
       "kind": "Pool",
       "meshes": ["plc_fntnmetl/Object75"],
       "level": 0.9,
-      "liquid": "clear",
+      "liquid": "fountain_blue",
       "exposure": 0.15,
       "depth": 0.12,
       "bed": [0.41, 0.36, 0.29],

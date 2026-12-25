@@ -158,6 +158,9 @@ fn the_sea_stands_where_its_painted_floor_is_seen() {
         part("other_shadow", "dark", sheet([90.0, 0.0], [150.0, 50.0], 4.2)),
         part("surf", "waves", sheet([0.0, 60.0], [50.0, 99.0], 4.8)),
         part("pier", "stone", sheet([0.0, 60.0], [9.0, 70.0], 4.8)),
+        // A beach like the ground far below, which nobody sees.
+        far("ground", "sand", -20.0),
+        part("beach", "sand", sheet([0.0, 100.0], [50.0, 140.0], 4.3)),
     ]);
     scenery.sources.push((Vec3::ZERO, name("waves")));
     let water = survey(&scenery);

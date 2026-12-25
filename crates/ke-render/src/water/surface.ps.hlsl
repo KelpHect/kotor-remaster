@@ -49,8 +49,9 @@ float4 near_at(float3 at, float3 way, float dither)
     return 0;
 }
 
-// What is mirrored in the direction `way`, and in alpha how freely one sees the sky there.
-float4 reflection(float3 at, float3 normal, float3 way, float rough, float2 pixel)
+// What is mirrored in the direction `way`, and in alpha how freely one sees the sky there. The pictures show the fog between
+// the eye and the surface, too, which the surface gets in the end.
+float4 reflection(float3 at, float3 normal, float3 way, float rough, float2 pixel, float fog)
 {
     way.z = max(way.z, 0.02);
     way = normalize(way);
@@ -60,7 +61,7 @@ float4 reflection(float3 at, float3 normal, float3 way, float rough, float2 pixe
         light_back(water.light, water.view, water.sky, water.ends, to, way, rough, uint2(pixel));
     if (water.mirror_body != push.body) {
         const float4 near = near_at(at, way, hash(pixel));
-        return float4(lerp(far, near.rgb, near.a), 1 - near.a);
+        return float4(lerp(far, before_fog(water.light, fog, near.rgb), near.a), 1 - near.a);
     }
     Texture2D<float4> mirror = ResourceDescriptorHeap[water.mirror];
     SamplerState ends = SamplerDescriptorHeap[water.ends];
@@ -68,7 +69,7 @@ float4 reflection(float3 at, float3 normal, float3 way, float rough, float2 pixe
     const float2 shift = mul((float3x3)water.view.clip_from_world, float3(normal.xy, 0)).xy * float2(0.5, -0.5) * 0.35;
     // Its picture is taken from below, which turns left and right around.
     const float2 there = saturate(float2(1 - uv.x - shift.x, uv.y + shift.y));
-    const float3 seen = mirror.SampleLevel(ends, there, 0).rgb;
+    const float3 seen = before_fog(water.light, fog, mirror.SampleLevel(ends, there, 0).rgb);
     Texture2D<float> depths = ResourceDescriptorHeap[water.mirror_depth];
     const bool is_sky = depths.SampleLevel(ends, there, 0) == 0;
     return float4(lerp(seen, far, saturate(rough * 6)), is_sky ? 1 : 0);
@@ -201,6 +202,8 @@ Pixel main(Vertex vertex)
     }
     const float rough = shape.rough + body.roughness * body.roughness;
 
+    const float fog = fog_share(water.light, water.view, at - water.view.eye);
+
     // What lies behind the surface.
     Texture2D<float> behind_depth = ResourceDescriptorHeap[water.behind_depth];
     Texture2D<float4> behind = ResourceDescriptorHeap[water.behind];
@@ -227,6 +230,7 @@ Pixel main(Vertex vertex)
             }
         }
     }
+    seen = before_fog(water.light, fog, seen);
     // Beyond the ground that is modelled there is a bed that only the picture of the ground knows.
     const float2 bed_place = rest + under.xy * to_bed;
     // It takes over in patches, not along a line.
@@ -246,7 +250,7 @@ Pixel main(Vertex vertex)
     color += body.scattering / (body.scattering + body.absorption) * sun_on(body) * toward * thin * 0.5;
 
     const float share_back = mirrored(max(dot(normal, -way), 0.02), rough);
-    const float4 mirror = reflection(at, normal, reflect(way, normal), rough, vertex.position.xy);
+    const float4 mirror = reflection(at, normal, reflect(way, normal), rough, vertex.position.xy, fog);
     color = lerp(color, mirror.rgb, share_back);
     // What the water mirrors there would stand before the sun.
     color += glint(body, normal, -way, clamp(rough * 2, 0.0004, 1)) * mirror.a;
@@ -278,13 +282,14 @@ Pixel main(Vertex vertex)
     film.mirrored *= 1 - cover;
     // Under the open sky the lamps of the games stand for the sun, which has been counted.
     if (body.is_open == 0) {
-        color += light_of_lamps(water.light, water.view, film, false, at - water.view.eye, uint2(vertex.position.xy));
+        color += light_of_lamps(water.light, water.view, film, false, at - water.view.eye, uint2(vertex.position.xy)).color;
     }
 
     // Where the water ends it has no thickness, and no edge.
     const float solid = smoothstep(0, 0.025, thickness);
-    color = lerp(behind[uint2(vertex.position.xy)].rgb, color, max(solid, cover * 0.6));
-    color = through_fog(water.light, fog_share(water.light, water.view, at - water.view.eye), color);
+    const float3 straight_behind = before_fog(water.light, fog, behind[uint2(vertex.position.xy)].rgb);
+    color = lerp(straight_behind, color, max(solid, cover * 0.6));
+    color = through_fog(water.light, fog, color);
 
     Pixel pixel;
     pixel.color = float4(color, 1);

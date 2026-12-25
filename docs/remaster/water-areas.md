@@ -26,6 +26,8 @@ The search is `crates/ke-render/src/water/survey.rs`. In this order:
 To check that nothing hides behind a harmless name, the 1949 textures that rooms of both games use were looked at one by one,
 and every flat sheet without a lightmap was listed.
 
+The area `mqatester`, where the developers tried things out, is left out: no player gets there.
+
 The kind follows from the size (more than 100,000 m² is a sea; the largest other sheet has 11,000), from whether the texture
 runs (a stream), and from whether the sky is above it.
 
@@ -97,9 +99,9 @@ the remaster assumes.
 | m34aa | korr_m34aa | pool_6 | pool | 5.11 | 21 | 0.3 | `lko_water01` mirrors `cm_caves`, moving bumps, 25 % solid |
 | m34aa | korr_m34aa | pool_7 | pool | 5.11 | 21 | 0.3 | `lko_water01` mirrors `cm_caves`, moving bumps, 25 % solid |
 | m39aa | korr_m39aa | acid_river | stream | 14.96 | 1711 | 0.3 | `lkoa_acid01` mirrors `cm_sithtomb`, moving bumps, the texture runs |
-| m41aa | unk_m41aa | sea | sea | 19.70 | 3650948 | 40.0 | `lun_water01` mirrors `cm_unwbeach`, moving bumps |
-| m41ab | unk_m41ab | sea | sea | 4.24 | 3650960 | 40.0 | `lun_water01` mirrors `cm_unwbeach`, moving bumps |
-| m41ac | unk_m41ac | sea | sea | 4.13 | 3650960 | 40.0 | `lun_water01` mirrors `cm_unwbeach`, moving bumps |
+| m41aa | unk_m41aa | sea | sea | 19.77 | 3650948 | 40.0 | `lun_water01` mirrors `cm_unwbeach`, moving bumps |
+| m41ab | unk_m41ab | sea | sea | 4.31 | 3650960 | 40.0 | `lun_water01` mirrors `cm_unwbeach`, moving bumps |
+| m41ac | unk_m41ac | sea | sea | 4.20 | 3650960 | 40.0 | `lun_water01` mirrors `cm_unwbeach`, moving bumps |
 | m41ad | unk_m41ad | sea | sea | 19.74 | 3650953 | 40.0 | `lun_water02` mirrors `cm_unwsea`, moving bumps |
 | m41az | none | sea | sea | 19.74 | 3650953 | 40.0 | `luz_water02` mirrors `cm_unwsea`, moving bumps |
 | m42aa | unk_m42aa | sea | sea | 14.52 | 420411 | 40.0 | `lun_water02` mirrors `cm_unwsea`, moving bumps |
@@ -141,7 +143,7 @@ the remaster assumes.
 | 221tel | 221tel | fountain_3 | pool | 0.14 | 4 | 0.1 | `plc_water01` mirrors `cm_danint`, moving bumps |
 | 221tel | 221tel | fountain_4 | pool | 0.14 | 4 | 0.1 | `plc_water01` mirrors `cm_danint`, moving bumps |
 | 221tel | 221tel | spout | fall | 0.53 | 1 | - | `tel_rwfl` mirrors `cm_redalt`, the texture runs |
-| 231tel | 231tel | sea | sea | 93.53 | 522027 | 19.8 | `tel_water01` mirrors `cm_unwbeach`, moving bumps |
+| 231tel | 231tel | sea | sea | 94.07 | 522027 | 19.8 | `tel_water01` mirrors `cm_unwbeach`, moving bumps |
 | 231tel | 231tel | stream | stream | 94.04 | 1413 | 3.6 | `dxn_water03` mirrors `cm_401dxn`, moving bumps, the texture runs |
 | 401dxn | 401dxn | fall | fall | 61.61 | 758 | - | `dxn_waterfall`, the texture runs; `dxn_watrfal2`, the texture runs |
 | 401dxn | 401dxn | fall_2 | fall | 64.66 | 229 | - | `dxn_waterfall`, the texture runs; `dxn_watrfal2`, the texture runs |

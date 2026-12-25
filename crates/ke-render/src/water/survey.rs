@@ -133,12 +133,15 @@ fn below(scenery: &Scenery) -> Option<Below> {
 /// A flat sheet that the original shows in place of the sea, or on it.
 fn is_painted_sea(part: &Part, level: f32, sea: &Group<'_>, scenery: &Scenery) -> bool {
     let shape = Shape::of(part);
-    let above = shape.max.z - level;
-    if sea.parts.iter().any(|known| known.name == part.name) || shape.steep > 0.0 || !(-0.1..2.0).contains(&above) {
+    let is_near = |shape: &Shape| (-0.1..2.0).contains(&(shape.max.z - level));
+    if sea.parts.iter().any(|known| known.name == part.name) || shape.steep > 0.0 || !is_near(&shape) {
         return false;
     }
     let is_surf = scenery.sources.iter().any(|(_, texture)| *texture == part.texture);
-    let is_floor = |other: &Part| Shape::of(other).flat > SEA && other.texture == part.texture;
+    let is_floor = |other: &Part| {
+        let floor = Shape::of(other);
+        floor.flat > SEA && is_near(&floor) && other.texture == part.texture
+    };
     let lies_on_floor = |other: &Part| {
         let floor = Shape::of(other);
         floor.flat > SEA && (floor.max.z - shape.max.z).abs() < 0.01 && shape.flat > 1000.0

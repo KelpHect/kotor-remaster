@@ -46,6 +46,12 @@ float fog_share(Light light, View view, float3 way)
 // evenly.
 float3 through_fog(Light light, float share, float3 color) { return to_light(lerp(to_stored(color), light.fog, share)); }
 
+// The light before it went through the fog. Where the fog covers everything nothing of it is known.
+float3 before_fog(Light light, float share, float3 color)
+{
+    return to_light(max(to_stored(color) - light.fog * share, 0) / max(1 - share, 0.02));
+}
+
 // The light from all around at a place.
 struct Surroundings {
     // What a white matte surface gives back of it.
