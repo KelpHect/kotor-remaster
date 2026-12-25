@@ -1,0 +1,152 @@
+//! How lists spread, choose and scroll their rows, on a layout made in code.
+
+use ke_frame::{DrawItem, ImageId, ProgramView, Rect};
+use ke_math::Vec2;
+use ke_ui::{Input, Interface, Look, Row, Screen, Sound, Ui};
+
+use crate::memory::{Memory, list};
+
+/// Button and label, by their numbers in layouts.
+const BUTTON: i32 = 6;
+const LABEL: i32 = 4;
+
+const DOWN: u8 = 0xD0;
+const UP: u8 = 0xC8;
+
+/// Shows rows in a list, and adds a letter to the first row for each row that was pressed.
+struct Rows {
+    rows: Vec<Row>,
+    pressed: String,
+}
+
+impl Screen for Rows {
+    fn look(&self) -> Look {
+        Look { layout: "list", first: "LIST", ..Look::default() }
+    }
+
+    fn update(&mut self, ui: &mut Ui) {
+        if let Some(row) = ui.list("LIST", &self.rows) {
+            self.pressed.push_str(&row.to_string());
+        }
+        let chosen = ui.chosen("LIST").map_or("none".into(), |row| row.to_string());
+        ui.name("LIST", format!("pressed {}, chosen {chosen}", self.pressed));
+    }
+}
+
+/// A list 210 wide and `height` tall at (0, 0), whose rows are 20 tall.
+fn open(kind: i32, height: i32, rows: Vec<Row>) -> Interface {
+    let mut files = Memory::with_layout("list", [640, 480], vec![list(0, "LIST", [0, 0, 210, height], kind)]);
+    files.images.insert("arrow".into(), [10, 10]);
+    let mut interface = Interface::new(files);
+    interface.open(Rows { rows, pressed: String::new() });
+    interface
+}
+
+fn frame(interface: &mut Interface, inputs: &[Input], seconds: f32) -> (Vec<Rect>, Vec<Sound>) {
+    let (list, output) = interface.frame(&ProgramView::default(), inputs, seconds, [640, 480]);
+    let place = |item: &DrawItem| {
+        let DrawItem::Quad(quad) = item else { return None };
+        // The last digits differ from letter to letter.
+        let round = |corner: Vec2| Vec2::new((corner.x * 100.0).round(), (corner.y * 100.0).round()) / 100.0;
+        (quad.image == Some(ImageId(0))).then(|| Rect::new(round(quad.corners[0]), round(quad.corners[2])))
+    };
+    (list.items.iter().filter_map(place).collect(), output.sounds)
+}
+
+fn numbered(count: usize) -> Vec<Row> {
+    (0..count).map(|number| Row::new((number % 10).to_string())).collect()
+}
+
+fn state(interface: &Interface) -> String {
+    interface.describe([640, 480])[0].name.clone()
+}
+
+fn key(key: u8) -> Input {
+    Input::KeyDown { key, is_repeat: false }
+}
+
+fn at(x: f32, y: f32) -> Input {
+    Input::PointerMoved(Vec2::new(x, y))
+}
+
+/// Tops of the rows' texts, less the 2 pixels by which a letter of 16 is centred in a row of 20.
+fn tops(places: &[Rect]) -> Vec<f32> {
+    places.iter().map(|place| place.min.y).collect()
+}
+
+#[test]
+fn what_is_left_over_is_shared_among_the_rows_of_a_page() {
+    // Three rows of 20 fit into 71; 11 are left, 3 for each row and one more for the first two.
+    let (places, _) = frame(&mut open(BUTTON, 71, numbered(3)), &[], 0.0);
+    assert_eq!(tops(&places), [4.0, 28.0, 51.5], "rows 24, 24 and 23 tall, their letters in the middle");
+}
+
+#[test]
+fn keys_choose_rows_and_scroll_to_them() {
+    let mut interface = open(BUTTON, 60, numbered(10));
+    frame(&mut interface, &[], 0.0);
+    assert_eq!(state(&interface), "pressed , chosen 0", "a list that has the keys has a chosen row");
+    let (_, sounds) = frame(&mut interface, &[key(DOWN), key(DOWN), key(DOWN)], 0.0);
+    assert_eq!(sounds, [Sound::ENTER; 3]);
+    let (places, _) = frame(&mut interface, &[key(0x1C)], 0.0);
+    assert_eq!(state(&interface), "pressed 3, chosen 3");
+    // The row above and the row below the page touch it, and are cut off by it.
+    assert_eq!(tops(&places), [2.0, 22.0, 42.0], "the rows 1 to 3");
+    frame(&mut interface, &[key(UP); 5], 0.0);
+    assert_eq!(state(&interface), "pressed 3, chosen 0", "a list that doesn't loop stops at its first row");
+}
+
+#[test]
+fn the_pointer_chooses_and_a_click_presses() {
+    let mut interface = open(BUTTON, 60, numbered(10));
+    frame(&mut interface, &[at(50.0, 45.0)], 0.0);
+    assert_eq!(state(&interface), "pressed , chosen 2");
+    frame(&mut interface, &[Input::ButtonDown, at(50.0, 5.0), Input::ButtonUp], 0.0);
+    assert_eq!(
+        state(&interface),
+        "pressed , chosen 2",
+        "the button came up over another row, which isn't chosen by it"
+    );
+    frame(&mut interface, &[at(50.0, 6.0), Input::ButtonDown, Input::ButtonUp], 0.0);
+    assert_eq!(state(&interface), "pressed 0, chosen 0");
+}
+
+#[test]
+fn the_wheel_and_the_bar_scroll() {
+    let mut interface = open(BUTTON, 60, numbered(10));
+    frame(&mut interface, &[at(50.0, 5.0), Input::Wheel(-1.0), Input::Wheel(-0.5), Input::Wheel(-0.5)], 0.0);
+    assert_eq!(state(&interface), "pressed , chosen 2", "two notches, and the pointer is over the third row now");
+    // The lower arrow of the bar, held: once at once, then after half a second and every tenth of one.
+    frame(&mut interface, &[at(205.0, 55.0), Input::ButtonDown], 0.0);
+    frame(&mut interface, &[], 0.45);
+    frame(&mut interface, &[], 0.1);
+    frame(&mut interface, &[], 0.1);
+    frame(&mut interface, &[Input::ButtonUp, at(50.0, 5.0)], 0.0);
+    assert_eq!(state(&interface), "pressed , chosen 5");
+    frame(&mut interface, &[Input::Wheel(-100.0)], 0.0);
+    assert_eq!(state(&interface), "pressed , chosen 7", "three rows fit, so the last page starts there");
+}
+
+#[test]
+fn a_text_that_is_too_tall_is_scrolled_line_by_line() {
+    // Words of five letters; three fit into the 200 pixels of a line, so 20 words take 7 lines of 16.
+    let text = ["words"; 20].join(" ");
+    let mut interface = open(LABEL, 60, vec![Row::fitting(text)]);
+    let (places, _) = frame(&mut interface, &[], 0.0);
+    assert_eq!(places.first().map(|place| place.min.y), Some(0.0));
+    let (places, sounds) = frame(&mut interface, &[key(DOWN)], 0.0);
+    assert_eq!(sounds, [Sound::ENTER]);
+    let first_seen = places.iter().map(|place| place.min.y).fold(f32::MAX, f32::min);
+    assert_eq!(first_seen, 0.0, "one line further");
+    let (places, _) = frame(&mut interface, &[key(DOWN); 20], 0.0);
+    let last = places.iter().map(|place| place.max.y).fold(0.0, f32::max);
+    assert_eq!(last, 60.0, "the end of the text lies at the end of the box");
+}
+
+#[test]
+fn nothing_can_be_chosen_in_a_list_of_labels_with_the_pointer_alone() {
+    let mut interface = open(LABEL, 60, numbered(3));
+    let (_, sounds) = frame(&mut interface, &[at(50.0, 30.0), Input::ButtonDown, Input::ButtonUp], 0.0);
+    assert_eq!(state(&interface), "pressed 1, chosen 1");
+    assert_eq!(sounds, [Sound::ENTER], "a label makes no sound when it is clicked");
+}

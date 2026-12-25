@@ -6,15 +6,19 @@
 #![forbid(unsafe_code)]
 
 mod command;
+mod draw;
 mod input;
 mod object;
+mod program;
 mod snapshot;
 mod sound;
 mod view;
 
 pub use command::Command;
+pub use draw::{Blend, DrawItem, DrawList, ImageId, Quad, Rect, Stage, StageCamera, StageClip, StageModel, StageView};
 pub use input::StepInput;
 pub use object::ObjectId;
+pub use program::{ProgramCommand, ProgramView};
 pub use snapshot::{AreaSettings, Attachment, Camera, Emitter, Fog, Instance, Light, Motion, Place, Snapshot};
 pub use sound::{
     AmbienceChange, AreaAmbience, AreaMusic, AreaSound, Footstep, Listener, Maker, MusicChange, Reach, Role, RoomSound,

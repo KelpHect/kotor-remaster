@@ -133,6 +133,12 @@ version = "0.1.0"
 [[package]]
 name = "ke-ui"
 version = "0.1.0"
+dependencies = [
+ "ke-formats",
+ "ke-frame",
+ "ke-log",
+ "ke-math",
+]
 
 [[package]]
 name = "windows"

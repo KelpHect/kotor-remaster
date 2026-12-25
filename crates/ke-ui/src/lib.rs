@@ -2,5 +2,51 @@
 //!
 //! A screen gets a view of the values it shows and returns commands and a drawing list. It knows neither the game nor
 //! the graphics card.
+//!
+//! - [`Interface`] holds the open screens and turns input into a picture, commands and sounds.
+//! - [`Screen`] is what one screen has to say for itself. It works with a [`Ui`].
+//! - [`Source`] is where layouts, fonts, pictures and texts come from.
+//!
+//! The controls are those of the original, with its rules for drawing, wrapping, lighting and scrolling. At the
+//! original's sizes the picture is the original's.
 
 #![forbid(unsafe_code)]
+
+mod border;
+mod canvas;
+pub mod color;
+mod control;
+mod describe;
+mod extent;
+mod face;
+mod fit;
+mod font;
+pub mod front;
+mod image;
+mod input;
+mod interface;
+mod layout;
+mod list;
+mod panel;
+mod pulse;
+mod row;
+mod screen;
+mod scroll_bar;
+mod sound;
+mod source;
+mod text;
+
+pub use border::{Border, FillStyle};
+pub use describe::{Node, Role};
+pub use extent::Extent;
+pub use font::Font;
+pub use image::Image;
+pub use input::Input;
+pub use interface::Interface;
+pub use panel::Direction;
+pub use pulse::Pulse;
+pub use row::Row;
+pub use screen::{Look, Output, Screen, Ui};
+pub use sound::Sound;
+pub use source::Source;
+pub use text::{Across, Alignment, Down};

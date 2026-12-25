@@ -1,0 +1,76 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use ke_formats::gff;
+
+use crate::{Font, Image};
+
+/// Where the interface gets what it shows. The program answers from the asset system, tests from memory.
+///
+/// Names have no regard to case. Something that is missing is left out of the picture.
+pub trait Source {
+    /// The outermost struct of a `.gui` file.
+    fn layout(&mut self, name: &str) -> Option<gff::Struct>;
+    /// A picture. It may still be loading, but its size has to be known.
+    fn image(&mut self, name: &str) -> Option<Image>;
+    /// A font.
+    fn font(&mut self, name: &str) -> Option<Font>;
+    /// An entry of the table of all texts, in the player's language.
+    fn text(&mut self, strref: u32) -> String;
+}
+
+/// Everything that has been asked of a [`Source`].
+pub(crate) struct Library {
+    source: Box<dyn Source>,
+    images: HashMap<Box<str>, Option<Image>>,
+    fonts: HashMap<Box<str>, Option<Arc<Font>>>,
+    texts: HashMap<u32, Arc<str>>,
+}
+
+impl Library {
+    pub(crate) fn new(source: Box<dyn Source>) -> Self {
+        Self { source, images: HashMap::new(), fonts: HashMap::new(), texts: HashMap::new() }
+    }
+
+    pub(crate) fn layout(&mut self, name: &str) -> Option<gff::Struct> {
+        self.source.layout(name)
+    }
+
+    pub(crate) fn image(&mut self, name: &str) -> Option<Image> {
+        if name.is_empty() {
+            return None;
+        }
+        if let Some(image) = self.images.get(name) {
+            return *image;
+        }
+        let image = self.source.image(name);
+        if image.is_none() {
+            ke_log::warn!("the interface has no picture {name}");
+        }
+        self.images.insert(name.into(), image);
+        image
+    }
+
+    /// The font a layout names.
+    ///
+    /// Every font but the console's exists in a small and a large version, with `a` and `b` after the name (K1
+    /// 0x0040b360). The setting for small fonts chooses, and the games ship with the large ones (0x0061e4ec). Where a
+    /// game has no large version, the font itself is used.
+    pub(crate) fn font(&mut self, name: &str) -> Option<Arc<Font>> {
+        if let Some(font) = self.fonts.get(name) {
+            return font.clone();
+        }
+        let large =
+            (!name.eq_ignore_ascii_case("fnt_console")).then(|| self.source.font(&format!("{name}b"))).flatten();
+        let font = large.or_else(|| self.source.font(name)).map(Arc::new);
+        if font.is_none() {
+            ke_log::warn!("the interface has no font {name}");
+        }
+        self.fonts.insert(name.into(), font.clone());
+        font
+    }
+
+    pub(crate) fn text(&mut self, strref: u32) -> Arc<str> {
+        self.texts.entry(strref).or_insert_with(|| self.source.text(strref).into()).clone()
+    }
+}

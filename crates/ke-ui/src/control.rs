@@ -1,0 +1,270 @@
+use std::sync::Arc;
+
+use ke_frame::Stage;
+use ke_math::Vec3;
+
+use crate::canvas::{Canvas, Turn};
+use crate::face::{Face, FaceKind, FaceState};
+use crate::list::ListBox;
+use crate::row::{Row, RowState};
+use crate::{Border, Extent, Image, Pulse};
+
+/// A control of a layout: what the file says about it, what the player did to it, and what its screen wants of it.
+#[derive(Clone, Debug)]
+pub(crate) struct Control {
+    pub tag: Box<str>,
+    /// Its number in the layout: controls are drawn in this order and name their neighbours by it.
+    pub id: i32,
+    /// The neighbours above, below, to the left and to the right, by number.
+    pub links: [i32; 4],
+    /// The control it lies on, by number. A label passes the pointer on to the button it decorates.
+    pub parent: i32,
+    /// Where the layout puts it.
+    pub home: Extent,
+    /// Its text in the layout.
+    pub own_text: Arc<str>,
+    pub kind: Kind,
+    /// Whether the layout has it on.
+    pub own_on: bool,
+    /// Under the pointer, or chosen with the keys.
+    pub lit: bool,
+    pub wish: Wish,
+}
+
+/// What a control is.
+#[derive(Clone, Debug)]
+pub(crate) enum Kind {
+    /// A label, a button or a toggle.
+    Face(Box<Face>),
+    Slider(Box<Slider>),
+    Progress(Box<Progress>),
+    List(Box<List>),
+    /// A text the player types, in the place of a label.
+    Edit(Box<Face>),
+    /// A 3D picture in the place of a label.
+    Stage(Box<Face>, Box<Stage>),
+}
+
+/// How a screen wants a control in the current frame. Before every frame it is as in the layout again, so nothing a screen
+/// has set once can be forgotten.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Wish {
+    pub hidden: bool,
+    pub disabled: bool,
+    /// For toggles.
+    pub on: bool,
+    pub place: Option<Extent>,
+    pub text: Option<Arc<str>>,
+    pub color: Option<Vec3>,
+    pub fill: Option<Option<Image>>,
+    pub fill_color: Option<Vec3>,
+    pub alpha: Option<f32>,
+    /// What it is called when it has no text of its own.
+    pub name: Option<Arc<str>>,
+}
+
+/// A thumb the player moves along a track.
+#[derive(Clone, Debug)]
+pub(crate) struct Slider {
+    pub plain: Border,
+    pub lit: Border,
+    pub thumb: Option<Image>,
+    pub max: i32,
+    pub value: i32,
+    /// The value its screen gave it last. What the player does stays until the screen has another one.
+    pub given: Option<i32>,
+}
+
+/// A bar that shows how full something is.
+#[derive(Clone, Debug)]
+pub(crate) struct Progress {
+    pub border: Border,
+    pub bar: Border,
+    pub max: i32,
+    pub value: i32,
+    pub from_left: bool,
+}
+
+/// A box of rows.
+#[derive(Clone, Debug)]
+pub(crate) struct List {
+    pub list: ListBox,
+    /// What every row looks like, and how large it is.
+    pub face: Face,
+    pub row_extent: Extent,
+    pub content: Vec<Row>,
+    pub states: Vec<RowState>,
+}
+
+/// A part of a slider under the pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SliderPart {
+    Thumb,
+    Before,
+    After,
+}
+
+impl Slider {
+    /// Where the thumb is (K1 0x00418f20). It is as thick as the track.
+    fn thumb(&self, track: Extent) -> Extent {
+        let Some(image) = &self.thumb else { return track };
+        let way = |room: i32| if self.max > 0 { self.value * room / self.max } else { 0 };
+        if track.is_upright() {
+            let height = image.height().min(track.height);
+            Extent { top: track.top + way(track.height - height), height, ..track }
+        } else {
+            let width = image.width().min(track.width);
+            Extent { left: track.left + way(track.width - width), width, ..track }
+        }
+    }
+
+    /// K1 0x00419060.
+    pub(crate) fn part_at(&self, track: Extent, point: [i32; 2]) -> Option<SliderPart> {
+        let (thumb, inside) = (self.thumb(track), self.plain.inner(track));
+        let is_before = if track.is_upright() { point[1] < thumb.top } else { point[0] < thumb.left };
+        if thumb.contains(point) {
+            Some(SliderPart::Thumb)
+        } else if inside.contains(point) {
+            Some(if is_before { SliderPart::Before } else { SliderPart::After })
+        } else {
+            None
+        }
+    }
+
+    /// The value for a thumb that is dragged to a point (K1 0x00419250).
+    pub(crate) fn value_at(&self, track: Extent, [x, y]: [i32; 2]) -> i32 {
+        let (along, length) =
+            if track.is_upright() { (y - track.top, track.height) } else { (x - track.left, track.width) };
+        if length > 0 { (along.clamp(0, length) * self.max) / length } else { 0 }
+    }
+}
+
+impl List {
+    /// Shows other rows. The place the list is scrolled to stays only while the rows are the same.
+    pub(crate) fn show(&mut self, rows: &[Row]) {
+        if self.content == rows {
+            return;
+        }
+        rows.clone_into(&mut self.content);
+        self.states = self.content.iter().map(|row| row.state(&self.face)).collect();
+        // The rows are measured as wide as the layout makes them, not as wide as the box will (K1 0x006ddc80).
+        let place = self.row_extent;
+        let heights =
+            self.content.iter().zip(&mut self.states).map(|(row, state)| row.height(state, &self.face, place));
+        let line_height = self.face.text.font.as_ref().map_or(0, |font| font.line_height());
+        self.list.set_rows(heights, line_height);
+    }
+}
+
+impl Control {
+    /// Where it is now.
+    pub(crate) fn extent(&self) -> Extent {
+        self.wish.place.unwrap_or(self.home)
+    }
+
+    /// Whether the keys can reach it (the original's navigable controls).
+    pub(crate) fn is_navigable(&self) -> bool {
+        match &self.kind {
+            Kind::Face(face) => matches!(face.kind, FaceKind::Button | FaceKind::Toggle),
+            Kind::Slider(_) | Kind::List(_) | Kind::Edit(_) => true,
+            Kind::Progress(_) | Kind::Stage(..) => false,
+        }
+    }
+
+    pub(crate) fn is_enabled(&self) -> bool {
+        !self.wish.disabled
+    }
+
+    pub(crate) fn as_list(&self) -> Option<&List> {
+        if let Kind::List(list) = &self.kind { Some(list) } else { None }
+    }
+
+    pub(crate) fn as_list_mut(&mut self) -> Option<&mut List> {
+        if let Kind::List(list) = &mut self.kind { Some(list) } else { None }
+    }
+
+    /// Forgets what the screen wanted in the frame before.
+    pub(crate) fn reset(&mut self) {
+        self.wish = Wish { on: self.own_on, ..Wish::default() };
+    }
+
+    /// Puts a list's parts into place, and the text into its control.
+    pub(crate) fn settle(&mut self) {
+        let place = self.extent();
+        match &mut self.kind {
+            Kind::Face(face) | Kind::Edit(face) => {
+                face.text.set(self.wish.text.as_ref().unwrap_or(&self.own_text));
+            }
+            Kind::List(list) => list.list.place(place),
+            _ => {}
+        }
+    }
+
+    pub(crate) fn draw(&mut self, canvas: &mut Canvas, pulse: &Pulse) {
+        let place = self.extent();
+        let alpha = self.wish.alpha.unwrap_or(1.0);
+        let state = FaceState {
+            lit: self.lit,
+            on: self.wish.on,
+            disabled: self.wish.disabled,
+            color: self.wish.color,
+            fill: self.wish.fill,
+            fill_color: self.wish.fill_color,
+            alpha,
+        };
+        match &mut self.kind {
+            Kind::Face(face) | Kind::Edit(face) => {
+                let mut text = std::mem::take(&mut face.text);
+                face.draw(&mut text, &state, canvas, place, pulse);
+                face.text = text;
+            }
+            // K1 0x00417e60.
+            Kind::Slider(slider) => {
+                let border = if self.lit { &slider.lit } else { &slider.plain };
+                border.draw(canvas, place, alpha, pulse);
+                if let Some(thumb) = &slider.thumb {
+                    canvas.image(thumb, slider.thumb(place), Turn::default(), Vec3::ONE, alpha);
+                }
+            }
+            // K1 0x00417f60, 0x00419300.
+            Kind::Progress(progress) => {
+                progress.border.draw(canvas, place, alpha, pulse);
+                let inside = progress.border.inner(place);
+                // A bar without a scale is full.
+                let part = |length: i32| {
+                    if progress.max <= 0 {
+                        return length;
+                    }
+                    let part = f64::from(progress.value.clamp(0, progress.max)) / f64::from(progress.max);
+                    (part * f64::from(length)) as i32
+                };
+                let mut bar = inside;
+                if place.is_upright() {
+                    bar.height = part(inside.height);
+                    bar.top += if progress.from_left { 0 } else { inside.height - bar.height };
+                } else {
+                    bar.width = part(inside.width);
+                    bar.left += if progress.from_left { 0 } else { inside.width - bar.width };
+                }
+                if let Some(fill) = self.wish.fill {
+                    Border { fill, ..progress.bar.clone() }.draw(canvas, bar, alpha, pulse);
+                } else {
+                    progress.bar.draw(canvas, bar, alpha, pulse);
+                }
+            }
+            Kind::List(list) => {
+                list.list.draw(canvas, pulse);
+                let mut inside = canvas.within(list.list.inside(), 1.0);
+                for row in list.list.seen() {
+                    let lit = list.list.selected == Some(row);
+                    let place = list.list.rows()[row];
+                    list.content[row].draw(&mut list.states[row], &list.face, lit, &mut inside, place, pulse);
+                }
+            }
+            Kind::Stage(face, stage) => {
+                face.plain.draw(canvas, place, alpha, pulse);
+                canvas.stage(stage, place);
+            }
+        }
+    }
+}
