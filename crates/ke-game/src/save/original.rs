@@ -6,24 +6,24 @@ use std::sync::Arc;
 use ke_formats::gff::Struct;
 use ke_formats::ifo::ModuleTime;
 use ke_formats::objects::Utc;
-use ke_formats::save::{AutosaveInfo, GlobalVars, Inventory, PartyTable, SaveInfo};
+use ke_formats::save::{AutosaveInfo, PartyTable, SaveInfo};
 use ke_formats::{Archive, CodePage, Fac, ReadError, ResId, ResRef, ResType};
 use ke_frame::ObjectId;
-use ke_math::Vec3;
-use ke_rules::BaseItemId;
-use ke_script::{Location, Text};
+use ke_script::Text;
 
 use super::modules::{SavedModule, give_state};
 use super::numbers::Numbers;
-use super::{LoadError, parse};
+use super::{LoadError, parse, party, vector};
 use crate::area::Destination;
 use crate::content::Content;
 use crate::faction::Factions;
-use crate::globals::Global;
-use crate::item::{self, Furnish, Purse};
+use crate::item::Furnish;
 use crate::module;
 use crate::object::template;
 use crate::world::World;
+
+/// How many companions there can be. K1 has nine of them.
+pub(super) const COMPANIONS: usize = 12;
 
 /// A saved game of the original, K1 or K2.
 ///
@@ -39,7 +39,11 @@ pub struct OriginalSave {
     pub(super) factions: Option<Struct>,
     inventory: Option<Struct>,
     pub(super) modules: Vec<SavedModule>,
-    /// Everything else in the archive, such as the companions, as it is there.
+    /// The companions by their numbers, as the party has left them.
+    pub(super) companions: Vec<(usize, Struct)>,
+    /// The character that the player made, as it was when it was exchanged for a companion.
+    pub(super) own: Option<Struct>,
+    /// Everything in the archive but the modules, as it is there.
     pub(super) others: Vec<(ResId, Vec<u8>)>,
     /// The player's character on the way to the module. Only automatic saves have it.
     traveller: Option<Struct>,
@@ -93,8 +97,27 @@ impl OriginalSave {
             entry.map(|entry| parse(archive.path().join(entry.id.to_string()), &archive.read(entry)?)).transpose()
         };
         let (factions, inventory) = (inside("repute", ResType::FAC)?, inside("inventory", ResType::RES)?);
+        let own = inside("pc", ResType::UTC)?;
+        let mut companions = Vec::new();
+        for number in 0..COMPANIONS {
+            if let Some(companion) = inside(&format!("availnpc{number}"), ResType::UTC)? {
+                companions.push((number, companion));
+            }
+        }
         let (party, globals) = (file("PARTYTABLE.res")?, file("GLOBALVARS.res")?);
-        Ok(Self { information, module, party, globals, factions, inventory, modules, others, traveller })
+        Ok(Self {
+            information,
+            module,
+            party,
+            globals,
+            factions,
+            inventory,
+            modules,
+            companions,
+            own,
+            others,
+            traveller,
+        })
     }
 
     /// The module in which the party is, or to which it goes in an automatic save.
@@ -102,7 +125,7 @@ impl OriginalSave {
         self.module
     }
 
-    /// Makes the world. §content§ is that of the [module](Self::module), as if the party had never been there.
+    /// Makes the world. `content` is that of the [module](Self::module), as if the party had never been there.
     ///
     /// The party arrives within the first steps, at the place where it was.
     ///
@@ -117,6 +140,8 @@ impl OriginalSave {
         }
         module::open(&mut world, content, &destination)?;
         self.set_clock(&mut world, content);
+        let table = PartyTable::read(&self.party, content.code_page());
+        party::read_history(&mut world, &table, content);
         if let (Some(player), Some(numbers), None) = (self.player(), numbers.get(&self.module), &self.traveller) {
             world.campaign.is_loaded = true;
             let (id, place) = (world.party.player, vector(player, ["XPosition", "YPosition", "ZPosition"]));
@@ -126,8 +151,9 @@ impl OriginalSave {
             if let Some(player) = world.objects.get_mut(id) {
                 player.orientation = direction;
             }
-            // On an ordinary way into a module the character forgets all of this.
+            // On an ordinary way into a module the party forgets all of this.
             give_state(&mut world, id, player, content, numbers);
+            party::settle(&mut world, &table, content);
         }
         Ok(world)
     }
@@ -149,7 +175,7 @@ impl OriginalSave {
         let mut world = World::new(self.information.time_played);
         module::begin(&mut world, content);
         world.campaign.go_on(self.information.time_played, self.information.cheat_used);
-        self.read_globals(&mut world, content);
+        party::read_globals(&mut world, &self.globals, content);
         if let Some(factions) = &self.factions {
             world.factions = Factions::from_save(&Fac::read(factions, content.code_page()));
             world.visits.keep_factions(world.factions.clone());
@@ -185,25 +211,10 @@ impl OriginalSave {
         }
         let next_effect = self.modules.iter().filter_map(|module| module.information.u64("Mod_Effect_NxtId")).max();
         world.effects.begin_with(next_effect.unwrap_or_default());
-        self.read_supplies(&mut world, content);
+        let table = PartyTable::read(&self.party, content.code_page());
+        party::read_supplies(&mut world, &table, self.inventory.as_ref(), content);
+        party::read_party(&mut world, &table, &self.party, &self.companions, self.own.as_ref(), content);
         Ok(Unpacked { world, numbers: all_numbers })
-    }
-
-    /// What the party has together (K1 0x00565d20, K2 0x005fbf60).
-    fn read_supplies(&self, world: &mut World, content: &Content) {
-        let party = PartyTable::read(&self.party, content.code_page());
-        let supplies = &mut world.supplies;
-        supplies.purse = Purse {
-            credits: party.gold as i32,
-            components: party.k2.components as i32,
-            chemicals: party.k2.chemicals as i32,
-        };
-        supplies.cards.iter_mut().zip(&party.pazaak_cards).for_each(|(cards, count)| *cards = *count);
-        let factors = (0..).map(BaseItemId).zip(party.cost_multipliers);
-        supplies.price_factors = factors.filter(|(_, factor)| *factor != 1.0).collect();
-        if let Some(inventory) = &self.inventory {
-            item::supply(world, content, &Inventory::read(inventory, content.code_page()).items);
-        }
     }
 
     /// The clock goes on where it was. An automatic save has the time in another file.
@@ -218,23 +229,6 @@ impl OriginalSave {
             world.clock.set(date, [time.hour.into(), time.minute.into(), time.second.into(), time.millisecond.into()]);
         }
     }
-
-    /// The variables of the campaign. Names that the game doesn't declare are taken in as well (K1 0x0052a280).
-    fn read_globals(&self, world: &mut World, content: &Content) {
-        let globals = GlobalVars::read(&self.globals, content.code_page());
-        for (name, value) in &globals.booleans {
-            world.globals.declare(name, Global::Boolean(*value));
-        }
-        for (name, value) in &globals.numbers {
-            world.globals.declare(name, Global::Number(*value as i8));
-        }
-        for (name, value) in &globals.strings {
-            world.globals.declare(name, Global::String(content.encode(value)));
-        }
-        for (name, [position, orientation]) in &globals.locations {
-            world.globals.declare(name, Global::Location(Location { position: *position, orientation: *orientation }));
-        }
-    }
 }
 
 /// Makes the player's character without what it has. Its scripts are those of the save.
@@ -247,8 +241,4 @@ fn add_player(world: &mut World, content: &Content, form: &Utc) -> Result<Object
         player.hooks = hooks;
     }
     Ok(id)
-}
-
-fn vector(from: &Struct, labels: [&str; 3]) -> Vec3 {
-    Vec3::from(labels.map(|label| from.f32(label).unwrap_or_default()))
 }

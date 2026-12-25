@@ -47,10 +47,12 @@ impl Numbers {
     /// The object that a number in the file means. Nobody, when it isn't one of this module.
     pub(crate) fn find(&self, number: ObjectId) -> ObjectId {
         match self.player {
-            Some((in_file, here)) if number == in_file => here,
-            _ if number.raw() >= self.count => ObjectId::INVALID,
-            _ => self.items.get(&number).copied().unwrap_or(ObjectId::new(self.first + number.raw())),
+            Some((in_file, here)) if number == in_file => return here,
+            _ => {}
         }
+        let is_known = number.raw() < self.count;
+        let here = is_known.then(|| ObjectId::new(self.first + number.raw()));
+        self.items.get(&number).copied().or(here).unwrap_or(ObjectId::INVALID)
     }
 
     /// The number that an object gets when the module is written. Those that came from a file get theirs again, and all

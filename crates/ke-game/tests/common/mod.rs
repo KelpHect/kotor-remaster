@@ -4,6 +4,7 @@
 
 pub mod goods;
 pub mod place;
+pub mod saved;
 
 use std::path::PathBuf;
 use std::sync::Arc;

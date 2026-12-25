@@ -234,6 +234,13 @@ impl<'a> Scribe<'a> {
         Some(draft.finish(48_813))
     }
 
+    /// A creature in a file of its own (K1 0x00563e80).
+    pub(super) fn creature_file(&mut self, id: ObjectId, base: Base<'_>) -> Option<Struct> {
+        let form = form(ObjectType::Creature)?;
+        let object = self.world.objects.get(id)?;
+        Some(self.write(object, &form, &[layout::CREATURE, layout::STATE], base).finish(super::modules::ROOT))
+    }
+
     /// What the files say about an object.
     fn origin(&mut self, object: &Object, form: &Form) -> Origin<'a> {
         if let Some(saved) = self.saved.get(&self.number(object.id())) {
@@ -336,6 +343,14 @@ impl<'a> Scribe<'a> {
         draft.int("IsDestroyable", object.remains.destroyable);
         draft.int("IsRaiseable", object.remains.raiseable);
         draft.int("DeadSelectable", object.remains.selectable);
+        draft.int("AIState", creature.membership.style);
+        draft.int("JoiningXP", creature.membership.brought_experience);
+        draft.int("PlayerCreated", creature.membership.made_by_player);
+        let own_alignment = creature.membership.own_alignment;
+        let is_drawn = own_alignment != creature.sheet.alignment;
+        if is_drawn || matches!(draft.get("BaseCNPCAlignment"), Some(Value::I8(known)) if *known != -1) {
+            draft.int("BaseCNPCAlignment", own_alignment.value());
+        }
         draft.int("AreaId", self.number(self.world.area.object));
         draft.int("CreatnScrptFird", creature.routine.spawned);
         draft.int("AmbientAnimState", creature.manner.ambient as u8);

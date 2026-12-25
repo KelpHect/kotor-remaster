@@ -3,7 +3,7 @@
 //! While a game goes on, the time of the world stands still. The player's moves come as [`PazaakMove`]s. One that isn't
 //! possible at the moment does nothing.
 
-mod card;
+pub(crate) mod card;
 mod help;
 mod opponent;
 mod table;

@@ -21,10 +21,13 @@ use super::modules::SavedModule;
 use super::numbers::Numbers;
 use super::{LoadError, OriginalSave};
 use crate::content::Content;
+use crate::object::Object;
+use crate::party::Stored;
 use crate::world::World;
 use draft::Base;
 pub(super) use draft::list_of;
 use modules::Scene;
+use objects::Scribe;
 
 /// Everything from which a save of the original is written.
 pub struct Export<'a> {
@@ -85,6 +88,34 @@ impl Export<'_> {
         entries.insert(ResId::new(world.module.name, ResType::SAV), archive);
 
         let id = |name: &str, kind| ResId::new(ResRef::new(name).unwrap_or_default(), kind);
+        let numbers = known(world.module.name).map(|(_, numbers)| numbers.clone());
+        let numbers = numbers.unwrap_or_else(|| Numbers::new(world.module.object, 1, None));
+        for (number, companion) in world.party.companions.iter().enumerate() {
+            let before = before.as_ref().map(|before| &before.world.party.companions[number].stored);
+            let known = self.source.and_then(|source| {
+                let known = source.companions.iter().find(|(companion, _)| *companion == number);
+                known.map(|(_, file)| file)
+            });
+            let file = match &companion.stored {
+                // Whoever is in the world is written as it is now (K1 0x005665c0).
+                _ if world.objects.contains(companion.object) => {
+                    self.somebody(world, &numbers, companion.object, saved(known))
+                }
+                stored if before == Some(stored) => continue,
+                Some(stored) => self.somebody_away(stored, saved(known)),
+                None => continue,
+            };
+            entries.insert(id(&format!("availnpc{number}"), ResType::UTC), file);
+        }
+        if let Some(own) = world
+            .party
+            .own
+            .as_ref()
+            .filter(|own| before.as_ref().is_none_or(|before| before.world.party.own.as_ref() != Some(own)))
+        {
+            let file = self.somebody_away(own, saved(self.source.and_then(|source| source.own.as_ref())));
+            entries.insert(id("pc", ResType::UTC), file);
+        }
         let mut inventory = Struct::new(modules::ROOT);
         inventory.set("ItemList", Value::List(objects::supplies(world, content)));
         entries.insert(id("inventory", ResType::RES), Gff::new(*b"INV ", inventory).write());
@@ -106,7 +137,22 @@ impl Export<'_> {
         ]))
     }
 
-    /// The archive of a module that is open in §world§. Of one from the source its structs and numbers are known.
+    /// The file of a creature that is in a world.
+    fn somebody(&self, world: &World, numbers: &Numbers, id: ObjectId, known: Base<'_>) -> Vec<u8> {
+        let nothing = Struct::default();
+        let mut scribe = Scribe::new(world, self.content, numbers, &|_| None, [&nothing, &nothing]);
+        Gff::new(*b"UTC ", scribe.creature_file(id, known).unwrap_or_default()).write()
+    }
+
+    /// The file of somebody who is in no world.
+    fn somebody_away(&self, stored: &Stored, known: Base<'_>) -> Vec<u8> {
+        let mut world = World::new(0);
+        world.objects.put_back(Object::clone(&stored.creature));
+        stored.items.iter().for_each(|item| world.objects.put_back(item.clone()));
+        self.somebody(&world, &Numbers::new(ObjectId::INVALID, 0, None), stored.creature.id(), known)
+    }
+
+    /// The archive of a module that is open in `world`. Of one from the source its structs and numbers are known.
     fn module(
         &self,
         name: ResRef,

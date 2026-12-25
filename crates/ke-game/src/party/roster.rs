@@ -63,6 +63,13 @@ impl Stored {
         Some(Self { creature: Box::new(creature.clone()), items })
     }
 
+    /// Takes a creature out of the world to keep it.
+    pub(crate) fn take(world: &mut World, id: ObjectId) -> Option<Self> {
+        let stored = Self::of(&world.objects, id);
+        take_out(world, id);
+        stored
+    }
+
     /// Makes the creature again. It and its items are new objects, which nothing from before knows (K1 0x005026d0).
     pub(super) fn make(&self, world: &mut World) -> ObjectId {
         let mut creature = Object::clone(&self.creature);

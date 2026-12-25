@@ -338,8 +338,7 @@ layouts! {
         "VarTable" List, "SWVarTable" Struct, "EventQueue" List, "Mod_PlayerList" List,
     }
 
-    /// What belongs to the whole party (K1 0x005648c0 and 0x00563d90, K2 0x005fb1a0 and 0x005f7b80). K2 has its strange places
-    /// for some things: see `PARTY_LAST_CARD` and `PARTY_LAST_FACTOR`.
+    /// What belongs to the whole party (K1 0x005648c0 and 0x00563d90, K2 0x005fb1a0 and 0x005f7b80).
     PARTY {
         k2 "PT_PCNAME" Text, "PT_GOLD" Dword, k2 "PT_ITEM_COMPONENT" Dword, k2 "PT_ITEM_CHEMICAL" Dword,
         k2 "PT_SWOOP1" Dword, k2 "PT_SWOOP2" Dword, k2 "PT_SWOOP3" Dword, "PT_XP_POOL" Int, "PT_PLAYEDSECONDS" Dword,

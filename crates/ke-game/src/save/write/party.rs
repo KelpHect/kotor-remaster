@@ -2,6 +2,7 @@
 
 use ke_formats::gff::{Struct, Value};
 use ke_formats::{Game, ResRef};
+use ke_frame::{NoticeView, PazaakCard};
 use ke_math::Vec3;
 
 use super::draft::{Base, Draft, list_of};
@@ -10,7 +11,12 @@ use super::modules::ROOT;
 use crate::content::Content;
 use crate::faction::Factions;
 use crate::globals::Global;
+use crate::journal::Quest;
+use crate::minigame::pazaak::card::SIDE_CARDS;
+use crate::party::Companion;
+use crate::party::galaxy::Planet;
 use crate::save::Header;
+use crate::save::party::QUEST_ORDERS;
 use crate::world::World;
 
 /// PARTYTABLE (K1 0x005648c0, K2 0x005fb1a0).
@@ -35,42 +41,97 @@ pub(super) fn party_table(world: &World, content: &Content, known: Base<'_>) -> 
         let factors = &supplies.price_factors;
         factors.iter().find(|(base, _)| usize::from(base.0) == row).map_or(1.0, |(_, factor)| *factor)
     };
-    let mut factors = list_of(0, "PT_COST_MULT_VALUE", 0..rows, |row| Value::F32(factor(row)));
-    // The last struct of K2 has more in it.
-    if let (Some(Value::List(known)), Some(last)) = (draft.get("PT_COST_MULT_LIST"), factors.last_mut()) {
-        let more = known.last().into_iter().flat_map(|known| known.fields.iter().skip(1));
-        last.fields.extend(more.cloned());
-    }
-    draft.list("PT_COST_MULT_LIST", factors);
+    let factors = list_of(0, "PT_COST_MULT_VALUE", 0..rows, |row| Value::F32(factor(row)));
+    list_with_more(&mut draft, "PT_COST_MULT_LIST", factors);
 
-    // Without a save of the original behind it, the campaign has nothing in these yet.
-    let companions = if game == Game::K1 { 9 } else { 12 };
-    fill(&mut draft, "PT_AVAIL_NPCS", companions, &[("PT_NPC_AVAIL", Value::U8(0)), ("PT_NPC_SELECT", Value::U8(1))]);
-    fill(&mut draft, "PT_PAZSIDELIST", 10, &[("PT_PAZSIDECARD", Value::I32(-1))]);
-    if game == Game::K2 {
-        fill(&mut draft, "PT_AVAIL_PUPS", 3, &[("PT_PUP_AVAIL", Value::U8(0)), ("PT_PUP_SELECT", Value::U8(1))]);
-        fill(&mut draft, "PT_INFLUENCE", companions, &[("PT_NPC_INFLUENCE", Value::I32(-1))]);
+    let side_deck = world.minigame.pazaak.side_deck;
+    let number = |card| SIDE_CARDS.iter().position(|other| *other == card);
+    let place = |card: Option<PazaakCard>| Value::I32(card.and_then(number).map_or(-1, |number| number as i32));
+    list_with_more(&mut draft, "PT_PAZSIDELIST", list_of(0, "PT_PAZSIDECARD", side_deck, place));
+
+    let party = &world.party;
+    draft.int("PT_XP_POOL", party.experience);
+    draft.int("PT_CONTROLLED_NPC", party.played.map_or(-1, i32::from));
+    draft.int("PT_SOLOMODE", party.solo);
+    draft.int("PT_AISTATE", party.style);
+    draft.int("PT_NUM_MEMBERS", party.joined().len() as i32);
+    let member = |number: &u8| {
+        let leads = party.companion_of(party.leader()) == Some(*number);
+        entry([("PT_MEMBER_ID", Value::I32((*number).into())), ("PT_IS_LEADER", Value::U8(leads.into()))])
+    };
+    draft.list("PT_MEMBERS", party.joined().iter().map(member).collect());
+    let companions = &party.companions[..if game == Game::K1 { 9 } else { 12 }];
+    let companion = |companion: &Companion| {
+        let available = Value::U8(companion.available.into());
+        entry([("PT_NPC_AVAIL", available), ("PT_NPC_SELECT", Value::U8(companion.selectable))])
+    };
+    draft.list("PT_AVAIL_NPCS", companions.iter().map(companion).collect());
+    let influence = |companion: &Companion| Value::I32(companion.influence);
+    draft.list("PT_INFLUENCE", list_of(0, "PT_NPC_INFLUENCE", companions, influence));
+    if game == Game::K2 && draft.get("PT_AVAIL_PUPS").is_none() {
+        // Without a save of the original behind it, the campaign has nothing in this yet.
+        let puppet = entry([("PT_PUP_AVAIL", Value::U8(0)), ("PT_PUP_SELECT", Value::U8(1))]);
+        draft.list("PT_AVAIL_PUPS", vec![puppet; 3]);
     }
+
+    let bits = |is_it: fn(&Planet) -> bool| {
+        let planets = party.galaxy.planets.iter().enumerate();
+        planets.filter(|(_, planet)| is_it(planet)).fold(0, |bits, (number, _)| bits | 1 << number)
+    };
+    let planets: u32 = bits(|planet| planet.is_known) | bits(|planet| planet.is_open) << 16;
+    let map = [
+        ("GlxyMapNumPnts", Value::U32(party.galaxy.planets.len() as u32)),
+        ("GlxyMapPlntMsk", Value::U32(planets)),
+        ("GlxyMapSelPnt", Value::I32(party.galaxy.chosen.map_or(-1, i32::from))),
+    ];
+    draft.structure("GlxyMap", entry(map));
+
+    // The kind is the same for everything that K1 and K2 tell this way (K1 0x0062b5c0).
+    let notice = |notice: NoticeView| {
+        let text = content.code_page().encode(&notice.text).unwrap_or_default();
+        entry([
+            ("PT_FB_MSG_MSG", Value::String(text)),
+            ("PT_FB_MSG_TYPE", Value::U32(0x80)),
+            ("PT_FB_MSG_COLOR", Value::U8(notice.is_warning.into())),
+        ])
+    };
+    draft.list("PT_FB_MSG_LIST", world.messages.view().into_iter().map(notice).collect());
+    let mut quests: Vec<_> = world.journal.quests().collect();
+    quests.sort_by_key(|quest| quest.number);
+    let quest = |quest: &Quest| {
+        let [day, time] = world.clock.day_and_time(quest.since);
+        entry([
+            ("JNL_PlotID", Value::String(quest.tag.as_bytes().to_vec())),
+            ("JNL_State", Value::I32(quest.state)),
+            ("JNL_Date", Value::U32(day)),
+            ("JNL_Time", Value::U32(time)),
+        ])
+    };
+    if !quests.is_empty() || draft.get("JNL_Entries").is_some() {
+        let order = QUEST_ORDERS.iter().position(|order| *order == world.journal.open.order);
+        draft.int("JNL_SortOrder", order.unwrap_or_default() as i32);
+        draft.list("JNL_Entries", quests.into_iter().map(quest).collect());
+    }
+
     if !matches!(draft.get("PT_TUT_WND_SHOWN"), Some(Value::Binary(_))) {
         draft.bytes("PT_TUT_WND_SHOWN", vec![0; if game == Game::K1 { 6 } else { 33 }]);
-    }
-    if !matches!(draft.get("GlxyMap"), Some(Value::Struct(_))) {
-        let mut map = Struct::new(0);
-        map.set("GlxyMapNumPnts", Value::U32(16));
-        map.set("GlxyMapPlntMsk", Value::U32(0));
-        map.set("GlxyMapSelPnt", Value::I32(-1));
-        draft.structure("GlxyMap", map);
     }
     draft.finish(ROOT)
 }
 
-/// Gives a list that has to have a certain length its entries, unless the save had them.
-fn fill(draft: &mut Draft<'_>, label: &str, length: usize, fields: &[(&str, Value)]) {
-    if !matches!(draft.get(label), Some(Value::List(list)) if !list.is_empty()) {
-        let mut entry = Struct::new(0);
-        fields.iter().for_each(|(label, value)| entry.set(label, value.clone()));
-        draft.list(label, vec![entry; length]);
+/// Fills in a list whose last struct has more in K2: the writer forgot that it was still in there (K2 0x005fb1a0).
+fn list_with_more(draft: &mut Draft<'_>, label: &str, mut list: Vec<Struct>) {
+    if let (Some(Value::List(known)), Some(last)) = (draft.get(label), list.last_mut()) {
+        last.fields.extend(known.last().into_iter().flat_map(|known| known.fields.iter().skip(1)).cloned());
     }
+    draft.list(label, list);
+}
+
+/// An entry of one of the lists.
+fn entry<const N: usize>(fields: [(&str, Value); N]) -> Struct {
+    let mut entry = Struct::new(0);
+    fields.into_iter().for_each(|(label, value)| entry.set(label, value));
+    entry
 }
 
 /// GLOBALVARS (K1 0x005299b0, K2 0x00655010). The original finds the variables by their names, so the order doesn't matter;

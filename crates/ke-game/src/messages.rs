@@ -48,6 +48,12 @@ impl Messages {
         self.lines.iter().map(notice).collect()
     }
 
+    /// The list of a saved campaign.
+    pub(crate) fn from_save(notices: impl IntoIterator<Item = NoticeView>) -> Self {
+        let lines = notices.into_iter().map(|NoticeView { text, is_warning }| Line { text, is_warning }).collect();
+        Self { lines, remarks: Vec::new() }
+    }
+
     /// What is to be read instead of the name of an object, if there is something.
     pub fn remark(&self, object: ObjectId) -> Option<&str> {
         self.remarks.iter().find(|remark| remark.object == object).map(|remark| remark.text.as_str())

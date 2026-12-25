@@ -3,12 +3,12 @@
 //! Ours is the whole world with a [`Header`] for the list, in a file that [`Saves`] keeps. What it goes on with is exactly
 //! what was there.
 //!
-//! A save of the original is a folder. Its largest file is an archive with the companions, the inventory, what the factions think, and an
-//! archive for every module where the party has been. Those are read all at once, so that a world from a save is like any
-//! other: it knows the modules that the party has left, and they need nothing of the save any more.
+//! A save of the original is a folder. Its largest file is an archive with the companions, the inventory, what the factions
+//! think, and an archive for every module where the party has been. Those are read all at once, so that a world from a save
+//! is like any other: it knows the modules that the party has left, and they need nothing of the save any more.
 //!
-//! [`Export`] writes a world as such a save again. `action.rs`, `state.rs` and `numbers.rs` have both directions side by side,
-//! `modules.rs` and `original.rs` read, `write/` writes.
+//! [`Export`] writes a world as such a save again. `action.rs`, `state.rs` and `numbers.rs` have both directions side by side.
+//! `modules.rs`, `party.rs` and `original.rs` read, and `write/` writes.
 //!
 //! What a save can't say is as in the original after loading: a creature starts its rhythm anew, nobody remembers the last
 //! events, and the module runs its scripts for the party's arrival once more (K1 0x004b5c50).
@@ -19,6 +19,7 @@ mod header;
 mod modules;
 mod numbers;
 mod original;
+mod party;
 mod state;
 mod write;
 
@@ -28,6 +29,7 @@ use std::path::PathBuf;
 
 use ke_formats::gff::{Gff, Struct};
 use ke_formats::{FormatError, ReadError};
+use ke_math::Vec3;
 use ke_reflect::binary::DocumentError;
 
 use crate::module::OpenError;
@@ -89,4 +91,8 @@ impl From<OpenError> for LoadError {
 fn parse(path: PathBuf, file: &[u8]) -> Result<Struct, ReadError> {
     let damaged = |cause: FormatError| ReadError::Format { path, cause };
     Gff::read(file).map(|file| file.root).map_err(damaged)
+}
+
+fn vector(from: &Struct, labels: [&str; 3]) -> Vec3 {
+    Vec3::from(labels.map(|label| from.f32(label).unwrap_or_default()))
 }

@@ -177,6 +177,7 @@ fn give_creature_state(object: &mut Object, from: &Struct, numbers: &Numbers, mo
     if let Some((_, most_force)) = most {
         creature.force_points = points(from, ["ForcePoints", "CurrentForce"], most_force);
     }
+    creature.membership.brought_experience = from.i32("JoiningXP").unwrap_or_default() as u32;
     creature.routine.spawned = flag("CreatnScrptFird", false);
     for noticed in from.list("PerceptionList") {
         let (Some(number), Some(how)) = (noticed.u32("ObjectId"), noticed.u8("PerceptionData")) else { continue };

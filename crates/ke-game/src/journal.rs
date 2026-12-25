@@ -105,37 +105,9 @@ fn words<'a>(content: &'a Content, tag: &[u8]) -> Option<&'a ke_formats::Quest> 
 ///
 /// When the game has no entry with this number, the player goes on reading the one before, and gets its experience again.
 fn set(world: &mut World, content: &Content, tag: &Text, state: i32) -> i32 {
-    let now = world.clock.now();
     let journal = &mut world.journal;
-    if !journal.quests().any(|quest| quest.is(tag.as_bytes())) {
-        journal.begun += 1;
-        let tag = Text::new(&tag.as_bytes().to_ascii_lowercase());
-        let quest = Quest { tag, state, entry: None, since: now, is_new: true, number: journal.begun };
-        let page = if words(content, quest.tag.as_bytes()).is_some() {
-            &mut journal.open.quests
-        } else {
-            &mut journal.nameless
-        };
-        page.push(quest);
-    }
-    let words = words(content, tag.as_bytes());
-    let Some(quest) = journal.quests_mut().find(|quest| quest.is(tag.as_bytes())) else { return 0 };
-    (quest.state, quest.since, quest.is_new) = (state, now, true);
-    let Some(words) = words else { return 0 };
-    if let Some(entry) = words.states.iter().find(|entry| entry.id == state as u32) {
-        quest.entry = Some(entry.id);
-    }
-    let entry = quest.read(words);
+    let Some((words, entry)) = journal.write_down(content, tag, state, world.clock.now()) else { return 0 };
     let is_over = entry.is_some_and(|entry| entry.is_end);
-    let experience = entry.map_or(0, |entry| reward(content, words.plot, entry.experience_share));
-
-    let is_filed = |page: &Page| page.quests.iter().any(|quest| quest.is(tag.as_bytes()));
-    if !is_filed(if is_over { &journal.ended } else { &journal.open })
-        && let Some(quest) = journal.take(tag.as_bytes())
-    {
-        let page = if is_over { &mut journal.ended } else { &mut journal.open };
-        page.quests.push(quest);
-    }
     // The next time that the player opens the journal, it begins with what is new (K1 0x00645e00).
     for page in [&mut journal.open, &mut journal.ended] {
         page.order = QuestOrder::Received;
@@ -143,7 +115,63 @@ fn set(world: &mut World, content: &Content, tag: &Text, state: i32) -> i32 {
     }
     summary::note_after_step(world, News::Journal);
     summary::note_after_step(world, if is_over { News::QuestDone } else { News::QuestChanged });
-    experience
+    entry.map_or(0, |entry| reward(content, words.plot, entry.experience_share))
+}
+
+impl Journal {
+    /// Notes how far a quest is and since when, on the page where it belongs. Gives back what the game says about the quest
+    /// and about where it is, unless it has no words for it.
+    fn write_down<'a>(
+        &mut self,
+        content: &'a Content,
+        tag: &Text,
+        state: i32,
+        since: Time,
+    ) -> Option<(&'a ke_formats::Quest, Option<&'a ke_formats::QuestState>)> {
+        let words = words(content, tag.as_bytes());
+        if !self.quests().any(|quest| quest.is(tag.as_bytes())) {
+            self.begun += 1;
+            let tag = Text::new(&tag.as_bytes().to_ascii_lowercase());
+            let quest = Quest { tag, state, entry: None, since, is_new: true, number: self.begun };
+            let list = if words.is_some() { &mut self.open.quests } else { &mut self.nameless };
+            list.push(quest);
+        }
+        let quest = self.quests_mut().find(|quest| quest.is(tag.as_bytes()))?;
+        (quest.state, quest.since, quest.is_new) = (state, since, true);
+        let words = words?;
+        if let Some(entry) = words.states.iter().find(|entry| entry.id == state as u32) {
+            quest.entry = Some(entry.id);
+        }
+        let entry = quest.read(words);
+        let is_over = entry.is_some_and(|entry| entry.is_end);
+        let is_filed = |page: &Page| page.quests.iter().any(|quest| quest.is(tag.as_bytes()));
+        if !is_filed(if is_over { &self.ended } else { &self.open })
+            && let Some(quest) = self.take(tag.as_bytes())
+        {
+            let page = if is_over { &mut self.ended } else { &mut self.open };
+            page.quests.push(quest);
+        }
+        Some((words, entry))
+    }
+
+    /// The journal of a saved campaign: the tags of its quests in the order in which they began, how far each is, and since
+    /// when. The player has read all of it (K1 0x00563430).
+    pub(crate) fn from_save<'a>(
+        content: &Content,
+        order: QuestOrder,
+        quests: impl IntoIterator<Item = (&'a Text, i32, Time)>,
+    ) -> Self {
+        let mut journal = Self::default();
+        for (tag, state, since) in quests {
+            journal.write_down(content, tag, state, since);
+        }
+        journal.quests_mut().for_each(|quest| quest.is_new = false);
+        for page in [&mut journal.open, &mut journal.ended] {
+            page.order = order;
+            page.sort(content);
+        }
+        journal
+    }
 }
 
 /// The part of a plot's experience that an entry brings, rounded to the nearest.

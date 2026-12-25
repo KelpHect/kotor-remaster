@@ -113,6 +113,11 @@ impl Party {
         &self.joined
     }
 
+    /// Says who travels along, for a party that comes out of a save of the original.
+    pub(crate) fn set_joined(&mut self, joined: Vec<u8>) {
+        self.joined = joined;
+    }
+
     /// Which companion a creature is.
     pub fn companion_of(&self, id: ObjectId) -> Option<u8> {
         let number = self.companions.iter().position(|companion| id.is_valid() && companion.object == id)?;
