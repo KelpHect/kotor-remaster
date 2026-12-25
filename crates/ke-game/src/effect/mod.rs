@@ -43,7 +43,7 @@ pub use state::{Condition, Faculties};
 pub(crate) use harm::{end_at_death, plain_damage, wear};
 pub(crate) use numbers::{ALL_DAMAGE, ALL_RACES};
 pub(crate) use points::absorb;
-pub(crate) use sight::{fade, icons, mark, show_at};
+pub(crate) use sight::{fade, flash, icons, keep_showing, mark, stop_showing};
 pub(crate) use state::{come_out, is_debilitated, is_poisoned, run_state_script};
 
 use crate::combat;

@@ -1,6 +1,7 @@
 use ke_formats::ResRef;
 use ke_frame::{
-    EffectLook, Footstep, Maker, ObjectId, Place, Role, Sound, SoundChange, SoundEvent, SoundGroup, SoundId,
+    EffectLook, EffectTarget, Footstep, Maker, ObjectId, Place, Role, Sound, SoundChange, SoundEvent, SoundGroup,
+    SoundId,
 };
 use ke_math::Vec3;
 use ke_rules::Slot;
@@ -105,7 +106,7 @@ fn stir_up(ctx: &mut Ctx<'_>, id: ObjectId, is_wet: bool) {
     };
     if let Some(model) = ResRef::new(name) {
         let place = Place { position: place, turn: turn_to_face(facing) };
-        effect::show_at(ctx.world, EffectLook::Model(model), place);
+        effect::flash(ctx.world, EffectLook::Model(model), EffectTarget::Place(place));
     }
 }
 

@@ -96,20 +96,26 @@ impl World {
     }
 }
 
-/// Shows something once at a place that belongs to no effect of the rules.
-pub(crate) fn show_at(world: &mut World, look: EffectLook, place: Place) {
-    world.show(
-        VisualEffect {
-            id: 0,
-            look,
-            on: EffectTarget::Place(place),
-            source: None,
-            source_node: 0,
-            since: 0,
-            lasts: false,
-        },
-        0,
-    );
+/// Something to be seen that belongs to no effect of the rules.
+fn loose(look: EffectLook, on: EffectTarget, lasts: bool) -> VisualEffect {
+    VisualEffect { id: 0, look, on, source: None, source_node: 0, since: 0, lasts }
+}
+
+/// Shows something once that belongs to no effect of the rules.
+pub(crate) fn flash(world: &mut World, look: EffectLook, on: EffectTarget) {
+    world.show(loose(look, on, false), 0);
+}
+
+/// Shows something that belongs to no effect of the rules, until [`stop_showing`].
+pub(crate) fn keep_showing(world: &mut World, look: EffectLook, on: EffectTarget) {
+    stop_showing(world, &look, on);
+    world.show(loose(look, on, true), 0);
+}
+
+/// Takes away what [`keep_showing`] shows.
+pub(crate) fn stop_showing(world: &mut World, look: &EffectLook, on: EffectTarget) {
+    let is_it = |Sight { picture, effect }: &Sight| *effect == 0 && picture.look == *look && picture.on == on;
+    world.effects.sights.retain(|sight| !is_it(sight));
 }
 
 impl super::Field {
@@ -137,7 +143,7 @@ pub(crate) fn fade(world: &mut World) {
     let (step, objects) = (world.clock.step(), &world.objects);
     world.effects.sights.retain(|Sight { picture, .. }| {
         let is_there = match picture.on {
-            EffectTarget::Object(object) => objects.contains(object),
+            EffectTarget::Object(object) | EffectTarget::Node(object, _) => objects.contains(object),
             EffectTarget::Place(_) => true,
         };
         is_there && (picture.lasts || step - picture.since < Clock::STEPS_PER_SECOND)

@@ -19,6 +19,8 @@ pub struct Manner {
     pub(super) is_ready: bool,
     /// Whether it sneaks and hides from others.
     pub sneaks: bool,
+    /// Whether its picture hides.
+    pub(super) is_veiled: bool,
     /// What it holds.
     pub(crate) hands: Hands,
     /// Where its picture is and which way it looks.

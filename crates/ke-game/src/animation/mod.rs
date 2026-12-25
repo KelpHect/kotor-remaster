@@ -28,11 +28,12 @@ mod plays;
 pub(crate) mod scenery;
 mod state;
 mod things;
+mod veil;
 
 use std::f32::consts::FRAC_PI_2;
 
 use ke_formats::Game;
-use ke_frame::{EffectLook, ObjectId, Place};
+use ke_frame::{EffectLook, EffectTarget, ObjectId};
 use ke_math::real::{asin, atan2};
 use ke_math::{Quat, Vec2, Vec3};
 
@@ -185,7 +186,8 @@ pub fn millis_to(content: &Content, object: &Object, animation: Animation, event
 pub(crate) fn begin_anew(object: &mut Object) {
     object.animation.begin_anew();
     if let Some(creature) = object.creature_mut() {
-        (creature.manner.hands, creature.manner.stand) = Default::default();
+        let manner = &mut creature.manner;
+        (manner.hands, manner.stand, manner.is_veiled) = Default::default();
     }
 }
 
@@ -253,7 +255,7 @@ pub(crate) fn advance(ctx: &mut Ctx<'_>) {
         let is_down = is_down(ctx.world, id);
         hold(ctx, id, is_down, now);
         let (opponent, facing) = (opponent(ctx.world, id), movement::facing(ctx.world, id));
-        let World { objects, random, party, .. } = &mut *ctx.world;
+        let World { objects, party, .. } = &mut *ctx.world;
         let Some(object) = objects.get_mut(id) else { continue };
         if !is_down {
             // The player's hand turns the leader, so its picture isn't behind.
@@ -262,6 +264,9 @@ pub(crate) fn advance(ctx: &mut Ctx<'_>) {
             turn(object, facing, opponent, is_steered, now, ctx.content);
         }
         lean(object, is_down, ctx.content);
+        veil::follow(ctx, id, now);
+        let World { objects, random, .. } = &mut *ctx.world;
+        let Some(object) = objects.get_mut(id) else { continue };
         let dies = go_on(object, is_down, now, ctx.content, &mut random.motions);
         if dies {
             dissolve(ctx, id);
@@ -285,7 +290,7 @@ pub(crate) fn advance(ctx: &mut Ctx<'_>) {
 fn may_change(object: &Object, facing: Vec3, now: Moment) -> bool {
     let state = &object.animation;
     let Some(creature) = object.creature() else {
-        return things::shown(object).is_some_and(|shown| shown != state.wanted() || state.is_busy(now));
+        return shown(object).is_some_and(|shown| shown != state.wanted() || state.is_busy(now));
     };
     let manner = &creature.manner;
     let stands = matches!(state.now(), Animation::PAUSE | Animation::PAUSE_INJURED);
@@ -293,6 +298,7 @@ fn may_change(object: &Object, facing: Vec3, now: Moment) -> bool {
         || manner.stand.is_behind(object.position(), facing)
         || manner.is_due(state, now.time)
         || manner.hands.may_change(creature)
+        || veil::is_outdated(object)
         || creature.combat.faces.is_valid()
         || object.hit_points < 1
         || stands && has_few_points(object) != (state.now() == Animation::PAUSE_INJURED)
@@ -381,10 +387,9 @@ fn lean(object: &mut Object, is_down: bool, content: &Content) {
 fn dissolve(ctx: &mut Ctx<'_>, id: ObjectId) {
     let Some(object) = ctx.world.objects.get(id) else { return };
     let look = object.creature().and_then(|creature| ctx.content.looks().creature(creature.appearance));
-    let Some(row) = look.and_then(|look| look.death) else { return };
-    // Where the model has no node for it, the original takes the place a metre above the feet.
-    let place = Place { position: object.position() + Vec3::Z, ..Place::default() };
-    effect::show_at(ctx.world, EffectLook::Row(row), place);
+    if let Some((row, node)) = look.and_then(|look| look.death) {
+        effect::flash(ctx.world, EffectLook::Row(row), EffectTarget::Node(id, node));
+    }
 }
 
 /// Lets an object go on with what it does, and says whether it begins to die.

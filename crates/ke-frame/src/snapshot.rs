@@ -303,6 +303,8 @@ pub enum EffectLook {
     Row(u16),
     /// An effect model by its name.
     Model(ResRef),
+    /// One of the original's programs for the picture that have no row.
+    Program(u16),
 }
 
 /// Where a visual effect runs.
@@ -310,6 +312,9 @@ pub enum EffectLook {
 pub enum EffectTarget {
     /// On an object, wherever it goes.
     Object(ObjectId),
+    /// At the place where a node of an object is when the effect begins. Where its model has no such node, that is a metre
+    /// above its feet.
+    Node(ObjectId, ResRef),
     /// At a place.
     Place(Place),
 }

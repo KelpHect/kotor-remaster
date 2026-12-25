@@ -21,7 +21,7 @@ use ke_script::Action;
 
 /// The clips that the tests need: row, name, and s(tationary), p(ause), w(alking), r(unning), l(ooping), o(nce), t(op),
 /// h(ides items), d(ialogue).
-const ROWS: [(usize, &str, &str); 46] = [
+const ROWS: [(usize, &str, &str); 47] = [
     (0, "walk", "w"),
     (1, "walkinj", "w"),
     (2, "run", "r"),
@@ -39,6 +39,7 @@ const ROWS: [(usize, &str, &str); 46] = [
     (24, "meditate", "sl"),
     (25, "tlknorm", "sl"),
     (31, "greeting", "so"),
+    (38, "equip", "so"),
     (47, "unlockdr", "soh"),
     (75, "whirlwind", "sl"),
     (76, "sleep", "sl"),
@@ -132,6 +133,7 @@ fn world(game: Game) -> Play {
         ("tlknorm", 4.0),
         ("listen", 4.0),
         ("greeting", 2.0),
+        ("equip", 1.0),
         ("hturnl", 1.0),
         ("hturnr", 1.0),
         ("pausesh", 1.0),
@@ -718,14 +720,10 @@ fn bodies_lie_along_a_slope_and_some_creatures_stand_so() {
     }
 }
 
-/// What is seen of effects at places after the last step.
-fn effects(play: &Play) -> Vec<(EffectLook, Vec3)> {
+/// What is seen of effects after the last step, and where.
+fn effects(play: &Play) -> Vec<(EffectLook, EffectTarget)> {
     let picture = snapshot(&play.world, &play.content);
-    let effects = picture.effects.into_iter().filter_map(|effect| match effect.on {
-        EffectTarget::Place(place) => Some((effect.look, place.position)),
-        EffectTarget::Object(_) => None,
-    });
-    effects.collect()
+    picture.effects.into_iter().map(|effect| (effect.look, effect.on)).collect()
 }
 
 #[test]
@@ -740,7 +738,7 @@ fn a_droid_goes_up_in_smoke_when_it_dies_and_not_when_it_lay_there() {
     assert_eq!(effects(&play), []);
     animation::set_ambient(&mut play.world, &play.content, other, Ambient::Dead);
     play.step();
-    assert_eq!(effects(&play), [(EffectLook::Row(4034), Vec3::new(3.0, 0.0, 1.0))]);
+    assert_eq!(effects(&play), [(EffectLook::Row(4034), EffectTarget::Node(other, resref("impact")))]);
     play.steps(60);
     assert_eq!(effects(&play), [], "once");
 }
@@ -760,9 +758,10 @@ fn feet_stir_up_dirt_and_water() {
             walk(&mut play.world, man, place);
             play.step();
         }
-        let (look, place) = effects(&play).remove(0);
-        let way = place - play.object(man).position();
+        let (look, target) = effects(&play).remove(0);
         assert_eq!(look, EffectLook::Model(resref(model)));
+        let EffectTarget::Place(place) = target else { panic!("{target:?} is no place") };
+        let way = place.position - play.object(man).position();
         assert!((way.x - ahead).abs() < 1e-4 && (way.z - height).abs() < 1e-4 && way.y.abs() < 0.2, "{way:?}");
     }
 }
@@ -775,4 +774,28 @@ fn the_free_camera_follows_the_leader() {
     let player = play.player(1.0);
     assert_eq!(picture(&play).follow, Some(Follow { object: player, height: 0.1 }));
     assert_eq!(picture(&play).instances[0].camera_space, 0.5);
+}
+
+/// K1 0x00613930, 0x006655e0, K2 0x0076d9e0.
+#[test]
+fn the_picture_bends_behind_somebody_who_hides() {
+    for (game, clips) in [(Game::K1, vec!["pause1", "equip"]), (Game::K2, vec!["pause1"])] {
+        let mut play = world(game);
+        let player = play.player(1.0);
+        play.steps(2);
+        let mut hide = |hides| {
+            play.object(player).creature_mut().expect("a creature").manner.sneaks = hides;
+            play.step();
+            let is_heard =
+                |sound: &SoundEvent| matches!(sound, SoundEvent::Play(sound) if sound.name == resref("sdr_invisible"));
+            assert!(play.output.sounds.iter().any(is_heard));
+            assert_eq!(play.clips(player), clips);
+            let seen = effects(&play);
+            play.steps(100);
+            (seen, effects(&play))
+        };
+        let on = |number| (EffectLook::Program(number), EffectTarget::Object(player));
+        assert_eq!(hide(true), (vec![on(8000)], vec![on(8000)]));
+        assert_eq!(hide(false), (vec![on(8001)], vec![]));
+    }
 }
