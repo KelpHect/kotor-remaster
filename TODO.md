@@ -15,7 +15,7 @@ To start: [crates/README.md](crates/README.md) has the commands and the rules fo
 - [x] F1, device layer (`crates/ke-gpu`, `crates/ke-platform`): proven on the software adapter and on the RX 9070 XT (steady 180 Hz at 2560x1440, about 10 ms from input to display). A lost device or a panic ends in a message and a report with the driver's reason, the last work of the card and the log.
   - to look at once: variable refresh rate seems to be off in this monitor or driver; with it on, `--full-screen --cap 100 --frames 500` must log a refresh every 10 ms
   - a dump file of Direct3D appears only after a real GPU timeout; none has happened yet
-- [ ] F2: job system, render graph with resource aliasing and enhanced barriers, command lists recorded on many threads, async compute.
+- [ ] F2: job system, render graph with resource aliasing and enhanced barriers, command lists recorded on many threads, async compute: done and tested on the software adapter. Left: pictures without a window and timings as commands of `ke`; the graph's cost and the gain from async compute on the card.
   - `ke-reflect`: one description of every type, used by saves, replays, console, inspector, editor and file checks
   - `ke`, the command line and MCP server that let an agent drive the engine: describe, pictures without a window, picture comparison, timings, change and undo. Every later feature adds its commands
   - profiler with CPU and GPU time per pass, and debug views of every buffer the graph holds
@@ -63,7 +63,7 @@ To start: [crates/README.md](crates/README.md) has the commands and the rules fo
 
 - [x] G1: file formats and resource search order of both games. Every reader is also fed damaged and cut-off files, so that a broken mod can't crash the game. All 146,000 resources of both installs read; archives, 2DA and GFF files and the original's K1 saves are written back byte for byte. Not tried: an install in another language than English, and saves of K2.
 - [x] G2: script virtual machine and action tables, separate from the game world. Every script of both games runs as on the C++ engine.
-- [ ] G3: rules, character sheets, items (`crates/ke-rules`). Written for both games and compared with every creature and item template; being finished.
+- [x] G3: rules, character sheets, items (`crates/ke-rules`), for both games, checked on all 3,700 creature templates. Open: K2's Force Body (powers paid with hit points) and its bonus to computer use.
 - [ ] G4: areas, objects, pathfinding, actions, dialogue, combat, party, saves. All state in one `World`, objects by id.
   - developer console: go to any area, set a quest state, give an item, change the party
   - object inspector: click anything to see its state, action queue, effects and variables
@@ -79,7 +79,7 @@ Most fail at the same step on the build from before the December clean-up; the t
 - [ ] Walking stops 1 to 4 m short of the goal with nothing in the way. Probably one fault behind all of these: `kotor_family_pathfinding` (the long walk through `end_m01aa` covers 94 of 217 m), `kotor_walk_tatooine_anchorhead` (`tat_m17aa`), `kotor_walk_kashyyyk_a` and `_d` (`kas_m22ab`, `kas_m25aa`), `kotor_walk_korriban_a`, `_b` and `_c` (`korr_m33aa`, `korr_m35aa`, `korr_m39aa` at the Star Map door), `kotor_walk_unk_a` (`ebo_m41aa` at `newtransition001`).
 - [ ] `kotor_walk_kashyyyk_b` and `_c` expect a fight right after loading in `kas_m22ab` and `kas_m24aa`, but find no enemy.
 - [ ] `kotor_walk_taris_5` and `kotor_walk_taris_hangar`: the party is wiped out in Kandon's fight and in the hangar fight.
-- [ ] `kotor_chargen_gui`: a new Jedi's maximum Force points differ from the test's rule (class die plus Wisdom and Charisma modifiers) for all three classes. Read which one the original does.
+- [ ] `kotor_chargen_gui`: a new Jedi has 40 Force points more than the test's rule says, from the feat Force Sensitive (K1 0x004fd490). The engine is right, the test is wrong.
 - [ ] `kotor_p6_content`: `manm28aa`, `tar_m09aa` and `unk_m44aa` load one or two more meshes and textures than the recorded counts. Find out which are extra, then fix the load or the record.
 - [ ] `kotor_quest_trace` and `kotor_conversation_flow` don't finish within 15 to 20 minutes on a busy PC. The quest trace has no failing check in what it reached (22 of 117 modules). Split both into parts that run side by side.
 - [ ] `kotor_retail_differential`: every recording of the original matches except the four of the Endar Spire opening. No script action is missing there; the engine makes 44 dialogue choices where the record from November says 54. Find out which is right. Not compared with the older build.
@@ -93,9 +93,9 @@ Most fail at the same step on the build from before the December clean-up; the t
 - [ ] Carry the same party through the Sith base, estate, hangar, turret battle and Jedi training. Check map access and the first departure from Dantooine.
 - [ ] Complete Kashyyyk, Manaan, Tatooine and Korriban. Check Star Map counts, alternative orders and the Leviathan interruption. Verify the rescue party, inventory and travel state after escape.
 - [ ] Reach the Unknown World and the Star Forge from that run. Verify both endings, credits and return to menu. Record rendered checks alongside script results.
-- [ ] Check `actionBarkString` (`engine/src/game/ScriptActions.cpp`): it reads argument 0 as the string reference, but `k_plev_corpse1` passes an object there and the reference second.
+- [x] `k_plev_corpse1` passes an object where the text's number belongs: the original shows no bark there, and neither does the engine now.
 - [ ] Compare Force powers with the original by eye and ear. Only the rules have been checked.
-- [ ] Settle when a creature counts as an enemy. `isEnemy` in `ScriptCombat.cpp` uses a standing of 10 or less, the script action `GetIsEnemy` uses below 50. Read both in the original.
+- [x] When a creature counts as an enemy: a standing of 10 or less, a friend from 90, in both games (K1 0x00537ce0). The C++ engine's 50 was wrong.
 - [ ] `SetLightsaberPowered` stores a state nothing draws.
 - [x] Mount order of module archives: settled from the executable (K1 0x004c4150), the notes and the Python tool are corrected. The C++ engine still differs: it searches the area RIM too late and beside a `.mod`, skips `global.rim`, and chooses between TGA and TPC differently. The Rust engine follows the original.
 
