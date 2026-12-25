@@ -67,9 +67,7 @@ impl Classic {
         )?;
         // The place of grass and shadows.
         self.surfaces.add(frame, "objects", &canvas, &draw(&mut scene.moving_pieces(view.camera.eye)), None)?;
-        effects.add_particles(frame, &canvas, scene.textures())?;
-        // The place of blades.
-        effects.add_flares(frame, &canvas, scene.textures())?;
+        effects.add(frame, &canvas, scene.textures())?;
         self.show.add(frame, color, output);
         Ok(())
     }

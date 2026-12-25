@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ke_anim::{Moment, Play, Pose, Skeleton};
-use ke_assets::{Assets, Hold, Priority, Shape, ShapePart, State, Texture};
+use ke_assets::{Assets, Hold, MeshKind, Model, Priority, Shape, ShapePart, State, Texture};
 use ke_formats::area::Are;
 use ke_formats::gff::Gff;
 use ke_formats::model::{EmitterFlags, NodeKind, Property};
@@ -12,8 +12,8 @@ use ke_graph::Frame;
 use ke_math::{Affine3, Vec3};
 
 use super::{
-    Flares, Gust, Obstacle, QuadList, Quads, Source, SourceInput, SourceShow, Surfaces, Surroundings, View, Wind,
-    draw_sources,
+    Blade, Flares, Gust, Obstacle, Placement, QuadList, Quads, Source, SourceInput, SourceShow, Surfaces, Surroundings,
+    View, Wind, draw_sources,
 };
 use crate::scene::{Canvas, Figure, FigureId, Scene, Textures};
 use crate::{RenderError, Shot};
@@ -32,8 +32,7 @@ pub(crate) struct Effects {
     step: Option<u64>,
     /// How far the moment of the frame is on the way from the step before to that one.
     share: f32,
-    particles: QuadList,
-    flares: QuadList,
+    list: QuadList,
     quads: Quads,
 }
 
@@ -43,6 +42,7 @@ struct Carrier {
     skeleton: Arc<Skeleton>,
     source: Option<Source>,
     lamps: Vec<Lamp>,
+    blades: Vec<Saber>,
     /// Keeps the textures of the particles and flares loaded.
     _textures: Vec<Hold<Texture>>,
     /// Its triangles, once something can bounce off them or be hidden by them.
@@ -62,6 +62,18 @@ struct Lamp {
     /// Where it was after the step before and the last one. Nothing before the first.
     places: Option<[Vec3; 2]>,
     color: Vec3,
+}
+
+/// The blade of a lightsaber.
+#[derive(Debug)]
+struct Saber {
+    model: Arc<Model>,
+    /// Its mesh, by its place in the model.
+    mesh: usize,
+    /// Where it was after the last three steps, from old to new.
+    places: [Option<Affine3>; 3],
+    /// Where it is at the moment of the frame.
+    now: Affine3,
 }
 
 /// What rays hit of a model.
@@ -89,8 +101,7 @@ impl Effects {
             carriers: BTreeMap::new(),
             step: None,
             share: 1.0,
-            particles: QuadList::default(),
-            flares: QuadList::default(),
+            list: QuadList::default(),
             quads: Quads::new(device)?,
         })
     }
@@ -102,13 +113,17 @@ impl Effects {
             self.enter(area.layout);
         }
         let now = shot.after.step;
-        self.take_over(&scene.figures_in(now));
+        self.share = if shot.before.step == now { 1.0 } else { shot.fraction };
+        let moment = match shot.before.step {
+            step if step == now => Moment { step, fraction: 0.0 },
+            step => Moment { step, fraction: shot.fraction },
+        };
+        self.take_over(&scene.figures_in(now), moment);
         self.load_shapes(scene);
 
         // Nothing has gone by before the first frame, but what it shows has to begin.
         let steps = self.step.map_or(1, |last| now.saturating_sub(last)).min(MOST_STEPS);
         self.step = Some(now);
-        self.share = if shot.before.step == now { 1.0 } else { shot.fraction };
         let eye = shot.moment_camera().eye;
         for step in (now + 1).saturating_sub(steps)..=now {
             self.make_step(step, eye, &scene.figures_in(step));
@@ -127,13 +142,13 @@ impl Effects {
     }
 
     /// Keeps what moves on the figures that are still there, and begins with it on new ones.
-    fn take_over(&mut self, figures: &[(&Figure, Affine3)]) {
+    fn take_over(&mut self, figures: &[(&Figure, Affine3)], moment: Moment) {
         let mut there = BTreeMap::new();
         for (figure, _) in figures {
             let (id, Some(skeleton)) = (figure.id(), figure.skeleton()) else { continue };
             let known = self.carriers.remove(&id).filter(|carrier| Arc::ptr_eq(&carrier.skeleton, skeleton));
-            let mut carrier = known.unwrap_or_else(|| Carrier::new(id, skeleton, &self.assets));
-            (carrier.place, carrier.scale, carrier.opacity) = (figure.place(), figure.scale(), figure.opacity());
+            let mut carrier = known.unwrap_or_else(|| Carrier::new(figure, skeleton, &self.assets));
+            carrier.follow(figure, moment);
             there.insert(id, carrier);
         }
         self.carriers = there;
@@ -205,8 +220,9 @@ impl Effects {
             })
     }
 
-    /// Adds the pass that draws particles and bolts. The original does that after everything else but blades and flares.
-    pub(crate) fn add_particles<'f>(
+    /// Adds the pass that draws particles and bolts, then the blades of lightsabers, and lens flares last (K1 0x004514f0).
+    /// Everything else is in the picture before.
+    pub(crate) fn add<'f>(
         &mut self,
         frame: &mut Frame<'f>,
         canvas: &Canvas<'_, 'f>,
@@ -217,37 +233,49 @@ impl Effects {
             let Carrier { place, scale, opacity, .. } = *carrier;
             Some(SourceShow { source, position: place.translation, scale, opacity })
         });
-        self.particles.clear();
-        draw_sources(&sources.collect::<Vec<_>>(), self.share, &sight(canvas), &mut self.particles);
-        self.quads.add(frame, "particles", canvas, textures, &self.assets, &self.particles)
-    }
-
-    /// Adds the pass that draws lens flares. The original does that last.
-    pub(crate) fn add_flares<'f>(
-        &mut self,
-        frame: &mut Frame<'f>,
-        canvas: &Canvas<'_, 'f>,
-        textures: &Textures,
-    ) -> Result<(), RenderError> {
-        let view = sight(canvas);
-        self.flares.clear();
+        let camera = &canvas.view.camera;
+        let view = View::new(camera.eye, camera.forward, camera.up);
+        self.list.clear();
+        draw_sources(&sources.collect::<Vec<_>>(), self.share, &view, &mut self.list);
+        for (carrier, saber) in
+            self.carriers.values().flat_map(|carrier| carrier.blades.iter().map(move |it| (carrier, it)))
+        {
+            if let Some(blade) = saber.blade(carrier, self.share) {
+                blade.draw(&mut self.list);
+            }
+        }
         for lamp in self.carriers.values().flat_map(|carrier| &carrier.lamps) {
             let Some([before, now]) = lamp.places else { continue };
             let light = before.lerp(now, self.share);
-            lamp.flares.draw(light, lamp.color, self.share, &view, &mut self.flares);
+            lamp.flares.draw(light, lamp.color, self.share, &view, &mut self.list);
         }
-        self.quads.add(frame, "flares", canvas, textures, &self.assets, &self.flares)
+        self.quads.add(frame, canvas, textures, &self.assets, &self.list)
     }
 }
 
-fn sight(canvas: &Canvas<'_, '_>) -> View {
-    let camera = &canvas.view.camera;
-    View::new(camera.eye, camera.forward, camera.up)
+impl Saber {
+    /// The blade at the moment of the frame, unless it can't be seen.
+    fn blade(&self, carrier: &Carrier, share: f32) -> Option<Blade<'_>> {
+        let mesh = &self.model.meshes[self.mesh];
+        let MeshKind::LightsaberBlade(shape) = &mesh.kind else { return None };
+        let [earlier, before, _] = self.places;
+        let before = earlier.or(before).zip(before).map(|(earlier, before)| {
+            let [from, to] = [earlier, before].map(Placement::from);
+            Affine3::from_rotation_translation(from.turn.slerp(to.turn, share), from.position.lerp(to.position, share))
+        });
+        (carrier.opacity > 0.0).then_some(Blade {
+            shape,
+            texture: mesh.material.texture.unwrap_or_default(),
+            has_fog: carrier.skeleton.model().fog,
+            now: self.now,
+            before,
+        })
+    }
 }
 
 impl Carrier {
-    fn new(id: FigureId, skeleton: &Arc<Skeleton>, assets: &Assets) -> Self {
-        let source = Source::new(skeleton, id.seed());
+    fn new(figure: &Figure, skeleton: &Arc<Skeleton>, assets: &Assets) -> Self {
+        let source = Source::new(skeleton, figure.id().seed());
         let lamps = skeleton.model().nodes.iter().enumerate().filter_map(|(node, it)| {
             let NodeKind::Light(light) = &it.kind else { return None };
             Some(Lamp { node, flares: Flares::new(light)?, places: None, color: Vec3::ZERO })
@@ -256,16 +284,38 @@ impl Carrier {
         let textures = source.iter().flat_map(Source::emitters).filter_map(|emitter| emitter.node().texture);
         let textures = textures.chain(lamps.iter().flat_map(|lamp| lamp.flares.textures()));
         let hold = |name: ResRef| assets.hold(assets.handle(name.as_str()), Priority::Now);
+        let blades = figure.loaded().into_iter().flat_map(|(model, _)| {
+            let meshes = model.asset.meshes.iter().enumerate();
+            let blades = meshes.filter(|(_, mesh)| matches!(mesh.kind, MeshKind::LightsaberBlade(_)));
+            blades.map(|(mesh, _)| Saber {
+                model: Arc::clone(&model.asset),
+                mesh,
+                places: [None; 3],
+                now: Affine3::IDENTITY,
+            })
+        });
         Self {
             skeleton: Arc::clone(skeleton),
             _textures: textures.map(hold).collect(),
             source,
             lamps,
+            blades: blades.collect(),
             shape: None,
             solid: Solid::Unknown,
             place: Affine3::IDENTITY,
             scale: 1.0,
             opacity: 1.0,
+        }
+    }
+
+    /// Takes over how the model is at the moment of the frame.
+    fn follow(&mut self, figure: &Figure, moment: Moment) {
+        (self.place, self.scale, self.opacity) = (figure.place(), figure.scale(), figure.opacity());
+        if !self.blades.is_empty() {
+            let nodes = self.nodes(figure.plays(), moment);
+            for blade in &mut self.blades {
+                blade.now = self.place * nodes[blade.model.meshes[blade.mesh].node as usize];
+            }
         }
     }
 
@@ -276,15 +326,15 @@ impl Carrier {
     }
 
     /// Where the nodes are in the space of the model.
-    fn nodes(&self, plays: &[Play], step: u64) -> Vec<Affine3> {
+    fn nodes(&self, plays: &[Play], moment: Moment) -> Vec<Affine3> {
         let mut nodes = vec![Affine3::IDENTITY; self.skeleton.model().nodes.len()];
-        Pose::new(&self.skeleton, plays, None, Moment { step, fraction: 0.0 }).places(&mut nodes);
+        Pose::new(&self.skeleton, plays, None, moment).places(&mut nodes);
         nodes
     }
 
     /// The faces of a room in the world, one part after the other.
     fn faces(&self, shape: &Shape) -> Vec<Vec<[Vec3; 3]>> {
-        let nodes = self.nodes(&[], 0);
+        let nodes = self.nodes(&[], Moment::default());
         let part = |part: &ShapePart| {
             let place = self.place * nodes.get(part.node as usize).copied().unwrap_or(Affine3::IDENTITY);
             let positions: Vec<Vec3> = part.positions.iter().map(|at| place.transform_point3(*at)).collect();
@@ -295,12 +345,17 @@ impl Carrier {
 
     /// Lets a step go by. The model is at `place` at its end.
     fn step(&mut self, plays: &[Play], step: u64, place: Affine3, around: &Surroundings<'_>, gusts: &mut Vec<Gust>) {
-        if self.source.is_none() && self.lamps.is_empty() {
+        if self.source.is_none() && self.lamps.is_empty() && self.blades.is_empty() {
             return;
         }
-        let mut nodes = self.nodes(plays, step);
+        let moment = Moment { step, fraction: 0.0 };
+        let mut nodes = self.nodes(plays, moment);
         nodes.iter_mut().for_each(|node| *node = place * *node);
-        let pose = Pose::new(&self.skeleton, plays, None, Moment { step, fraction: 0.0 });
+        for blade in &mut self.blades {
+            let now = nodes[blade.model.meshes[blade.mesh].node as usize];
+            blade.places = [blade.places[1], blade.places[2], Some(now)];
+        }
+        let pose = Pose::new(&self.skeleton, plays, None, moment);
         for lamp in &mut self.lamps {
             let now = nodes[lamp.node].translation;
             lamp.places = Some([lamp.places.map_or(now, |[_, last]| last), now]);
@@ -318,6 +373,6 @@ impl Carrier {
     fn hides(&self, eye: Vec3, light: Vec3, figure: &Figure, step: u64, place: &Affine3) -> bool {
         let Solid::Object(obstacle) = &self.solid else { return false };
         Obstacle::hides(self.skeleton.model().class, figure.opacity())
-            && obstacle.blocks(eye, light, place, || self.nodes(figure.plays(), step))
+            && obstacle.blocks(eye, light, place, || self.nodes(figure.plays(), Moment { step, fraction: 0.0 }))
     }
 }

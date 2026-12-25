@@ -9,6 +9,7 @@
 //! depends on that time: an emitter for 50 particles a second makes 30 at 60 pictures a second and 48 at 144. The steps
 //! here are those of the game, so every display shows what the original shows at 60 pictures a second.
 
+mod blade;
 mod bolt;
 mod emitter;
 mod flares;
@@ -26,6 +27,7 @@ mod view;
 mod wind;
 mod world;
 
+pub use blade::Blade;
 pub use emitter::{
     Emitter, EmitterInput, EmitterShow, EmitterValues, Lightning, Particle, ParticleState, Phases, Piece,
 };

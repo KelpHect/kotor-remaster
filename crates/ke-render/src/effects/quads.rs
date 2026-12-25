@@ -80,7 +80,6 @@ impl Quads {
     pub(crate) fn add<'f>(
         &self,
         frame: &mut Frame<'f>,
-        name: &'static str,
         canvas: &Canvas<'_, 'f>,
         textures: &Textures,
         assets: &Assets,
@@ -117,7 +116,7 @@ impl Quads {
         };
         let pushes: Vec<Push> = list.runs().iter().filter_map(push).collect();
         let pipeline = self.pipeline.clone();
-        let mut pass = frame.pass(name);
+        let mut pass = frame.pass("effects");
         pass.constants(&canvas.view.constants());
         pass.color(canvas.color, Contents::Keep);
         pass.test_depth(canvas.depth);
