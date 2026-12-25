@@ -1,8 +1,8 @@
 # Kashyyyk B: from the retail save "3. ..." 000277 (kas_m22ab, the walkway above the hunters' kinrath fight): along the
 # walkway to its south-east end, Gorwook's conversation, and the lift down to the Lower Shadowlands (kas_m24aa).
+# The kinrath in sight are of a friendly faction and fight the hunters; the nearest hostile creature is 95 m away.
 autodialogue first
 idle 2
-fight range=40 timeout=200 heal=50
 goto 296,98 timeout=300
 fight range=40 timeout=300 heal=50
 goto 299,96 timeout=60
