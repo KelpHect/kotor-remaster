@@ -17,7 +17,9 @@ use super::target::{self, Block};
 use super::way_out::WayOut;
 use super::{actions, lessons, map, party, veil};
 use crate::menu::{self, Page, PartySelection};
-use crate::{Adjust, Answer, Color, Cursor, Extent, Look, PadButton, Placement, Screen, Sound, Ui, color, keys};
+use crate::{
+    Adjust, Answer, Color, Cursor, Extent, Look, PadButton, Placement, Screen, Sound, Ui, color, keys, places,
+};
 
 /// The heads-up display (K1 0x0068c100), which is there as long as a game runs. It opens everything else.
 #[derive(Debug, Default)]
@@ -213,6 +215,7 @@ impl Screen for Playing {
         if ui.game.menu.choice.is_some() {
             ui.open_once(PartySelection::default());
         }
+        places::follow(ui);
         if ui.game.playing.way_out.is_some() {
             ui.open_beside(WayOut::new(self.bark_end.clone()));
         }

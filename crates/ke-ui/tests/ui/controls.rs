@@ -208,3 +208,38 @@ fn a_screen_knows_where_its_controls_are_on_the_display() {
     let place = Extent::new(320 + 300, 120 + 100, 80, 20);
     assert_eq!(interface.describe()[0].name, format!("None {:?}", Some(place)));
 }
+
+#[test]
+fn a_fleeting_button_can_have_the_keys_without_being_lit() {
+    let mut interface = Interface::new(two_buttons());
+    interface.open(Buttons { fleeting: &["ONE", "TWO"] });
+    let key = |key| Input::KeyDown { key, is_repeat: false };
+    assert_eq!(lit(&mut interface, &[]), [false, false]);
+    assert_eq!(frame(&mut interface, &[key(0x1C)]).program, [ProgramCommand::NewGame]);
+    assert_eq!(lit(&mut interface, &[key(0xCD)]), [false, true], "the player has come to it with the keys");
+}
+
+/// A page over which the two buttons lie for as long as it says so.
+struct Page;
+
+impl Screen for Page {
+    fn look(&self) -> Look {
+        Look { layout: "page", ..Look::default() }
+    }
+
+    fn update(&mut self, ui: &mut Ui) {
+        ui.open_once(Buttons::default());
+    }
+}
+
+#[test]
+fn a_screen_can_say_again_and_again_that_another_one_is_open() {
+    let mut files = two_buttons();
+    files.add_layout("page", [640, 480], vec![]);
+    let mut interface = Interface::new(files);
+    interface.open(Page);
+    for _ in 0..2 {
+        frame(&mut interface, &[]);
+        assert_eq!(interface.open_layouts().collect::<Vec<&str>>(), ["page", "buttons"]);
+    }
+}

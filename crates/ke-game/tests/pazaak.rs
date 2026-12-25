@@ -6,8 +6,8 @@ use common::{Code, Play, ran, resref};
 use ke_formats::gff::LocString;
 use ke_formats::{Game, ResRef};
 use ke_frame::{
-    Command, InterfaceView, ObjectId, PazaakCard, PazaakMove, PazaakSideDeck, PazaakStage, PazaakTable, SoundEvent,
-    Words,
+    Command, InterfaceView, ObjectId, PazaakCard, PazaakMove, PazaakSideDeck, PazaakStage, PazaakTable, PazaakTurn,
+    SoundEvent, Words,
 };
 use ke_game::view;
 use ke_script::Action;
@@ -135,6 +135,22 @@ fn the_same_seed_gives_the_same_game() {
     };
     assert_eq!(play(5), play(5));
     assert_ne!(play(5), play(6));
+}
+
+#[test]
+fn the_end_of_the_opponents_turn_can_be_seen() {
+    let (mut play, _) = room(Game::K1, 0, 0, false);
+    choose_ten(&mut play);
+    make(&mut play, PazaakMove::Begin);
+    let mut seen = Vec::new();
+    while seen.len() < 4 {
+        let now = table(&play);
+        seen.push((now.turn, now.opponent_ended));
+        seen.dedup();
+        play.step_with(now.may_end.then_some(Command::Pazaak(PazaakMove::EndTurn)).into_iter().collect());
+    }
+    let [player, opponent] = [PazaakTurn::Player, PazaakTurn::Opponent].map(Some);
+    assert_eq!(seen, [(player, false), (opponent, false), (opponent, true), (player, false)]);
 }
 
 #[test]

@@ -425,6 +425,11 @@ impl Table {
             player: view(&self.player, |held| HandCard::Seen(ShownCard { card: held.card, value: held.value() })),
             opponent: view(&self.opponent, |_| HandCard::Hidden),
             turn: self.turn,
+            opponent_ended: match self.phase {
+                Phase::Opponent(last) => last == Some(Act::Ended),
+                Phase::Turn => self.turn == Some(PazaakTurn::Opponent) && !self.opponent.stands,
+                _ => false,
+            },
             may_play: self.phase == Phase::Think,
             may_end: self.may_end(),
             message: (self.phase == Phase::Message).then_some(message),

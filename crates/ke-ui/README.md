@@ -9,6 +9,9 @@ and a drawing list. The crate knows neither the game nor the graphics card nor t
 - `front` has the screens outside of a running game. They are examples for everything below.
 - `menu` has the pages behind the row of buttons at the top of a running game. `bar` lights the button of a page, opens the
   others and answers the keys for them; `people` knows whose page it is.
+- `places` has what the player visits while the world stands still: containers, shops, the workbench, the galaxy map and the
+  table where Pazaak is played. `places::follow` opens the screen for the place that the view names. These screens never close
+  by themselves: they ask the game with a command, and are gone as soon as the view says so.
 - `item` and `figure` say what things and characters look like, for every screen that shows some.
 
 Controls look and behave as in the original, whose rules are in the code with their addresses. At the original's sizes the
@@ -64,8 +67,8 @@ That is `front/movies.rs`, but for its first row and the look of the rows.
 | show a 3D picture | `stage` in the place of a label |
 | know what was pressed | `pressed`, `goes_back`, `toggle`, `check`, `choice`, `slider`, `edit`, `list`, `key`, `pad_pressed` |
 | know more of the mouse | `pressed_twice`, `right_pressed`, `is_held`, `turned` for the wheel over a control that isn't a list; `dropped` for buttons that `Adjust::loosen` lets the player drag |
-| change where the arrow keys lead | `Adjust::connect`; `beyond` says that a key leads nowhere |
-| work with a list | `list` fills it and says which row was pressed; `chosen`, `choose`, `scroll_to`, `Adjust::choose_by_click`, `uneven`, `stay` |
+| change where the arrow keys lead | `Adjust::connect`, or `connect_all` for the nearest neighbours; `beyond` says that a key leads nowhere |
+| work with a list | `list` fills it and says which row was pressed; `chosen`, `choose`, `scroll_to`, `Adjust::choose_by_click`, `uneven`, `stay`; `hovered_row` for a `tooltip` about a single row |
 | show things, skills or abilities in it | `RowLook::Item`, `Skill`, `Chain`; `column` says which ability of a row is chosen |
 | know what was just lit | `entered`, for explanations that follow the pointer and the keys |
 | use texts and tables | `string`, `phrase` (with values in the places `<CUSTOM0>` and so on), `table` |
@@ -122,7 +125,7 @@ filled by its screen.
 | Where | for | needs a game |
 |---|---|---|
 | `tests/ui/controls.rs`, `mouse.rs`, `lists.rs`, `rows.rs`, `texts.rs`, `placement.rs`, `tooltips.rs`, `games.rs` | the core, on layouts made in code | no |
-| `tests/ui/front.rs`, `menu.rs` with the made-up party of `party.rs` | what the player does in a screen and what comes of it | yes |
+| `tests/ui/front.rs`, `menu.rs` with the made-up party of `party.rs`, `places.rs`, `pazaak.rs` | what the player does in a screen and what comes of it | yes |
 | `tests/ui/pictures.rs` | pictures for a person to look at | yes |
 
 `Player` in `player.rs` sees screens and uses their controls by name:
@@ -169,7 +172,6 @@ functions in the executable; the front end is 1.
 |---|---|---|---|---|
 | Playing | `play` | `mipc2*`, `dialog`, `computer`, `computercamera`, `barkbubble`, `pause`, `areatransition`, `statussummary`, `fade`, tutorials in `confirm` | target, actions and queue, party, conversation, map | 1.5 |
 | Characters | `creation` | `maincg` with `qorcpnl`, `quickpnl`, `custpnl`, `leveluppnl`; `classsel`, `portcust`, `name`, `abchrgen`, `skchrgen`, `ftchrgen`, `pwrlvlup`, `skillinfo` | a character in the making, from `ke-rules` | 1.5 |
-| Places and games | `places` | `store`, `container`, `upgrade`, `upgradesel`, `upgradeitems`, `galaxymap`, `pazaakwager`, `pazaaksetup`, `pazaakgame` | stock and prices, upgrades, planets, the card game | 1.5 |
 | What is different in K2 | `k2` | `component`, `chemical`, `swoopup`, `datapad`, `gameover`, `titlemusic`, and its own main menu, options, sheets and level-up | the same, and influence | 2 |
 
 "Playing" comes first: nothing can be played without it. The part for K2 follows the K1 screens as they are done; until then

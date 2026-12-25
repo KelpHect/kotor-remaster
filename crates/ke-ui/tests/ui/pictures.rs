@@ -9,6 +9,7 @@ use crate::party;
 use crate::player::Player;
 use crate::scenery::Scenery;
 use crate::shipped::Shipped;
+use crate::{pazaak, places};
 
 const SIZE: [u32; 2] = [1024, 768];
 
@@ -201,6 +202,18 @@ fn rows_with_pictures() {
         Row::new("A skill").looking(RowLook::Skill("isk_persuade".into())),
     ];
     Player::k1(Page { layout: "abilities", list: "LB_ABILITY", rows }, SIZE).show("rows-abilities");
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn places_and_games() {
+    for (name, mut player) in places::pages().into_iter().chain(pazaak::pages()) {
+        for size in [[1280, 720], [2560, 1440]] {
+            player.size = size;
+            player.wait(0.0);
+            player.show(name);
+        }
+    }
 }
 
 /// Every text is two thirds longer than in English.

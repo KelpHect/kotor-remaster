@@ -257,6 +257,11 @@ impl Panel {
         self.held.is_some() || self.is_missed
     }
 
+    /// The row of a list at a point.
+    pub(crate) fn row_at(&self, control: usize, point: [i32; 2]) -> Option<usize> {
+        self.controls[control].as_list()?.list.row_at(point)
+    }
+
     /// Whether the pointer lights this control. A list is lit only through a row that can be pressed (K1 0x004189d0,
     /// 0x0041a6c0).
     fn takes_pointer(&self, index: usize, point: [i32; 2]) -> bool {
@@ -287,17 +292,22 @@ impl Panel {
         None
     }
 
-    /// Makes a control the one that the keys act on, and lights it (K1 0x0040a630).
+    /// Makes a control the one that the keys act on, and lights it (K1 0x0040a630). A fleeting one stays dark until the
+    /// player comes to it with the pointer or with the keys.
     pub(crate) fn activate(&mut self, index: Option<usize>) {
         if self.active == index {
             return;
         }
-        if let Some(old) = self.active {
+        if let Some(old) = self.active
+            && !(self.controls[old].is_fleeting && self.hovered == Some(old))
+        {
             self.controls[old].lit = false;
         }
         self.active = index;
         if let Some(new) = index {
-            self.light(new);
+            if !self.controls[new].is_fleeting {
+                self.light(new);
+            }
             if let Some(list) = self.controls[new].as_list_mut() {
                 // A list that gets the keys without a chosen row chooses the first one (K1 0x0041c3b0).
                 if list.list.selected.is_none() {
@@ -539,9 +549,7 @@ impl Panel {
     pub(crate) fn go(&mut self, direction: Direction, outcome: &mut Outcome) {
         let Some(active) = self.active.or_else(|| self.next_navigable(None, 1)) else { return };
         if self.active.is_none() {
-            self.activate(Some(active));
-            outcome.sounds.push(Sound::ENTER);
-            return;
+            return self.go_to(active, outcome);
         }
         let is_upright = self.controls[active].extent().is_upright();
         match (&mut self.controls[active].kind, direction) {
@@ -575,8 +583,7 @@ impl Panel {
             next = neighbour;
             if self.can_be_active(next) {
                 if next != active {
-                    self.activate(Some(next));
-                    outcome.sounds.push(Sound::ENTER);
+                    self.go_to(next, outcome);
                 }
                 return;
             }
@@ -614,9 +621,15 @@ impl Panel {
     /// The Tab key: the original doesn't have it, and not every control of its layouts can be reached with the arrows.
     pub(crate) fn cycle(&mut self, step: isize, outcome: &mut Outcome) {
         if let Some(next) = self.next_navigable(self.active, step) {
-            self.activate(Some(next));
-            outcome.sounds.push(Sound::ENTER);
+            self.go_to(next, outcome);
         }
+    }
+
+    /// The player comes to a control with the keys.
+    fn go_to(&mut self, control: usize, outcome: &mut Outcome) {
+        self.activate(Some(control));
+        self.light(control);
+        outcome.sounds.push(Sound::ENTER);
     }
 
     /// Hands a letter to the control that takes them.

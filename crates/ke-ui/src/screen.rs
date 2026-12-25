@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::slice;
 use std::sync::Arc;
 
 use ke_formats::{Game, TwoDa};
@@ -15,7 +16,7 @@ use crate::panel::{Direction, Event, Outcome, Panel};
 use crate::sight::project;
 use crate::source::Library;
 use crate::text::Text;
-use crate::{Alignment, Both, Color, Cursor, Extent, PadButton, Placement, Row, Seen, Sight, Sound, Spot};
+use crate::{Alignment, Both, Color, Cursor, Extent, PadButton, Placement, Row, Seen, Sight, Sound, Spot, color};
 
 /// One screen of a game: a layout, what its controls show, and what they do.
 ///
@@ -59,7 +60,7 @@ pub struct Look {
     /// Layouts that are laid over it, such as the bar with the pages of a running game (`top`). Tags are looked for in all of
     /// them.
     pub parts: &'static [&'static str],
-    /// The control that is lit when the screen opens.
+    /// The control that the keys act on when the screen opens. It is lit then, but for a fleeting one.
     pub first: &'static str,
     /// Controls of the layout that the original never shows. Not every game has to have them.
     pub unused: &'static [&'static str],
@@ -156,6 +157,29 @@ impl Adjust<'_> {
         }
     }
 
+    /// Connects controls with the nearest ones of them in every direction, for the arrow keys.
+    pub fn connect_all(&mut self, tags: &[String]) {
+        let numbers: Vec<usize> = tags.iter().filter_map(|tag| self.panel.find(tag)).collect();
+        let controls = &mut self.panel.controls;
+        let places: Vec<(i32, Extent)> =
+            numbers.iter().map(|number| (controls[*number].id, controls[*number].home)).collect();
+        // Twice as far from the corner, so that it is a whole number.
+        let middle = |place: &Extent| [2 * place.left + place.width, 2 * place.top + place.height];
+        for (number, (_, place)) in numbers.iter().zip(&places) {
+            let from = middle(place);
+            let nearest = |axis: usize, sign: i32| {
+                let ways = places.iter().filter_map(|(id, other)| {
+                    let to = middle(other);
+                    let along = sign * (to[axis] - from[axis]);
+                    let aside = (to[1 - axis] - from[1 - axis]).abs();
+                    (along >= [place.width, place.height][axis]).then_some((along + 2 * aside, *id))
+                });
+                ways.min().map_or(-1, |(_, id)| id)
+            };
+            controls[*number].links = [nearest(1, -1), nearest(1, 1), nearest(0, -1), nearest(0, 1)];
+        }
+    }
+
     /// Lays a label onto a button, which then answers when the pointer is over the label.
     pub fn lay_on(&mut self, tag: &str, button: &str) {
         let Some(id) = self.control(button).map(|button| button.id) else { return };
@@ -191,6 +215,18 @@ impl Adjust<'_> {
     pub fn press_sound(&mut self, tag: &str, sound: Sound) {
         if let Some(control) = self.control(tag) {
             control.press_sound = Some(sound);
+        }
+    }
+
+    /// Gives the frame of a control the colors of the interface instead of the layout's. It pulses while it is lit.
+    pub fn usual_frame(&mut self, tag: &str) {
+        match self.control(tag).map(|control| &mut control.kind) {
+            Some(Kind::Face(face)) => {
+                (face.plain.color, face.lit.color) = (color::PLAIN, color::LIT);
+                face.lit.frame_pulses = true;
+            }
+            Some(Kind::List(list)) => list.list.border.color = color::PLAIN,
+            _ => {}
         }
     }
 
@@ -519,6 +555,14 @@ impl Ui<'_> {
         self.panel.pointer_on(control).filter(|_| self.has_pointer)
     }
 
+    /// The row of a list under the pointer. What [`Ui::tooltip`] says about the list is about this row.
+    pub fn hovered_row(&mut self, tag: &str) -> Option<usize> {
+        let control = self.control(tag).filter(|control| self.panel.hovered == Some(*control) && self.has_pointer)?;
+        let (origin, scale) = self.place;
+        let point = (self.pointer? / self.scale - origin) / scale;
+        self.panel.row_at(control, [point.x.floor() as i32, point.y.floor() as i32])
+    }
+
     /// Gives the pointer another look. It lasts for this frame.
     pub fn cursor(&mut self, cursor: Cursor) {
         if self.has_pointer {
@@ -819,15 +863,18 @@ impl Ui<'_> {
         if let Some(Event::Moved(value)) = self.event(tag) { Some(value) } else { None }
     }
 
-    /// Fills a list. Returns the row the player pressed.
+    /// Fills a list. Returns the row the player pressed. A list that has been disabled before has no chosen row.
     pub fn list(&mut self, tag: &str, rows: &[Row]) -> Option<usize> {
         let control = self.control(tag)?;
         let is_active = self.panel.active == Some(control);
         // Rows of different heights are measured for the place that the list has now.
         self.panel.controls[control].settle();
+        let is_usable = self.panel.controls[control].is_enabled();
         let list = self.panel.controls[control].as_list_mut()?;
         list.show(rows, self.library);
-        if is_active && list.list.selected.is_none() {
+        if !is_usable {
+            list.list.select(None);
+        } else if is_active && list.list.selected.is_none() {
             list.list.select(Some(0));
         }
         if let Some(Event::Row(row)) = self.event(tag) { Some(row) } else { None }
@@ -884,7 +931,8 @@ impl Ui<'_> {
 
     /// Shows a text of any length in a list box, which scrolls it when it is too long.
     pub fn description(&mut self, tag: &str, text: impl Into<String>) {
-        self.list(tag, &[Row::fitting(text)]);
+        let row = Row::fitting(text);
+        self.list(tag, if row.text.is_empty() { &[] } else { slice::from_ref(&row) });
     }
 
     /// Lets the player type a text of up to `limit` letters in the place of a label, but none of the `refused` ones.

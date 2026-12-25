@@ -3,9 +3,9 @@
 use ke_formats::gff::Value;
 use ke_frame::{DrawItem, InterfaceView, ProgramView, Rect};
 use ke_math::Vec2;
-use ke_ui::{Input, Interface, Look, Screen, Ui, View};
+use ke_ui::{Input, Interface, Look, Row, Screen, Ui, View};
 
-use crate::memory::{Memory, control, with, with_text};
+use crate::memory::{Memory, control, list, with, with_text};
 
 /// Two buttons with an explanation, one without, and a label on the first.
 struct Buttons;
@@ -37,7 +37,11 @@ fn buttons_of() -> Memory {
     let corner = control(6, 3, "CORNER", [560, 460, 80, 20]);
     let mut label = control(4, 2, "LABEL", [100, 100, 20, 20]);
     label.set("Obj_ParentID", Value::I32(0));
-    let mut files = Memory::with_layout("buttons", [640, 480], vec![one, two, label, corner]);
+    with_box(Memory::with_layout("buttons", [640, 480], vec![one, two, label, corner]))
+}
+
+/// Adds the box that explains something.
+fn with_box(mut files: Memory) -> Memory {
     let text = with(with_text(control(4, 0, "tooltip", [0, 0, 146, 29]), ""), "BORDER", "DIMENSION", Value::I32(4));
     files.add_layout("tooltip8x6", [800, 600], vec![text]);
     files
@@ -115,4 +119,33 @@ fn explanations_can_be_switched_off() {
     let (mut interface, mut view) = (buttons(), ProgramView::default());
     view.settings.feedback.tooltips = false;
     assert_eq!(text(&mut interface, &view, &[at(150.0, 110.0)], 5.0), None);
+}
+
+/// A list of rows without any text, whose explanation is as long as the row is far down.
+struct Rows;
+
+impl Screen for Rows {
+    fn look(&self) -> Look {
+        Look { layout: "list", ..Look::default() }
+    }
+
+    fn update(&mut self, ui: &mut Ui) {
+        ui.list("LIST", &[Row::new(""), Row::new(""), Row::new("")]);
+        if let Some(row) = ui.hovered_row("LIST") {
+            ui.tooltip("LIST", "x".repeat(row + 1));
+        }
+    }
+}
+
+#[test]
+fn every_row_of_a_list_has_an_explanation_of_its_own() {
+    let rows = list(0, "LIST", [100, 100, 210, 60], 4);
+    let mut interface = Interface::new(with_box(Memory::with_layout("list", [640, 480], vec![rows])));
+    interface.open(Rows);
+    let view = ProgramView::default();
+    let width = |place: Option<Rect>| place.map(|place| place.max.x - place.min.x);
+    assert_eq!(width(text(&mut interface, &view, &[at(150.0, 110.0)], 1.0)), Some(10.0));
+    assert_eq!(width(text(&mut interface, &view, &[at(152.0, 112.0)], 0.0)), Some(10.0));
+    assert_eq!(width(text(&mut interface, &view, &[at(152.0, 150.0)], 0.5)), None, "it is another row");
+    assert_eq!(width(text(&mut interface, &view, &[], 0.5)), Some(30.0));
 }

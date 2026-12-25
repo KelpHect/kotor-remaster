@@ -136,7 +136,8 @@ pub struct StageClip {
     pub seconds: f32,
     /// Whether it starts again at its end.
     pub looping: bool,
-    /// Whether it begins only when the clip before it in the list has ended, and since when `seconds` counts then.
+    /// Whether it begins only when the clip before it in the list has ended. Whoever shows it doesn't know when that is, so
+    /// `seconds` counts from the beginning of the clip before.
     pub follows: bool,
 }
 

@@ -16,12 +16,30 @@ pub(crate) struct MessageBox {
 pub(crate) struct Message {
     text: Arc<str>,
     /// Whether it has the second button.
-    can_decline: bool,
+    pub can_decline: bool,
     /// What the first button says, if not what the layout has.
     pub accept: Option<Arc<str>>,
+    /// The same for the second button.
+    pub decline: Option<Arc<str>>,
     /// A picture over the text.
     pub icon: Option<String>,
+    /// Where the box is on the display.
+    pub place: BoxPlace,
+    /// Whether it follows another one in the same box, which the player is reading already.
+    pub is_next_page: bool,
     places: Option<Places>,
+}
+
+/// Where a box is on the display, in units.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum BoxPlace {
+    /// In the middle.
+    #[default]
+    Middle,
+    /// To the right of a point, which lies at half of its height (K1 0x0067d110).
+    RightOf([i32; 2]),
+    /// On a point, which is its lower left corner (K1 0x0067d1c0).
+    Above([i32; 2]),
 }
 
 /// Where the parts go for the text at hand.
@@ -55,7 +73,16 @@ impl MessageBox {
 impl Message {
     /// Something that the player only has to accept.
     pub(crate) fn new(text: Arc<str>) -> Self {
-        Self { text, can_decline: false, accept: None, icon: None, places: None }
+        Self {
+            text,
+            can_decline: false,
+            accept: None,
+            decline: None,
+            icon: None,
+            place: BoxPlace::Middle,
+            is_next_page: false,
+            places: None,
+        }
     }
 
     /// Fills the list at a place. Says whether the text is too tall for it (K1 0x006252f0).
@@ -84,7 +111,7 @@ impl Message {
         accept.width = button_width(ui, "BTN_OK", self.accept.clone())?;
         width = width.max(accept.width - 2);
         if self.can_decline {
-            decline.width = button_width(ui, "BTN_CANCEL", None)?;
+            decline.width = button_width(ui, "BTN_CANCEL", self.decline.clone())?;
             width = width.max(decline.width - 2);
         }
         text.width += width - first_width;
@@ -119,9 +146,11 @@ impl Message {
     pub(crate) fn show(&mut self, ui: &mut Ui) {
         if self.places.is_none() {
             self.places = self.arrange(ui);
-            // K1 0x00627130, 0x006258f0.
-            ui.play(if self.can_decline { Sound::PROMPT } else { Sound::ERROR });
-            ui.point_at(if self.can_decline { "BTN_CANCEL" } else { "BTN_OK" });
+            if !self.is_next_page {
+                // K1 0x00627130, 0x006258f0.
+                ui.play(if self.can_decline { Sound::PROMPT } else { Sound::ERROR });
+                ui.point_at(if self.can_decline { "BTN_CANCEL" } else { "BTN_OK" });
+            }
         }
         if let Some(places) = self.places {
             ui.panel.resize(places.size[0], places.size[1]);
@@ -131,9 +160,21 @@ impl Message {
             if let Some(icon) = &self.icon {
                 ui.draw(icon, Extent::new((places.size[0] - ICON) / 2, ABOVE_ICON, ICON, ICON).into());
             }
+            let [width, height] = places.size;
+            let corner = match self.place {
+                BoxPlace::Middle => None,
+                BoxPlace::RightOf([x, y]) => Some([x, y - height / 2]),
+                BoxPlace::Above([x, y]) => Some([x, y - height]),
+            };
+            if let Some([x, y]) = corner {
+                let along = |place: i32, size, display: i32| place.min(display - size).max(0);
+                ui.put([along(x, width, ui.display[0]), along(y, height, ui.display[1])]);
+            }
         }
-        if let Some(accept) = &self.accept {
-            ui.text("BTN_OK", accept.clone());
+        for (tag, label) in [("BTN_OK", &self.accept), ("BTN_CANCEL", &self.decline)] {
+            if let Some(label) = label {
+                ui.text(tag, label.clone());
+            }
         }
         if !self.can_decline {
             ui.hide("BTN_CANCEL");

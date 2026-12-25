@@ -12,7 +12,7 @@ use crate::menu::Habits;
 use crate::panel::{Direction, Event, Outcome, Panel};
 use crate::screen::{Change, boxed};
 use crate::source::Library;
-use crate::tooltip::Tooltip;
+use crate::tooltip::{Target, Tooltip};
 use crate::{
     Adjust, Answer, Cursor, Input, Look, NoSight, Node, Output, PadButton, Placement, Pulse, Screen, Sight, Source, Ui,
 };
@@ -329,6 +329,14 @@ impl Interface {
         Some([point.x.floor() as i32, point.y.floor() as i32])
     }
 
+    /// What is under the pointer on a screen.
+    fn target(&self, layer: usize) -> Option<Target> {
+        let Layer { id, panel, .. } = &self.layers[layer];
+        let control = panel.hovered?;
+        let row = self.point(layer).and_then(|point| panel.row_at(control, point));
+        Some(Target { layer: *id, control, row })
+    }
+
     /// Whether the button that goes down now does so for the second time.
     fn is_double_click(&mut self) -> bool {
         let Some(place) = self.pointer else { return false };
@@ -372,12 +380,12 @@ impl Interface {
                 other.panel.pointer_moved(None, &mut Outcome::default());
             }
         }
+        if let Input::PointerMoved(_) | Input::PointerLeft = input {
+            self.layers[pointed].panel.pointer_moved(point, &mut outcome);
+            self.tooltip.pointer_moved(self.target(pointed));
+        }
         let layer = &mut self.layers[pointed];
         match input {
-            Input::PointerMoved(_) | Input::PointerLeft => {
-                layer.panel.pointer_moved(point, &mut outcome);
-                self.tooltip.pointer_moved(layer.panel.hovered.map(|control| (layer.id, control)));
-            }
             Input::ButtonDown => layer.panel.button_down(point, is_double, &mut outcome),
             Input::ButtonUp => layer.panel.button_up(point, &mut outcome),
             Input::RightButtonDown => layer.panel.right_button_down(point, &mut outcome),
@@ -520,10 +528,9 @@ impl Interface {
         self.update(View { notices: &[], ..view }, &Deed::default(), 0.0, output);
         if let Some(pointed) = self.pointed() {
             let point = self.point(pointed);
-            let layer = &mut self.layers[pointed];
-            layer.panel.settle_pointer(point);
+            self.layers[pointed].panel.settle_pointer(point);
             self.tooltip.pointer_moved(None);
-            self.tooltip.pointer_moved(layer.panel.hovered.map(|control| (layer.id, control)));
+            self.tooltip.pointer_moved(self.target(pointed));
         }
     }
 
@@ -550,9 +557,9 @@ impl Interface {
             layer.panel.draw(&mut Canvas::new(&mut list, &fit, origin, scale), &pulse);
         }
         if view.program.settings.feedback.tooltips
-            && let Some((id, control)) = self.tooltip.shown()
-            && let Some(layer) = self.layers.iter().find(|layer| layer.id == id)
-            && let Some(text) = layer.panel.tooltip(control)
+            && let Some(target) = self.tooltip.shown()
+            && let Some(layer) = self.layers.iter().find(|layer| layer.id == target.layer)
+            && let Some(text) = layer.panel.tooltip(target.control)
         {
             let mut canvas = Canvas::new(&mut list, &fit, Vec2::ZERO, fit.scale);
             self.tooltip.draw(&mut self.library, &fit, text, &mut canvas, &pulse);

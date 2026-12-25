@@ -14,14 +14,25 @@ use crate::{Extent, Look, Placement, Pulse};
 pub(crate) struct Tooltip {
     /// Loaded when it is needed for the first time.
     panel: Option<Panel>,
-    /// The control under the pointer: the number of its screen and its own.
-    control: Option<(u32, usize)>,
+    /// What is under the pointer.
+    target: Option<Target>,
     /// For how long the pointer has not moved.
     rest: f32,
     /// Where the pointer was when the box came up.
     shown_at: Option<Vec2>,
     /// After a click there is no box until the pointer goes to another control.
     is_quiet: bool,
+}
+
+/// Something that can be explained.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Target {
+    /// The number of its screen.
+    pub layer: u32,
+    /// The control.
+    pub control: usize,
+    /// The row, in a list.
+    pub row: Option<usize>,
 }
 
 /// For how many seconds the pointer has to rest (`TooltipDelay Sec` in the settings file of the original).
@@ -36,10 +47,10 @@ const MARGIN: i32 = 2;
 const LAYOUT: &str = "tooltip";
 
 impl Tooltip {
-    /// The pointer moved, and this control is under it now (K1 0x0040c1e0, 0x004189a0).
-    pub(crate) fn pointer_moved(&mut self, control: Option<(u32, usize)>) {
-        if self.control != control {
-            *self = Self { panel: self.panel.take(), control, ..Self::default() };
+    /// The pointer moved, and this is under it now (K1 0x0040c1e0, 0x004189a0).
+    pub(crate) fn pointer_moved(&mut self, target: Option<Target>) {
+        if self.target != target {
+            *self = Self { panel: self.panel.take(), target, ..Self::default() };
         }
         self.rest = 0.0;
     }
@@ -57,9 +68,9 @@ impl Tooltip {
         }
     }
 
-    /// The control whose explanation is on show.
-    pub(crate) fn shown(&self) -> Option<(u32, usize)> {
-        self.control.filter(|_| self.shown_at.is_some())
+    /// What is explained right now.
+    pub(crate) fn shown(&self) -> Option<Target> {
+        self.target.filter(|_| self.shown_at.is_some())
     }
 
     pub(crate) fn draw(

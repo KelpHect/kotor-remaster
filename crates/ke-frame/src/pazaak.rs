@@ -106,6 +106,8 @@ pub struct PazaakTable {
     pub opponent: PazaakSide,
     /// Whose turn it is.
     pub turn: Option<PazaakTurn>,
+    /// Whether the opponent has just ended its turn without standing. The next one begins a moment later.
+    pub opponent_ended: bool,
     /// Whether the player may play a card of the hand.
     pub may_play: bool,
     /// Whether the player may end the turn or stand.
