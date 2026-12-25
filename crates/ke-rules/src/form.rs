@@ -78,23 +78,26 @@ impl Creature<'_> {
         }
     }
 
-    /// What its form adds to a roll to deflect a bolt. K2 0x006e1c60.
-    pub(crate) fn form_deflection(&self) -> i32 {
-        match self.active_form() {
-            Some(Form::Makashi) => -5,
-            Some(Form::Soresu) => 4,
-            Some(Form::Ataru) => -4,
-            Some(Form::Shien) => 2,
-            Some(Form::Niman) => 1,
-            _ => 0,
-        }
+    /// What its form adds to a roll to deflect a bolt, with the row of the form. `None` for forms that add nothing. K2
+    /// 0x006e1c60.
+    pub(crate) fn form_deflection(&self) -> Option<(PowerId, i32)> {
+        let form = self.active_form()?;
+        let amount = match form {
+            Form::Makashi => -5,
+            Form::Soresu => 4,
+            Form::Ataru => -4,
+            Form::Shien => 2,
+            Form::Niman => 1,
+            _ => return None,
+        };
+        Some((PowerId(form as u16), amount))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{creature, item, k2_rules, sheet};
+    use crate::testing::{creature, dice, item, k2_rules, sheet};
     use crate::{Attack, Certainty, Deflection, Equipment, PartyAid, Sight, Strike};
 
     #[test]
@@ -117,12 +120,13 @@ mod tests {
             is_answered,
             aid: PartyAid::default(),
         };
+        let deflects = |jedi: &Creature| jedi.roll_deflection(&blade, &mut dice([10])).total();
         // Attacks on a blade and on a lightsaber, defence against its own opponent and against others, and deflection.
         let look = |form, equipped: Creature| {
             let jedi = Creature { form: Some(form), ..equipped };
             let attacks = [blade, saber].map(|target| jedi.attack_bonus_against(&attack(false), Some(&target)).form);
             let defence = [true, false].map(|answered| jedi.defence_against(&blade, &attack(answered)).form);
-            (attacks, defence, jedi.deflection_bonus(&blade) - equipped.deflection_bonus(&blade))
+            (attacks, defence, deflects(&jedi) - deflects(&equipped))
         };
         assert_eq!(look(Form::ShiiCho, saber), ([1, 1], [0, 3], 0));
         assert_eq!(look(Form::Makashi, saber), ([0, 3], [0, 0], -5));

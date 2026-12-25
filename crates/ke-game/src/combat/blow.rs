@@ -448,9 +448,9 @@ impl<'a> Bout<'a> {
         };
         // A bolt that comes back meets the protection of the one who has fired it.
         if aim.result == Outcome::Returned {
-            return me.roll_damage(&hit, &mut me.protection(), &mut || throw.random.draw() as u16);
+            return me.roll_damage(&hit, &mut me.protection(), &mut || throw.random.draw() as u16).damage;
         }
-        me.roll_damage(&hit, &mut throw.protection, &mut || throw.random.draw() as u16)
+        me.roll_damage(&hit, &mut throw.protection, &mut || throw.random.draw() as u16).damage
     }
 
     /// What a special attack does when it hits, unless the target saves itself with its fortitude (K1 0x005ba540, 0x005ba8e0,

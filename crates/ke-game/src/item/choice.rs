@@ -34,7 +34,7 @@ fn most_damage(world: &World, content: &Content, by: &Creature<'_>, hand: Hand, 
         weighting: Weighting::None,
         opponent,
     };
-    by.roll_damage(&hit, protection.get_or_insert_default(), &mut Highest).total
+    by.roll_damage(&hit, protection.get_or_insert_default(), &mut Highest).damage.total
 }
 
 /// Whether the weapon in a hand can hurt a target at all (K1 0x004edb20).

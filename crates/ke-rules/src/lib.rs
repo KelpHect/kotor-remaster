@@ -63,7 +63,8 @@ pub use bonus::{DefenceBonus, damage_immunity, force_resistance};
 pub use casting::{FlightPath, Gesture, Projectile};
 pub use class::{Class, ClassFeat, ClassSkill, FeatGain, FeatOffer, Rank};
 pub use combat::{
-    Attack, AttackResult, AttackRoll, Certainty, CombatMove, Deflection, Hand, Hit, SaveResult, SaveRoll, SneakView,
+    Attack, AttackResult, AttackRoll, Certainty, CombatMove, DamageRoll, Deflection, DeflectionRoll, Hand, Hit,
+    SaveResult, SaveRoll, SneakView,
 };
 pub use companion::Companion;
 pub use crafting::{Recipe, Station};

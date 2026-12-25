@@ -108,7 +108,7 @@ pub struct AttackRoll {
     /// The defence it had to reach, if the target has one.
     pub defence: Option<Defence>,
     /// The target's roll to deflect the bolt, if there was one.
-    pub deflection: Option<i32>,
+    pub deflection: Option<DeflectionRoll>,
     /// The second roll after a threat.
     pub confirmation: Option<i32>,
     pub result: AttackResult,
@@ -118,6 +118,29 @@ impl AttackRoll {
     /// The roll with everything that is added to it.
     pub fn total(&self) -> i32 {
         self.roll + self.bonus.total()
+    }
+}
+
+/// A target's roll to deflect a bolt, with every part it is made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+pub struct DeflectionRoll {
+    /// 1 to 20.
+    pub roll: i32,
+    pub base_attack: i32,
+    pub effects: i32,
+    /// What feats add, in the order in which the combat log names them: the best one for deflecting bolts, and in K2 Deflect
+    /// and the shooter's Precise Shot, which takes away.
+    pub feats: [Option<(FeatId, i32)>; 3],
+    /// K2: what the power Force Redirection adds, and what the form does.
+    pub powers: [Option<(PowerId, i32)>; 2],
+}
+
+impl DeflectionRoll {
+    /// The roll with everything that is added to it. It has to reach the total of the attack.
+    pub fn total(&self) -> i32 {
+        let feats = self.feats.iter().flatten().map(|(_, amount)| amount);
+        let powers = self.powers.iter().flatten().map(|(_, amount)| amount);
+        self.roll + self.base_attack + self.effects + feats.chain(powers).sum::<i32>()
     }
 }
 
@@ -140,6 +163,27 @@ impl AttackResult {
     pub fn is_hit(self) -> bool {
         matches!(self, Self::Hit | Self::Critical | Self::Kill)
     }
+}
+
+/// The damage of a hit, with the parts that the combat log names. K1 0x005b8050, K2 0x006dcbe0.
+///
+/// A critical hit has multiplied `strength`, `specialization` and `bonus`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
+pub struct DamageRoll {
+    pub damage: Damage,
+    /// How often a critical hit counts. 0 for any other hit.
+    pub multiplier: i32,
+    pub strength: i32,
+    pub specialization: i32,
+    /// From the way of attacking and from properties for critical hits. In K2 also from feats, the form and fury.
+    pub bonus: i32,
+    /// K2: from effects for all weapons, such as those that scripts make. K1 rolls them for nothing.
+    pub effects: i32,
+    pub sneak_attack: i32,
+    /// What the target's feat Improved Toughness takes from the damage of the weapon itself.
+    pub improved_toughness: i32,
+    /// What the target's best feat of a Wookiee takes after that.
+    pub wookiee_toughness: i32,
 }
 
 /// A saving throw and what came of it.
@@ -286,10 +330,10 @@ impl Creature<'_> {
                 Deflection::Impossible => None,
                 Deflection::Certain { returned } => Some(returned),
                 Deflection::Possible => {
-                    let deflection = dice.roll(1, 20) + target.deflection_bonus(self);
+                    let deflection = target.roll_deflection(self, dice);
                     this.deflection = Some(deflection);
-                    let returned = deflection >= this.total() + 6 && target.can_return(self, attack.strike);
-                    (deflection >= this.total()).then_some(returned)
+                    let lead = deflection.total() - this.total();
+                    (lead >= 0).then(|| lead >= 6 && target.can_return(self, attack.strike))
                 }
             };
             if let Some(returned) = returned {
@@ -340,31 +384,33 @@ impl Creature<'_> {
         armed && is_bolt && feats.into_iter().any(|feat| self.has_feat(feat))
     }
 
-    /// What it adds to a roll to deflect a bolt of `shooter`. K1 0x005b8e50, K2 0x006e1c60.
+    /// Rolls to deflect a bolt of `shooter`. K1 0x005b8e50, K2 0x006e1c60.
     ///
-    /// In K1 both kinds of effects add, also the one that is meant to take away.
-    pub fn deflection_bonus(&self, shooter: &Creature) -> i32 {
+    /// In K1 both kinds of effects add, also the one that is meant to take away. The log of the original has a part for
+    /// armor, too, which is 0 for everybody: only constructors write its two bytes (K1 0x005aca80, K2 0x006a4260).
+    pub(crate) fn roll_deflection(&self, shooter: &Creature, dice: &mut impl Dice) -> DeflectionRoll {
         let sign = if self.rules.profile.deflection_can_fall { -1 } else { 1 };
         let effects = self.effects.iter().map(|effect| match effect.kind {
             EffectKind::BoltDeflection { change: Change::Increase, amount } => amount,
             EffectKind::BoltDeflection { change: Change::Decrease, amount } => sign * amount,
             _ => 0,
         });
-        let mut feats = 0;
-        if self.has_feat(FeatId::MASTER_JEDI_DEFENSE) {
-            feats += 6;
-        } else if self.has_feat(FeatId::ADVANCED_JEDI_DEFENSE) {
-            feats += 3;
-        }
-        if self.sheet.knows(PowerId::FORCE_REDIRECTION) {
-            feats += 3;
-        }
+        let defense = [(FeatId::MASTER_JEDI_DEFENSE, 6), (FeatId::ADVANCED_JEDI_DEFENSE, 3)];
+        let defense = defense.into_iter().find(|(feat, _)| self.has_feat(*feat));
         let master = self.sheet.classes.iter().take(2).find(|entry| entry.class == ClassId::WEAPON_MASTER);
-        if let Some(master) = master.filter(|_| self.wields_lightsaber() && self.has_feat(FeatId::DEFLECT)) {
-            feats += (i32::from(master.level) + 1) / 2;
+        let master = master.filter(|_| self.wields_lightsaber() && self.has_feat(FeatId::DEFLECT));
+        let deflect = master.map(|master| (FeatId::DEFLECT, (i32::from(master.level) + 1) / 2));
+        let precision = shooter.rank_from(FeatId::PRECISE_SHOT_1, 5);
+        let precise_shot =
+            (precision > 0).then(|| (FeatId(FeatId::PRECISE_SHOT_1.0 + precision as u16 - 1), -2 * precision));
+        let redirection = self.sheet.knows(PowerId::FORCE_REDIRECTION).then_some((PowerId::FORCE_REDIRECTION, 3));
+        DeflectionRoll {
+            roll: dice.roll(1, 20),
+            base_attack: self.base_attack(),
+            effects: effects.sum(),
+            feats: [defense, deflect, precise_shot],
+            powers: [redirection, self.form_deflection()],
         }
-        let precision = 2 * shooter.rank_from(FeatId::PRECISE_SHOT_1, 5);
-        self.base_attack() + feats + self.form_deflection() - precision + effects.sum::<i32>()
     }
 
     /// The lowest roll that threatens a critical hit. K1 0x005a5130, K2 0x006afa60 and 0x006e0b10.
@@ -404,7 +450,7 @@ impl Creature<'_> {
     ///
     /// Draws the dice of the weapon with their weighting, then those of a sneak attack, those of K2's feats for bare hands,
     /// those of properties for critical hits, and those of the effects.
-    pub fn roll_damage(&self, hit: &Hit, target: &mut Protection, dice: &mut impl Dice) -> Damage {
+    pub fn roll_damage(&self, hit: &Hit, target: &mut Protection, dice: &mut impl Dice) -> DamageRoll {
         let profile = self.rules.profile;
         target.meets_smash = hit.combat_move.is_some_and(|combat_move| combat_move.breaks_shields);
         let mut damage = Damage::default();
@@ -423,7 +469,7 @@ impl Creature<'_> {
             Some((_, base)) => Some((base.damage_dice, base.damage_die)),
             None => Some((1, self.unarmed_die())),
         };
-        let mut physical = own_dice.map_or(0, |(count, die)| {
+        let mut own = own_dice.map_or(0, |(count, die)| {
             let most = i32::from(count) * i32::from(die);
             // K2 forgets that bare hands can do more, too, when a creature grows with the player.
             let most = if weapon.is_some() { most * self.scaling.damage } else { most };
@@ -435,24 +481,23 @@ impl Creature<'_> {
                 .sum()
         });
         if weapon.is_some_and(|(item, _)| item.has(|property| *property == Property::NoDamage)) {
-            physical = 0;
+            own = 0;
         }
-        if physical > 0 {
-            damage.add_kind(types, physical);
+        if own > 0 {
+            damage.add_kind(types, own);
         }
-        if hit.is_sneak_attack {
-            physical += dice.roll(self.sneak_attack_dice(), 6);
-        }
-        let mut bonus = self.damage_strength(hit.strike) + self.damage_feats(self.is_shooting());
-        bonus += self.weapon(hit.strike).map_or(0, |(_, base)| self.specialization(base));
-        bonus += hit.combat_move.map_or(0, |combat_move| combat_move.damage) + self.fury;
+        let sneak_attack = if hit.is_sneak_attack { dice.roll(self.sneak_attack_dice(), 6) } else { 0 };
+        let strength = times * self.damage_strength(hit.strike);
+        let specialization = times * self.weapon(hit.strike).map_or(0, |(_, base)| self.specialization(base));
+        let mut bonus = self.damage_feats(self.is_shooting()) + self.fury;
+        bonus += hit.combat_move.map_or(0, |combat_move| combat_move.damage);
         if self.active_form() == Some(Form::Makashi) {
             bonus += 3;
         }
         if matches!(hit.strike, Strike::Unarmed | Strike::ExtraUnarmed) {
             bonus += self.unarmed_feats().into_iter().map(|count| dice.roll(count as u8, 4)).sum::<i32>();
         }
-        physical += times * bonus;
+        bonus *= times;
         if hit.is_critical
             && let Some((item, _)) = self.weapon(hit.strike)
         {
@@ -461,7 +506,7 @@ impl Creature<'_> {
                 _ => None,
             });
             let count = if profile.counts_all_massive_criticals { usize::MAX } else { 1 };
-            physical += massive.take(count).map(|bonus| bonus.roll(dice)).sum::<i32>();
+            bonus += massive.take(count).map(|bonus| bonus.roll(dice)).sum::<i32>();
         }
 
         // The dice of effects count as often as the main weapon says, also for the other hand.
@@ -474,19 +519,29 @@ impl Creature<'_> {
             shared_rolls: if profile.counts_shared_damage { 1 } else { rolls },
         };
         let shared = effects.book(&mut damage, target, dice);
-        if profile.counts_shared_damage {
-            physical += shared;
-        }
+        let effects = if profile.counts_shared_damage { shared } else { 0 };
 
+        let mut physical = own + sneak_attack + strength + specialization + bonus + effects;
         if physical < 1 {
             physical = 1;
             damage.add_kind(types, physical);
         }
         let power = self.attack_effects(hit.strike, hit.opponent);
-        let physical = target.resist(physical, types);
         let physical = target.immune(physical, types);
+        let [_, improved_toughness, wookiee_toughness] = target.toughness(physical);
+        let physical = target.resist(physical, types);
         damage.add_total(target.reduce(physical, power).max(0));
-        damage
+        DamageRoll {
+            damage,
+            multiplier: if hit.is_critical { times } else { 0 },
+            strength,
+            specialization,
+            bonus,
+            effects,
+            sneak_attack,
+            improved_toughness,
+            wookiee_toughness,
+        }
     }
 
     /// Whether a hit destroys a door or a container at once, whatever its damage. K2 0x006adec0.
@@ -527,18 +582,12 @@ impl Creature<'_> {
 
     /// The protection it has from damage. K1 0x004d0e40, K2 0x00541fd0.
     pub fn protection(&self) -> Protection {
-        let share = |percent| Cut { fixed: 0, percent, least: 0 };
         let pain = self.rank_from(FeatId::IGNORE_PAIN_1, 3).max(self.rank_from(FeatId::INNER_STRENGTH_1, 3));
-        let wookiee = [FeatId::WOOKIEE_TOUGHNESS, FeatId::WOOKIEE_TOUGHNESS_2, FeatId::WOOKIEE_TOUGHNESS_3];
-        let wookiee = match self.feat_rank(wookiee) {
-            3 => Some(Cut { fixed: 8, percent: 10, least: 0 }),
-            2 => Some(Cut { fixed: 5, percent: 5, least: 0 }),
-            1 => Some(Cut { fixed: 2, percent: 0, least: 0 }),
-            _ => None,
-        };
+        let pain = Cut { fixed: 0, percent: 5 * pain, least: 0 };
         let improved = self.has_feat(FeatId::IMPROVED_TOUGHNESS).then_some(self.rules.profile.improved_toughness);
-        let cuts = [(pain > 0).then_some(share(5 * pain)), improved, wookiee];
-        Protection::new(self.effects, cuts.into_iter().flatten().collect())
+        let wookiee = [FeatId::WOOKIEE_TOUGHNESS, FeatId::WOOKIEE_TOUGHNESS_2, FeatId::WOOKIEE_TOUGHNESS_3];
+        let (fixed, percent) = [(0, 0), (2, 0), (5, 5), (8, 10)][self.feat_rank(wookiee) as usize];
+        Protection::new(self.effects, [pain, improved.unwrap_or_default(), Cut { fixed, percent, least: 0 }])
     }
 
     /// Whether an attack of this creature is a sneak attack. K1 0x005b8820.
@@ -719,7 +768,11 @@ mod tests {
             let roll = attacker.as_creature().roll_attack(&attack(), Some(&target.as_creature()), &mut random);
             let hit = Hit { is_critical: roll.result == AttackResult::Critical, ..hit() };
             let damage = roll.result.is_hit().then(|| {
-                attacker.as_creature().roll_damage(&hit, &mut target.as_creature().protection(), &mut random).total
+                attacker
+                    .as_creature()
+                    .roll_damage(&hit, &mut target.as_creature().protection(), &mut random)
+                    .damage
+                    .total
             });
             blows.push((roll.roll, damage));
         }
@@ -858,6 +911,23 @@ mod tests {
     }
 
     #[test]
+    fn an_attack_keeps_the_roll_that_was_to_deflect_it() {
+        let mut jedi = Fighter::new(sheet(3, 3), Some(item(1, SABER, &[])));
+        jedi.sheet.feats = [FeatId::JEDI_DEFENSE, FeatId::ADVANCED_JEDI_DEFENSE, FeatId::MASTER_JEDI_DEFENSE].to_vec();
+        let shot = Attack { deflection: Deflection::Possible, ..attack() };
+        let blaster = fighter(PISTOL, &[]);
+        let roll = blaster.as_creature().roll_attack(&shot, Some(&jedi.as_creature()), &mut dice([10, 4]));
+        let deflection = DeflectionRoll {
+            roll: 4,
+            base_attack: 2,
+            effects: 0,
+            feats: [Some((FeatId::MASTER_JEDI_DEFENSE, 6)), None, None],
+            powers: [None; 2],
+        };
+        assert_eq!((roll.deflection, roll.result), (Some(deflection), AttackResult::Miss), "12 against 13");
+    }
+
+    #[test]
     fn in_k2_the_force_can_stop_a_bolt_without_a_lightsaber() {
         let shooter = k2_fighter(PISTOL, &[], &[]);
         let shot = Attack { deflection: Deflection::Possible, ..attack() };
@@ -886,9 +956,10 @@ mod tests {
     fn a_roll_to_deflect_has_many_parts_in_k2() {
         let mut jedi = Fighter::by(k2_rules(), sheet(3, 3), Some(item(1, SABER, &[])));
         let mut shooter = k2_fighter(PISTOL, &[], &[]);
-        let bonus = |jedi: &Fighter, shooter: &Fighter, form| {
-            Creature { form, ..jedi.as_creature() }.deflection_bonus(&shooter.as_creature())
+        let roll = |jedi: &Fighter, shooter: &Fighter, form| {
+            Creature { form, ..jedi.as_creature() }.roll_deflection(&shooter.as_creature(), &mut dice([10]))
         };
+        let bonus = |jedi: &Fighter, shooter: &Fighter, form| roll(jedi, shooter, form).total() - 10;
         assert_eq!([bonus(&jedi, &shooter, None), bonus(&jedi, &shooter, Some(Form::Soresu))], [2, 6]);
         let change =
             |change, amount| Effect { kind: EffectKind::BoltDeflection { change, amount }, source: Source::default() };
@@ -901,6 +972,18 @@ mod tests {
         assert_eq!(bonus(&jedi, &shooter, None), 9);
         shooter.sheet.feats = vec![FeatId(240), FeatId(241)];
         assert_eq!(bonus(&jedi, &shooter, None), 5, "2 less for each rank of the shooter's feat");
+        jedi.sheet.classes[0].powers = vec![PowerId::FORCE_REDIRECTION];
+        jedi.sheet.feats.push(FeatId::ADVANCED_JEDI_DEFENSE);
+        let whole = DeflectionRoll {
+            roll: 10,
+            base_attack: 2,
+            effects: 4,
+            feats: [(FeatId::ADVANCED_JEDI_DEFENSE, 3), (FeatId::DEFLECT, 3), (FeatId(241), -4)].map(Some),
+            powers: [(PowerId::FORCE_REDIRECTION, 3), (PowerId(260), 4)].map(Some),
+        };
+        assert_eq!((roll(&jedi, &shooter, Some(Form::Soresu)), whole.total()), (whole, 25));
+        jedi.sheet.classes[0].powers.clear();
+        jedi.sheet.feats.pop();
         jedi.equipment.take(Slot::RightWeapon);
         assert_eq!(bonus(&jedi, &shooter, None), 2, "the feat is for lightsabers");
     }
@@ -925,7 +1008,7 @@ mod tests {
             left -= 1;
             roll()
         };
-        let total = attacker.as_creature().roll_damage(hit, &mut Protection::default(), &mut counted).total;
+        let total = attacker.as_creature().roll_damage(hit, &mut Protection::default(), &mut counted).damage.total;
         assert_eq!(left, 0, "every die of {shown:?} is rolled");
         total
     }
@@ -951,7 +1034,7 @@ mod tests {
         wookiee.sheet.feats = vec![FeatId::WOOKIEE_TOUGHNESS, FeatId::IMPROVED_TOUGHNESS];
         let left = |attacker: &Fighter, target: &Fighter, rolled| {
             let mut protection = target.as_creature().protection();
-            attacker.as_creature().roll_damage(&hit(), &mut protection, &mut dice([rolled])).total
+            attacker.as_creature().roll_damage(&hit(), &mut protection, &mut dice([rolled])).damage.total
         };
         assert_eq!(left(&fighter(SWORD, &[]), &wookiee, 8), 4, "2 for each of the feats");
         let hard = |feats: &[u16]| {
@@ -967,6 +1050,83 @@ mod tests {
         shielded.effects.push(Effect { kind, source: Source::default() });
         let bonus = |amount| fighter(SWORD, &[Property::Attack { amount, versus: Versus::default() }]);
         assert_eq!([left(&bonus(1), &shielded, 8), left(&bonus(2), &shielded, 8)], [3, 8]);
+    }
+
+    #[test]
+    fn damage_meets_immunity_before_resistance() {
+        let attacker = fighter(
+            SWORD,
+            &[Property::Damage { bonus: rules().damage_bonus(5), types: DamageTypes::FIRE, versus: Versus::default() }],
+        );
+        let mut target = target();
+        for types in [DamageTypes::SLASHING, DamageTypes::FIRE] {
+            let resistance = EffectKind::DamageResistance {
+                types,
+                amount: 2,
+                left: None,
+                weak_to: DamageTypes::NONE,
+                is_shield: false,
+            };
+            let immunity = EffectKind::DamageImmunity { change: Change::Increase, types, percent: 50 };
+            target.effects.extend([resistance, immunity].map(|kind| Effect { kind, source: Source::default() }));
+        }
+        let mut protection = target.as_creature().protection();
+        let damage = attacker.as_creature().roll_damage(&hit(), &mut protection, &mut dice([8])).damage;
+        assert_eq!((damage.of_kind(8), damage.total), (1, 3), "3 of 5 and 4 of 8, each less 2");
+    }
+
+    #[test]
+    fn damage_tells_its_parts() {
+        let mut attacker = fighter(SWORD, &[Property::MassiveCritical(rules().damage_bonus(7))]);
+        attacker.sheet.abilities[Ability::Strength] = 14;
+        attacker.sheet.feats = vec![FeatId(3), FeatId(60)];
+        let mut wookiee = target();
+        wookiee.sheet.feats = vec![FeatId::WOOKIEE_TOUGHNESS, FeatId::IMPROVED_TOUGHNESS];
+        let combat_move = attacker.rules.combat_move(FeatId::POWER_ATTACK);
+        let sneak = Hit { combat_move, is_sneak_attack: true, ..hit() };
+        let roll = |hit: &Hit, shown: &[u16]| {
+            let mut protection = wookiee.as_creature().protection();
+            attacker.as_creature().roll_damage(hit, &mut protection, &mut dice(shown.iter().copied()))
+        };
+        let usual = roll(&sneak, &[8, 3]);
+        let parts = DamageRoll {
+            damage: usual.damage,
+            multiplier: 0,
+            strength: 2,
+            specialization: 2,
+            bonus: 5,
+            effects: 0,
+            sneak_attack: 3,
+            improved_toughness: 2,
+            wookiee_toughness: 2,
+        };
+        assert_eq!((usual, usual.damage.total), (parts, 8 + 12 - 4));
+        let critical = roll(&Hit { is_critical: true, ..sneak }, &[8, 7, 3, 6, 4]);
+        let damage = critical.damage;
+        let parts = DamageRoll { damage, multiplier: 2, strength: 4, specialization: 4, bonus: 20, ..parts };
+        assert_eq!((critical, damage.total), (parts, 15 + 31 - 4), "the last two dice are for critical hits");
+    }
+
+    #[test]
+    fn in_k2_toughness_takes_a_share_of_what_immunity_leaves() {
+        let mut attacker = k2_fighter(SWORD, &[], &[]);
+        let kind = EffectKind::Damage {
+            change: Change::Increase,
+            bonus: attacker.rules.damage_bonus(6),
+            types: DamageTypes::FIRE,
+            weapon: None,
+            versus: Versus::default(),
+        };
+        attacker.effects.push(Effect { kind, source: Source::default() });
+        let feats = [123, 95, 224, 225].map(FeatId).to_vec();
+        let mut target = Fighter::by(k2_rules(), Sheet { feats, ..sheet(0, 1) }, None);
+        let immunity =
+            EffectKind::DamageImmunity { change: Change::Increase, types: DamageTypes::SLASHING, percent: 50 };
+        target.effects.push(Effect { kind: immunity, source: Source::default() });
+        let grown = Creature { scaling: Scaling { damage: 10, ..Scaling::NONE }, ..attacker.as_creature() };
+        let roll = grown.roll_damage(&hit(), &mut target.as_creature().protection(), &mut dice([8, 4]));
+        assert_eq!((roll.effects, roll.improved_toughness, roll.wookiee_toughness), (4, 4, 11), "of 84, 42 and 38");
+        assert_eq!(roll.damage.total, 27);
     }
 
     #[test]
@@ -1099,7 +1259,7 @@ mod tests {
         let grown = Creature { scaling: Scaling { damage: 3, ..Scaling::NONE }, ..fighter.as_creature() };
         let total = |creature: &Creature, weighting, strike, shown: &[u16]| {
             let hit = Hit { weighting, strike, ..hit() };
-            creature.roll_damage(&hit, &mut Protection::default(), &mut dice(shown.iter().copied())).total
+            creature.roll_damage(&hit, &mut Protection::default(), &mut dice(shown.iter().copied())).damage.total
         };
         assert_eq!(total(&grown, Weighting::None, Strike::MainHand, &[5]), 15);
         assert_eq!(total(&grown, Weighting::Foe(50), Strike::MainHand, &[7]), 9, "21 less half of 24");
@@ -1115,7 +1275,8 @@ mod tests {
         assert_eq!(total(&attacker, &Hit { is_critical: true, ..power }, &[5, 5, 5]), 24, "three times, not twice");
         let kind = attacker.rules.energy_shield(1).expect("a made-up shield");
         let left = |combat_move| {
-            let mut shield = Protection::new(&[Effect { kind: kind.clone(), source: Source::default() }], vec![]);
+            let mut shield =
+                Protection::new(&[Effect { kind: kind.clone(), source: Source::default() }], Default::default());
             let shooter = k2_fighter(PISTOL, &[], &[]);
             shooter.as_creature().roll_damage(&Hit { combat_move, ..hit() }, &mut shield, &mut dice([6]));
             shield.wear()[0].left
@@ -1129,7 +1290,7 @@ mod tests {
         let fighter = k2_fighter(SWORD, &[], &[]);
         let furious = Creature { fury: 4, ..fighter.as_creature() };
         let total = |hit: &Hit, shown: &[u16]| {
-            furious.roll_damage(hit, &mut Protection::default(), &mut dice(shown.iter().copied())).total
+            furious.roll_damage(hit, &mut Protection::default(), &mut dice(shown.iter().copied())).damage.total
         };
         assert_eq!([total(&hit(), &[5]), total(&Hit { is_critical: true, ..hit() }, &[5, 5])], [9, 18]);
     }
@@ -1139,7 +1300,7 @@ mod tests {
         let duelist = k2_fighter(SABER, &[], &[]);
         let blow = |form| {
             let creature = Creature { form, ..duelist.as_creature() };
-            creature.roll_damage(&hit(), &mut Protection::default(), &mut dice([4, 5])).total
+            creature.roll_damage(&hit(), &mut Protection::default(), &mut dice([4, 5])).damage.total
         };
         assert_eq!([blow(None), blow(Some(Form::Makashi))], [9, 12]);
     }
@@ -1183,11 +1344,11 @@ mod tests {
                 weak_to: DamageTypes::NONE,
                 is_shield: false,
             };
-            Protection::new(&[Effect { kind, source: Source::default() }], vec![])
+            Protection::new(&[Effect { kind, source: Source::default() }], Default::default())
         };
         let roll = |race, mut target: Protection| {
             let attacker = fighter(SWORD, &[against(race)]);
-            let damage = attacker.as_creature().roll_damage(&hit(), &mut target, &mut dice([4]));
+            let damage = attacker.as_creature().roll_damage(&hit(), &mut target, &mut dice([4])).damage;
             (damage.total, damage.of_kind(8), damage.of_kind(2))
         };
         assert_eq!(roll(None, Protection::default()), (9, 5, 4));

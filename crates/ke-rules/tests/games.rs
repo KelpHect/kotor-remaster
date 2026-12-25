@@ -458,7 +458,7 @@ fn fight(rules: &Rules, fighters: [&Fighter; 2], seed: u32) -> (usize, Vec<i32>)
                 weighting: Weighting::None,
                 opponent: Some(them.as_opponent()),
             };
-            let damage = me.roll_damage(&hit, &mut them.protection(), &mut random).total;
+            let damage = me.roll_damage(&hit, &mut them.protection(), &mut random).damage.total;
             rolls.push(damage);
             lives[target] -= damage;
             if lives[target] <= 0 {

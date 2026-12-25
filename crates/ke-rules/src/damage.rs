@@ -5,7 +5,8 @@ use ke_reflect::Reflect;
 /// Damage by its kinds, and what of it reaches the target.
 ///
 /// The two are booked apart, and the kinds don't have to add up to the total: only the total takes hit points away. K1
-/// 0x004dfa40.
+/// 0x004dfa40. That's why damage shields, which should hurt whoever strikes their owner, never do: they book a kind and no
+/// total. K1 0x005b7d10, K2 0x006e3650.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 pub struct Damage {
     by_kind: [i32; DamageTypes::COUNT],
@@ -48,19 +49,23 @@ impl Damage {
 
 /// What protects a target from damage. It remembers what each effect has taken, so that several kinds of damage of one
 /// attack use the same effect up.
+///
+/// Damage meets [`Protection::immune`] first and then [`Protection::resist`]. What is left of the damage of a weapon itself
+/// comes to [`Protection::reduce`]. K1 0x005a9050 and 0x004f3fe0, K2 0x006adec0 and 0x00582010.
 #[derive(Clone, Debug, Default)]
 pub struct Protection {
     /// The effects that are left, with their places in the target's list.
     effects: Vec<(usize, EffectKind)>,
-    /// What feats take from every kind of damage, one after the other.
-    toughness: Vec<Cut>,
+    /// What feats take from every kind of damage, one after the other: those of K2 against pain, Improved Toughness, and
+    /// the best of the Wookiees.
+    toughness: [Cut; 3],
     wear: Vec<Wear>,
     /// Whether the attack uses energy shields up faster.
     pub(crate) meets_smash: bool,
 }
 
 /// What a feat takes from damage: `fixed` points and a share of the rest, which is `least` points or more.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Cut {
     pub fixed: i32,
     pub percent: i32,
@@ -68,9 +73,8 @@ pub(crate) struct Cut {
 }
 
 impl Cut {
-    fn left_of(self, damage: i32) -> i32 {
-        let rest = damage - self.fixed;
-        rest - (rest.max(0) * self.percent / 100).max(self.least)
+    fn of(self, damage: i32) -> i32 {
+        self.fixed + ((damage - self.fixed) * self.percent / 100).max(self.least)
     }
 }
 
@@ -86,7 +90,7 @@ pub struct Wear {
 impl Protection {
     /// The protection that `effects` give, and feats that take `toughness` from every kind of damage. For anything but
     /// creatures there is [`Protection::default`].
-    pub(crate) fn new<'a>(effects: impl IntoIterator<Item = &'a Effect>, toughness: Vec<Cut>) -> Self {
+    pub(crate) fn new<'a>(effects: impl IntoIterator<Item = &'a Effect>, toughness: [Cut; 3]) -> Self {
         let protects = |kind: &EffectKind| {
             matches!(
                 kind,
@@ -104,6 +108,16 @@ impl Protection {
     /// What the attack has worn, once for each effect.
     pub fn wear(&self) -> &[Wear] {
         &self.wear
+    }
+
+    /// What each of the feats takes from damage, in their order.
+    pub(crate) fn toughness(&self, damage: i32) -> [i32; 3] {
+        let mut left = damage;
+        self.toughness.map(|cut| {
+            let taken = cut.of(left);
+            left -= taken;
+            taken
+        })
     }
 
     /// What is left of damage after resistances and feats. K1 0x004d0e40, K2 0x00541fd0.
@@ -124,8 +138,7 @@ impl Protection {
             let speed = 1 + i32::from(is_weak) + i32::from(is_shield && self.meets_smash);
             self.wear_out(index, damage * speed).unwrap_or(amount)
         });
-        let damage = self.toughness.iter().fold(damage, |damage, cut| cut.left_of(damage));
-        (damage - taken).max(0)
+        (damage - taken - self.toughness(damage).iter().sum::<i32>()).max(0)
     }
 
     /// What is left of damage after the immunity against its kinds, or what it grows to when that is negative. Of several
@@ -232,8 +245,8 @@ impl EffectDamage<'_> {
         for (kind, (gain, loss)) in gains.into_iter().zip(losses).enumerate() {
             if let Some(types) = DamageTypes::from_index(kind).filter(|_| gain > 0) {
                 last_kind = Some(types);
-                let gain = protection.resist(gain, types);
                 let gain = protection.immune(gain, types);
+                let gain = protection.resist(gain, types);
                 damage.add_kind(types, gain);
                 damage.add_total(gain);
             }
@@ -375,6 +388,7 @@ mod tests {
         effect(EffectKind::DamageResistance { types, amount, left, weak_to: DamageTypes::NONE, is_shield: false })
     }
 
+    const NOTHING: Cut = Cut { fixed: 0, percent: 0, least: 0 };
     const TWO: Cut = Cut { fixed: 2, percent: 0, least: 0 };
 
     fn immunity(types: DamageTypes, percent: i32) -> Effect {
@@ -384,34 +398,38 @@ mod tests {
     #[test]
     fn the_largest_resistance_counts_and_feats_come_on_top() {
         let effects = [resistance(DamageTypes::FIRE, 5, None), resistance(DamageTypes::FIRE, 10, None)];
-        let resist =
-            |toughness: &[Cut], damage, types| Protection::new(&effects, toughness.to_vec()).resist(damage, types);
-        assert_eq!([resist(&[], 12, DamageTypes::FIRE), resist(&[], 12, DamageTypes::COLD)], [2, 12]);
-        assert_eq!([resist(&[TWO], 13, DamageTypes::FIRE), resist(&[TWO], 3, DamageTypes::COLD)], [1, 1]);
-        assert_eq!(resist(&[TWO], 11, DamageTypes::FIRE), 0);
+        let resist = |feat, damage, types| Protection::new(&effects, [NOTHING, feat, NOTHING]).resist(damage, types);
+        assert_eq!([resist(NOTHING, 12, DamageTypes::FIRE), resist(NOTHING, 12, DamageTypes::COLD)], [2, 12]);
+        assert_eq!([resist(TWO, 13, DamageTypes::FIRE), resist(TWO, 3, DamageTypes::COLD)], [1, 1]);
+        assert_eq!(resist(TWO, 11, DamageTypes::FIRE), 0);
     }
 
     #[test]
     fn feats_can_take_a_share_of_the_damage_one_after_the_other() {
-        let resist =
-            |toughness: &[Cut], damage| Protection::new(&[], toughness.to_vec()).resist(damage, DamageTypes::FIRE);
+        let taken = |feats, damage| Protection::new(&[], feats).toughness(damage);
         let share = Cut { fixed: 0, percent: 10, least: 2 };
-        assert_eq!([resist(&[share], 50), resist(&[share], 15), resist(&[share], 1)], [45, 13, 0], "2 at least");
+        assert_eq!([50, 15, 1].map(|damage| taken([share, NOTHING, NOTHING], damage)[0]), [5, 2, 2], "2 at least");
         let more = Cut { fixed: 8, percent: 10, least: 0 };
-        assert_eq!([resist(&[more], 30), resist(&[more], 5)], [20, 0], "8, and 2 of the other 22");
-        assert_eq!(resist(&[share, more], 50), 34, "10 percent of 50, then 8 and 3 of the 45 that are left");
+        assert_eq!(
+            [30, 5].map(|damage| taken([more, NOTHING, NOTHING], damage)[0]),
+            [10, 8],
+            "8, and 2 of the other 22"
+        );
+        assert_eq!(taken([NOTHING, share, more], 50), [0, 5, 11], "8 and 3 of the 45 that are left");
+        let left = |damage| Protection::new(&[], [NOTHING, share, more]).resist(damage, DamageTypes::FIRE);
+        assert_eq!([left(50), left(5)], [34, 0]);
     }
 
     #[test]
     fn a_shield_is_worn_by_all_damage_and_breaks_with_a_last_effort() {
         let effects = [resistance(DamageTypes::ION, 1, None), resistance(DamageTypes::FIRE, 10, Some(25))];
-        let mut shield = Protection::new(&effects, vec![]);
+        let mut shield = Protection::new(&effects, [NOTHING; 3]);
         assert_eq!(shield.resist(15, DamageTypes::FIRE), 5);
         assert_eq!(shield.wear(), [Wear { effect: 1, left: 10 }], "15 of 25 are gone, not 10");
         assert_eq!(shield.resist(15, DamageTypes::FIRE), 5);
         assert_eq!(shield.wear(), [Wear { effect: 1, left: 0 }]);
         assert_eq!(shield.resist(15, DamageTypes::FIRE), 15, "it is broken");
-        let mut strong = Protection::new(&[resistance(DamageTypes::FIRE, 5, Some(20))], vec![]);
+        let mut strong = Protection::new(&[resistance(DamageTypes::FIRE, 5, Some(20))], [NOTHING; 3]);
         assert_eq!(strong.resist(30, DamageTypes::FIRE), 10, "breaking, it takes all of its 20");
     }
 
@@ -420,7 +438,7 @@ mod tests {
         let left = |weak_to, is_shield, meets_smash| {
             let types = DamageTypes::FIRE;
             let kind = EffectKind::DamageResistance { types, amount: 5, left: Some(50), weak_to, is_shield };
-            let mut shield = Protection { meets_smash, ..Protection::new(&[effect(kind)], vec![]) };
+            let mut shield = Protection { meets_smash, ..Protection::new(&[effect(kind)], [NOTHING; 3]) };
             assert_eq!(shield.resist(10, types), 5);
             shield.wear()[0].left
         };
@@ -432,23 +450,26 @@ mod tests {
     #[test]
     fn immunity_takes_a_share_but_at_least_one_point() {
         let effects = [immunity(DamageTypes::FIRE, 25), immunity(DamageTypes::COLD, 50)];
-        let immune = |damage, types| Protection::new(&effects, vec![]).immune(damage, types);
+        let immune = |damage, types| Protection::new(&effects, [NOTHING; 3]).immune(damage, types);
         assert_eq!([immune(10, DamageTypes::FIRE), immune(2, DamageTypes::FIRE)], [8, 1]);
         assert_eq!(immune(10, DamageTypes::FIRE | DamageTypes::COLD), 8, "the least of the two");
-        assert_eq!(Protection::new(&[immunity(DamageTypes::FIRE, -50)], vec![]).immune(10, DamageTypes::FIRE), 15);
+        assert_eq!(
+            Protection::new(&[immunity(DamageTypes::FIRE, -50)], [NOTHING; 3]).immune(10, DamageTypes::FIRE),
+            15
+        );
     }
 
     #[test]
     fn a_strong_attack_ignores_damage_reduction_but_wears_it() {
         let reduction = [effect(EffectKind::DamageReduction { amount: 10, power: 3, left: Some(50) })];
         let reduce = |power| {
-            let mut protection = Protection::new(&reduction, vec![]);
+            let mut protection = Protection::new(&reduction, [NOTHING; 3]);
             (protection.reduce(12, power), protection.wear()[0].left)
         };
         assert_eq!([reduce(2), reduce(3)], [(2, 38), (12, 38)]);
         assert_eq!(reduce(-1), (12, 38), "a negative power is a large one");
         let two = [3, 10].map(|amount| effect(EffectKind::DamageReduction { amount, power: 3, left: None }));
-        assert_eq!(Protection::new(&two, vec![]).reduce(12, 0), 2, "the larger one counts");
+        assert_eq!(Protection::new(&two, [NOTHING; 3]).reduce(12, 0), 2, "the larger one counts");
     }
 
     #[test]

@@ -105,6 +105,9 @@ critical shot (0x006db4a0).
 
 ### Taking damage: 0x00541fd0 (K1 0x004d0e40)
 
+Damage meets immunity first (0x00542e00, K1 0x004cf160), then this function, and that of the weapon itself damage
+reduction last (0x00541430, K1 0x004d09e0). The order is the same in K1.
+
 After the damage resistance of effects: Ignore Pain (150 to 152) or Inner Strength (169 to 171) take 5, 10 or 15 %;
 Improved Toughness (123) takes 10 %, at least 2; Wookiee Toughness takes 2 (feat 95), 5 and 5 % of the rest (224) or 8
 and 10 % of the rest (225). K1 has the flat values only: feat 123 takes 2, feat 95 takes 2.
