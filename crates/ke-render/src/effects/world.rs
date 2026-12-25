@@ -73,6 +73,8 @@ impl Effects {
         let mut extras = self.sights.update(shot.after, |object, name| scene.node(object, name));
         extras.models.extend(lightning(shot.after));
         self.flights.show(scene, shot, &mut extras);
+        let fraction = if shot.before.step == shot.after.step { 1.0 } else { shot.fraction };
+        extras.models.extend(self.carriers.thrown(shot.after.step, fraction));
         extras
     }
 

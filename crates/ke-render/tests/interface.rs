@@ -272,6 +272,7 @@ fn particles_on_a_stage_go_on_with_its_clips() {
         update: "Fountain",
         shape: "Normal",
         blend: "Lighten",
+        chunk: "",
         position: Vec3::ZERO,
         numbers: NUMBERS,
     };

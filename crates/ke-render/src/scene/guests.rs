@@ -23,14 +23,26 @@ pub(crate) struct Extras {
 /// A model that an effect brings.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Extra {
-    /// The number of the effect and that of the model among those it brings.
-    pub(crate) id: (u32, u8),
+    pub(crate) id: ExtraId,
     pub(crate) model: ResRef,
     pub(crate) seat: Seat,
     /// Its clips, as those of an [`Instance`].
     pub(crate) motions: Vec<Motion>,
     /// What its beams end at.
     pub(crate) aim: Option<Seat>,
+}
+
+/// Names such a model for as long as it is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ExtraId {
+    /// The number of a visual effect, and that of the model among those it brings.
+    Sight(u32, u8),
+    /// Something that flies, and the flash where it started.
+    Flight(u32),
+    Flash(u32),
+    Lightning,
+    /// What an emitter throws: the model with the emitter, its node, and the number of the throw.
+    Thrown(FigureId, usize, u32),
 }
 
 /// Where such a model is.
@@ -129,7 +141,7 @@ impl Hook {
 /// The figures of [`Extras`].
 #[derive(Debug, Default)]
 pub(super) struct Guests {
-    models: BTreeMap<(u32, u8), Guest>,
+    models: BTreeMap<ExtraId, Guest>,
     shells: BTreeMap<ObjectId, Figure>,
 }
 
@@ -145,7 +157,7 @@ struct Guest {
 impl Guests {
     /// Makes figures for new models, and lets those go that nobody wants any more.
     pub(super) fn cast(&mut self, extras: &Extras, snapshot: &Snapshot, stock: &mut Stock) {
-        let models: BTreeMap<(u32, u8), ResRef> = extras.models.iter().map(|extra| (extra.id, extra.model)).collect();
+        let models: BTreeMap<ExtraId, ResRef> = extras.models.iter().map(|extra| (extra.id, extra.model)).collect();
         self.models.retain(|id, guest| {
             let stays = models.get(id) == Some(&guest.figure.dress().model);
             if !stays {

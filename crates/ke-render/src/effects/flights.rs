@@ -9,7 +9,7 @@ use ke_math::{Affine3, Quat, Vec3};
 use super::STEPS_PER_SECOND;
 use super::sights::motion;
 use crate::Shot;
-use crate::scene::{Extra, Extras, Hook, Scene, Seat};
+use crate::scene::{Extra, ExtraId, Extras, Hook, Scene, Seat};
 
 /// The ways of everything that flies, by their numbers.
 #[derive(Debug, Default)]
@@ -24,10 +24,6 @@ struct Way {
     /// How long the present part takes together with what the one before has left over, in seconds.
     begun: f32,
 }
-
-/// The numbers of the models of a flight, behind those of a visual effect.
-const BODY: u8 = 100;
-const FLASH: u8 = 101;
 
 impl Flights {
     /// Adds the models of what flies in a frame. The scene is still that of the last one.
@@ -56,7 +52,7 @@ impl Flights {
             ];
             let play = |clip, looping| motion(clip, flight.since, looping, 0.0);
             extras.models.push(Extra {
-                id: (flight.id, BODY),
+                id: ExtraId::Flight(flight.id),
                 model: flight.model,
                 seat: Seat::Flies(places),
                 motions: vec![play(flight.clip, true)],
@@ -65,7 +61,7 @@ impl Flights {
             if let (Some(model), FlightStart::Weapon { is_left }) = (flight.flash, flight.start) {
                 let seat = Seat::On { object: flight.from, hook: Hook::muzzle(is_left), turn: None };
                 let motions = vec![play(ResRef::new("impact").unwrap_or_default(), false)];
-                extras.models.push(Extra { id: (flight.id, FLASH), model, seat, motions, aim: None });
+                extras.models.push(Extra { id: ExtraId::Flash(flight.id), model, seat, motions, aim: None });
             }
         }
     }

@@ -48,7 +48,7 @@ use rigs::Rigs;
 use stage::Stage;
 
 pub(crate) use figure::{Figure, FigureId, MeshKey, PartRow, Piece};
-pub(crate) use guests::{Extra, Extras, Hook, Seat, turn_towards};
+pub(crate) use guests::{Extra, ExtraId, Extras, Hook, Seat, turn_towards};
 pub(crate) use lamps::Lamp;
 pub(crate) use materials::{Cover, MaterialRow};
 pub(crate) use shadows::{CasterRow, Shadows};

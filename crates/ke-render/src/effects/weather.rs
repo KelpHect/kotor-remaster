@@ -9,7 +9,7 @@ use ke_math::{Affine3, Quat, Vec3};
 
 use super::sights::motion;
 use super::{Source, SourceInput, SourceShow, Surroundings};
-use crate::scene::{Extra, Seat};
+use crate::scene::{Extra, ExtraId, Seat};
 
 /// What falls from the sky. Six models with emitters hang around the camera, and their drops or flakes stay near it.
 ///
@@ -115,8 +115,7 @@ pub(super) fn lightning(snapshot: &Snapshot) -> Option<Extra> {
     let flash = snapshot.area.weather?.flash?;
     let clip = ResRef::new(&format!("flash{:02}", flash.number))?;
     Some(Extra {
-        // No effect of the game has this number.
-        id: (u32::MAX, 0),
+        id: ExtraId::Lightning,
         model: ResRef::new("fx_lightning01")?,
         seat: Seat::At(Affine3::from_translation(flash.position)),
         motions: vec![motion(clip, flash.since, false, 0.0)],

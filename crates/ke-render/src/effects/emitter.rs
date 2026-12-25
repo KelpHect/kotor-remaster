@@ -39,6 +39,8 @@ pub struct Emitter {
     /// Whether the step before had a burst.
     has_burst: bool,
     has_target: bool,
+    /// How many particles there have been.
+    born: u32,
     bolt: Option<Box<Bolt>>,
 }
 
@@ -73,6 +75,8 @@ pub struct Particle {
     pub velocity: Vec3,
     /// What it took over from the emitter's own movement. It fades.
     push: Vec3,
+    /// Which of all that the emitter has made it is.
+    number: u32,
     /// How it was turned when it was born, or lies on the ground.
     turn: Quat,
     /// Where it was sent, where it flies to a target, or where the ground looks it lies on.
@@ -127,6 +131,7 @@ impl Emitter {
             way_left: Vec3::ZERO,
             has_burst: false,
             has_target: false,
+            born: 0,
             bolt: (node.update == EmitterUpdate::Lightning).then(Box::default),
         }
     }

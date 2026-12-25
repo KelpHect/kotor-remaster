@@ -108,6 +108,8 @@ impl Quads {
                 flags: mixing | if run.style.has_fog { HAS_FOG } else { 0 },
                 alpha_limit: match mixing {
                     REPLACES if has_holes => PUNCH_THROUGH_LIMIT,
+                    // A texture without holes is solid wherever it has any alpha: the grey clumps of a grenade's shock
+                    // wave (`fx_chunks`) have hard edges in the original too (K1 0x0048f040 turns blending off).
                     // Under any alpha.
                     FLARE => -1.0,
                     _ => 0.0,

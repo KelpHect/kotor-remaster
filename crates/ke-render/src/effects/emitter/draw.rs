@@ -1,11 +1,11 @@
 use ke_formats::model::{Blend, EmitterFlags, ParticleShape};
-use ke_math::{Quat, Vec2, Vec3};
+use ke_math::{Affine3, Quat, Vec2, Vec3};
 
 use super::look::{Kind, Look};
 use super::{Emitter, EmitterValues, Particle, ParticleState, Stage};
 use crate::effects::place::{sin_cos, x_axis, y_axis, z_axis};
 use crate::effects::quad::{color, faces, picture_borders};
-use crate::effects::{Corner, Mixing, Quad, QuadList, QuadStyle, View};
+use crate::effects::{Corner, Mixing, Quad, QuadList, QuadStyle, STEP, STEPS_PER_SECOND, View};
 
 /// How an emitter is drawn at a moment.
 #[derive(Clone, Copy, Debug)]
@@ -224,14 +224,24 @@ impl Emitter {
         }
     }
 
-    /// The models that the emitter throws, where they are and how they are turned (K1 0x00490700). They play their clip
-    /// `impact` from their birth on, and get lost with their particle.
+    /// The models that the emitter throws. Each plays its clip `impact` from its birth on, and is gone with its particle
+    /// (K1 0x00490700).
+    ///
+    /// `share` is 0 for the step before and 1 for the last one. Up to 2 the pieces go on to where the next step will bring
+    /// them.
     pub fn pieces(&self, share: f32) -> impl Iterator<Item = Piece> {
         let is_chunk = self.node.chunk.is_some();
         self.particles.iter().filter(move |particle| is_chunk && particle.is_seen(share)).map(move |particle| {
-            let state = particle.at(share);
-            let turn = Quat::from_axis_angle(particle.facing, state.angle);
-            Piece { position: state.position, turn, age: state.age }
+            let place = |share: f32| {
+                let state = particle.at(share);
+                let ahead = if particle.rests { 0.0 } else { (share - 1.0).max(0.0) * STEP };
+                let turn = Quat::from_axis_angle(particle.facing, state.angle);
+                Affine3::from_rotation_translation(turn, state.position + particle.velocity * ahead)
+            };
+            let step = share.floor();
+            let places = [share, step, step + 1.0].map(place);
+            let steps = (particle.now.age * f32::from(STEPS_PER_SECOND)).round() as u64;
+            Piece { number: particle.number, places, steps }
         })
     }
 }
@@ -239,12 +249,12 @@ impl Emitter {
 /// A model that an emitter has thrown.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Piece {
-    /// Where it is.
-    pub position: Vec3,
-    /// How it is turned.
-    pub turn: Quat,
-    /// How many seconds ago it was thrown.
-    pub age: f32,
+    /// Which of all that the emitter has thrown.
+    pub number: u32,
+    /// Where it is at the moment, and in the steps before and after it.
+    pub places: [Affine3; 3],
+    /// How many steps before the emitter's last one it was thrown.
+    pub steps: u64,
 }
 
 impl Particle {
@@ -458,10 +468,17 @@ mod tests {
         let values = EmitterValues { velocity: 6.0, rotation: 6.0, ..values() };
         let emitter = run(&node, &values, &[HERE; 3]);
         assert!(quads(&emitter, &values, 1.0, &view()).is_empty());
-        let pieces: Vec<Piece> = emitter.pieces(1.0).collect();
-        assert_eq!(pieces.len(), 3);
-        assert!(pieces[0].position.distance(Vec3::new(0.0, 0.0, 0.2)) < 1e-6);
-        assert!((pieces[0].age - 2.0 / 60.0).abs() < 1e-6);
-        assert!(x_axis(pieces[0].turn).distance(Vec3::new(0.2_f32.cos(), 0.2_f32.sin(), 0.0)) < 1e-6);
+        // In a step they rise by 10 cm.
+        for (share, heights) in [(0.25, [0.125, 0.1, 0.2]), (1.0, [0.2, 0.2, 0.3]), (1.5, [0.25, 0.2, 0.3])] {
+            let first = emitter.pieces(share).next().expect("there are some");
+            assert_eq!((first.number, first.steps), (1, 2));
+            for (place, height) in first.places.iter().zip(heights) {
+                assert!(place.translation.distance(Vec3::Z * height) < 1e-6, "{share}: {:?}", place.translation);
+            }
+        }
+        let numbers: Vec<u32> = emitter.pieces(1.0).map(|piece| piece.number).collect();
+        assert_eq!(numbers, [1, 2, 3]);
+        let [now, ..] = emitter.pieces(1.0).next().expect("there are some").places;
+        assert!(now.transform_vector3(Vec3::X).distance(Vec3::new(0.2_f32.cos(), 0.2_f32.sin(), 0.0)) < 1e-6);
     }
 }

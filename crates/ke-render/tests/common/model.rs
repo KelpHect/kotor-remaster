@@ -57,6 +57,8 @@ pub struct Source {
     pub shape: &'static str,
     /// `Normal`, `PunchThrough` or `Lighten`.
     pub blend: &'static str,
+    /// The model that it throws instead of showing particles.
+    pub chunk: &'static str,
     /// Where its node stands in the model.
     pub position: Vec3,
     /// The numbers and colours that aren't 0, by the numbers of their properties.
@@ -239,6 +241,7 @@ impl Writer {
         for (field, word) in [(32, source.update), (64, source.shape), (96, source.blend), (128, source.texture)] {
             self.set(emitter, field, &text(word));
         }
+        self.set(emitter, 160, &text(source.chunk)[..16]);
         self.constants(node, source.numbers);
         node
     }

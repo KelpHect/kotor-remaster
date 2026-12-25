@@ -21,11 +21,13 @@ impl Emitter {
         let facing = z_axis(turn);
         let picture = Picture::first(values, self.node.flags, &mut self.random);
         let now = ParticleState { position, tail: position, picture: picture.number, ..ParticleState::default() };
+        self.born = self.born.wrapping_add(1);
         Particle {
             now,
             before: now,
             velocity: facing * (faster as f32 * 0.01 + values.velocity),
             push,
+            number: self.born,
             turn,
             facing,
             picture,

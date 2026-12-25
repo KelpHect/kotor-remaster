@@ -24,7 +24,7 @@ const STILL: &[(u32, &[f32])] = &[(88, &[1.0]), (120, &[-1.0]), (144, &[1.0]), (
 const HALF: &[(u32, &[f32])] = &[(88, &[1.0]), (120, &[-1.0]), (144, &[1.0]), (84, &[0.5]), (392, &[1.0, 1.0, 1.0])];
 
 fn still(texture: &'static str, blend: &'static str, position: Vec3) -> Source {
-    Source { texture, update: "Single", shape: "Normal", blend, position, numbers: STILL }
+    Source { texture, update: "Single", shape: "Normal", blend, chunk: "", position, numbers: STILL }
 }
 
 fn studio(test: &str, sheets: &[Sheet], sources: &[Source], pictures: &[(&str, Vec<u8>)]) -> Studio {
@@ -189,6 +189,28 @@ fn visual_effects_bring_models_and_shields() {
     assert_eq!(colors(100), [[255; 3], [0; 3], [0; 3]], "what lasts ends when it isn't listed any more");
     assert_eq!(colors(240), [[255; 3], [0; 3], [0; 3]], "a second, and three for the last particles");
     assert_eq!(colors(241), [[0; 3]; 3]);
+    studio.assert_clean();
+}
+
+#[test]
+fn an_emitter_throws_models() {
+    // One in every step, which rises by a tenth of a metre in each and lives for three.
+    const RISING: &[(u32, &[f32])] = &[(88, &[60.0]), (120, &[0.05]), (168, &[6.0]), (84, &[1.0])];
+    let fountain = Source { update: "Fountain", chunk: "rock", numbers: RISING, ..still("", "Normal", Vec3::ZERO) };
+    let rock = Sheet { glow: Vec3::ONE, ..Sheet::floor("white", Vec3::ZERO) };
+    let [rock, rock_mdx] = model_with(&[rock], &[], &[]);
+    let files = [("rock.mdl", rock), ("rock.mdx", rock_mdx), ("white.tga", plain([255; 4]))];
+    let mut studio = studio("thrown", &[], &[fountain], &files);
+    // The rocks are squares of two metres that lie level, and the camera sees them from far above.
+    let above = camera(Vec3::new(0.0, 0.0, 8.0), Vec3::ZERO);
+    let mut width = |before: u64, step: u64| {
+        let picture = studio.picture(&after(before), &after(step), 0.0, above);
+        (0..SIZE).filter(|x| color(&picture, *x, MIDDLE) != [0; 3]).count()
+    };
+    assert_eq!(width(0, 1), 0, "what the first step throws is seen from the next frame on");
+    let widths: Vec<usize> = (1..5).map(|step| width(step, step + 1)).collect();
+    // Two metres at a distance of eight are an eighth of the picture.
+    assert!(widths.iter().all(|width| (16..=18).contains(width)), "{widths:?}");
     studio.assert_clean();
 }
 

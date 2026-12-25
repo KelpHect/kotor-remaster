@@ -13,7 +13,7 @@ use ke_frame::{EffectLook, EffectTarget, Instance, Motion, ObjectId, Snapshot, V
 use ke_math::{Affine3, Quat, Vec3};
 
 use super::STEPS_PER_SECOND;
-use crate::scene::{Extra, Extras, Hook, Seat, turn_towards};
+use crate::scene::{Extra, ExtraId, Extras, Hook, Seat, turn_towards};
 
 /// The visual effects that can be seen, by their numbers.
 #[derive(Debug)]
@@ -274,7 +274,8 @@ impl Sight {
             if let Some(motions) = motions {
                 is_seen = true;
                 let seat = seat(*hook, self.row.keeps_its_turn.then_some(Quat::IDENTITY));
-                extras.models.push(Extra { id: (id, number), model: *model, seat, motions, aim: None });
+                let id = ExtraId::Sight(id, number);
+                extras.models.push(Extra { id, model: *model, seat, motions, aim: None });
             }
         }
         let running = self.program(step);
@@ -298,7 +299,7 @@ impl Sight {
             }
             Program::Shell(_) => return true,
         };
-        extras.models.push(Extra { id: (id, number), model, seat, motions: vec![motion], aim });
+        extras.models.push(Extra { id: ExtraId::Sight(id, number), model, seat, motions: vec![motion], aim });
         true
     }
 

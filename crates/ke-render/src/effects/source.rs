@@ -1,8 +1,9 @@
 use ke_anim::{Pose, Skeleton};
+use ke_formats::ResRef;
 use ke_formats::model::{Blend, NodeKind};
 use ke_math::{Affine3, Vec3};
 
-use super::{Emitter, EmitterInput, EmitterShow, EmitterValues, Gust, Placement, QuadList, Surroundings, View};
+use super::{Emitter, EmitterInput, EmitterShow, EmitterValues, Gust, Piece, Placement, QuadList, Surroundings, View};
 
 /// The emitters of a model that stands in the world.
 #[derive(Clone, Debug)]
@@ -135,6 +136,14 @@ impl Source {
                 around,
             ));
         }
+    }
+
+    /// The models that its emitters throw, each with its name and the node of its emitter, as [`Emitter::pieces`].
+    pub fn pieces(&self, share: f32) -> impl Iterator<Item = (ResRef, usize, Piece)> {
+        self.parts.iter().flat_map(move |part| {
+            let model = part.emitter.node().chunk.unwrap_or_default();
+            part.emitter.pieces(share).map(move |piece| (model, part.node, piece))
+        })
     }
 }
 

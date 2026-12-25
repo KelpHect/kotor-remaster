@@ -8,11 +8,12 @@ use ke_formats::ResRef;
 use ke_formats::model::{EmitterFlags, ModelClass, NodeKind, Property};
 use ke_math::{Affine3, Vec3};
 
+use super::sights::motion;
 use super::{
     Blade, Flares, Gust, MOST_STEPS, Obstacle, Placement, QuadList, Source, SourceInput, SourceShow, Surroundings,
     View, draw_sources,
 };
-use crate::scene::{Figure, FigureId};
+use crate::scene::{Extra, ExtraId, Figure, FigureId, Seat};
 
 /// The models of a world or a stage, and how far time has come there.
 #[derive(Debug, Default)]
@@ -106,6 +107,27 @@ impl Carriers {
         let steps = self.step.map_or(1, |last| now.saturating_sub(last)).min(MOST_STEPS);
         self.step = Some(now);
         (now + 1).saturating_sub(steps)..=now
+    }
+
+    /// The models that emitters throw, for a frame that lies `fraction` of the way to the step `now`. What has gone by of
+    /// that step isn't known yet.
+    pub(super) fn thrown(&self, now: u64, fraction: f32) -> impl Iterator<Item = Extra> {
+        let last = self.step.unwrap_or(now);
+        let share = if now > last { 1.0 + fraction } else { fraction };
+        let all = self.all.iter().filter(|(_, carrier)| carrier.is_shown);
+        let sources = all.filter_map(|(id, carrier)| Some((*id, carrier.source.as_ref()?)));
+        sources.flat_map(move |(id, source)| {
+            source.pieces(share).map(move |(model, node, piece)| Extra {
+                id: ExtraId::Thrown(id, node, piece.number),
+                model,
+                seat: Seat::Flies(piece.places),
+                motions: ResRef::new("impact")
+                    .map(|clip| motion(clip, last - piece.steps, false, 0.0))
+                    .into_iter()
+                    .collect(),
+                aim: None,
+            })
+        })
     }
 
     /// Adds particles and bolts to a list, also those of `others`, then the blades of lightsabers, and lens flares last
