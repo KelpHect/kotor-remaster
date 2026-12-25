@@ -2,20 +2,17 @@
 //!
 //! Both are copies, made only when somebody wants them, so a game without a window doesn't pay for them.
 
-use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 
 use ke_formats::gff::Gender;
 use ke_formats::{Lyt, ResId, ResRef, ResType};
 use ke_frame::{
-    Attachment, FigureView, Instance, InterfaceView, Look, MemberMark, MemberView, MenuView, Motion, Place,
+    Attachment, FigureView, Follow, Instance, InterfaceView, Look, MemberMark, MemberView, MenuView, Motion, Place,
     PlayingView, Room, Snapshot, Words,
 };
-use ke_math::real::atan2;
-use ke_math::{Quat, Vec3};
 
 use crate::ambience;
-use crate::animation::Play;
+use crate::animation::{Play, Stand, turn_to_face};
 use crate::appearance::{self, Guise};
 use crate::content::Content;
 use crate::object::{Creature, Object, by_rules};
@@ -43,6 +40,7 @@ pub fn snapshot(world: &World, content: &Content) -> Snapshot {
         instances: instances.collect(),
         focus: world.objects.get(world.party.leader()).map_or(world.module.entry, Object::position),
         effects: world.effects.pictures().cloned().collect(),
+        follow: follow(world, content),
         room: world.area.scenery.seen_from(),
         camera: crate::dialogue::camera(world, content),
         ..Snapshot::default()
@@ -159,6 +157,7 @@ fn instance(object: &Object, content: &Content, surroundings: Option<ResRef>) ->
         motions: weapon.plays.iter().map(motion).collect(),
         ..Attachment::default()
     }));
+    let look = object.creature().and_then(|creature| content.looks().creature(creature.appearance));
     Some(Instance {
         object: object.id(),
         model,
@@ -167,8 +166,16 @@ fn instance(object: &Object, content: &Content, surroundings: Option<ResRef>) ->
         environment,
         motions: object.animation.plays().iter().map(motion).collect(),
         attachments,
+        camera_space: look.map_or(0.0, |look| look.camera[0]),
         ..Instance::default()
     })
+}
+
+/// Whom the free camera follows: the leader, unless a conversation has a camera of its own.
+fn follow(world: &World, content: &Content) -> Option<Follow> {
+    let leader = world.objects.get(world.party.leader()).filter(|_| world.dialogue.talk().is_none())?;
+    let look = content.looks().creature(leader.creature()?.appearance);
+    Some(Follow { object: leader.id(), height: look.map_or(0.0, |look| look.camera[1]) })
 }
 
 /// Whom the head of a creature follows, as long as that one is near enough (K1 0x006146e0).
@@ -185,13 +192,9 @@ pub(crate) fn place(object: &Object) -> Place {
     if object.animation.now().is_out_of_place() {
         return Place::default();
     }
-    let facing = object.creature().and_then(|creature| creature.manner.stand.facing());
-    Place { position: object.position(), turn: turn(facing.unwrap_or(object.orientation)) }
-}
-
-/// The turn of a model that looks this way. Models are made to look along +Y.
-fn turn(direction: Vec3) -> Quat {
-    Quat::from_rotation_z(atan2(direction.y.into(), direction.x.into()) as f32 - FRAC_PI_2)
+    let stand = object.creature().map(|creature| &creature.manner.stand);
+    let turn = turn_to_face(stand.and_then(Stand::facing).unwrap_or(object.orientation));
+    Place { position: object.position(), turn: stand.map_or(turn, |stand| stand.tilt() * turn) }
 }
 
 pub(crate) fn motion(play: &Play) -> Motion {

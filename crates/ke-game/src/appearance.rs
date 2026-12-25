@@ -71,6 +71,12 @@ pub(crate) struct Look {
     pub arcs: Option<[f32; 2]>,
     /// Whether it doesn't show that it is wounded.
     pub hides_wounds: bool,
+    /// Whether it leans with the slope that it stands on.
+    pub leans: bool,
+    /// What is seen of it when it dies: a row of `visualeffects.2da`.
+    pub death: Option<u16>,
+    /// How near the free camera comes to it, and how much higher than its head the camera takes it to be, in metres.
+    pub camera: [f32; 2],
     /// How its feet sound: a row of `footstepsounds.2da`.
     pub feet: u16,
     /// The sound of its wheels, if it has them, and how much higher it gets when it is fast.
@@ -157,7 +163,9 @@ impl Looks {
             let name = ResRef::new(footsteps.text(feet, footsteps.column("rolling"))?)?;
             Some((name, footsteps.float(feet, footsteps.column("pitchoffset")).unwrap_or(0.0)))
         };
-        let [feet, sounds] = ["footsteptype", "soundapptype"].map(|column| table.column(column));
+        let [feet, sounds, leans, death] =
+            ["footsteptype", "soundapptype", "groundtilt", "deathvfx"].map(|column| table.column(column));
+        let camera = ["cameraspace", "cameraheightoffset"].map(|column| table.column(column));
         let kind = table.column("modeltype");
         let model = table.column("race");
         let texture = table.column("racetex");
@@ -198,6 +206,9 @@ impl Looks {
                     let [sideways, upwards] = arcs.map(|column| table.float(row, column));
                     [sideways.unwrap_or(40.0).to_radians(), upwards.unwrap_or(30.0).to_radians()]
                 }),
+                leans: table.int(row, leans).is_some_and(|value| value != 0),
+                death: table.int(row, death).and_then(|row| u16::try_from(row).ok()),
+                camera: camera.map(|column| table.float(row, column).unwrap_or(0.0)),
                 feet: table.int(row, feet).and_then(|feet| u16::try_from(feet).ok()).unwrap_or(0),
                 wheels: table.int(row, feet).and_then(|feet| wheels(usize::try_from(feet).ok()?)),
                 sounds: table.int(row, sounds),

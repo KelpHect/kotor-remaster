@@ -1,8 +1,8 @@
 use std::f32::consts::PI;
 
 use ke_frame::ObjectId;
-use ke_math::Vec3;
 use ke_math::real::{atan2, cos, sin};
+use ke_math::{Quat, Vec3};
 use ke_reflect::Reflect;
 
 use super::body::{Body, Kind};
@@ -17,6 +17,12 @@ pub struct Stand {
     place: Vec3,
     /// Which way the picture looks, with length 1. Nothing before the creature was seen for the first time.
     facing: Vec3,
+    /// The direction to which the picture has turned.
+    turned_to: Vec3,
+    /// How far the picture leans with the slope under it.
+    tilt: Quat,
+    /// Whether it still leans on.
+    leans_on: bool,
     /// Whom the head follows, and up to how many metres away.
     pub(super) follows: Option<(ObjectId, f32)>,
     /// Whether its wheels are heard, and if so, whether it rolls fast.
@@ -29,14 +35,28 @@ impl Stand {
         Some(self.facing).filter(|facing| *facing != Vec3::ZERO)
     }
 
+    /// How far the picture leans with the slope under it.
+    pub(crate) fn tilt(&self) -> Quat {
+        self.tilt
+    }
+
+    /// Lets the picture stand at a right angle to this direction. In every step it goes half of the way
+    /// (K1 0x0069de90).
+    pub(super) fn lean(&mut self, up: Vec3) {
+        let goal = Quat::from_rotation_arc(Vec3::Z, up);
+        let is_there = self.tilt.dot(goal).abs() > 0.999_999;
+        self.tilt = if is_there { goal } else { self.tilt.slerp(goal, 0.5) };
+        self.leans_on = !is_there;
+    }
+
     /// Whom the head follows, and up to how many metres away.
     pub(crate) fn follows(&self) -> Option<(ObjectId, f32)> {
         self.follows
     }
 
-    /// Whether the picture isn't yet where the creature is.
-    pub(super) fn is_behind(&self, place: Vec3) -> bool {
-        self.place != place
+    /// Whether the picture isn't yet as the creature is.
+    pub(super) fn is_behind(&self, place: Vec3, facing: Vec3) -> bool {
+        self.place != place || self.leans_on || self.rolls.is_some() || self.turned_to != facing
     }
 
     /// How fast the ground went by since the last step, in metres per second. Nothing when it didn't.
@@ -47,18 +67,20 @@ impl Stand {
         (0.0 < way && way < JUMP).then_some(way * STEPS_PER_SECOND as f32)
     }
 
+    /// Notes that the picture looks where it should.
+    pub(super) fn arrive(&mut self, facing: Vec3) {
+        self.turned_to = facing;
+    }
+
     /// Lets the picture look where the creature looks.
     pub(super) fn turn_at_once(&mut self, towards: Vec3) {
         self.facing = towards;
     }
 
     /// Turns the picture towards where the creature looks (K1 0x00611850).
-    pub(super) fn turn(&mut self, towards: Vec3, state: &mut State, now: Moment, body: &Body<'_>) {
+    pub(super) fn turn(&mut self, goal: Vec3, state: &mut State, now: Moment, body: &Body<'_>) {
         /// How far it turns at most in a step, in radians.
         const MOST: f32 = 4.0 / STEPS_PER_SECOND as f32;
-        let Some(goal) = towards.truncate().extend(0.0).try_normalize().filter(|goal| *goal != self.facing) else {
-            return;
-        };
         if self.facing == Vec3::ZERO {
             return self.facing = goal;
         }

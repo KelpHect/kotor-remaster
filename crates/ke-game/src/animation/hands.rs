@@ -107,6 +107,11 @@ impl Hands {
         }
     }
 
+    /// Whether anything here may change in this step.
+    pub(super) fn may_change(&self, creature: &Creature) -> bool {
+        self.is_busy() || self.hums() || self.expects(creature.manner.is_ready()) || self.is_outdated(creature)
+    }
+
     /// Whether the hands hold something else than this says.
     pub(super) fn is_outdated(&self, creature: &Creature) -> bool {
         self.held

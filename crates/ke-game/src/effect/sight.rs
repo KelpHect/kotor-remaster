@@ -96,6 +96,22 @@ impl World {
     }
 }
 
+/// Shows something once at a place that belongs to no effect of the rules.
+pub(crate) fn show_at(world: &mut World, look: EffectLook, place: Place) {
+    world.show(
+        VisualEffect {
+            id: 0,
+            look,
+            on: EffectTarget::Place(place),
+            source: None,
+            source_node: 0,
+            since: 0,
+            lasts: false,
+        },
+        0,
+    );
+}
+
 impl super::Field {
     /// What the renderer has to show.
     pub(crate) fn pictures(&self) -> impl Iterator<Item = &VisualEffect> {

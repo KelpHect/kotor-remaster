@@ -8,7 +8,7 @@ use common::{Code, Play, resref};
 use ke_formats::gff::{Gff, Struct, Value};
 use ke_formats::model::{Clip, ClipList, Event};
 use ke_formats::{Game, Lyt, LytModel, ResId, ResRef, ResType, TwoDa, WalkBox, WalkBoxContent, WalkFace, Walkmesh};
-use ke_frame::{Footstep, Look, Motion, ObjectId, Place, SoundChange, SoundEvent};
+use ke_frame::{EffectLook, EffectTarget, Follow, Footstep, Look, Motion, ObjectId, Place, SoundChange, SoundEvent};
 use ke_game::animation::{self, Ambient, Animation};
 use ke_game::combat::kill;
 use ke_game::event::{Event as Happening, What};
@@ -89,9 +89,10 @@ fn world(game: Game) -> Play {
     }
     table(&mut play, "animations", &text);
     let looks = "modeltype race modela normalhead driveanimwalk driveanimrun disableinjuredanim destroyobjectdelay \
-                 moverate perspace creperspace height driveaccl drivemaxspeed headtrack head_arc_h head_arc_v hitradius footsteptype soundapptype";
-    let rows = "0 F p_man **** **** 1.6 5.4 0 0.5 FAST 0.35 0.4 1.6 50 5.4 1 30 15 0.25 1 1\n\
-                1 S c_beast **** **** 2 6 1 0.5 SLOW 0.35 0.4 1.6 50 5.4 0 30 15 0.25 2 0\n";
+                 moverate perspace creperspace height driveaccl drivemaxspeed headtrack head_arc_h head_arc_v hitradius footsteptype soundapptype \
+                 groundtilt deathvfx cameraspace cameraheightoffset";
+    let rows = "0 F p_man **** **** 1.6 5.4 0 0.5 FAST 0.35 0.4 1.6 50 5.4 1 30 15 0.25 1 1 0 **** 0.5 0.1\n\
+                1 S c_beast **** **** 2 6 1 0.5 SLOW 0.35 0.4 1.6 50 5.4 0 30 15 0.25 2 0 1 4034 1.5 ****\n";
     table(&mut play, "footstepsounds", "2DA V2.0\n\nrolling pitchoffset\n0 **** 0\n1 **** 0\n2 wheels 0.25\n");
     table(&mut play, "appearancesndset", "2DA V2.0\n\nfalldirt fallhard\n0 **** ****\n1 fall_dirt fall_hard\n");
     let swings = "2DA V2.0\n\nswingshort0 swingshort1 swingshort2 pitchoffset\n0 swing swing swing 0.1\n";
@@ -622,11 +623,18 @@ fn steps_and_falls_are_heard_when_the_clip_comes_to_them() {
     assert_eq!(heard(&mut play, 200), [(61, "fall_hard".to_owned())]);
 }
 
-/// Gives the area one room with a floor of this surface, from x = 0 to 100.
+/// Gives the area one room with a level floor of this surface, from x = 0 to 100.
 fn add_floor(play: &mut Play, surface: u32) {
+    add_slope(play, surface, 0.0);
+}
+
+/// The same with a floor that rises to the east by so many degrees.
+fn add_slope(play: &mut Play, surface: u32, degrees: f32) {
+    let (sin, cos) = degrees.to_radians().sin_cos();
     let corners = [(0.0, -50.0), (100.0, -50.0), (100.0, 50.0), (0.0, 50.0)];
-    let vertices: Vec<Vec3> = corners.map(|(x, y)| Vec3::new(x, y, 0.0)).to_vec();
-    let face = |vertices| WalkFace { vertices, surface, normal: Vec3::Z, distance: 0.0 };
+    let vertices: Vec<Vec3> = corners.map(|(x, y)| Vec3::new(x, y, x * sin / cos)).to_vec();
+    let normal = Vec3::new(-sin, 0.0, cos);
+    let face = |vertices| WalkFace { vertices, surface, normal, distance: 0.0 };
     let boxed = |content| WalkBox { min: vertices[0], max: vertices[2], content };
     let both = WalkBoxContent::Boxes { children: [1, 2], first_when: 0 };
     let mesh = Walkmesh {
@@ -683,4 +691,88 @@ fn wheels_are_heard_as_long_as_they_turn() {
     assert_eq!(go(&mut play, Animation::WALK), Vec::<String>::new());
     assert_eq!(go(&mut play, Animation::RUN), ["rate 1.25"]);
     assert_eq!(go(&mut play, Animation::PAUSE), ["stop"]);
+}
+
+/// How far the picture of an object leans, in degrees.
+fn leaning(play: &Play, id: ObjectId) -> f32 {
+    let picture = snapshot(&play.world, &play.content);
+    let instance = picture.instances.iter().find(|instance| instance.object == id).expect("it is there");
+    (instance.place.turn * Vec3::Z).dot(Vec3::Z).clamp(-1.0, 1.0).acos().to_degrees().round()
+}
+
+/// K1 0x0061ad60.
+#[test]
+fn bodies_lie_along_a_slope_and_some_creatures_stand_so() {
+    for (slope, dead, beast) in [(5.0, 0.0, 5.0), (15.0, 15.0, 15.0), (30.0, 0.0, 30.0), (55.0, 0.0, 0.0)] {
+        let mut play = world(Game::K1);
+        add_slope(&mut play, 1, slope);
+        let (man, body) = (play.man(), play.creature("body", 9.0));
+        let kind = Kind::Creature(Box::new(Creature { appearance: 1, ..Creature::default() }));
+        let id = play.place(kind, "beast", 11.0);
+        play.object(body).hit_points = 0;
+        for walker in [man, id] {
+            (play.object(walker).hit_points, play.object(walker).max_hit_points) = (5, 5);
+        }
+        play.steps(30);
+        assert_eq!([man, body, id].map(|id| leaning(&play, id)), [0.0, dead, beast], "a slope of {slope} degrees");
+    }
+}
+
+/// What is seen of effects at places after the last step.
+fn effects(play: &Play) -> Vec<(EffectLook, Vec3)> {
+    let picture = snapshot(&play.world, &play.content);
+    let effects = picture.effects.into_iter().filter_map(|effect| match effect.on {
+        EffectTarget::Place(place) => Some((effect.look, place.position)),
+        EffectTarget::Object(_) => None,
+    });
+    effects.collect()
+}
+
+#[test]
+fn a_droid_goes_up_in_smoke_when_it_dies_and_not_when_it_lay_there() {
+    let mut play = world(Game::K1);
+    let droid = |play: &mut Play| {
+        play.place(Kind::Creature(Box::new(Creature { appearance: 1, ..Creature::default() })), "droid", 3.0)
+    };
+    let (one, other) = (droid(&mut play), droid(&mut play));
+    animation::set_ambient(&mut play.world, &play.content, one, Ambient::Dead);
+    play.steps(2);
+    assert_eq!(effects(&play), []);
+    animation::set_ambient(&mut play.world, &play.content, other, Ambient::Dead);
+    play.step();
+    assert_eq!(effects(&play), [(EffectLook::Row(4034), Vec3::new(3.0, 0.0, 1.0))]);
+    play.steps(60);
+    assert_eq!(effects(&play), [], "once");
+}
+
+/// K1 0x00619e10.
+#[test]
+fn feet_stir_up_dirt_and_water() {
+    for (surface, model, ahead, height) in [(1, "fx_step_dust", 0.1, 0.0), (11, "fx_step_splash", 0.5, 0.35)] {
+        let mut play = world(Game::K1);
+        add_floor(&mut play, surface);
+        let man = play.man();
+        play.object(man).orientation = Vec3::X;
+        play.step();
+        while effects(&play).is_empty() {
+            play.set(man, Animation::WALK);
+            let place = play.object(man).position() + Vec3::X * 1.6 / 60.0;
+            walk(&mut play.world, man, place);
+            play.step();
+        }
+        let (look, place) = effects(&play).remove(0);
+        let way = place - play.object(man).position();
+        assert_eq!(look, EffectLook::Model(resref(model)));
+        assert!((way.x - ahead).abs() < 1e-4 && (way.z - height).abs() < 1e-4 && way.y.abs() < 0.2, "{way:?}");
+    }
+}
+
+#[test]
+fn the_free_camera_follows_the_leader() {
+    let mut play = world(Game::K1);
+    let picture = |play: &Play| snapshot(&play.world, &play.content);
+    assert_eq!(picture(&play).follow, None);
+    let player = play.player(1.0);
+    assert_eq!(picture(&play).follow, Some(Follow { object: player, height: 0.1 }));
+    assert_eq!(picture(&play).instances[0].camera_space, 0.5);
 }

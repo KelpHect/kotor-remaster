@@ -23,10 +23,10 @@ pub struct Snapshot {
     pub instances: Vec<Instance>,
     /// Lights that don't belong to a model.
     pub lights: Vec<Light>,
-    /// Effects that don't belong to an object.
-    pub emitters: Vec<Emitter>,
     /// Where the player's side of the world is: the leader of the party. The renderer chooses the lights around it.
     pub focus: Vec3,
+    /// Whom the free camera follows. Nobody while a conversation or a minigame has a camera of its own.
+    pub follow: Option<Follow>,
     /// The model of the room from which the player sees the area. The layout of the area says which rooms can be seen from
     /// there. Empty as long as nobody knows.
     pub room: ResRef,
@@ -106,6 +106,15 @@ impl Default for Camera {
     }
 }
 
+/// Whom the free camera follows. The row of `camerastyle.2da` that the area names says how.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Follow {
+    /// The leader of the party.
+    pub object: ObjectId,
+    /// How much higher than the node `camerahook` of its model the camera takes it to be, in metres (K1 0x00697580).
+    pub height: f32,
+}
+
 /// What a room does besides standing there.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Room {
@@ -159,6 +168,8 @@ pub struct Instance {
     pub speech: Option<Speech>,
     /// Whom its head follows.
     pub look: Option<Look>,
+    /// How near the free camera comes to its middle, in metres. 0 for what it goes through (K1 0x004bf650).
+    pub camera_space: f32,
     /// What hangs on it: weapons in hands, masks, a head.
     pub attachments: Vec<Attachment>,
 }
@@ -248,6 +259,7 @@ impl Default for Instance {
             clips_of: None,
             speech: None,
             look: None,
+            camera_space: 0.0,
             attachments: Vec::new(),
         }
     }
@@ -262,17 +274,6 @@ pub struct Light {
     pub color: Vec3,
     /// How far it reaches, in metres.
     pub radius: f32,
-}
-
-/// An effect model that plays at a place.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Emitter {
-    /// The model.
-    pub model: ResRef,
-    /// Where it stands.
-    pub place: Place,
-    /// The step in which it started.
-    pub since: u64,
 }
 
 /// A visual effect. What it looks like in detail, its models, clips, lights and sounds, is the renderer's business.
@@ -300,6 +301,8 @@ pub struct VisualEffect {
 pub enum EffectLook {
     /// The row of `visualeffects.2da` with this label.
     Row(u16),
+    /// An effect model by its name.
+    Model(ResRef),
 }
 
 /// Where a visual effect runs.

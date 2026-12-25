@@ -1,10 +1,13 @@
 use ke_formats::ResRef;
-use ke_frame::{Footstep, Maker, ObjectId, Role, Sound, SoundChange, SoundEvent, SoundGroup, SoundId};
+use ke_frame::{
+    EffectLook, Footstep, Maker, ObjectId, Place, Role, Sound, SoundChange, SoundEvent, SoundGroup, SoundId,
+};
 use ke_math::Vec3;
 use ke_rules::Slot;
 
-use super::Animation;
 use super::body::Body;
+use super::{Animation, turn_to_face};
+use crate::effect;
 use crate::object::Object;
 use crate::script::Ctx;
 
@@ -78,10 +81,41 @@ fn maker(ctx: &Ctx<'_>, object: &Object) -> Maker {
     Maker { role, size }
 }
 
+/// What water does under a foot, and what dirt does (K1 0x00619e10).
+fn stir_up(ctx: &mut Ctx<'_>, id: ObjectId, is_wet: bool) {
+    /// How high the splash is above the floor, in metres. The original looks for the surface of the water in the picture,
+    /// and takes this where it finds none.
+    const WATER: f32 = 0.35;
+    let Some(object) = ctx.world.objects.get(id) else { return };
+    let facing = object.creature().and_then(|creature| creature.manner.stand.facing()).unwrap_or(object.orientation);
+    let ahead = match (object.animation.now(), is_wet) {
+        (Animation::WALK_BACK, true) => -0.5,
+        (Animation::WALK_BACK, false) => -0.1,
+        (Animation::WALK | Animation::RUN, true) => 0.5,
+        (Animation::WALK | Animation::RUN, false) => 0.1,
+        _ => 0.0,
+    };
+    let place = object.position() + facing * ahead;
+    let random = &mut ctx.world.random.motions;
+    let (name, place) = if is_wet {
+        let aside = random.below(20) as f32 * 0.01 * if random.below(2) == 0 { -1.0 } else { 1.0 };
+        ("fx_step_splash", place + Vec3::Z * WATER + facing.cross(Vec3::Z) * aside)
+    } else {
+        ("fx_step_dust", place)
+    };
+    if let Some(model) = ResRef::new(name) {
+        let place = Place { position: place, turn: turn_to_face(facing) };
+        effect::show_at(ctx.world, EffectLook::Model(model), place);
+    }
+}
+
 /// A foot touches the ground (K1 0x0061a2d0). Droids on wheels have none.
 fn set_foot(ctx: &mut Ctx<'_>, id: ObjectId) {
+    const DIRT: u32 = 1;
     /// Old wood creaks now and then under the player (K1 0x0060ded0).
     const WOOD: u32 = 5;
+    /// Feet that touch nothing: those of what flies.
+    const WINGS: [u16; 2] = [6, 7];
     let Some(object) = ctx.world.objects.get(id) else { return };
     let Some(creature) = object.creature() else { return };
     let look = ctx.content.looks().creature(creature.appearance);
@@ -91,6 +125,14 @@ fn set_foot(ctx: &mut Ctx<'_>, id: ObjectId) {
     let stealthy = creature.manner.sneaks;
     let step = Footstep { place, feet: look.feet, surface: surface as u16, maker, stealthy };
     ctx.output.sounds.push(SoundEvent::Footstep(step));
+    if WINGS.contains(&look.feet) {
+        return;
+    }
+    match surface {
+        DIRT => stir_up(ctx, id, false),
+        6 | 11..=13 => stir_up(ctx, id, true),
+        _ => {}
+    }
     let random = &mut ctx.world.random.motions;
     if surface == WOOD && maker.role == Role::Controlled && random.below(100) < 5 {
         let creak = ResRef::new(&format!("as_cv_florcreak{}", random.below(3) + 1));

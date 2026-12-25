@@ -93,6 +93,11 @@ impl State {
         self.wanted
     }
 
+    /// Whether it lies dead or is about to.
+    pub(super) fn lies_dead(&self) -> bool {
+        matches!(self.base, Animation::DEAD | Animation::DEAD_ON_FACE)
+    }
+
     /// How fast the rules want it to do that.
     pub fn speed(&self) -> f32 {
         self.speed
@@ -142,10 +147,8 @@ impl State {
 
     /// Whether anything happens with it in this step.
     pub(super) fn is_busy(&self, now: Moment) -> bool {
-        self.is_new
-            || !self.queue.is_empty()
-            || self.until < now.time && self.until != Time::default()
-            || self.plays.all().len() != 1
+        let is_over = self.until < now.time && self.until != Time::default();
+        self.is_new || is_over || !self.queue.is_empty() || self.plays.all().len() > 1
     }
 
     /// Takes up what the rules want (K1 0x0060c100), and goes on with what it does once (K1 0x0061a670).

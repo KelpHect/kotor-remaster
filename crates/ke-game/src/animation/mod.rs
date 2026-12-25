@@ -29,9 +29,12 @@ pub(crate) mod scenery;
 mod state;
 mod things;
 
+use std::f32::consts::FRAC_PI_2;
+
 use ke_formats::Game;
-use ke_frame::ObjectId;
-use ke_math::{Vec2, Vec3};
+use ke_frame::{EffectLook, ObjectId, Place};
+use ke_math::real::{asin, atan2};
+use ke_math::{Quat, Vec2, Vec3};
 
 pub use clips::Clip;
 pub use manner::{Ambient, Manner};
@@ -42,6 +45,7 @@ pub use state::State;
 pub(crate) use things::{pose, shown};
 
 pub(crate) use clips::{Models, Rows};
+pub(crate) use gait::Stand;
 pub(crate) use handlers::{Task, work};
 pub(crate) use number::Stance;
 
@@ -52,11 +56,17 @@ use state::Moment;
 use crate::ambience;
 use crate::combat;
 use crate::content::Content;
+use crate::effect;
 use crate::movement;
-use crate::object::{Creature, Object};
+use crate::object::Object;
 use crate::random::Random;
 use crate::script::Ctx;
 use crate::world::World;
+
+/// The turn of a model that looks this way. Models are made to look along +Y.
+pub(crate) fn turn_to_face(direction: Vec3) -> Quat {
+    Quat::from_rotation_z(atan2(direction.y.into(), direction.x.into()) as f32 - FRAC_PI_2)
+}
 
 /// How many steps a clip that is as long as a second takes.
 const STEPS_PER_SECOND: f64 = crate::clock::Clock::STEPS_PER_SECOND as f64;
@@ -88,9 +98,13 @@ fn is_down(world: &World, id: ObjectId) -> bool {
 
 /// Whether a creature moves as if it was in pain (K1 0x004eff30).
 pub(crate) fn is_wounded(object: &Object, content: &Content) -> bool {
-    let Some(creature) = object.creature() else { return false };
-    let hides_it = content.looks().creature(creature.appearance).is_some_and(|look| look.hides_wounds);
-    !hides_it && object.max_hit_points > 0 && object.hit_points as f32 / (object.max_hit_points as f32) < 0.2
+    let Some(creature) = object.creature().filter(|_| has_few_points(object)) else { return false };
+    !content.looks().creature(creature.appearance).is_some_and(|look| look.hides_wounds)
+}
+
+/// Whether an object has less than a fifth of its hit points.
+fn has_few_points(object: &Object) -> bool {
+    object.max_hit_points > 0 && object.hit_points as f32 / (object.max_hit_points as f32) < 0.2
 }
 
 /// Lets a creature stand ready for a fight, with its weapons out, or at ease again.
@@ -229,7 +243,13 @@ fn override_blades(ctx: &mut Ctx<'_>, id: ObjectId, overrides: bool, is_on: bool
 /// Lets every body in the area go on with what it does, also those that are gone and still to be seen.
 pub(crate) fn advance(ctx: &mut Ctx<'_>) {
     let now = Moment { time: ctx.world.clock.now(), step: ctx.world.clock.step() };
-    for id in ctx.world.objects.placed().to_vec() {
+    let world = &*ctx.world;
+    let may_change = |id: &ObjectId| {
+        let facing = |object: &Object| movement::facing(world, *id).unwrap_or(object.orientation);
+        world.objects.get(*id).is_some_and(|object| may_change(object, facing(object), now))
+    };
+    let busy: Vec<ObjectId> = world.objects.placed().iter().copied().filter(may_change).collect();
+    for id in busy {
         let is_down = is_down(ctx.world, id);
         hold(ctx, id, is_down, now);
         let (opponent, facing) = (opponent(ctx.world, id), movement::facing(ctx.world, id));
@@ -241,7 +261,11 @@ pub(crate) fn advance(ctx: &mut Ctx<'_>) {
             let facing = facing.unwrap_or(object.orientation);
             turn(object, facing, opponent, is_steered, now, ctx.content);
         }
-        go_on(object, is_down, now, ctx.content, &mut random.motions);
+        lean(object, is_down, ctx.content);
+        let dies = go_on(object, is_down, now, ctx.content, &mut random.motions);
+        if dies {
+            dissolve(ctx, id);
+        }
         events::hear(ctx, id, now.step);
     }
     if let Some(leader) = ctx.world.objects.get(ctx.world.party.leader())
@@ -250,7 +274,29 @@ pub(crate) fn advance(ctx: &mut Ctx<'_>) {
         ambience::enter_room(ctx);
     }
     let World { ghosts, random, .. } = &mut *ctx.world;
-    ghosts.objects_mut().for_each(|object| go_on(object, true, now, ctx.content, &mut random.motions));
+    for object in ghosts.objects_mut() {
+        lean(object, true, ctx.content);
+        go_on(object, true, now, ctx.content, &mut random.motions);
+    }
+}
+
+/// Whether the picture of an object may change in this step. Most objects only stand there, and for them this is all that a
+/// step costs.
+fn may_change(object: &Object, facing: Vec3, now: Moment) -> bool {
+    let state = &object.animation;
+    let Some(creature) = object.creature() else {
+        return things::shown(object).is_some_and(|shown| shown != state.wanted() || state.is_busy(now));
+    };
+    let manner = &creature.manner;
+    let stands = matches!(state.now(), Animation::PAUSE | Animation::PAUSE_INJURED);
+    state.is_busy(now)
+        || manner.stand.is_behind(object.position(), facing)
+        || manner.is_due(state, now.time)
+        || manner.hands.may_change(creature)
+        || creature.combat.faces.is_valid()
+        || object.hit_points < 1
+        || stands && has_few_points(object) != (state.now() == Animation::PAUSE_INJURED)
+        || state.plays().iter().any(|play| play.has_events)
 }
 
 /// Lets a creature show what it holds in its hands.
@@ -286,10 +332,12 @@ fn opponent(world: &World, id: ObjectId) -> Option<Vec3> {
 /// for it (K1 0x0061a980, 0x00611850). Whoever is stunned or the like stays as it is.
 fn turn(object: &mut Object, facing: Vec3, opponent: Option<Vec3>, is_steered: bool, now: Moment, content: &Content) {
     let way = opponent.map(|opponent| opponent - object.position()).filter(|way| way.truncate() != Vec2::ZERO);
-    let towards = way.unwrap_or(facing).truncate().extend(0.0).normalize_or_zero();
-    let Some(creature) = object.creature().filter(|creature| creature.manner.ambient == Ambient::None) else { return };
-    if creature.manner.stand.facing() == Some(towards) {
+    let Some(towards) = way.unwrap_or(facing).truncate().extend(0.0).try_normalize() else { return };
+    let Some(creature) = object.creature_mut().filter(|creature| creature.manner.ambient == Ambient::None) else {
         return;
+    };
+    if creature.manner.stand.facing() == Some(towards) {
+        return creature.manner.stand.arrive(facing);
     }
     let Some(body) = Body::of(object, content) else { return };
     let traits = body.traits(object.animation.now());
@@ -306,7 +354,41 @@ fn turn(object: &mut Object, facing: Vec3, opponent: Option<Vec3>, is_steered: b
     object.animation = state;
 }
 
-fn go_on(object: &mut Object, is_down: bool, now: Moment, content: &Content, random: &mut Random) {
+/// Lets bodies lie along the slope under them, unless it is hardly one or too steep. A few kinds of creature also stand and
+/// walk that way (K1 0x0061ad60).
+fn lean(object: &mut Object, is_down: bool, content: &Content) {
+    let place = object.position();
+    let Some(creature) = object.creature_mut() else { return };
+    let leans = content.looks().creature(creature.appearance).is_some_and(|look| look.leans);
+    // How far the floor looks up, in degrees. 90 is level.
+    let range = match (is_down, leans) {
+        (true, _) => Some(65.0..=80.0),
+        (false, true) => Some(40.0..=90.0),
+        (false, false) => None,
+    };
+    let floor = range.as_ref().and_then(|_| content.ground()?.floor(place.truncate()));
+    let up = floor.map(|floor| floor.normal).filter(|normal| {
+        let elevation = asin(normal.z.clamp(-1.0, 1.0).into()).to_degrees();
+        range.is_some_and(|range| range.contains(&elevation))
+    });
+    let stand = &mut creature.manner.stand;
+    if up.is_some() || stand.tilt() != Quat::IDENTITY {
+        stand.lean(up.unwrap_or(Vec3::Z));
+    }
+}
+
+/// Some creatures go up in smoke when they die, such as droids (K1 0x0063e930).
+fn dissolve(ctx: &mut Ctx<'_>, id: ObjectId) {
+    let Some(object) = ctx.world.objects.get(id) else { return };
+    let look = object.creature().and_then(|creature| ctx.content.looks().creature(creature.appearance));
+    let Some(row) = look.and_then(|look| look.death) else { return };
+    // Where the model has no node for it, the original takes the place a metre above the feet.
+    let place = Place { position: object.position() + Vec3::Z, ..Place::default() };
+    effect::show_at(ctx.world, EffectLook::Row(row), place);
+}
+
+/// Lets an object go on with what it does, and says whether it begins to die.
+fn go_on(object: &mut Object, is_down: bool, now: Moment, content: &Content, random: &mut Random) -> bool {
     let shown = match object.creature() {
         Some(creature) if !object.animation.is_there() => {
             Some(creature.manner.show(object.animation.wanted(), is_wounded(object, content)))
@@ -315,15 +397,9 @@ fn go_on(object: &mut Object, is_down: bool, now: Moment, content: &Content, ran
     };
     let shown = shown.filter(|shown| *shown != object.animation.wanted());
     let place = object.position();
-    let has_something_to_do = |creature: &Creature| {
-        creature.manner.is_due(&object.animation, now.time) || creature.manner.stand.is_behind(place)
-    };
-    let is_due = object.creature().is_some_and(has_something_to_do);
-    if shown.is_none() && !is_due && !object.animation.is_busy(now) {
-        return;
-    }
-    let Some(body) = Body::of(object, content) else { return };
+    let Some(body) = Body::of(object, content) else { return false };
     let mut state = std::mem::take(&mut object.animation);
+    let lay_dead = !state.is_there() || state.lies_dead();
     if let Some(shown) = shown {
         state.want(shown, 1.0, &body);
     }
@@ -342,5 +418,7 @@ fn go_on(object: &mut Object, is_down: bool, now: Moment, content: &Content, ran
             creature.manner.advance(&mut state, now, &body, is_wounded, random);
         }
     }
+    let dies = !lay_dead && state.lies_dead();
     object.animation = state;
+    dies
 }
