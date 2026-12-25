@@ -68,16 +68,22 @@ pub struct Audio {
 }
 
 impl Audio {
-    /// Starts the sound. The mixer that comes with it gives the samples to whoever plays them.
+    /// Starts the sound. The mixer that comes with it gives the samples to whoever plays them. `begin` runs first on the
+    /// thread, which keeps what it gives until the end: a promise of Windows to run it before others, for example.
     ///
     /// # Errors
     ///
     /// Fails when Windows has no thread left.
-    pub fn start(tables: Tables, library: Box<dyn Library + Send>) -> io::Result<(Self, Mixer)> {
+    pub fn start<T>(
+        tables: Tables,
+        library: Box<dyn Library + Send>,
+        begin: impl FnOnce() -> T + Send + 'static,
+    ) -> io::Result<(Self, Mixer)> {
         let (mut director, mixer) = Director::new(tables, library);
         let movie = director.movie();
         let (sender, messages) = mpsc::channel();
         let work = move || {
+            let _kept = begin();
             let mut movie_now = None;
             loop {
                 let mut next = messages.recv_timeout(PERIOD);
@@ -246,7 +252,7 @@ mod tests {
 
     #[test]
     fn a_sound_reaches_the_mixer_through_its_thread() {
-        let (audio, mut mixer) = Audio::start(tables(Game::K2), Box::new(library())).expect("a thread");
+        let (audio, mut mixer) = Audio::start(tables(Game::K2), Box::new(library()), || ()).expect("a thread");
         audio.set(Setting::Player(full()));
         audio.step(1, vec![SoundEvent::Music(MusicChange::Menu(ResRef::new("day")))]);
         let start = Instant::now();
@@ -284,7 +290,7 @@ mod tests {
         }
         let is_heard = Arc::new(AtomicBool::new(false));
         let disk = Slow { files: library(), reads: Cell::new(0), is_heard: is_heard.clone() };
-        let (audio, mut mixer) = Audio::start(tables(Game::K2), Box::new(disk)).expect("a thread");
+        let (audio, mut mixer) = Audio::start(tables(Game::K2), Box::new(disk), || ()).expect("a thread");
         audio.set(Setting::Player(full()));
         audio.step(0, vec![SoundEvent::Music(MusicChange::Menu(ResRef::new("day")))]);
         for step in 1..200 {
@@ -303,7 +309,7 @@ mod tests {
 
     #[test]
     fn movies_bring_their_own_sound_and_clock() {
-        let (audio, mut mixer) = Audio::start(tables(Game::K1), Box::new(library())).expect("a thread");
+        let (audio, mut mixer) = Audio::start(tables(Game::K1), Box::new(library()), || ()).expect("a thread");
         audio.set(Setting::Player(SoundSettings { movies: 50, ..full() }));
         let mut movie = audio.movie(24_000);
         assert_eq!(movie.played(), Duration::ZERO);
@@ -388,7 +394,7 @@ mod tests {
     #[test]
     fn the_mixer_never_allocates_and_never_waits_for_the_other_thread() {
         assert_eq!(count_allocations(|| drop(std::hint::black_box(Box::new(1)))), 2, "allocations are counted");
-        let (audio, mut mixer) = Audio::start(tables(Game::K1), Box::new(library())).expect("a thread");
+        let (audio, mut mixer) = Audio::start(tables(Game::K1), Box::new(library()), || ()).expect("a thread");
         let thread = audio.thread.as_ref().expect("it runs");
         let mut block = [[0.0; 2]; 480];
         let start = Instant::now();
@@ -417,7 +423,7 @@ mod tests {
 
     #[test]
     fn nobody_waits_for_a_device() {
-        let (audio, _mixer) = Audio::start(tables(Game::K1), Box::new(library())).expect("a thread");
+        let (audio, _mixer) = Audio::start(tables(Game::K1), Box::new(library()), || ()).expect("a thread");
         for step in 0..10_000 {
             audio.step(step, vec![SoundEvent::Interface(0)]);
         }

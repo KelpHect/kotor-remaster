@@ -13,7 +13,7 @@
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let install = Install::open("C:/Games/swkotor")?;
 //! let tables = Tables::read(install.resources(), install.game(), &install.talk_table()?)?;
-//! let (audio, mut mixer) = Audio::start(tables, Box::new(install.resources().clone()))?;
+//! let (audio, mut mixer) = Audio::start(tables, Box::new(install.resources().clone()), || ())?;
 //! let output = SoundOutput::start(SoundTarget::Default, move |frames| mixer.mix(frames))?;
 //!
 //! // For each step of the game, with everything that it asked for.

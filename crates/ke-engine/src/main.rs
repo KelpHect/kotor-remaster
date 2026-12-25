@@ -156,10 +156,10 @@ impl Threads {
     }
 }
 
-/// Has Windows run this thread before those of other programs, so that input and frames come on time.
+/// Has Windows run this thread before those of other programs, so that input, frames and sounds come on time.
 fn run_on_time() -> Option<OnTime> {
     let on_time = ke_platform::run_on_time();
-    on_time.inspect_err(|error| ke_log::warn!("other programs may make the picture stutter: {error}")).ok()
+    on_time.inspect_err(|error| ke_log::warn!("other programs may make picture and sound stutter: {error}")).ok()
 }
 
 /// Closes the window when the render thread ends, whatever the reason.

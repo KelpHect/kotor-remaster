@@ -448,6 +448,7 @@ impl Program {
         self.workers.step_back();
         self.sounds.push(SoundEvent::Music(MusicChange::Loading(None)));
         self.sounds.push(SoundEvent::Music(MusicChange::Menu(ResRef::new(music))));
+        ke_log::info!("the main menu is open");
         self.stage = Stage::Menu;
         self.show(|view| (view.activity, view.loading) = (Activity::Menu, None));
     }
@@ -550,6 +551,7 @@ impl Program {
     /// Has a background thread open a module, behind the loading screen.
     fn travel(&mut self, module: ResRef, journey: impl FnOnce() -> Result<Journey, PlayError> + Send + 'static) {
         let Some(game) = &self.game else { return };
+        ke_log::info!("the party goes to {module}");
         let hint = self.hints.next(game, self.session.world.visits.modules.contains_key(&module));
         let loading = loading::view(game, module, hint);
         self.sounds.push(SoundEvent::LeaveArea);
@@ -611,14 +613,15 @@ impl Program {
         let waiting = self.game.as_ref().map_or(0, |game| game.assets.usage().waiting);
         arrival.most = arrival.most.max(waiting);
         let loaded = 100 - 100 * u64::from(waiting) / u64::from(arrival.most.max(1));
-        let is_over = self.pace == Pace::Stepped
-            || drawn.is_some_and(|drawn| drawn >= complete)
-            || arrival.opened.elapsed().as_secs_f32() > LONGEST_ARRIVAL;
+        let passed = arrival.opened.elapsed().as_secs_f32();
+        let is_over =
+            self.pace == Pace::Stepped || drawn.is_some_and(|drawn| drawn >= complete) || passed > LONGEST_ARRIVAL;
         let percent = OPENING + (loaded * u64::from(100 - OPENING) / 100) as u8;
         self.show_progress(percent);
         if is_over && self.playlist.now().is_none() {
             self.workers.step_back();
             self.sounds.push(SoundEvent::Music(MusicChange::Loading(None)));
+            ke_log::info!("the player sees {}, {passed:.1} s after it was read", self.session.world.module.name);
             self.stage = Stage::Playing;
             self.show(|view| view.loading = None);
             self.commands = for_the_game(&self.view.settings);
