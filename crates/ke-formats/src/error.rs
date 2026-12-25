@@ -46,6 +46,8 @@ pub enum ReadError {
     },
     /// Nothing that is mounted holds this resource.
     Missing(ResId),
+    /// The folder holds neither of the two games.
+    NoGame(PathBuf),
 }
 
 impl fmt::Display for ReadError {
@@ -54,6 +56,9 @@ impl fmt::Display for ReadError {
             Self::File { path, cause } => write!(f, "{}: {cause}", path.display()),
             Self::Format { path, cause } => write!(f, "{}: {cause}", path.display()),
             Self::Missing(id) => write!(f, "{id} is in none of the mounted archives and folders"),
+            Self::NoGame(path) => {
+                write!(f, "{}: there is no Knights of the Old Republic in this folder", path.display())
+            }
         }
     }
 }
@@ -63,7 +68,7 @@ impl Error for ReadError {
         match self {
             Self::File { cause, .. } => Some(cause),
             Self::Format { cause, .. } => Some(cause),
-            Self::Missing(_) => None,
+            Self::Missing(_) | Self::NoGame(_) => None,
         }
     }
 }

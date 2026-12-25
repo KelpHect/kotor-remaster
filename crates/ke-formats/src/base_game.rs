@@ -3,7 +3,7 @@ use std::path::Path;
 
 use crate::archive::{MAX_RESOURCES, first_of_each};
 use crate::storage::Storage;
-use crate::{ReadError, Reader, ResId, ResType, Result};
+use crate::{FormatError, ReadError, Reader, ResId, ResType, Result};
 
 /// The resources of the base game: `chitin.key` lists them, the BIF files in `data` hold them.
 #[derive(Debug)]
@@ -31,12 +31,10 @@ struct Bif {
 impl BaseGame {
     /// Opens the key file in the folder `root` and every BIF it names.
     pub(crate) fn open(root: &Path) -> Result<Self, ReadError> {
-        let key = Storage::open(&root.join("chitin.key"))?;
-        let bytes = key.read(0, key.length())?;
-        let key = Key::parse(&bytes).map_err(|error| key.damaged(error))?;
+        let key = Key::open(root)?;
         let mut bifs = Vec::with_capacity(key.bifs.len());
         let mut places = Vec::with_capacity(key.bifs.len());
-        for name in key.bifs {
+        for KeyBif { name, .. } in key.bifs {
             let storage = Storage::open(&root.join(&name))?;
             places.push(bif_places(&storage)?);
             bifs.push(Bif { name, storage });
@@ -47,8 +45,8 @@ impl BaseGame {
             let (bif, position) = ((number >> 20) as usize, number as usize % MAX_RESOURCES);
             let place = places.get(bif).and_then(|places| places.get(position));
             let Some(&(offset, size)) = place else {
-                let problem = format!("{id} is resource {position} of BIF {bif}, which doesn't exist");
-                let cause = Reader::new("KEY", &bytes).error(problem);
+                let problem = format!("{id} is resource {position} of BIF {bif}, which doesn't exist").into();
+                let cause = FormatError { format: "KEY", offset: 0, problem };
                 return Err(ReadError::Format { path: root.join("chitin.key"), cause });
             };
             entries.push(BaseEntry { id, size, offset, bif: bif as u16 });
@@ -71,10 +69,17 @@ impl BaseGame {
     }
 }
 
-struct Key {
-    /// Paths in the install with `/` between folder and file.
-    bifs: Vec<String>,
+/// The contents of `chitin.key`.
+pub(crate) struct Key {
+    pub(crate) bifs: Vec<KeyBif>,
     entries: Vec<KeyEntry>,
+}
+
+pub(crate) struct KeyBif {
+    /// Its path in the install with `/` between folder and file.
+    pub(crate) name: String,
+    /// The size it should have.
+    pub(crate) size: u32,
 }
 
 struct KeyEntry {
@@ -84,6 +89,11 @@ struct KeyEntry {
 }
 
 impl Key {
+    pub(crate) fn open(root: &Path) -> Result<Self, ReadError> {
+        let file = Storage::open(&root.join("chitin.key"))?;
+        Self::parse(&file.read(0, file.length())?).map_err(|error| file.damaged(error))
+    }
+
     fn parse(bytes: &[u8]) -> Result<Self> {
         let file = Reader::new("KEY", bytes);
         let mut head = file.clone();
@@ -97,12 +107,13 @@ impl Key {
         let mut bifs = Vec::new();
         for _ in 0..bif_count {
             let start = list.clone();
-            let _size = list.u32()?;
+            let size = list.u32()?;
             let (name, length, _drives) = (list.u32()? as usize, list.u16()?, list.u16()?);
             let name = file.at(name)?.bytes(length.into())?;
             let name = name.split(|byte| *byte == 0).next().unwrap_or_default();
             let name = std::str::from_utf8(name).ok().filter(|name| name.is_ascii() && !name.is_empty());
-            bifs.push(name.ok_or_else(|| start.error("the name of a BIF file isn't ASCII"))?.replace('\\', "/"));
+            let name = name.ok_or_else(|| start.error("the name of a BIF file isn't ASCII"))?.replace('\\', "/");
+            bifs.push(KeyBif { name, size });
         }
 
         let mut list = file.at(entry_list)?;
@@ -116,7 +127,7 @@ impl Key {
 }
 
 /// Offset and size of every resource in a BIF file.
-fn bif_places(bif: &Storage) -> Result<Vec<(u32, u32)>, ReadError> {
+pub(crate) fn bif_places(bif: &Storage) -> Result<Vec<(u32, u32)>, ReadError> {
     let parse_head = |bytes: &[u8]| -> Result<(u32, u32)> {
         let mut head = Reader::new("BIF", bytes);
         if head.array()? != *b"BIFFV1  " {

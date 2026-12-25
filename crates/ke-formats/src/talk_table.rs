@@ -25,11 +25,13 @@ pub struct Line<'a> {
     pub seconds: f32,
 }
 
+/// A whole file, whose entries and texts were checked once and are decoded when they are asked for.
 #[derive(Clone, Debug)]
 struct Table {
-    entries: Vec<Entry>,
-    /// All texts one after the other.
-    text: Vec<u8>,
+    bytes: Vec<u8>,
+    count: usize,
+    /// Where the texts start.
+    text: usize,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -42,6 +44,15 @@ struct Entry {
 }
 
 impl Entry {
+    /// Entries lie behind a header of 20 bytes.
+    fn at(file: &Reader, number: usize) -> Result<Self> {
+        let mut entry = file.at(20 + number * 40)?;
+        let (flags, sound) = (entry.u32()?, entry.resref()?);
+        // The games never use these two, and all files have zeros.
+        let (_volume_variance, _pitch_variance) = (entry.u32()?, entry.u32()?);
+        Ok(Self { flags, sound, offset: entry.u32()?, length: entry.u32()?, seconds: entry.f32()? })
+    }
+
     const HAS_TEXT: u32 = 1;
     const HAS_SOUND: u32 = 2;
     const HAS_LENGTH: u32 = 4;
@@ -50,12 +61,12 @@ impl Entry {
 }
 
 impl TalkTable {
-    /// Reads the file `bytes`.
+    /// Reads a file.
     ///
     /// # Errors
     ///
     /// Fails when it isn't a talk table, or is damaged or cut off.
-    pub fn read(bytes: &[u8]) -> Result<Self> {
+    pub fn read(bytes: Vec<u8>) -> Result<Self> {
         let (language, common) = Table::read(bytes)?;
         Ok(Self { language, page: language.code_page(), common, female: None })
     }
@@ -78,12 +89,12 @@ impl TalkTable {
 
     /// How many numbers there are.
     pub fn len(&self) -> usize {
-        self.common.entries.len()
+        self.common.count
     }
 
     /// Whether there is no number at all.
     pub fn is_empty(&self) -> bool {
-        self.common.entries.is_empty()
+        self.common.count == 0
     }
 
     /// The line `number`, worded for a man or a woman. `None` when the number isn't in use.
@@ -101,38 +112,37 @@ impl TalkTable {
 }
 
 impl Table {
-    fn read(bytes: &[u8]) -> Result<(Language, Self)> {
-        let mut head = Reader::new("TLK", bytes);
+    fn read(bytes: Vec<u8>) -> Result<(Language, Self)> {
+        let file = Reader::new("TLK", &bytes);
+        let mut head = file.clone();
         if head.array()? != *b"TLK V3.0" {
-            return Err(Reader::new("TLK", bytes).error("this is not a talk table of version 3.0"));
+            return Err(file.error("this is not a talk table of version 3.0"));
         }
-        let language = Language(head.u32()?);
-        let (count, text) = (head.u32()? as usize, head.u32()? as usize);
-        let text = head.at(text)?;
-        let mut list = head;
-        let mut entries = Vec::with_capacity(count.min(list.remaining() / 40));
+        let (language, count, text) = (Language(head.u32()?), head.u32()? as usize, head.u32()? as usize);
+        let text_size = file.at(text)?.remaining() as u64;
         for number in 0..count {
-            let start = list.clone();
-            let (flags, sound) = (list.u32()?, list.resref()?);
-            // The games never use these two, and all files have zeros.
-            let (_volume_variance, _pitch_variance) = (list.u32()?, list.u32()?);
-            let (offset, length, seconds) = (list.u32()?, list.u32()?, list.f32()?);
-            if flags & Entry::HAS_TEXT != 0 && u64::from(offset) + u64::from(length) > text.remaining() as u64 {
+            let entry = Entry::at(&file, number)?;
+            if entry.flags & Entry::HAS_TEXT != 0 && u64::from(entry.offset) + u64::from(entry.length) > text_size {
+                let start = file.at(20 + number * 40)?;
                 return Err(start.error(format!("text {number} goes past the end of the file")));
             }
-            entries.push(Entry { flags, sound, offset, length, seconds });
         }
-        let text = text.clone().bytes(text.remaining())?.to_vec();
-        Ok((language, Self { entries, text }))
+        Ok((language, Self { bytes, count, text }))
     }
 
     fn line(&self, number: u32, page: CodePage) -> Option<Line<'_>> {
         // The upper byte of a number says something else, and -1 is no text (K1 0x0041e1a0).
         let place = (number & 0x00ff_ffff) as usize;
-        let entry = self.entries.get(place).filter(|entry| number != u32::MAX && entry.flags & Entry::UNUSED == 0)?;
+        if number == u32::MAX || place >= self.count {
+            return None;
+        }
+        let entry = Entry::at(&Reader::new("TLK", &self.bytes), place).ok()?;
+        if entry.flags & Entry::UNUSED != 0 {
+            return None;
+        }
         let has = |flag| entry.flags & flag != 0;
         let text = if has(Entry::HAS_TEXT) {
-            let bytes = &self.text[entry.offset as usize..][..entry.length as usize];
+            let bytes = &self.bytes[self.text + entry.offset as usize..][..entry.length as usize];
             match std::str::from_utf8(bytes) {
                 Ok(text) if text.is_ascii() => text.into(),
                 _ => page.decode(bytes).into(),
@@ -183,7 +193,7 @@ mod tests {
                 (0x8007, b"unused", "unused", 3.0),
             ],
         );
-        let table = TalkTable::read(&file).expect("valid");
+        let table = TalkTable::read(file).expect("valid");
         let line = |number| table.line(number, Gender::Male);
         let of = |text: &'static str, sound, seconds| Some(Line { text: text.into(), sound, seconds });
         assert_eq!(line(0), of("Hello.", ResRef::new("nm01aatras01000_"), 1.5));
@@ -202,7 +212,7 @@ mod tests {
     fn women_get_their_own_words() {
         let common = file(1, &[(1, b"Tu es pr\xeat.", "", 0.0), (1, b"Merci.", "", 0.0), (1, b"Oui.", "", 0.0)]);
         let female = file(1, &[(1, b"Tu es pr\xeate.", "", 0.0), (0, b"", "", 0.0)]);
-        let table = TalkTable::read(&common).expect("valid").with_female(TalkTable::read(&female).expect("valid"));
+        let table = TalkTable::read(common).expect("valid").with_female(TalkTable::read(female).expect("valid"));
         let both = |number| (table.text(number, Gender::Male), table.text(number, Gender::Female));
         assert_eq!(both(0), ("Tu es prêt.".into(), "Tu es prête.".into()));
         assert_eq!(both(1), ("Merci.".into(), "".into()), "an entry without text is still an entry");
@@ -211,10 +221,7 @@ mod tests {
 
     #[test]
     fn letters_follow_the_language_unless_told_otherwise() {
-        let text = |language| {
-            let file = file(language, &[(1, b"\xc6\xe6\xb3", "", 0.0)]);
-            TalkTable::read(&file).expect("valid")
-        };
+        let text = |language| TalkTable::read(file(language, &[(1, b"\xc6\xe6\xb3", "", 0.0)])).expect("valid");
         assert_eq!(text(2).text(0, Gender::Male), "Ææ³");
         assert_eq!(text(5).text(0, Gender::Male), "Ććł");
         let mut russian = text(0);
@@ -226,18 +233,18 @@ mod tests {
     fn refuses_cut_off_and_damaged_files() {
         let whole = file(0, &[(7, b"Hello.", "a", 1.0), (7, b"there", "b", 1.0)]);
         for length in 0..whole.len() {
-            assert!(TalkTable::read(&whole[..length]).is_err(), "{length} of {}", whole.len());
+            assert!(TalkTable::read(whole[..length].to_vec()).is_err(), "{length} of {}", whole.len());
         }
         for place in 0..100 {
             for value in [0x7f, 0xff] {
                 let mut bytes = whole.clone();
                 bytes[place] = value;
-                if let Ok(table) = TalkTable::read(&bytes) {
+                if let Ok(table) = TalkTable::read(bytes) {
                     (0..3).for_each(|number| drop(table.line(number, Gender::Male)));
                 }
             }
         }
-        let error = TalkTable::read(b"TLK V4.0").expect_err("another version");
+        let error = TalkTable::read(b"TLK V4.0".to_vec()).expect_err("another version");
         assert_eq!(error.to_string(), "TLK, byte 0: this is not a talk table of version 3.0");
     }
 }

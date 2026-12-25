@@ -65,6 +65,15 @@ impl Reflect for ResRef {
     }
 }
 
+impl fmt::Display for Game {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(match self {
+            Self::K1 => "Knights of the Old Republic",
+            Self::K2 => "Knights of the Old Republic II",
+        })
+    }
+}
+
 impl fmt::Display for ResRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.pad(self.as_str())

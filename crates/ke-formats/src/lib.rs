@@ -8,6 +8,7 @@
 mod archive;
 mod archive_writer;
 mod base_game;
+mod checkup;
 #[cfg(test)]
 mod damage;
 mod error;
@@ -37,6 +38,7 @@ mod walkmesh;
 
 pub use archive::{Archive, ArchiveKind, Entry, ErfStamp};
 pub use archive_writer::{ArchiveWriter, RimLayout};
+pub use checkup::{Checkup, Finding};
 pub use error::{FormatError, ReadError, Result};
 pub use install::Install;
 pub use lip::{Lip, LipKey};

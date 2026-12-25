@@ -3,7 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::base_game::BaseGame;
+use crate::base_game::{BaseGame, Key};
 use crate::folder::Folder;
 use crate::resources::{Content, Table};
 use crate::{Archive, Game, ReadError, ResId, ResRef, Resource, Resources, Stream, TalkTable};
@@ -21,14 +21,10 @@ impl Install {
     ///
     /// # Errors
     ///
-    /// Fails when the folder has no `chitin.key`, or when one of the files that are always mounted is damaged or missing.
+    /// Fails when the folder holds neither game, or when one of the files that are always mounted is damaged or missing.
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, ReadError> {
         let root = root.into();
-        let game = if root.join("swkotor2.exe").exists() || root.join("data/dialogs.bif").exists() {
-            Game::K2
-        } else {
-            Game::K1
-        };
+        let game = game_in(&root)?.ok_or_else(|| ReadError::NoGame(root.clone()))?;
         let language = if game == Game::K2 { language_folder(&root)? } else { None };
         Ok(Self { resources: Resources::at_start(&root, game, language)?, game, root })
     }
@@ -73,12 +69,17 @@ impl Install {
     ///
     /// Fails when `dialog.tlk` is missing or damaged.
     pub fn talk_table(&self) -> Result<TalkTable, ReadError> {
-        let has = |folder: &&String| self.root.join(folder).join("dialog.tlk").exists();
-        let folder = self.resources.folders().iter().rev().find(has).map_or("", String::as_str);
+        Self::read_talk_table(&self.root, Some(self.game))
+    }
+
+    pub(crate) fn read_talk_table(root: &Path, game: Option<Game>) -> Result<TalkTable, ReadError> {
+        let localized = if game == Some(Game::K2) { language_folder(root)? } else { None };
+        let folder = localized.map(|folder| root.join(folder)).filter(|folder| folder.join("dialog.tlk").exists());
+        let folder = folder.as_deref().unwrap_or(root);
         let read = |name| {
-            let path = self.root.join(folder).join(name);
+            let path = folder.join(name);
             let bytes = fs::read(&path).map_err(|cause| ReadError::File { path: path.clone(), cause })?;
-            TalkTable::read(&bytes).map_err(|cause| ReadError::Format { path, cause })
+            TalkTable::read(bytes).map_err(|cause| ReadError::Format { path, cause })
         };
         let table = read("dialog.tlk")?;
         match read("dialogF.tlk") {
@@ -95,14 +96,9 @@ impl Install {
     /// Fails when an archive is damaged.
     pub fn every_resource(&self) -> Result<Vec<Resource>, ReadError> {
         let mut tables = vec![Table::new("chitin.key".into(), Content::Base(BaseGame::open(&self.root)?))];
-        for folder in ["", "Override", "rims", "modules", "lips", "TexturePacks"] {
-            for file in list(&self.root.join(folder))? {
-                let name = file.file_name().unwrap_or_default().to_string_lossy();
-                let extension = file.extension().unwrap_or_default().to_ascii_lowercase();
-                if ["erf", "mod", "rim", "hak"].iter().any(|kind| extension == *kind) {
-                    tables.push(Table::new(join(folder, &name), Content::Archive(Archive::open(&file)?)));
-                }
-            }
+        for name in archives(&self.root)? {
+            let archive = Archive::open(self.root.join(&name))?;
+            tables.push(Table::new(name, Content::Archive(archive)));
         }
         for folder in ["Override", "movies", "streammusic", "streamsounds", "streamwaves", "streamvoice"] {
             self.add_folders(folder, &mut tables)?;
@@ -125,6 +121,33 @@ impl Install {
     }
 }
 
+/// Which game a folder holds: by its program, or without one by the BIF files that only one of the games has.
+pub(crate) fn game_in(root: &Path) -> Result<Option<Game>, ReadError> {
+    if root.join("swkotor2.exe").exists() {
+        return Ok(Some(Game::K2));
+    }
+    if root.join("swkotor.exe").exists() {
+        return Ok(Some(Game::K1));
+    }
+    let key = Key::open(root)?;
+    let has = |name: &str| key.bifs.iter().any(|bif| bif.name.eq_ignore_ascii_case(name));
+    Ok(if has("data/dialogs.bif") { Some(Game::K2) } else { has("data/party.bif").then_some(Game::K1) })
+}
+
+/// The archives of an install besides the BIF files, as paths in the install.
+pub(crate) fn archives(root: &Path) -> Result<Vec<String>, ReadError> {
+    let mut archives = Vec::new();
+    for folder in ["", "Override", "rims", "modules", "lips", "TexturePacks"] {
+        for file in list(&root.join(folder))? {
+            let extension = file.extension().unwrap_or_default().to_ascii_lowercase();
+            if ["erf", "mod", "rim", "hak"].iter().any(|kind| extension == *kind) {
+                archives.push(join(folder, &file.file_name().unwrap_or_default().to_string_lossy()));
+            }
+        }
+    }
+    Ok(archives)
+}
+
 /// The folder with the files of another language than English in K2, such as `localized/french`.
 ///
 /// The game asks Steam for the language (K2 0x00407260). Steam installs the folder of that language only, so it is the
@@ -139,7 +162,7 @@ fn join(folder: &str, name: &str) -> String {
 }
 
 /// What lies in a folder. Nothing when it doesn't exist.
-fn list(path: &Path) -> Result<Vec<PathBuf>, ReadError> {
+pub(crate) fn list(path: &Path) -> Result<Vec<PathBuf>, ReadError> {
     let entries = || fs::read_dir(path)?.map(|entry| Ok(entry?.path())).collect::<io::Result<Vec<_>>>();
     match entries() {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),

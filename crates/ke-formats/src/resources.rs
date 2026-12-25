@@ -250,11 +250,6 @@ impl Resources {
         self.tables().map(|table| table.name.as_str())
     }
 
-    /// Where names start, the one that is searched first last.
-    pub(crate) fn folders(&self) -> &[String] {
-        &self.folders
-    }
-
     fn tables(&self) -> impl Iterator<Item = &Arc<Table>> {
         self.groups.iter().flatten().map(|mounted| &mounted.table)
     }

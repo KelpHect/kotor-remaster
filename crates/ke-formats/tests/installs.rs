@@ -4,7 +4,8 @@ use std::{env, fs, thread};
 
 use ke_formats::gff::Gender;
 use ke_formats::{
-    Archive, ArchiveKind, ArchiveWriter, Game, Install, ResId, ResRef, ResType, Resource, RimLayout, Sha256, Stream,
+    Archive, ArchiveKind, ArchiveWriter, Checkup, Game, Install, Language, ResId, ResRef, ResType, Resource, RimLayout,
+    Sha256, Stream,
 };
 
 fn install(variable: &str) -> Install {
@@ -113,6 +114,24 @@ fn k1_archives_are_written_back_byte_for_byte() {
 #[ignore = "needs KOTOR2_INSTALL"]
 fn k2_archives_are_written_back_byte_for_byte() {
     assert_eq!(write_back(&install("KOTOR2_INSTALL"), &["lips", "modules", "TexturePacks"]), 327);
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn k1_passes_a_checkup() {
+    let checkup = Checkup::of(env::var("KOTOR_INSTALL").expect("the variable names the folder of the game"));
+    assert!(checkup.is_whole() && checkup.findings.is_empty(), "{checkup}");
+    assert_eq!((checkup.game, checkup.version), (Some(Game::K1), Some("1.0.3")));
+    assert_eq!(checkup.language, Some(Language::ENGLISH));
+}
+
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn k2_passes_a_checkup() {
+    let checkup = Checkup::of(env::var("KOTOR2_INSTALL").expect("the variable names the folder of the game"));
+    assert!(checkup.is_whole() && checkup.findings.is_empty(), "{checkup}");
+    assert_eq!((checkup.game, checkup.version), (Some(Game::K2), Some("1.0.2")));
+    assert_eq!(checkup.language, Some(Language::ENGLISH));
 }
 
 /// The places were observed in the running game (docs/recon/10_SAVE_VFS.md, 22_DYNAMIC_P1.md).
