@@ -9,6 +9,7 @@ use ke_reflect::Reflect;
 use ke_reflect::binary::to_bytes;
 
 use crate::files::{Files, PlayError, make_step};
+use crate::recording::Reload;
 use crate::start::Start;
 use crate::together;
 use crate::troubles::{Trouble, Troubles};
@@ -63,15 +64,18 @@ impl Visit {
 
     fn play(&mut self, files: &mut Files, seconds: u32) -> Result<(), PlayError> {
         let steps = seconds * Clock::STEPS_PER_SECOND as u32;
-        let mut times = self.play_once(files, steps)?;
+        let mut times = self.play_once(files, steps, Reload::Never)?;
         self.longest_first = longest(&times);
         // The same steps once more say how long they take by themselves: Windows and other programs disturb each time
-        // another one. They also have to lead to the same world.
-        for _ in 0..2 {
+        // another one. They also have to lead to the same world, with saving and loading on the way or without.
+        for (reload, problem) in [
+            (Reload::Never, "the same campaign goes another way the second time"),
+            (Reload::Every(777), "the campaign goes another way when it is saved and loaded"),
+        ] {
             let mut other = Self { module: self.module, ..Self::default() };
-            let again = other.play_once(files, steps)?;
+            let again = other.play_once(files, steps, reload)?;
             if other.hash != self.hash {
-                self.error = Some("the same campaign goes another way the second time".to_owned());
+                self.error = Some(problem.to_owned());
                 return Ok(());
             }
             times.iter_mut().zip(again).for_each(|(time, again)| *time = time.min(again));
@@ -83,7 +87,7 @@ impl Visit {
     }
 
     /// Gives back how long each step took, in milliseconds.
-    fn play_once(&mut self, files: &mut Files, steps: u32) -> Result<Vec<f32>, PlayError> {
+    fn play_once(&mut self, files: &mut Files, steps: u32, reload: Reload) -> Result<Vec<f32>, PlayError> {
         let started = Instant::now();
         let mut world = Start::Campaign(self.module).world(files, 1)?;
         self.loading = milliseconds(started);
@@ -98,6 +102,9 @@ impl Visit {
             self.steps = step;
             if step == steps / 3 {
                 self.early_size = size(&world);
+            }
+            if reload.is_due(step) {
+                world = World::restore(&world.store()).expect("a world that was just stored is whole");
             }
         }
         self.troubles = troubles.list();

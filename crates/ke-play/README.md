@@ -56,8 +56,8 @@ target\release\ke --time-limit 3600 check page=results.md k1=C:\Games\swkotor k2
 their end, the first line that fails in the others, the modules, and everything that went wrong, with what is in most places
 first. `visit` looks at single modules and answers in JSON.
 
-A module is visited three times. That has to lead to the same world each time, and the shortest time of each step is the one
-that counts, because other programs disturb every visit at another moment. "The first time" is the longest step of the first
+A module is visited three times, the last time with saving and loading on the way. That has to lead to the same world each
+time. The shortest time of each step is the one that counts, because other programs disturb every visit at another moment. "The first time" is the longest step of the first
 visit, which also decodes files that nothing needed before. Times only mean something in a release build.
 
 ## Compare with the original

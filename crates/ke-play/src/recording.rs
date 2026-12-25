@@ -87,9 +87,7 @@ impl Recording {
                 if replay.difference.as_ref().is_some_and(|difference| difference.compared.is_some()) {
                     return Ok(replay);
                 }
-                if let Reload::Every(steps) = reload
-                    && replay.steps.is_multiple_of(steps)
-                {
+                if reload.is_due(replay.steps) {
                     world = World::restore(&world.store())?;
                 }
             }
@@ -124,6 +122,12 @@ pub enum Reload {
     Never,
     /// It does so after this many steps, again and again.
     Every(u32),
+}
+
+impl Reload {
+    pub(crate) fn is_due(self, step: u32) -> bool {
+        matches!(self, Self::Every(steps) if step.is_multiple_of(steps))
+    }
 }
 
 /// How a repetition went.
