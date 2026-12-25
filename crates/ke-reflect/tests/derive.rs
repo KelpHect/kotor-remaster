@@ -191,7 +191,8 @@ enum DoorState {
 
 #[test]
 fn older_versions_become_the_current_one() {
-    let read = |bytes: &[u8], versions: &[(&str, u32)]| Door::decode(&mut Decoder::with_versions(bytes, versions));
+    let read =
+        |bytes: &[u8], versions: &[(&'static str, u32)]| Door::decode(&mut Decoder::with_versions(bytes, versions));
     let door = |locked, hardness, state| Ok(Door { locked, hardness, state });
     assert_eq!(read(&[1, 9, 2], &[]), door(true, 9, DoorState::Broken));
     assert_eq!(read(&[1, 0], &[("Door", 3), ("DoorState", 1)]), door(true, 30, DoorState::Open));

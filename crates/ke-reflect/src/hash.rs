@@ -15,26 +15,36 @@ pub fn hash<T: Reflect>(value: &T) -> u64 {
 impl Encoder {
     /// The [`hash`] of everything collected so far.
     pub fn hash(&self) -> u64 {
-        let bytes = self.as_bytes();
-        let word = |bytes: &[u8]| {
-            let mut word = [0; 8];
-            word[..bytes.len()].copy_from_slice(bytes);
-            u64::from_le_bytes(word)
-        };
-        let mut hash = KEYS[2];
-        let (blocks, rest) = bytes.as_chunks::<16>();
-        for block in blocks {
-            let (low, high) = block.split_at(8);
-            hash = mix(word(low) ^ KEYS[0], word(high) ^ hash);
-        }
-        let (low, high) = rest.split_at(rest.len().min(8));
-        hash = mix(word(low) ^ KEYS[0], word(high) ^ hash);
-        mix(hash ^ KEYS[1], bytes.len() as u64 ^ KEYS[2])
+        hash_of(self.as_bytes())
     }
+}
+
+pub(crate) fn hash_of(bytes: &[u8]) -> u64 {
+    let (blocks, rest) = bytes.as_chunks::<16>();
+    let mut last = [0; 16];
+    last[..rest.len()].copy_from_slice(rest);
+    let mut hash = KEYS[2];
+    for block in blocks.iter().chain([&last]) {
+        let block = u128::from_le_bytes(*block);
+        hash = mix(block as u64 ^ KEYS[0], (block >> 64) as u64 ^ hash);
+    }
+    mix(hash ^ KEYS[1], bytes.len() as u64 ^ KEYS[2])
 }
 
 /// Multiplies to 128 bits and folds the halves together, so that every bit of both numbers reaches the result.
 fn mix(a: u64, b: u64) -> u64 {
     let product = u128::from(a) * u128::from(b);
     product as u64 ^ (product >> 64) as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_hashes_stay_valid() {
+        // Replays hold such numbers, and documents end with one.
+        let hashes = [hash(&()), hash(&1_u8), hash(&[7_u8; 40])];
+        assert_eq!(hashes, [17_066_899_266_990_634_907, 8_380_247_308_921_157_819, 10_650_764_594_698_460_342]);
+    }
 }

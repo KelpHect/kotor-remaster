@@ -10,5 +10,9 @@ publish.workspace = true
 ke-math.workspace = true
 ke-reflect-derive.workspace = true
 
+[[bench]]
+name = "world"
+harness = false
+
 [lints]
 workspace = true

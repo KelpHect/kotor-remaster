@@ -29,7 +29,7 @@ pub struct Decoder<'a> {
     bytes: &'a [u8],
     offset: usize,
     depth: u32,
-    versions: &'a [(&'a str, u32)],
+    versions: &'a [(&'static str, u32)],
 }
 
 impl<'a> Decoder<'a> {
@@ -39,8 +39,16 @@ impl<'a> Decoder<'a> {
     }
 
     /// Starts at the first byte. `versions` names the types that have an older version in these bytes.
-    pub fn with_versions(bytes: &'a [u8], versions: &'a [(&'a str, u32)]) -> Self {
+    pub fn with_versions(bytes: &'a [u8], versions: &'a [(&'static str, u32)]) -> Self {
         Self { bytes, offset: 0, depth: 0, versions }
+    }
+
+    /// Goes on from here with other versions.
+    pub(crate) fn for_versions<'b>(&self, versions: &'b [(&'static str, u32)]) -> Decoder<'b>
+    where
+        'a: 'b,
+    {
+        Decoder { versions, ..*self }
     }
 
     /// The version that a type has in these bytes.
@@ -182,6 +190,11 @@ impl<'a> Decoder<'a> {
         let value = read(self);
         self.depth -= 1;
         value
+    }
+
+    /// The bytes from here to where another reader of the same bytes stands.
+    pub(crate) fn until(&self, end: &Self) -> &'a [u8] {
+        &self.bytes[self.offset..end.offset]
     }
 
     fn cut_off(&self, length: usize) -> DecodeError {

@@ -124,6 +124,29 @@ impl Type {
     }
 }
 
+impl Fields {
+    /// The only field of a type such as `struct Metres(f32)`. Files write such a type like the one it wraps.
+    pub fn transparent(&self) -> Option<&'static Field> {
+        if let (false, [field]) = (self.named, self.stored) { Some(field) } else { None }
+    }
+}
+
+impl Limits {
+    /// Whether a number lies within. One that isn't a number never does, unless there are no limits.
+    pub(crate) fn allow(self, value: f64) -> bool {
+        self.min.is_none_or(|min| value >= min) && self.max.is_none_or(|max| value <= max)
+    }
+
+    /// What both allow.
+    pub(crate) fn and(self, other: Self) -> Self {
+        let both = |a: Option<f64>, b: Option<f64>, pick: fn(f64, f64) -> f64| match (a, b) {
+            (Some(a), Some(b)) => Some(pick(a, b)),
+            (a, b) => a.or(b),
+        };
+        Self { min: both(self.min, other.min, f64::max), max: both(self.max, other.max, f64::min) }
+    }
+}
+
 impl fmt::Display for Limits {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match (self.min, self.max) {
