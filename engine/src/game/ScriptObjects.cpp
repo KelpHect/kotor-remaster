@@ -142,22 +142,6 @@ float distance2(kotor::Vec3 a, kotor::Vec3 b)
     return std::hypot(a.x - b.x, a.y - b.y);
 }
 
-int factionOf(const ScriptApi& api, std::uint32_t object)
-{
-    if (object == api.pc()) {
-        return 0;
-    }
-    const std::size_t entity = api.entityFor(object);
-    if (entity != kNone) {
-        // Party members stand in the player's faction (same rule as the combat code, ScriptCombat factionOf).
-        if (api.scene().entities[entity].partyAvatar) {
-            return 0;
-        }
-        return static_cast<int>(api.scene().entities[entity].faction);
-    }
-    return api.session.factionOfObject(object);
-}
-
 struct AreaEntry {
     std::uint32_t id = 0;
     std::int64_t type = 0;
@@ -1094,9 +1078,8 @@ bool criterionPasses(const ScriptApi& api, std::uint32_t perceiver, const AreaEn
             && std::any_of(sheet->classes.begin(), sheet->classes.end(),
                            [&criterion](const auto& entry) { return entry.first == criterion.value; });
     }
-    case 3: { // CREATURE_TYPE_REPUTATION: the searcher's standing toward the candidate
-        const int standing = api.session.factions().reputation(factionOf(api, perceiver),
-                                                               factionOf(api, candidate.id));
+    case 3: { // CREATURE_TYPE_REPUTATION 0054b550: the candidate's standing toward the searcher
+        const int standing = reputationBetween(api, candidate.id, perceiver);
         if (criterion.value == 0) {
             return standing >= 90;
         }

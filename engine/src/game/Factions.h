@@ -25,7 +25,8 @@ public:
     bool setReputation(int factionA, int factionB, int value);
     bool adjustReputation(int factionA, int factionB, int delta);
     bool setParent(int faction, int parent);
-    static bool hostileStanding(int reputation) { return reputation < 50; }
+    // 0057cb80's band for an enemy, the same wherever the executable asks; a friend stands at 90 or more.
+    static bool hostileStanding(int reputation) { return reputation <= 10; }
     bool hostile(int factionA, int factionB) const {
         return hostileStanding(reputation(factionA, factionB));
     }

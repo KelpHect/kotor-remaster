@@ -1225,9 +1225,10 @@ std::int32_t GameSession::spawnEncounterWave(std::size_t encounterIndex)
         return p.x >= entrant.x - 30.0f && p.x <= entrant.x + 30.0f && p.y >= entrant.y - 30.0f
             && p.y <= entrant.y + 30.0f;
     };
-    const auto hostileToEncounter = [&](std::uint32_t faction) {
-        return factions_.hostile(encounter.faction, static_cast<int>(faction));
-    };
+    const auto hostileToEncounter =
+        [&](std::uint32_t faction) { // The creature's standing toward the encounter (0057cd90).
+            return factions_.hostile(static_cast<int>(faction), encounter.faction);
+        };
     float pool = 0.0f;
     if (hostileToEncounter(0) && inBox(position_)) { // the player character, full level
         pool += encounterLevelPoints(character_.level + 1, fractionalMin);
@@ -1651,37 +1652,6 @@ Cells getFactionEqual(ActionCall& call)
 Cells getStandardFaction(ActionCall& call)
 {
     return ActionCall::retInt(factionOf(call.api(), call.objectArg(0)));
-}
-
-// GetIsEnemy(target, source=self): the source's standing toward the target.
-// Enemy is the engine's hostile standing (< 50, used by combat); friend is 90 and up.
-int standing(ActionCall& call)
-{
-    ScriptApi api = call.api();
-    const std::uint32_t target = call.objectArg(0);
-    const std::uint32_t source = call.hasArg(1) ? call.objectArg(1) : call.self();
-    const int from = factionOf(api, source);
-    const int to = factionOf(api, target);
-    if (from == to) {
-        return 100; // retail 0057cb80: the same faction stands at 100 (the combat code's reputation() does the same).
-    }
-    return call.session.factions().reputation(from, to);
-}
-
-Cells getIsEnemy(ActionCall& call)
-{
-    return ActionCall::retInt(FactionSystem::hostileStanding(standing(call)) ? 1 : 0);
-}
-
-Cells getIsFriend(ActionCall& call)
-{
-    return ActionCall::retInt(standing(call) >= 90 ? 1 : 0);
-}
-
-Cells getIsNeutral(ActionCall& call)
-{
-    const int value = standing(call);
-    return ActionCall::retInt(!FactionSystem::hostileStanding(value) && value < 90 ? 1 : 0);
 }
 
 Cells setLocked(ActionCall& call)
@@ -2769,9 +2739,6 @@ void registerWorldStateActions(HandlerTable& table)
     table.add(176, setListenPattern);
     table.add(198, getTransitionTarget);
     table.add(221, speakString);
-    table.add(235, getIsEnemy);
-    table.add(236, getIsFriend);
-    table.add(237, getIsNeutral);
     table.add(276, getEncounterActive);
     table.add(277, setEncounterActive);
     table.add(278, getEncounterSpawnsMax);
@@ -3098,6 +3065,38 @@ int runWorldStateFamilyTest(GameSession& game)
             check(callAction(game, 713, {obj(creature)}) == 1, "standard_faction_set");
             check(callAction(game, 235, {obj(pc), obj(creature)}) == 1, "is_enemy_after");
             check(game.scene().entities[trask].hostile, "hostile_after");
+            // The bands of 0057cb80 as 00537ce0 asks for them: the first argument's standing toward the second.
+            const auto band = [&](std::uint16_t action, std::uint32_t who, std::uint32_t toward) {
+                return callAction(game, action, {obj(who), obj(toward)}) == 1;
+            };
+            bool bands = true;
+            for (const int standing : {0, 10, 11, 49, 50, 89, 90, 100}) {
+                game.factions().setReputation(1, 0, standing);
+                bands = bands && band(235, creature, pc) == (standing <= 10)
+                    && band(236, creature, pc) == (standing >= 90)
+                    && band(237, creature, pc) == (standing > 10 && standing < 90);
+            }
+            game.factions().setReputation(1, 0, 0);
+            check(bands, "reputation_bands_at_10_and_90");
+            std::uint32_t second = script::kObjectInvalid;
+            for (std::size_t i = 0; i < game.scene().entities.size() && second == script::kObjectInvalid; ++i) {
+                const kotor::Entity& other = game.scene().entities[i];
+                if (i != trask && other.kind == kotor::EntityKind::Creature && !other.partyAvatar
+                    && game.objectForEntityIndex(i) != pc) {
+                    second = game.objectForEntityIndex(i);
+                }
+            }
+            const int secondFaction = game.factionOfObject(second);
+            // repute.2da: Friendly_1 stands at 0 toward Rancor, Rancor at 50 toward Friendly_1.
+            game.setObjectFaction(creature, 2);
+            game.setObjectFaction(second, 15);
+            check(band(235, creature, second) && band(237, second, creature), "whose_standing_it_is");
+            // Insane stands at 0 toward itself.
+            game.setObjectFaction(creature, 6);
+            game.setObjectFaction(second, 6);
+            check(band(235, creature, second), "a_faction_can_be_its_own_enemy");
+            game.setObjectFaction(second, secondFaction);
+            game.setObjectFaction(creature, 1);
             const kotor::Vec3 near = game.scene().entities[trask].position;
             game.setPositionForTest({near.x + 1.2f, near.y, near.z});
             const std::int32_t hpBefore = game.playerHp();

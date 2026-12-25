@@ -142,21 +142,25 @@ struct CombatOps {
         return found != nullptr ? static_cast<int>(found->faction) : s.factionOfObject(object);
     }
 
-    // retail 0057cb80: same faction is 100, otherwise the repute table.
+    // retail 0057cb80, how `source` stands toward `target`: 100 toward itself and between two members of the party, who
+    // count as the player's faction 0 whatever their own (00513ff0), else the repute table. A faction is not always its own
+    // friend there: Insane stands at 0 toward itself, seven others at 50.
     int reputation(std::uint32_t source, std::uint32_t target) const
     {
-        const int a = factionOf(source);
-        const int b = factionOf(target);
         const kotor::Entity* first = entity(source);
         const kotor::Entity* second = entity(target);
-        if ((first != nullptr && first->hostileOverride && inParty(target))
-            || (second != nullptr && second->hostileOverride && inParty(source))) {
+        const bool sourceInParty = inParty(source);
+        const bool targetInParty = inParty(target);
+        if ((first != nullptr && first->hostileOverride && targetInParty)
+            || (second != nullptr && second->hostileOverride && sourceInParty)) {
             return 0;
         }
-        if (a == b) {
+        if (source == target || (sourceInParty && targetInParty)) {
             return 100;
         }
-        return std::clamp(s.factions_.reputation(a, b), 0, 100);
+        return std::clamp(
+            s.factions_.reputation(sourceInParty ? 0 : factionOf(source), targetInParty ? 0 : factionOf(target)), 0,
+            100);
     }
 
     // The held ability effects (004f3fe0 case 4: increases cap 20, decreases cap 30) move the ability
@@ -2594,16 +2598,24 @@ Cells getIsDead(ActionCall& call)
     return ActionCall::retInt(api.isCreature(object) && !api.isAlive(object) ? 1 : 0);
 }
 
-// ACT_235/236/237 share 00537ce0: the bands of 0057cb80.
+// ACT_235/236/237 share 00537ce0: how the first argument stands toward the second, or toward the caller without one, by the
+// bands of 0057cb80. A placeable is an enemy only when its placeables.2da row says Hostile (+0x340).
 Cells getReputationBand(ActionCall& call)
 {
     ScriptApi api = call.api();
     const std::uint32_t target = call.objectArgOrInvalid(0);
     const std::uint32_t source = call.objectArg(1);
-    if (!api.isCreature(target) || !api.isCreature(source)) {
+    if (target != api.pc() && CombatOps{call.session}.entity(target) == nullptr) {
         return ActionCall::retInt(0);
     }
-    const int reputation = reputationBetween(api, source, target);
+    if (const kotor::Entity* object = CombatOps{call.session}.entity(target);
+        call.id == 235 && object != nullptr && object->kind == kotor::EntityKind::Placeable) {
+        const auto table = call.session.install().table("placeables");
+        if (!table || table->cell(std::to_string(object->appearance), "hostile") != "1") {
+            return ActionCall::retInt(0);
+        }
+    }
+    const int reputation = reputationBetween(api, target, source);
     const bool result = call.id == 235 ? reputation <= 10
         : call.id == 236                ? reputation >= 90
                                         : reputation > 10 && reputation < 90;
