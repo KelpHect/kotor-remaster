@@ -425,7 +425,7 @@ impl Files<'_> {
 }
 
 /// Lets every module live for some seconds. The game has everything that the pictures name, and everybody moves except for
-/// these models, which have no clip for standing about.
+/// these models, which have no clip for what they do.
 fn look_everywhere(variable: &str, still: &[&str]) {
     let install = install(variable);
     let mut without_motion = BTreeSet::new();
@@ -444,10 +444,16 @@ fn look_everywhere(variable: &str, still: &[&str]) {
             }
             for instance in snapshot(&world, &content).instances {
                 let textures = [instance.texture, instance.environment];
-                missing.extend(files.missing(instance.model, &textures, &instance.motions));
+                let own = |motion: &Motion| !instance.clips_of.is_some_and(|model| files.has_clip(model, motion.clip));
+                let motions: Vec<Motion> = instance.motions.iter().copied().filter(own).collect();
+                missing.extend(files.missing(instance.model, &textures, &motions));
                 missing.extend(files.missing_in(&instance.attachments));
                 let is_creature = world.objects.get(instance.object).is_some_and(|object| object.creature().is_some());
-                if instance.motions.is_empty() && (is_creature || files.has_clip(instance.model, resref("default"))) {
+                // Mines show nothing before their first turn.
+                if number > 60
+                    && instance.motions.is_empty()
+                    && (is_creature || files.has_clip(instance.model, resref("default")))
+                {
                     without_motion.insert(instance.model.to_string());
                 }
             }
@@ -467,5 +473,7 @@ fn the_first_game_has_everything_that_its_pictures_name() {
 #[ignore = "needs KOTOR2_INSTALL"]
 fn the_second_game_has_everything_that_its_pictures_name() {
     let turrets = ["c_turret01", "c_turret01b", "c_turret02", "c_turret03"];
-    look_everywhere("KOTOR2_INSTALL", &[&["c_condrdboss", "c_tankdroid"], &turrets[..], &["stuntsaberr"]].concat());
+    // Two of the last beasts stand in a second way that their model doesn't have.
+    let others = ["c_verkaal", "stuntsaberr"];
+    look_everywhere("KOTOR2_INSTALL", &[&["c_tankdroid"], &turrets[..], &others].concat());
 }

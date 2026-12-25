@@ -140,9 +140,9 @@ impl State {
 
     /// Does something at once that a conversation asks for, whatever the rules want (K1 0x006313a0).
     pub(super) fn act(&mut self, animation: Animation, now: Moment, body: &Body<'_>) {
-        if !std::mem::replace(&mut self.is_there, true) {
-            // Somebody can speak in the step in which he comes.
-            self.is_new = false;
+        // Somebody can speak in the step in which he comes.
+        if !self.is_there {
+            self.advance(now, body);
         }
         self.until = Time::default();
         self.queue.clear();

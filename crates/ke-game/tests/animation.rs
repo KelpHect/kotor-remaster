@@ -14,14 +14,15 @@ use ke_game::combat::kill;
 use ke_game::event::{Event as Happening, What};
 use ke_game::object::{Creature, Kind};
 use ke_game::placeable::Pose;
-use ke_game::trigger::{jump, walk};
+use ke_game::trap::Trap;
+use ke_game::trigger::{Trigger, jump, walk};
 use ke_game::{World, snapshot, step};
 use ke_math::Vec3;
 use ke_script::Action;
 
 /// The clips that the tests need: row, name, and s(tationary), p(ause), w(alking), r(unning), l(ooping), o(nce), t(op),
 /// h(ides items), d(ialogue).
-const ROWS: [(usize, &str, &str); 47] = [
+const ROWS: [(usize, &str, &str); 49] = [
     (0, "walk", "w"),
     (1, "walkinj", "w"),
     (2, "run", "r"),
@@ -64,6 +65,8 @@ const ROWS: [(usize, &str, &str); 47] = [
     (333, "closed", "sl"),
     (334, "opening1", "so"),
     (336, "closing1", "so"),
+    (347, "default", "sl"),
+    (350, "detect", "sl"),
     (355, "fblock", "sot"),
     (357, "pause2", "spo"),
     (367, "turnleft", "so"),
@@ -101,6 +104,7 @@ fn world(game: Game) -> Play {
     table(&mut play, "creaturespeed", "2DA V2.0\n\n2daname walkrate runrate\n0 FAST 1.6 5.4\n1 SLOW 1 1.5\n");
     table(&mut play, "appearance", &format!("2DA V2.0\n\n{looks}\n{rows}"));
     table(&mut play, "genericdoors", "2DA V2.0\n\nmodelname\n0 door_a\n");
+    table(&mut play, "traps", "2DA V2.0\n\nmodel\n0 v_mine\n");
     table(&mut play, "placeables", "2DA V2.0\n\nmodelname hostile\n0 plc_box 0\n");
     let talk = "2DA V2.0\n\nlooping fireforget dialog overlay\n";
     let talks = (0..=40).map(|row| format!("{row} {}\n", if row == 38 { "1 0 1 1" } else { "0 0 0 0" }));
@@ -159,6 +163,7 @@ fn world(game: Game) -> Play {
     clips("s_man", None, &man);
     clips("c_beast", None, &[("cpause1", 2.0), ("cwalk", 1.0), ("cdie", 1.0), ("cdead", 0.0)]);
     clips("door_a", None, &[("closed", 0.0), ("opened1", 0.0), ("opening1", 1.5), ("closing1", 1.0)]);
+    clips("v_mine", None, &[("default", 0.0), ("detect", 1.0)]);
     clips("plc_box", None, &[("default", 0.0), ("open", 0.0), ("close", 0.0), ("close2open", 0.5), ("on", 1.0)]);
     play
 }
@@ -798,4 +803,35 @@ fn the_picture_bends_behind_somebody_who_hides() {
         assert_eq!(hide(true), (vec![on(8000)], vec![on(8000)]));
         assert_eq!(hide(false), (vec![on(8001)], vec![]));
     }
+}
+
+/// K1 0x006e6100.
+#[test]
+fn a_mine_shows_that_it_was_found() {
+    let mut play = world(Game::K1);
+    let player = play.player(0.0);
+    let trap = Box::new(Trap { kind: Some(0), detect_dc: 100, ..Trap::default() });
+    let mine = play.place(Kind::Trigger(Box::new(Trigger { trap: Some(trap), ..Trigger::default() })), "mine", 5.0);
+    // It isn't one of the player's friends.
+    play.object(mine).faction = 1;
+    play.steps(2);
+    assert_eq!(play.clips(mine), ["default"]);
+    let trap = play.object(mine).trigger_mut().and_then(|trigger| trigger.trap.as_mut()).expect("a mine");
+    trap.noticed_by.push(player);
+    play.steps(20);
+    assert_eq!(play.clips(mine), ["detect"]);
+}
+
+#[test]
+fn whoever_comes_and_speaks_at_once_stands_on_his_feet() {
+    let mut play = world(Game::K1);
+    let man = play.man();
+    let kind = Kind::Creature(Box::new(Creature { appearance: 1, ..Creature::default() }));
+    let beast = play.place(kind, "beast", 9.0);
+    for id in [man, beast] {
+        animation::act(&mut play.world, &play.content, id, Animation(10038));
+    }
+    play.step();
+    assert_eq!(play.clips(man), ["pause1", "tlknorm"]);
+    assert_eq!(play.clips(beast), ["cpause1"], "it has no clip for talking");
 }

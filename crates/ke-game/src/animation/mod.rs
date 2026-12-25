@@ -306,7 +306,9 @@ pub(crate) fn advance(ctx: &mut Ctx<'_>) {
 fn may_change(object: &Object, facing: Vec3, now: Moment) -> bool {
     let state = &object.animation;
     let Some(creature) = object.creature() else {
-        return shown(object).is_some_and(|shown| shown != state.wanted() || state.is_busy(now));
+        let is_outdated = shown(object).is_some_and(|shown| shown != state.wanted());
+        let has_body = object.door().is_some() || object.placeable().is_some() || object.trap().is_some();
+        return is_outdated || has_body && state.is_busy(now);
     };
     let manner = &creature.manner;
     let stands = matches!(state.now(), Animation::PAUSE | Animation::PAUSE_INJURED);
