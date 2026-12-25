@@ -16,5 +16,9 @@ pub use command::Command;
 pub use input::StepInput;
 pub use object::ObjectId;
 pub use snapshot::{AreaSettings, Attachment, Camera, Emitter, Fog, Instance, Light, Motion, Place, Snapshot};
-pub use sound::{SoundEvent, SoundSource};
+pub use sound::{
+    AmbienceChange, AreaAmbience, AreaMusic, AreaSound, Footstep, Listener, Maker, MusicChange, Reach, Role, RoomSound,
+    Sound, SoundChange, SoundEvent, SoundGroup, SoundId, SoundMode, SoundObject, SoundObjectChange, SoundTimes,
+    TimeOfDay, TimedSound, Voice,
+};
 pub use view::{InterfaceView, MemberView};

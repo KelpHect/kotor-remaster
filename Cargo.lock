@@ -13,6 +13,9 @@ version = "0.1.0"
 [[package]]
 name = "ke-audio"
 version = "0.1.0"
+dependencies = [
+ "ke-formats",
+]
 
 [[package]]
 name = "ke-engine"
