@@ -176,6 +176,13 @@ pub(crate) fn obey(ctx: &mut Ctx<'_>, command: &ItemCommand) {
         (ItemCommand::TakeOff { creature, item }, _) if world.party.contains(creature) => {
             first(ctx, creature, |world, content| task::take_off(world, content, creature, item, When::AtOnce));
         }
+        // K2 0x0077da50, 0x00547bb0.
+        (ItemCommand::SwitchWeapons(creature), _)
+            if content.game() == Game::K2 && world.party.contains(creature) && !world.area.restricted =>
+        {
+            combat::clear_orders(world, creature);
+            task::add(world, creature, Order::SwitchWeapons);
+        }
         (ItemCommand::Take(item), Some(Screen::Container(container))) => {
             loot::take(ctx.world, ctx.content, container, leader, item);
         }

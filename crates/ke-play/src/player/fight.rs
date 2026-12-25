@@ -7,6 +7,7 @@ use ke_game::faction::{self, ENEMY};
 use ke_game::object::{Object, ObjectType};
 use ke_math::Vec3;
 
+use super::remedy::Healing;
 use super::walk::hindrance;
 use super::{Hands, Progress, Sight, Work};
 use crate::route::Fight;
@@ -108,6 +109,7 @@ pub(super) struct Fighting {
     calm: Option<f32>,
     /// When the player last ordered an attack.
     last_order: f32,
+    healing: Option<Healing>,
 }
 
 impl Fighting {
@@ -115,7 +117,8 @@ impl Fighting {
         let counts = |id: &ObjectId| sight.world.objects.get(*id).is_none_or(|fallen| is_wanted(&how, fallen));
         let fallen = std::mem::take(&mut before.new).into_iter().filter(counts).collect();
         let module = sight.world.module.object;
-        Self { how, module, met: BTreeSet::new(), fallen, calm: None, last_order: -10.0 }
+        let healing = how.heal.map(Healing::new);
+        Self { how, module, met: BTreeSet::new(), fallen, calm: None, last_order: -10.0, healing }
     }
 
     fn result(&self, is_over: bool) -> Progress {
@@ -163,6 +166,11 @@ impl Work for Fighting {
             return self.result(false);
         }
         let is_busy = hindrance(sight).is_some();
+        if let Some(healing) = self.healing.as_mut().filter(|_| !is_busy)
+            && healing.tend(sight, hands)
+        {
+            return Progress::Going;
+        }
         let nearest = near.iter().min_by(|a, b| {
             let place = |enemy: &Object| (enemy.position() - sight.place()).length();
             place(a).total_cmp(&place(b))

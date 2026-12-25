@@ -11,7 +11,7 @@ use super::{Coin, base, choice, kind, purse_mut, wear};
 use crate::animation::{self, Animation};
 use crate::area::{self, Arrival};
 use crate::clock::Time;
-use crate::combat;
+use crate::combat::{self, Assault};
 use crate::content::Content;
 use crate::messages::tell;
 use crate::movement::{self, Gait, Line, Walk};
@@ -179,7 +179,14 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, who: ObjectId, order: &mut Order, begun: T
                 summary::note(world, summary::News::ItemLost);
             }
         }
-        Order::SwitchWeapons => choice::switch_weapons(world, content, who),
+        Order::SwitchWeapons => {
+            // Whoever fights goes on with that (K2 0x005df920).
+            let opponent = combat::clear_orders(world, who);
+            choice::switch_weapons(world, content, who);
+            if let Some(opponent) = opponent {
+                combat::order_attack(ctx, who, Assault::on(opponent));
+            }
+        }
         Order::Use(_) => {}
     }
     Progress::Over

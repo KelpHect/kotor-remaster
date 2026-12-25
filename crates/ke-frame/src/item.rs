@@ -21,6 +21,8 @@ pub enum ItemCommand {
         /// The item.
         item: ObjectId,
     },
+    /// K2: a member of the party changes the weapons in its hands for the other pair.
+    SwitchWeapons(ObjectId),
     /// Takes one item out of the container that is open.
     Take(ObjectId),
     /// Takes everything out of it and closes it.

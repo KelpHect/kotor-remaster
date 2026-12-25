@@ -327,6 +327,14 @@ fn the_second_game_has_two_pairs_of_weapons() {
     assert_eq!(all(&mut play), ["pistol", "", "sword", "knife"]);
     choose(&mut play, soldier, switch);
     assert_eq!(all(&mut play), ["sword", "knife", "pistol", ""]);
+
+    // The player has a button for it on the page for the equipment.
+    let hero = play.hero();
+    let [sword, pistol] = ["sword", "pistol"].map(|template| play.give(hero, template, 1));
+    play.put_on(hero, sword, RIGHT);
+    play.put_on(hero, pistol, 18);
+    play.command(ItemCommand::SwitchWeapons(hero));
+    assert_eq!([RIGHT, 18].map(|slot| play.worn(hero, slot)), ["pistol", "sword"]);
 }
 
 #[test]
