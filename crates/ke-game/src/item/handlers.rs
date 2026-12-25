@@ -17,6 +17,7 @@ use super::{
 use crate::area::{self, Arrival};
 use crate::movement::{Gait, Walk};
 use crate::object::{Object, ObjectType};
+use crate::party::summary::{News as Gain, note};
 use crate::script::{Ctx, Table};
 use crate::task::Task;
 
@@ -28,7 +29,7 @@ pub(crate) fn register(table: &mut Table) {
     table.add(Action::CreateItemOnObject, create_item_on_object);
     table.add(Action::ActionEquipItem, action_equip_item);
     table.add(Action::ActionUnequipItem, |ctx: &mut Ctx<'_>, item: ObjectId, _: bool| {
-        task::take_off(ctx.world, ctx.caller(), item);
+        task::take_off(ctx.world, ctx.content, ctx.caller(), item);
     });
     table.add(Action::ActionPickUpItem, |ctx: &mut Ctx<'_>, item: ObjectId| {
         add(ctx, item, Order::PickUp { item, has_stooped: false });
@@ -172,7 +173,7 @@ fn create_item_on_object(
     template: Text,
     owner: ObjectId,
     count: i32,
-    _is_quiet: Option<i32>,
+    hides: Option<i32>,
 ) -> Option<ObjectId> {
     let (world, content) = (&mut *ctx.world, ctx.content);
     let kind = world.objects.get(owner).map(Object::object_type);
@@ -189,10 +190,14 @@ fn create_item_on_object(
     let new = item_mut(world, id)?;
     (new.count, new.droppable) = (count.min(most), true);
     if kind == Some(ObjectType::Store) {
-        store::acquire(world, content, owner, id)
-    } else {
-        hand_over(world, content, id, ObjectId::INVALID, owner, true)
+        return store::acquire(world, content, owner, id);
     }
+    let made = hand_over(world, content, id, ObjectId::INVALID, owner, true);
+    // Scripts of K2 can hide it from the player.
+    if world.party.contains(owner) && hides.is_none_or(|hides| hides == 0) {
+        note(world, Gain::ItemReceived);
+    }
+    made
 }
 
 /// Opens a workbench for one item, or for everything when the script names none (K1 0x0062e760).
@@ -231,7 +236,7 @@ fn action_equip_item(ctx: &mut Ctx<'_>, item: ObjectId, slot: i32, _instant: boo
     if of(ctx, item).is_some()
         && let Some(slot) = Slot::from_number(slot).filter(|slot| *slot as i32 <= last)
     {
-        task::put_on(ctx.world, ctx.caller(), item, slot);
+        task::put_on(ctx.world, ctx.content, ctx.caller(), item, slot);
     }
 }
 
@@ -281,11 +286,14 @@ fn get_has_inventory(ctx: &mut Ctx<'_>, who: ObjectId) -> bool {
     }
 }
 
-/// K1 0x00546630.
+/// The player hears of it, and in K1 also when the item isn't his (K1 0x00546630).
 fn set_item_stack_size(ctx: &mut Ctx<'_>, id: ObjectId, count: i32) {
     let Some(most) = of(ctx, id).map(|item| most_in_stack(ctx.content, item)) else { return };
-    if let Some(item) = item_mut(ctx.world, id) {
-        item.count = count.min(most).max(1);
+    let Some(item) = item_mut(ctx.world, id) else { return };
+    let (before, holder) = (std::mem::replace(&mut item.count, count.min(most).max(1)), item.holder);
+    let now = item.count;
+    if now != before && (ctx.content.game() == Game::K1 || ctx.world.party.contains(holder)) {
+        note(ctx.world, if now > before { Gain::ItemReceived } else { Gain::ItemLost });
     }
 }
 
@@ -331,6 +339,9 @@ fn count_coins(ctx: &mut Ctx<'_>, who: ObjectId, coin: Coin) -> i32 {
 fn give_gold_to_creature(ctx: &mut Ctx<'_>, creature: ObjectId, amount: i32) {
     if let Some(purse) = purse_mut(ctx.world, creature).filter(|_| amount > 0) {
         purse.add(Coin::Credits, amount);
+        if ctx.world.party.contains(creature) {
+            note(ctx.world, Gain::Credits(amount));
+        }
     }
 }
 
@@ -345,6 +356,9 @@ fn take_gold_from_creature(ctx: &mut Ctx<'_>, amount: i32, from: ObjectId, vanis
         return;
     }
     purse.take(Coin::Credits, amount);
+    if world.party.contains(from) {
+        note(world, Gain::Credits(-amount));
+    }
     match kind {
         _ if vanishes => {}
         ObjectType::Creature => {

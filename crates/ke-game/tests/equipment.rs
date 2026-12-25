@@ -7,9 +7,12 @@ use common::{Code, Play};
 use ke_formats::gff::Value;
 use ke_formats::{Game, ResType};
 use ke_frame::{ItemCommand, ObjectId};
-use ke_game::item;
+use ke_game::ai::Senses;
+use ke_game::faction::Factions;
 use ke_game::object::{Hook, by_rules};
+use ke_game::{item, view};
 use ke_rules::Ability;
+use ke_rules::testing::table;
 use ke_script::Action;
 
 const HEAD: i32 = 0;
@@ -153,6 +156,65 @@ fn what_is_worn_works() {
     assert_eq!(score(&play), Some(before));
     play.put_on(peasant, sword, RIGHT);
     assert_eq!(play.worn(peasant, RIGHT), "sword", "the gloves know how to use it");
+}
+
+#[test]
+fn hit_points_move_along_with_what_is_worn() {
+    let mut play = Play::with_rules(Game::K1);
+    // Four more points of constitution are two more hit points for each level.
+    play.uti("belt", GLOVES, &[("PropertiesList", Value::List(vec![property(0, 2, 1, 4)]))]);
+    let soldier = play.fighter("soldier", 0.0);
+    let belt = play.give(soldier, "belt", 1);
+    let points = |play: &mut Play| (play.object(soldier).hit_points, play.object(soldier).max_hit_points);
+    let before = points(&mut play);
+    play.put_on(soldier, belt, HANDS);
+    let (now, most) = points(&mut play);
+    assert_eq!(now, before.0 + 6);
+    let undress = Code::new().int(0).with_call(play.the(belt)).call(Action::ActionUnequipItem);
+    choose(&mut play, soldier, undress);
+    assert_eq!(points(&mut play), (before.0, most - 6));
+}
+
+#[test]
+fn some_things_give_hit_points_back_every_six_seconds() {
+    let mut play = Play::with_rules(Game::K1);
+    play.uti("belt", GLOVES, &[("PropertiesList", Value::List(vec![property(35, 0, 2, 3)]))]);
+    let soldier = play.fighter("soldier", 0.0);
+    let belt = play.give(soldier, "belt", 1);
+    play.object(soldier).hit_points = 4;
+    play.put_on(soldier, belt, HANDS);
+    let mut steps_until = |points: i32| {
+        (1..1000).find(|_| {
+            play.step();
+            play.object(soldier).hit_points == points
+        })
+    };
+    let (first, second, more) = (steps_until(7), steps_until(10), steps_until(13));
+    assert_eq!((first.map(|steps| steps / 10), second, more), (Some(36), Some(361), None), "ten are all he can have");
+}
+
+#[test]
+fn nobody_changes_his_armor_in_a_fight() {
+    let mut play = Play::with_rules(Game::K1);
+    swords(&mut play);
+    play.uti("armor", ARMOR, &[]);
+    let (hero, soldier) = (play.hero(), play.fighter("soldier", 2.2));
+    let [armor, sword] = ["armor", "sword"].map(|template| play.give(hero, template, 1));
+    play.add_people();
+    play.object(soldier).faction = 1;
+    play.world.factions = Factions::read(&table("label hostile friendly\n0 Player 0 100\n1 Hostile 100 0"));
+    play.object(soldier).creature_mut().expect("a creature").routine.senses = Senses::new(20.0, 20.0);
+    // He has to notice the player's character first.
+    (0..300).for_each(|_| drop(play.step()));
+    let attack = Code::new().int(0).with_call(play.the(hero)).call(Action::ActionAttack);
+    play.printed(soldier, attack);
+    (0..100).for_each(|_| drop(play.step()));
+    play.put_on(hero, armor, BODY);
+    play.command(ItemCommand::PutOn { creature: hero, item: sword, slot: Some(4) });
+    assert_eq!([RIGHT, BODY].map(|slot| play.worn(hero, slot)), ["sword", ""]);
+    let view = view(&play.world, &play.content, &play.output);
+    let place = view.menu.people[0].places.iter().find(|place| place.slot == 1).expect("the body");
+    assert_eq!(place.refusal, Some(1506));
 }
 
 #[test]

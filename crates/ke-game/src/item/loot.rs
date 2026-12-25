@@ -13,7 +13,9 @@ use super::signal::Signal;
 use super::{purse, purse_mut};
 use crate::content::Content;
 use crate::event::{self, Event, What};
+use crate::object::remains::End;
 use crate::object::{Kind, Object, ObjectType, Placeable};
+use crate::party::summary;
 use crate::script::Ctx;
 use crate::world::World;
 
@@ -48,8 +50,9 @@ impl Contents {
 }
 
 /// Settles what becomes of items when an object is taken out of the world. The dead and broken leave theirs behind, others
-/// take them along, and an item leaves its holder (K1 0x004fece0, 0x00587ba0, 0x0055ee10).
-pub(crate) fn let_go(ctx: &mut Ctx<'_>, id: ObjectId) {
+/// take them along, and an item leaves its holder (K1 0x004fece0, 0x00587ba0, 0x0055ee10). The player hears of an item that
+/// a script takes from him in this way.
+pub(crate) fn let_go(ctx: &mut Ctx<'_>, id: ObjectId, end: End) {
     if ctx.world.supplies.screen == Some(Screen::Container(id)) {
         // What the player looks at is his (K1 0x00587770).
         let leader = ctx.world.party.leader();
@@ -63,6 +66,9 @@ pub(crate) fn let_go(ctx: &mut Ctx<'_>, id: ObjectId) {
     }
     if kind == ObjectType::Item {
         let holder = holder(world, id);
+        if end == End::Script && world.party.contains(holder) {
+            summary::note(world, summary::News::ItemLost);
+        }
         if world.objects.contains(holder) && !take_from(world, content, holder, id) {
             take_out(world, holder, id);
             set_holder(world, id, ObjectId::INVALID, true, None);

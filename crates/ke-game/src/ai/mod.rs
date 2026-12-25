@@ -13,6 +13,7 @@ use crate::clock::Time;
 use crate::combat;
 use crate::content::Content;
 use crate::effect;
+use crate::item;
 use crate::object::{Hook, Objects};
 use crate::random::Random;
 use crate::script::Ctx;
@@ -92,6 +93,7 @@ pub(crate) fn take_turn(ctx: &mut Ctx<'_>, id: ObjectId) {
     think(ctx, id, Occasion::Turn);
     let elapsed = combat::tick(ctx, id);
     effect::update(ctx, id);
+    item::restore(ctx, id);
     task::work(ctx, id);
     combat::calm_down(ctx, id, elapsed);
 }

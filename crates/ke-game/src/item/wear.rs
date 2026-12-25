@@ -5,12 +5,14 @@ use ke_frame::ObjectId;
 use ke_reflect::Reflect;
 use ke_rules::{BaseItemId, Effect, Equipment, Grip, Person, Rules, Slot, WearError};
 
-use super::inventory::{Stow, are_alike, item, most_in_stack, set_holder, split, stow, take_out};
+use super::inventory::{Stow, are_alike, item, item_mut, most_in_stack, set_holder, split, stow, take_out};
 use super::signal::{self, Signal};
 use super::{Item, Property, base};
+use crate::combat;
 use crate::content::Content;
 use crate::effect;
-use crate::object::by_rules_wearing;
+use crate::object::{Object, by_rules, by_rules_wearing};
+use crate::script::Ctx;
 use crate::world::World;
 
 /// What a creature wears: an item for every place.
@@ -248,6 +250,47 @@ fn change(world: &mut World, content: &Content, who: ObjectId, id: ObjectId, cha
     }
 }
 
+/// The rows of `itempropdef.2da` for items that give back hit points and Force points.
+const RESTORING: [u16; 2] = [35, 54];
+
+/// Lets what a creature wears give it points back, once in six seconds, as long as it lacks some (K1 0x004e7c00,
+/// 0x004d1730). The time runs from when it puts the item on.
+pub(crate) fn restore(ctx: &mut Ctx<'_>, who: ObjectId) {
+    const INTERVAL: u64 = 6000;
+    let now = ctx.world.clock.now();
+    let Some(goods) = ctx.world.objects.get(who).and_then(Object::creature).map(|creature| &creature.goods) else {
+        return;
+    };
+    if !goods.restores || combat::is_out(ctx.world, who) {
+        return;
+    }
+    let is_due = |property: &Property| property.used.is_some_and(|last| now.since(last) > INTERVAL);
+    let working = goods.worn.iter().filter(|(slot, _)| !matches!(slot, Slot::RightWeapon2 | Slot::LeftWeapon2));
+    let due: Vec<(ObjectId, usize, u16, u16)> = working
+        .filter_map(|(_, id)| Some((id, item(ctx.world, id)?)))
+        .flat_map(|(id, item)| item.properties.iter().enumerate().map(move |(place, property)| (id, place, property)))
+        .filter(|(_, _, property)| RESTORING.contains(&property.what.name) && is_due(property))
+        .map(|(id, place, property)| (id, place, property.what.name, property.what.cost_value))
+        .collect();
+    for (id, place, kind, amount) in due {
+        let Some(object) = ctx.world.objects.get(who) else { return };
+        let is_whole = if kind == RESTORING[0] {
+            object.hit_points >= object.max_hit_points
+        } else {
+            let most = by_rules(ctx.world, ctx.content, who, |it| it.max_force_points()).unwrap_or(0);
+            object.creature().is_none_or(|creature| creature.force_points >= most)
+        };
+        if is_whole {
+            continue;
+        }
+        let points = effect::make(ctx.world, id, effect::Kind::Heal, &[amount.into(), kind.into()]);
+        effect::apply(ctx, who, points);
+        if let Some(property) = item_mut(ctx.world, id).and_then(|item| item.properties.get_mut(place)) {
+            property.used = Some(now);
+        }
+    }
+}
+
 /// An item gets to its place (K1 0x004feb90). The module hears of it, but not of a second set of weapons.
 pub(super) fn dress(world: &mut World, content: &Content, who: ObjectId, id: ObjectId, slot: Slot) {
     let look = item(world, id).map(|item| Look { base: item.base, model: item.model, texture: item.texture });
@@ -257,6 +300,16 @@ pub(super) fn dress(world: &mut World, content: &Content, who: ObjectId, id: Obj
             creature.goods.show(slot, look);
         }
     });
+    let now = world.clock.now();
+    let mut restores = false;
+    for property in item_mut(world, id).into_iter().flat_map(|item| &mut item.properties) {
+        if RESTORING.contains(&property.what.name) {
+            (property.used, restores) = (Some(now), true);
+        }
+    }
+    if let Some(creature) = world.objects.get_mut(who).and_then(|object| object.creature_mut()) {
+        creature.goods.restores |= restores;
+    }
     if slot == Slot::Body {
         change_body(world, content, who, look);
     }

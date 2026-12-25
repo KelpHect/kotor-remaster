@@ -323,6 +323,48 @@ fn a_creature_goes_to_what_it_takes() {
 }
 
 #[test]
+fn who_gives_something_goes_there_first() {
+    let mut play = Play::with_rules(Game::K1);
+    play.add_people();
+    play.uti("medpac", MEDPAC, &[]);
+    let (giver, taker) = (play.creature("giver", 0.0), play.creature("taker", 6.0));
+    let medpac = play.give(giver, "medpac", 1);
+    play.printed(giver, play.the(taker).with_call(play.the(medpac)).call(Action::ActionGiveItem));
+    assert_eq!(play.inventory(taker), []);
+    play.finish(giver);
+    assert_eq!(play.inventory(taker), list(&[("medpac", 1)]));
+    let x = play.object(giver).position().x;
+    assert!((4.4..5.0).contains(&x), "it stops where it reaches the other one: {x}");
+}
+
+#[test]
+fn the_player_hears_of_what_he_gets_and_loses() {
+    let mut play = Play::with_rules(Game::K1);
+    play.uti("medpac", MEDPAC, &[]);
+    let (hero, stranger) = (play.hero(), play.creature("stranger", 0.0));
+    // Waits until the player is told, and gives back whether he got or lost an item, and how much money.
+    let told = |play: &mut Play| {
+        (0..20).for_each(|_| drop(play.step()));
+        let gains = play.world.party.summary.view().gains;
+        (gains.item_received, gains.item_lost, gains.credits)
+    };
+    let medpac = play.give(hero, "medpac", 2);
+    assert_eq!(told(&mut play), (true, false, 0));
+    play.give(stranger, "medpac", 1);
+    play.printed(hero, Code::new().int(30).with_call(play.the(hero)).call(Action::GiveGoldToCreature));
+    assert_eq!(told(&mut play), (false, false, 30), "the medpac of a stranger is none of his business");
+    let less = Code::new().int(1).with_call(play.the(medpac)).call(Action::SetItemStackSize);
+    play.printed(
+        hero,
+        less.with_call(Code::new().int(1).with_call(play.the(hero)).int(10).call(Action::TakeGoldFromCreature)),
+    );
+    assert_eq!(told(&mut play), (false, true, -10));
+    let destroy = Code::new().float(0.0).int(0).float(0.0).with_call(play.the(medpac)).call(Action::DestroyObject);
+    play.printed(hero, destroy);
+    assert_eq!((told(&mut play), play.inventory(hero)), ((false, true, 0), Vec::new()));
+}
+
+#[test]
 fn an_item_can_lie_on_the_ground_and_be_picked_up() {
     let mut play = Play::with_rules(Game::K1);
     play.uti("medpac", MEDPAC, &[]);

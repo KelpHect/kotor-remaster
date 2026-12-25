@@ -10,6 +10,8 @@ use super::inventory::{carried, item_mut};
 use super::task::{self, Order};
 use super::{bench, loot, store, wear};
 use crate::area;
+use crate::combat::{self, Assault};
+use crate::content::Content;
 use crate::event::Signal;
 use crate::object::{Noise, Object, Touch};
 use crate::party;
@@ -168,11 +170,11 @@ pub(crate) fn obey(ctx: &mut Ctx<'_>, command: &ItemCommand) {
                 ctx.output.sounds.push(SoundEvent::Interface(SOLD));
             }
         }
-        (ItemCommand::PutOn { creature, item, slot }, _) => put_on(ctx, creature, item, slot),
-        (ItemCommand::TakeOff { creature, item }, _) => {
-            if ctx.world.party.contains(creature) {
-                task::take_off(ctx.world, creature, item);
-            }
+        (ItemCommand::PutOn { creature, item, slot }, _) if world.party.contains(creature) => {
+            put_on(ctx, creature, item, slot);
+        }
+        (ItemCommand::TakeOff { creature, item }, _) if world.party.contains(creature) => {
+            first(ctx, creature, |world, content| task::take_off(world, content, creature, item));
         }
         (ItemCommand::Take(item), Some(Screen::Container(container))) => {
             loot::take(ctx.world, ctx.content, container, leader, item);
@@ -209,17 +211,23 @@ pub(crate) fn obey(ctx: &mut Ctx<'_>, command: &ItemCommand) {
     }
 }
 
-/// The screen puts items on as a script does (K1 0x006b5760), and knows the place.
+/// Somebody puts an item on, and does that before everything else: he forgets what he was to do, but goes on with his fight
+/// after that (K1 0x006b5760).
 fn put_on(ctx: &mut Ctx<'_>, creature: ObjectId, item: ObjectId, slot: Option<u8>) {
-    if !ctx.world.party.contains(creature) {
-        return;
-    }
     let fits = |slot: &Slot| wear::fit(ctx.world, ctx.content, creature, item, *slot).is_ok();
     let slot = match slot {
         Some(slot) => Slot::from_number(slot.into()),
         None => Slot::ALL.into_iter().find(fits),
     };
     if let Some(slot) = slot {
-        task::put_on(ctx.world, creature, item, slot);
+        first(ctx, creature, |world, content| task::put_on(world, content, creature, item, slot));
+    }
+}
+
+fn first(ctx: &mut Ctx<'_>, creature: ObjectId, order: impl FnOnce(&mut World, &Content)) {
+    let opponent = combat::clear_orders(ctx.world, creature);
+    order(ctx.world, ctx.content);
+    if let Some(opponent) = opponent {
+        combat::order_attack(ctx, creature, Assault::on(opponent));
     }
 }

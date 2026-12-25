@@ -9,7 +9,7 @@ use ke_rules::{Creature, Equipment, Hand, Race, Slot, Station, Wearer, Wield};
 
 use super::inventory::{carried, item};
 use super::screen::Screen;
-use super::{Item, Property, base, bench, craft, store, usage, wear};
+use super::{Item, Property, base, bench, craft, store, task, usage, wear};
 use crate::content::Content;
 use crate::object::{Object, by_rules, by_rules_wearing};
 use crate::world::World;
@@ -142,6 +142,8 @@ fn place(world: &World, content: &Content, who: ObjectId, slot: Slot) -> Option<
     let choices: Vec<ChoiceView> = carried.iter().filter_map(choice).collect();
     let refusal = if world.area.restricted {
         Some(refusal::RESTRICTED)
+    } else if slot == Slot::Body && task::is_fighting(world, who) {
+        Some(task::NO_ARMOR_ON)
     } else if is_blocked {
         Some(refusal::NO_FREE_HAND)
     } else if choices.is_empty() && worn(slot).is_none() {

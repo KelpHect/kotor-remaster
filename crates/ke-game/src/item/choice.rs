@@ -133,7 +133,7 @@ pub(super) fn take_melee_weapon(world: &mut World, content: &Content, who: Objec
         }
     }
     if let Some((_, best)) = best {
-        task::put_on(world, who, best, slot);
+        task::put_on(world, content, who, best, slot);
     }
 }
 
@@ -161,7 +161,7 @@ pub(super) fn take_gun(world: &mut World, content: &Content, who: ObjectId, targ
         put_away(world, content, who, Slot::LeftWeapon);
     }
     let Some((_, best)) = best.filter(|(_, best)| Some(*best) != held) else { return false };
-    task::put_on(world, who, best, Slot::RightWeapon);
+    task::put_on(world, content, who, best, Slot::RightWeapon);
     true
 }
 
@@ -185,7 +185,7 @@ pub(super) fn put_on_armor(world: &mut World, content: &Content, who: ObjectId) 
         }
     }
     if let (_, Some(best)) = best {
-        task::put_on(world, who, best, Slot::Body);
+        task::put_on(world, content, who, best, Slot::Body);
     }
 }
 

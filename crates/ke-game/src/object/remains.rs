@@ -161,7 +161,7 @@ pub(crate) fn destroy(ctx: &mut Ctx<'_>, id: ObjectId, end: End) {
         }
         _ => None,
     };
-    item::let_go(ctx, id);
+    item::let_go(ctx, id, end);
     if is_missed {
         encounter::lose(ctx.world, id);
     }

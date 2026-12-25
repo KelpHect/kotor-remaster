@@ -9,8 +9,13 @@ use super::inventory::{self, item, split};
 use super::{Coin, base, choice, kind, purse_mut, wear};
 use crate::animation::{self, Animation};
 use crate::area::{self, Arrival};
+use crate::combat;
+use crate::content::Content;
+use crate::messages::tell;
 use crate::movement::{self, Gait, Line, Walk};
 use crate::object::Object;
+use crate::object::reach::{self, Reach};
+use crate::party::summary;
 use crate::script::Ctx;
 use crate::task::{Progress, Task};
 use crate::world::World;
@@ -67,9 +72,21 @@ pub enum Order {
     SwitchWeapons,
 }
 
+/// The texts that say why nobody changes armor in a fight.
+pub(super) const NO_ARMOR_ON: u32 = 1506;
+const NO_ARMOR_OFF: u32 = 1507;
+
+/// Whether somebody has a fight of his own, and not only one near by.
+pub(super) fn is_fighting(world: &World, who: ObjectId) -> bool {
+    combat::state(&world.objects, who).and_then(|state| state.alert).is_some_and(|alert| alert.is_involved)
+}
+
 /// Lets a creature put on an item when its turn for that comes (K1 0x004f0420). Another order for the same item or place is
 /// forgotten.
-pub(super) fn put_on(world: &mut World, who: ObjectId, item: ObjectId, slot: Slot) {
+pub(super) fn put_on(world: &mut World, content: &Content, who: ObjectId, item: ObjectId, slot: Slot) {
+    if slot == Slot::Body && is_fighting(world, who) {
+        return tell(world, content, who, NO_ARMOR_ON, &[]);
+    }
     let Some(object) = world.objects.get_mut(who).filter(|object| object.commandable) else { return };
     let is_worn = object.creature().is_none_or(|creature| creature.goods.worn.slot_of(item).is_some());
     if is_worn && matches!(slot, Slot::Head | Slot::Body | Slot::RightWeapon | Slot::LeftWeapon) {
@@ -80,7 +97,11 @@ pub(super) fn put_on(world: &mut World, who: ObjectId, item: ObjectId, slot: Slo
 }
 
 /// Lets a creature take off an item when its turn for that comes (K1 0x004f06d0).
-pub(super) fn take_off(world: &mut World, who: ObjectId, item: ObjectId) {
+pub(super) fn take_off(world: &mut World, content: &Content, who: ObjectId, item: ObjectId) {
+    let worn = world.objects.get(who).and_then(Object::creature).map(|creature| &creature.goods.worn);
+    if worn.is_some_and(|worn| worn.get(Slot::Body) == Some(item)) && is_fighting(world, who) {
+        return tell(world, content, who, NO_ARMOR_OFF, &[]);
+    }
     let Some(object) = world.objects.get_mut(who).filter(|object| object.commandable) else { return };
     let is_old = |task: &Task| matches!(task, Task::Item(Order::TakeOff { item: old }) if *old == item);
     object.tasks.replace_or_push(is_old, Task::Item(Order::TakeOff { item }));
@@ -113,7 +134,13 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, who: ObjectId, order: &Order) -> Progress 
         }
         Order::Give { item, to, count } => give(ctx, who, item, to, count),
         Order::Take { item, from } => {
-            inventory::hand_over(world, content, item, from, who, true);
+            let is_creature = world.objects.get(who).is_some_and(|object| object.creature().is_some());
+            if inventory::hand_over(world, content, item, from, who, true).is_some()
+                && is_creature
+                && world.party.contains(from)
+            {
+                summary::note(world, summary::News::ItemLost);
+            }
         }
         Order::SwitchWeapons => choice::switch_weapons(world, content, who),
     }
@@ -134,6 +161,10 @@ fn can_reach(ctx: &mut Ctx<'_>, who: ObjectId, order: &Order) -> bool {
         Order::PutDown { place, has_stooped, .. } => {
             let stoop = if place.z > 1.0 { Animation::GET_MIDDLE } else { Animation::GET_LOW };
             (Some(*place), stoop, has_stooped)
+        }
+        Order::Give { to, .. } => {
+            let to = *to;
+            return can_hand_over(ctx, who, to, again);
         }
         _ => return true,
     };
@@ -170,7 +201,25 @@ fn can_reach(ctx: &mut Ctx<'_>, who: ObjectId, order: &Order) -> bool {
     false
 }
 
-/// K1 0x0057b6a0. What is only counted is counted once less, before it goes over as an item.
+/// Whether a creature stands where it can give something to another one or put it into a container. Otherwise it runs there
+/// first (K1 0x0057b6a0).
+fn can_hand_over(ctx: &mut Ctx<'_>, who: ObjectId, to: ObjectId, order: Order) -> bool {
+    let (world, content) = (&mut *ctx.world, ctx.content);
+    let is_creature = world.objects.get(who).is_some_and(|object| object.creature().is_some());
+    if !is_creature || reach::is_there(world, content, who, to, 0.0) {
+        return true;
+    }
+    let Some(Reach { place, range }) = Reach::of(world, content, who, to) else { return false };
+    if let Some(creature) = world.objects.get_mut(who) {
+        creature.tasks.push_front(Task::Item(order));
+        creature.tasks.push_front(Task::FaceObject(to));
+        creature.tasks.push_front(Task::Walk(Walk::to(place).within(range).toward(to).at(Gait::Run)));
+    }
+    false
+}
+
+/// K1 0x0057b6a0. What is only counted is counted once less, before it goes over as an item. The player hears of what the
+/// party gets.
 fn give(ctx: &mut Ctx<'_>, who: ObjectId, id: ObjectId, to: ObjectId, count: Option<i32>) {
     let (world, content) = (&mut *ctx.world, ctx.content);
     if !world.objects.contains(to) {
@@ -186,6 +235,9 @@ fn give(ctx: &mut Ctx<'_>, who: ObjectId, id: ObjectId, to: ObjectId, count: Opt
     let part = count.and_then(|count| split(world, id, count)).unwrap_or(id);
     let holder = item(world, part).map(|item| item.holder).unwrap_or_default();
     inventory::hand_over(world, content, part, holder, to, kind != Some(kind::CREDITS));
+    if world.party.contains(to) {
+        summary::note(world, summary::News::ItemReceived);
+    }
 }
 
 /// Adds an order to the tasks of an object that takes any.
