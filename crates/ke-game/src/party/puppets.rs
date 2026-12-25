@@ -185,6 +185,19 @@ pub(super) fn enter_module(world: &mut World, content: &Content) {
     }
 }
 
+/// Puts those that go along beside whom they belong to, when the party has arrived (K2 0x005f9a20).
+pub(super) fn gather(world: &mut World, content: &Content) {
+    let along = world.party.puppets.iter().filter(|puppet| puppet.is_along).map(|puppet| puppet.object);
+    for id in along.collect::<Vec<_>>() {
+        let Some(owner) = world.objects.get(owner(world, id)) else { continue };
+        let (place, orientation) = (owner.position(), owner.orientation);
+        movement::put(world, content, id, place, 10.0);
+        if let Some(puppet) = world.objects.get_mut(id) {
+            puppet.orientation = orientation;
+        }
+    }
+}
+
 /// Whom a puppet belongs to: one of the companions who travel along, or the player's character (K2 0x005ff2c0).
 pub(crate) fn owner(world: &World, puppet: ObjectId) -> ObjectId {
     let party = &world.party;

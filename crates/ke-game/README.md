@@ -122,6 +122,12 @@ creature walks there by itself. `object::reach` says from where an object is use
 `door::open` and `door::close` move a door at once, for whoever has no hands. While it moves it is in the way as before:
 `Door::leaf` is what blocks and what scripts hear, `Door::goal` what one sees in the end.
 
+**Let somebody join, go or grow.** Companions are known by their numbers, the rows of `npc.2da`. `party.companions` says who can
+come along; its `object` is another one in every module, and `stored` is what the companion is while it is away. Scripts and
+the player's choice go through `party/roster.rs` and `party/choice.rs`, which also keep K2's puppets and influence right.
+`growth::distribute` gives the party experience, `growth::take_level` gives a creature a finished sheet, and
+`journal::advance` brings a quest on. `party::summary::note` lets the player hear of a gain or a loss once he is free.
+
 **Let an object go.** `area::destroy_later` lets an object disappear that is dead or broken. `object/remains.rs` knows who
 stays all the same, what is left of it, and how long it is still to be seen in `World::ghosts`.
 
@@ -164,6 +170,6 @@ script, action and change of an object. `engine/scripts/compare_traces.py` compa
 
 ## Known gaps
 
-- Closed doors and placeables don't block the view (K1 `0x005890f0`), and nobody hides.
+- Closed doors and placeables don't block the view (K1 `0x005890f0`).
 - The sound and the choice of visible rooms follow the leader, also in a conversation, where the original takes the place of
   the camera (K1 `0x005ee860`).

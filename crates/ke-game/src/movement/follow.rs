@@ -193,6 +193,26 @@ pub(crate) fn put(world: &mut World, content: &Content, id: ObjectId, place: Vec
     begin_anew(world, id);
 }
 
+/// Puts somebody who has just joined on its place beside the trail, or on the trail itself when nobody can go straight from
+/// there to the leader (K1 0x006be560).
+pub(crate) fn bring(world: &mut World, content: &Content, id: ObjectId) {
+    let Some((number, (leads, leader))) = number_of(world, id).zip(leader(world)) else { return };
+    let goal = world.trail.followers[number].goal;
+    // A new leader has left no trail yet.
+    let (on_trail, bearing) = if world.trail.points.is_empty() || world.trail.leader != leads {
+        (leader.place, leader.bearing)
+    } else {
+        (goal.place, world.trail.point(goal.next).bearing)
+    };
+    put(world, content, id, world.trail.beside(number, on_trail, bearing), 5.0);
+    let Some((walker, object)) = Walker::of(world, content, id).zip(world.objects.get(id)) else { return };
+    let (from, to) = (object.position().truncate(), leader.place.truncate());
+    let way = Terrain::new(world, content).way(&walker, from, to, walker.body.radius);
+    if !is_open(world, way) {
+        put(world, content, id, on_trail, 5.0);
+    }
+}
+
 /// The companions who are at least so many metres away from the leader, with their numbers.
 fn distant(world: &World, distance: f32) -> Vec<(usize, ObjectId)> {
     let place = |id: ObjectId| world.objects.get(id).map(Object::position);

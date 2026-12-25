@@ -58,6 +58,7 @@ pub(crate) fn enter_module(world: &mut World, content: &Content) {
 /// (K1 0x00565b00).
 pub(crate) fn gather(world: &mut World, content: &Content) {
     movement::arrive(world, content);
+    puppets::gather(world, content);
     stealth::end_all(world);
     world.party.solo = false;
 }

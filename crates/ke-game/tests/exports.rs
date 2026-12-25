@@ -11,8 +11,10 @@ use common::saved::{module_files, new_module, read, save_files, saves};
 use common::{Play, resref};
 use ke_formats::gff::{Gff, Struct, Value};
 use ke_formats::{Archive, ArchiveWriter, Game, Install, ResId, ResType, RimLayout, made_up};
+use ke_game::movement::Order;
 use ke_game::object::Object;
 use ke_game::save::{Export, Header, OriginalSave};
+use ke_game::task::Task;
 use ke_game::{Content, Output, World, journal, view};
 use ke_math::Vec3;
 
@@ -197,7 +199,10 @@ fn state(world: &World) -> Vec<String> {
             let worn = creature.goods.worn.iter().map(|(slot, id)| format!("{slot:?} {}", name(id)));
             worn.chain(creature.goods.carried.items().iter().map(|id| name(*id))).collect::<Vec<_>>()
         });
-        let (tasks, place) = (object.tasks.waiting().len(), object.position());
+        // Companions begin to follow anew in every world.
+        let follows = |task: &Task| *task == Task::Move(Order::FollowLeader);
+        let tasks = object.tasks.waiting().filter(|task| !follows(task)).count();
+        let place = object.position();
         format!(
             "{} {place:?} {}/{} {:?} {tasks} {goods:?}",
             object.tag(),

@@ -11,6 +11,7 @@ use crate::ai::Noticed;
 use crate::combat;
 use crate::content::Content;
 use crate::module;
+use crate::movement;
 use crate::object::Object;
 use crate::script::{Ctx, Table};
 use crate::world::World;
@@ -180,6 +181,7 @@ fn bring_along(world: &mut World, content: &Content, companion: u8) {
     let place = Location { position: object.position(), orientation: object.orientation };
     let id = roster::spawn(world, content, companion, Some(place));
     roster::add_member(world, content, companion, id);
+    movement::bring(world, content, id);
     if let Some(player) = world.objects.get_mut(player).and_then(Object::creature_mut)
         && player.routine.senses.of(id).is_none()
     {

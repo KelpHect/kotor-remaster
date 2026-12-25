@@ -9,9 +9,11 @@ use ke_formats::{Game, ResId, ResType, TwoDa};
 use ke_frame::{ChoiceOfParty, Command, Gains, Lesson, ObjectId, PartyCommand, PlanetCommand, StepInput, VisitView};
 use ke_game::ai::Senses;
 use ke_game::module::Stage;
+use ke_game::movement::Order;
 use ke_game::object::{Hook, Object};
 use ke_game::party::summary::{self, News};
 use ke_game::party::{lead_next_living, stealth};
+use ke_game::task::Task;
 use ke_game::{Happening, Level, party, step, view};
 use ke_math::Vec3;
 use ke_rules::Skill;
@@ -437,7 +439,9 @@ fn the_game_waits_until_the_player_has_chosen_his_companions() {
     let new = play.world.party.companions[5].object;
     assert_eq!((chosen(&play), play.world.party.members()), (vec![0, 5], &[player, friends[0], new][..]));
     assert!(!play.world.objects.contains(friends[1]) && play.world.party.companions[2].stored.is_some());
-    assert!(object(&play, new).position().length() <= 5.0, "it stands by the player's character");
+    let away = object(&play, new).position().distance(object(&play, player).position());
+    assert!((1.0..3.0).contains(&away), "it stands beside the player's character");
+    assert!(object(&play, new).tasks.waiting().any(|task| *task == Task::Move(Order::FollowLeader)));
     let senses = &object(&play, player).creature().expect("a creature").routine.senses;
     assert!(senses.of(new).is_some_and(|noticed| noticed.seen));
 }

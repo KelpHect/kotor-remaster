@@ -19,9 +19,10 @@ use crate::faction;
 use crate::growth;
 use crate::item::{self, Furnish};
 use crate::module;
-use crate::movement::{self, Line};
+use crate::movement::{self, Line, Order};
 use crate::object::{Object, Objects, template};
 use crate::script::{Ctx, Table};
+use crate::task::Task;
 use crate::turn::Level;
 use crate::world::World;
 
@@ -273,11 +274,14 @@ pub(crate) fn add_member(world: &mut World, content: &Content, companion: u8, id
     true
 }
 
-/// Puts a creature behind the others of the party (K1 0x004fdb20, 0x006364c0).
+/// Puts a creature behind the others of the party, and lets it follow the leader (K1 0x004fdb20, 0x006364c0).
 pub(super) fn enlist(world: &mut World, content: &Content, id: ObjectId) {
     world.party.join(id);
-    let row = if world.party.leader() == id { lead::LEADER_RANGE } else { lead::MEMBER_RANGE };
-    lead::set_range(world, content, id, row);
+    let leads = world.party.leader() == id;
+    lead::set_range(world, content, id, if leads { lead::LEADER_RANGE } else { lead::MEMBER_RANGE });
+    if let Some(object) = world.objects.get_mut(id).filter(|_| !leads) {
+        object.tasks.push(Task::Move(Order::FollowLeader));
+    }
     world.turns.set(id, Level::Party);
 }
 
