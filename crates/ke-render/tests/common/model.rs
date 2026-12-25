@@ -1,0 +1,146 @@
+//! Made-up models of flat sheets, written byte by byte as the game has them.
+
+use ke_math::Vec3;
+
+/// A sheet with four corners.
+#[derive(Clone, Copy, Debug)]
+pub struct Sheet {
+    pub texture: &'static str,
+    /// Without a name there is no lightmap.
+    pub lightmap: &'static str,
+    /// Counter-clockwise when seen from the front.
+    pub corners: [Vec3; 4],
+    /// The places of the corners on the texture and on the lightmap.
+    pub uv: [[f32; 2]; 4],
+    /// Where its node stands in the model.
+    pub position: Vec3,
+    pub diffuse: Vec3,
+    pub ambient: Vec3,
+    pub glow: Vec3,
+    pub alpha: f32,
+}
+
+impl Sheet {
+    /// A square with sides of 2 m around a point, that faces up.
+    pub fn floor(texture: &'static str, position: Vec3) -> Self {
+        let corner = |x, y| Vec3::new(x, y, 0.0);
+        Self {
+            texture,
+            lightmap: "",
+            corners: [corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)],
+            uv: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+            position,
+            diffuse: Vec3::ONE,
+            ambient: Vec3::ONE,
+            glow: Vec3::ZERO,
+            alpha: 1.0,
+        }
+    }
+}
+
+struct Writer {
+    mdl: Vec<u8>,
+    mdx: Vec<u8>,
+}
+
+/// Several values as the bytes of a file.
+macro_rules! bytes {
+    ($($value:expr),* $(,)?) => {{
+        let mut bytes: Vec<u8> = Vec::new();
+        $(bytes.extend($value.to_le_bytes());)*
+        bytes
+    }};
+}
+
+fn floats(values: impl IntoIterator<Item = f32>) -> Vec<u8> {
+    values.into_iter().flat_map(f32::to_le_bytes).collect()
+}
+
+fn text(text: &str) -> [u8; 32] {
+    let mut bytes = [0; 32];
+    bytes[..text.len()].copy_from_slice(text.as_bytes());
+    bytes
+}
+
+impl Writer {
+    /// Adds a block and returns the pointer to it.
+    fn add(&mut self, block: &[u8]) -> u32 {
+        let pointer = self.mdl.len() as u32 - 12;
+        self.mdl.extend(block);
+        pointer
+    }
+
+    fn set(&mut self, block: u32, field: usize, bytes: &[u8]) {
+        self.mdl[block as usize + 12 + field..][..bytes.len()].copy_from_slice(bytes);
+    }
+
+    /// Adds a list and enters pointer, count and capacity into a field.
+    fn list(&mut self, block: u32, field: usize, count: usize, items: &[u8]) {
+        let pointer = self.add(items);
+        self.set(block, field, &bytes![pointer, count as u32, count as u32]);
+    }
+
+    fn node(&mut self, kind: u16, number: u16, position: Vec3, parent: u32, own_header: usize) -> u32 {
+        let node = self.add(&vec![0; 80 + own_header]);
+        self.set(node, 0, &bytes![kind, number, number, 0_u16, 0_u32, parent]);
+        self.set(node, 16, &floats(position.to_array().into_iter().chain([1.0, 0.0, 0.0, 0.0])));
+        node
+    }
+
+    fn sheet(&mut self, sheet: &Sheet, number: u16, parent: u32) -> u32 {
+        let node = self.node(0x21, number, sheet.position, parent, 332);
+        let mesh = node + 80;
+        let [a, b, c, _] = sheet.corners;
+        let normal = (b - a).cross(c - a).normalize();
+        let mut faces = Vec::new();
+        for (triangle, neighbour) in [([0_u16, 1, 2], 1_u16), ([0, 2, 3], 0)] {
+            faces.extend(floats(normal.to_array().into_iter().chain([-normal.dot(a)])));
+            faces.extend(bytes![0_u32, u16::MAX, u16::MAX, neighbour, triangle[0], triangle[1], triangle[2]]);
+        }
+        self.list(mesh, 8, 2, &faces);
+        self.set(mesh, 60, &floats([sheet.diffuse, sheet.ambient].into_iter().flat_map(Vec3::to_array)));
+        self.set(mesh, 88, &text(sheet.texture));
+        self.set(mesh, 120, &text(if sheet.lightmap.is_empty() { "NULL" } else { sheet.lightmap }));
+        let none = u32::MAX;
+        self.set(mesh, 252, &bytes![40_u32, 0x27_u32, 0_u32, 12_u32, none, 24_u32, 32_u32, none, none, none, none]);
+        self.set(mesh, 304, &bytes![4_u16, 2_u16, u8::from(!sheet.lightmap.is_empty())]);
+        self.set(mesh, 313, &[1]);
+        let first = self.mdx.len() as u32;
+        self.set(mesh, 324, &bytes![first]);
+        for (corner, [u, v]) in sheet.corners.into_iter().zip(sheet.uv) {
+            self.mdx.extend(floats([corner, normal].into_iter().flat_map(Vec3::to_array).chain([u, v, u, v])));
+        }
+        // The light it gives off and its alpha are tracks with a single key.
+        let mut controllers = Vec::new();
+        for (property, first, columns) in [(100_u32, 0_u16, 3_u32), (132, 4, 1)] {
+            controllers.extend(bytes![property, -1_i16, 1_u16, first, first + 1, columns]);
+        }
+        self.list(node, 56, 2, &controllers);
+        let values = [0.0, sheet.glow.x, sheet.glow.y, sheet.glow.z, 0.0, sheet.alpha];
+        self.list(node, 68, values.len(), &floats(values));
+        node
+    }
+}
+
+/// The two files of a model with these sheets.
+pub fn model(sheets: &[Sheet]) -> [Vec<u8>; 2] {
+    let mut w = Writer { mdl: vec![0; 12], mdx: Vec::new() };
+    let header = w.add(&[0; 196]);
+    w.set(header, 0, &bytes![0x0041_3670_u32]);
+    w.set(header, 8, &text("made_up"));
+    w.set(header, 80, &[0, 0, 0, 1]);
+    w.set(header, 132, &floats([1.0]));
+    w.set(header, 136, &text("NULL"));
+    let root = w.node(1, 0, Vec3::ZERO, 0, 0);
+    let children: Vec<u32> = sheets.iter().zip(1..).map(|(sheet, number)| w.sheet(sheet, number, root)).collect();
+    let pointers: Vec<u8> = children.iter().flat_map(|child| child.to_le_bytes()).collect();
+    w.list(root, 44, children.len(), &pointers);
+    w.set(header, 40, &bytes![root]);
+    w.set(header, 168, &bytes![root]);
+    let names: Vec<u8> =
+        (0..=sheets.len()).flat_map(|i| w.add(format!("node{i}\0").as_bytes()).to_le_bytes()).collect();
+    w.list(header, 184, sheets.len() + 1, &names);
+    let sizes = bytes![0_u32, w.mdl.len() as u32 - 12, w.mdx.len() as u32];
+    w.mdl[..12].copy_from_slice(&sizes);
+    [w.mdl, w.mdx]
+}

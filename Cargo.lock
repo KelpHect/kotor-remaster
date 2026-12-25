@@ -155,6 +155,19 @@ version = "0.1.0"
 [[package]]
 name = "ke-render"
 version = "0.1.0"
+dependencies = [
+ "ke-anim",
+ "ke-assets",
+ "ke-formats",
+ "ke-frame",
+ "ke-game",
+ "ke-gpu",
+ "ke-graph",
+ "ke-hlsl",
+ "ke-jobs",
+ "ke-log",
+ "ke-math",
+]
 
 [[package]]
 name = "ke-rules"

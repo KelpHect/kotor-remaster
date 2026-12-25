@@ -1,0 +1,67 @@
+//! The Classic frame: the picture that the original makes with the fixed functions of OpenGL.
+//!
+//! It is drawn with 8 bits for each colour and mixed as it is stored, without a conversion to light, because the original
+//! does the same.
+
+mod show;
+mod surface;
+
+use ke_gpu::{Device, Format};
+use ke_graph::{Frame, TextureId};
+use ke_math::Vec3;
+
+use crate::scene::{Canvas, Figure, Scene, SceneTables, View};
+use crate::{RenderError, Shot};
+use show::Show;
+use surface::{Draw, Surfaces};
+
+/// How the picture is stored while it is drawn.
+const COLOR: Format = Format::Rgba8Unorm;
+const DEPTH: Format = Format::D32Float;
+
+/// The passes of the Classic frame.
+#[derive(Debug)]
+pub(crate) struct Classic {
+    surfaces: Surfaces,
+    show: Show,
+}
+
+impl Classic {
+    pub(crate) fn new(device: &Device, output: Format) -> Result<Self, RenderError> {
+        Ok(Self { surfaces: Surfaces::new(device)?, show: Show::new(device, output)? })
+    }
+
+    /// Adds the passes that draw a shot into `output`, in the order of the original (K1 0x004514f0).
+    pub(crate) fn add<'f>(
+        &self,
+        frame: &mut Frame<'f>,
+        scene: &Scene,
+        tables: SceneTables<'f>,
+        shot: &Shot<'_>,
+        output: TextureId<'f>,
+    ) -> Result<(), RenderError> {
+        let size = frame.drawing();
+        let view = View {
+            camera: shot.moment_camera(),
+            aspect: size.width as f32 / size.height as f32,
+            range: View::AREA_RANGE,
+            fog: shot.after.area.fog,
+        };
+        let color = frame.texture("picture", COLOR, size);
+        let depth = frame.texture("depth", DEPTH, size);
+        let canvas = Canvas { tables, view: &view, color, depth };
+        let draw = |figures: &mut dyn Iterator<Item = &Figure>| {
+            let mut draw = Draw::default();
+            figures.for_each(|figure| draw.add(figure, &scene.materials));
+            draw
+        };
+        // The original fills the picture with the colour of the fog (K1 0x0045bea0).
+        let background = view.fog.map_or(Vec3::ZERO, |fog| fog.color);
+        self.surfaces.add(frame, "rooms", &canvas, &draw(&mut scene.rooms()), Some(background))?;
+        // The place of grass and shadows.
+        self.surfaces.add(frame, "objects", &canvas, &draw(&mut scene.objects_from_afar(view.camera.eye)), None)?;
+        // The place of particles, blades and flares.
+        self.show.add(frame, color, output);
+        Ok(())
+    }
+}

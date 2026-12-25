@@ -1,0 +1,99 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use ke_assets::{Assets, Handle, Model as Asset, State};
+use ke_gpu::{Buffer, ViewIndex};
+use ke_math::Vec4;
+
+use super::loader::Loader;
+use super::materials::Materials;
+use super::textures::Textures;
+use crate::RenderError;
+use crate::rows::{Table, rows};
+
+/// The models that are on the graphics card.
+#[derive(Debug)]
+pub(crate) struct Models {
+    loaded: HashMap<Handle<Asset>, Arc<Loaded>>,
+    pub(crate) meshes: Table<MeshRow>,
+}
+
+/// A model on the graphics card.
+#[derive(Debug)]
+pub(crate) struct Loaded {
+    pub(crate) asset: Arc<Asset>,
+    /// The row of its first mesh in the table of meshes. The others follow.
+    pub(crate) first_mesh: u32,
+    /// The row of its first mesh's material. The others follow.
+    pub(crate) first_material: u32,
+    _geometry: Buffer,
+}
+
+rows! {
+    /// The triangles of a mesh. `Mesh` in `scene.hlsli`.
+    pub(crate) struct MeshRow {
+        /// The buffer of its model.
+        geometry: ViewIndex,
+        positions: u32,
+        surfaces: u32,
+        lightmap: u32,
+        tangents: u32,
+        meshlets: u32,
+        triangles: u32,
+        sphere: Vec4,
+    }
+}
+
+impl Models {
+    pub(crate) fn new() -> Self {
+        Self { loaded: HashMap::new(), meshes: Table::new("meshes") }
+    }
+
+    /// The model, once it is loaded.
+    pub(crate) fn get(&self, handle: Handle<Asset>) -> Option<&Arc<Loaded>> {
+        self.loaded.get(&handle)
+    }
+
+    /// Brings a model up to date with its asset. One that is missing or broken isn't there, as in the original.
+    pub(crate) fn update(
+        &mut self,
+        handle: Handle<Asset>,
+        assets: &Assets,
+        materials: &mut Materials,
+        textures: &Textures,
+        loader: &mut Loader,
+    ) -> Result<(), RenderError> {
+        let State::Ready(asset) = assets.get(handle) else {
+            self.forget(handle, materials);
+            return Ok(());
+        };
+        // Without data it is the one that is here already.
+        let Some(data) = assets.take_data(handle) else { return Ok(()) };
+        self.forget(handle, materials);
+        // A model without triangles has no data, but every buffer has some bytes.
+        let geometry = loader.buffer(&assets.name(handle), if data.is_empty() { &[0; 4] } else { &data })?;
+        const NONE: u32 = u32::MAX;
+        let rows = asset.meshes.iter().map(|mesh| MeshRow {
+            geometry: geometry.read_view(),
+            positions: mesh.geometry.positions,
+            surfaces: mesh.geometry.surfaces,
+            lightmap: mesh.geometry.lightmap.unwrap_or(NONE),
+            tangents: mesh.geometry.tangents.unwrap_or(NONE),
+            meshlets: mesh.geometry.meshlets,
+            triangles: mesh.geometry.triangles,
+            sphere: mesh.bounds.center().extend(mesh.bounds.radius),
+        });
+        let first_mesh = self.meshes.take(rows);
+        let first_material = materials.add(&asset, assets, textures);
+        self.loaded.insert(handle, Arc::new(Loaded { asset, first_mesh, first_material, _geometry: geometry }));
+        Ok(())
+    }
+
+    fn forget(&mut self, handle: Handle<Asset>, materials: &mut Materials) {
+        if let Some(model) = self.loaded.remove(&handle) {
+            let count = model.asset.meshes.len() as u32;
+            self.meshes.give_back(model.first_mesh, count);
+            materials.remove(model.first_material, count);
+        }
+    }
+}
