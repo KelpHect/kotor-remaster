@@ -7,7 +7,7 @@ mod common;
 use common::model::{Lamp, Sheet, Skin, cloth, model, model_with, placeable, skin};
 use common::{SIZE, Studio, camera, color, tga};
 use ke_formats::ResRef;
-use ke_frame::{AreaSettings, Attachment, Fog, Instance, ObjectId, Place, Snapshot};
+use ke_frame::{AreaSettings, Attachment, Fog, Instance, ObjectId, Place, Snapshot, VideoEffect};
 use ke_math::Vec3;
 
 const MIDDLE: u32 = SIZE / 2;
@@ -500,5 +500,52 @@ fn cloth_stays_behind_and_comes_after() {
         picture = studio.picture(&snapshot(3 + 4 * step, 2.0), &snapshot(4 + 4 * step, 2.0), 1.0, above);
     }
     assert!(is_white(&picture, 20) && !is_white(&picture, 23), "then it hangs as before");
+    studio.assert_clean();
+}
+
+#[test]
+fn a_security_camera_changes_the_colours_and_shows_lines() {
+    let floor = Sheet { glow: Vec3::ONE, ..Sheet::floor("orange", Vec3::ZERO) };
+    let mut studio = studio("video", &[floor], &[("orange.tga", plain([200, 100, 0, 255]))]);
+    let above = camera(Vec3::new(10.0, 20.0, 1.0), Vec3::new(10.0, 20.0, 0.0));
+    let colours = Some((Vec3::new(1.0, 1.4, 2.0), 0.15));
+    let mut look = |video| {
+        let snapshot = Snapshot { video: Some(video), ..in_room() };
+        studio.picture(&snapshot, &snapshot, 1.0, above)
+    };
+    let picture = look(VideoEffect { colours, ..VideoEffect::default() });
+    // A brightness of 200 * 0.3086 + 100 * 0.6094 = 122.7. 0.85 of it, and 0.15 of the colour itself, times 1, 1.4 and 2.
+    // Only the green in the blue would count more than once: 100 instead of 103.6.
+    assert_eq!(color(&picture, MIDDLE, MIDDLE), [134, 167, 205]);
+    let picture = look(VideoEffect { has_scan_lines: true, ..VideoEffect::default() });
+    let row = |y| color(&picture, MIDDLE, y).map(i32::from);
+    let brighter: Vec<i32> = (0..SIZE).map(|y| row(y)[0] - 200).collect();
+    assert!(
+        brighter.iter().all(|more| (0..=5).contains(more)) && brighter.iter().any(|more| *more > 1),
+        "{brighter:?}"
+    );
+    assert!((0..SIZE).all(|y| row(y) == [row(y)[0], row(y)[0] - 100, row(y)[0] - 200]), "the lines are grey");
+    assert_eq!(color(&picture, 3, 9), color(&picture, 100, 9), "and go right across");
+    studio.assert_clean();
+}
+
+#[test]
+fn with_blur_something_of_every_picture_is_left_in_the_next() {
+    let floor = Sheet { glow: Vec3::ONE, ..Sheet::floor("white", Vec3::ZERO) };
+    let mut studio = studio("blur", &[floor], &[("white.tga", plain([255; 4]))]);
+    let above = camera(Vec3::new(10.0, 20.0, 1.0), Vec3::new(10.0, 20.0, 0.0));
+    let away = camera(Vec3::new(10.0, 20.0, 1.0), Vec3::new(10.0, 20.0, 2.0));
+    studio.picture(&in_room(), &in_room(), 1.0, above);
+    let snapshot = Snapshot { blur: Some(0.9), ..in_room() };
+    let picture = studio.picture(&snapshot, &snapshot, 1.0, above);
+    assert_eq!(color(&picture, MIDDLE, MIDDLE), [255; 3], "nothing is mixed into the first");
+    let mut brightness = |steps: f32| {
+        studio.seconds += steps / 60.0;
+        color(&studio.picture(&snapshot, &snapshot, 1.0, away), MIDDLE, MIDDLE)[0]
+    };
+    // The studio draws every picture twice, but the second one takes no time.
+    // 0.9 * 255 = 229.5
+    assert!((229..=230).contains(&brightness(1.0)), "a tenth goes in a sixtieth of a second");
+    assert!((185..=186).contains(&brightness(2.0)), "and as much in the same time with fewer pictures");
     studio.assert_clean();
 }

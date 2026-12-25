@@ -11,6 +11,7 @@ use crate::interface::{self, Interface, Pictures};
 use crate::remaster::{Remaster, RemasterSettings};
 use crate::scene::Scene;
 use crate::surfaces::SurfaceBook;
+use crate::video::Video;
 use crate::{RenderError, Shot};
 
 /// Draws frames of a world. One serves the whole program.
@@ -25,6 +26,7 @@ pub struct Renderer {
     /// Made when it is wanted for the first time.
     remaster: Option<Remaster>,
     remaster_settings: RemasterSettings,
+    video: Video,
     interface: Interface,
 }
 
@@ -58,6 +60,7 @@ impl Renderer {
             classic: Classic::new(device, output)?,
             remaster: None,
             remaster_settings: RemasterSettings::default(),
+            video: Video::new(device, output)?,
             interface: Interface::new(device, output)?,
         })
     }
@@ -103,11 +106,19 @@ impl Renderer {
         let size = frame.drawing();
         self.effects.update(&self.scene, shot, size.width as f32 / size.height as f32);
         let tables = self.scene.send(frame, shot.seconds, Some(self.effects.wind()))?;
-        let Self { scene, effects, look, classic, remaster, remaster_settings, .. } = self;
+        let Self { scene, effects, look, classic, remaster, remaster_settings, video, .. } = self;
+        let is_changed = Video::changes(shot);
+        let picture = if is_changed { frame.texture("seen", self.output, frame.size_of(output)) } else { output };
         match (look, remaster) {
-            (Look::Remaster, Some(remaster)) => remaster.add(frame, scene, tables, shot, remaster_settings, output),
-            _ => classic.add(frame, scene, tables, effects, shot, output),
+            (Look::Remaster, Some(remaster)) => remaster.add(frame, scene, tables, shot, remaster_settings, picture)?,
+            _ => classic.add(frame, scene, tables, effects, shot, picture)?,
         }
+        if is_changed {
+            video.add(frame, shot, picture, output)?;
+        } else {
+            video.forget();
+        }
+        Ok(())
     }
 
     /// Adds the passes that draw what the screens want over `output`, or over one colour when there is nothing else.

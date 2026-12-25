@@ -11,6 +11,7 @@
 //! | `surfaces` | what the surfaces of the games are made of, for the Remaster |
 //! | `interface` | the passes that draw the screens and movies, for both looks |
 //! | `effects` | what moves on its own: particles, bolts and the wind |
+//! | `video` | what changes the whole picture in the end, for both looks: the view of a camera, and blur |
 //! | `water` | the Remaster's water: finding it in the files, waves, surfaces, shores, falls, the view from below |
 //!
 //! # How a pass is made
@@ -35,6 +36,7 @@ mod rows;
 mod scene;
 mod shot;
 pub mod surfaces;
+mod video;
 pub mod water;
 
 mod shaders {
