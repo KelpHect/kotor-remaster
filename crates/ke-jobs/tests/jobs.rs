@@ -50,13 +50,19 @@ fn tasks_of_a_scope_change_what_they_borrow_before_it_returns() {
     }
 }
 
+/// Also notices a worker that was forgotten asleep: some round would then wait for its task in vain.
 #[test]
 fn tasks_run_beside_the_body_that_hands_them_out() {
-    let (tell, told) = mpsc::channel();
-    workers(1).scope(|scope| {
-        scope.spawn(move || tell.send(()).expect("the body listens"));
-        told.recv_timeout(SOON).expect("the task runs while the body waits for it");
-    });
+    for threads in [1, 3] {
+        let workers = workers(threads);
+        for round in 0..many(5000) {
+            let (tell, told) = mpsc::channel();
+            workers.scope(|scope| {
+                scope.spawn(move || tell.send(()).expect("the body listens"));
+                told.recv_timeout(SOON).unwrap_or_else(|_| panic!("round {round}: the task waits for the body"));
+            });
+        }
+    }
 }
 
 #[test]

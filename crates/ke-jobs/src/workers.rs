@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::io;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
@@ -61,7 +62,7 @@ impl Workers {
         if helpers == 0 {
             return items.iter_mut().for_each(work);
         }
-        let shared = Loop { rest: Mutex::new(items), work, width: helpers + 1 };
+        let shared = Loop::new(items, work, 4 * (helpers + 1));
         self.team.share(&shared, helpers, || shared.take_part());
     }
 
@@ -114,32 +115,38 @@ impl<'env> Scope<'_, 'env> {
     }
 }
 
-/// A loop over a slice.
+/// Most pieces a loop is cut into. Enough to share uneven work evenly among the threads of any machine.
+const PIECES: usize = 128;
+
+/// A loop over a slice, cut into pieces that threads take one at a time.
 struct Loop<'a, T, F> {
-    rest: Mutex<&'a mut [T]>,
+    pieces: [Mutex<&'a mut [T]>; PIECES],
+    count: usize,
+    next: AtomicUsize,
     work: F,
-    width: usize,
 }
 
 impl<'a, T, F> Loop<'a, T, F> {
-    /// The next items for one thread. Many at first, so that small items cost little, and single ones at the end, so that
-    /// all threads finish together.
-    fn next(&self) -> Option<&'a mut [T]> {
-        let mut rest = self.rest.lock().expect(UNPOISONED);
-        let size = (rest.len() / (4 * self.width)).max(1);
-        rest.split_off_mut(..size)
+    fn new(items: &'a mut [T], work: F, pieces: usize) -> Self {
+        let size = items.len().div_ceil(pieces.min(PIECES)).max(1);
+        let count = items.len().div_ceil(size);
+        let mut rest = items.chunks_mut(size);
+        let pieces = std::array::from_fn(|_| Mutex::new(rest.next().unwrap_or_default()));
+        Self { pieces, count, next: AtomicUsize::new(0), work }
     }
 }
 
 impl<T: Send, F: Fn(&mut T) + Sync> Work for Loop<'_, T, F> {
     fn take_part(&self) {
-        while let Some(items) = self.next() {
+        while let Some(piece) = self.pieces[..self.count].get(self.next.fetch_add(1, Ordering::Relaxed)) {
+            // Only this thread got the number of the piece, so the lock is always free.
+            let items = std::mem::take(&mut *piece.lock().expect(UNPOISONED));
             items.iter_mut().for_each(&self.work);
         }
     }
 
     fn is_used_up(&self) -> bool {
-        self.rest.lock().expect(UNPOISONED).is_empty()
+        self.next.load(Ordering::Relaxed) >= self.count
     }
 }
 

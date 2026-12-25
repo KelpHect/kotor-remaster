@@ -28,7 +28,8 @@ fn spin(micros: u64) {
 
 fn main() {
     println!("microseconds, median of 2001 calls");
-    println!("threads | loop of 16 empty | per empty task of 64 | 10000 small items | 64 items of 20 us, ideal");
+    println!("        | loop of   | empty task, | 16 tasks of | 10000 small | 64 items of");
+    println!("threads | 16 empty  | one of 64   | 50, ideal   | items       | 20, ideal");
     for threads in [0, 3, 7, 15, 22] {
         let workers = Workers::new(threads).expect("threads start");
         let mut few = [0_u32; 16];
@@ -40,11 +41,22 @@ fn main() {
                 }
             });
         }) / 64.0;
+        let real_tasks = median(|| {
+            workers.scope(|scope| {
+                for _ in 0..16 {
+                    scope.spawn(|| spin(50));
+                }
+            });
+        });
+        let tasks_ideal = 16_usize.div_ceil(workers.width()) as f64 * 50.0;
         let mut numbers = vec![1.0_f32; 10_000];
         let small = median(|| workers.for_each(&mut numbers, |n| *n = black_box(*n).sin()));
         let mut parts = [0_u8; 64];
         let large = median(|| workers.for_each(&mut parts, |_| spin(20)));
         let ideal = 64_usize.div_ceil(workers.width()) as f64 * 20.0;
-        println!("{threads:7} | {empty_loop:16.2} | {empty_task:20.3} | {small:17.1} | {large:16.0}, {ideal:5.0}");
+        println!(
+            "{threads:7} | {empty_loop:9.2} | {empty_task:11.3} | {real_tasks:5.0}, {tasks_ideal:4.0} | {small:11.1} | \
+             {large:5.0}, {ideal:4.0}"
+        );
     }
 }

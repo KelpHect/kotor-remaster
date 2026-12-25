@@ -4,6 +4,10 @@ use std::sync::{Condvar, Mutex, MutexGuard};
 
 const UNPOISONED: &str = "nothing panics while the team is locked";
 
+/// How many workers may be on their way to tasks at once. Each one that arrives calls the next while work is left, so
+/// whoever hands out many small tasks doesn't spend its time waking a worker for each.
+const ON_THEIR_WAY: usize = 2;
+
 /// Work that several threads can do pieces of at the same time.
 pub(crate) trait Work: Sync {
     /// Does one piece after another until none is left to start.
@@ -28,6 +32,8 @@ struct State {
     open: Vec<Open>,
     next_ticket: u64,
     asleep: usize,
+    /// Those of the sleeping workers that were called and will wake up.
+    called: usize,
     closing: bool,
 }
 
@@ -44,7 +50,7 @@ struct Open {
 impl Team {
     /// Lets workers do pieces of `work` while `lead` runs, and returns when none of them is at it any more.
     ///
-    /// `helpers` is how many workers to wake for it at once.
+    /// `helpers` is how many workers to call for it at once.
     ///
     /// # Panics
     ///
@@ -63,23 +69,27 @@ impl Team {
         }
     }
 
-    /// Wakes a worker for a new piece of work that is already shared.
+    /// Calls a worker for a new piece of work that is already shared.
     pub(crate) fn call_one(&self) {
-        let sleeps = self.lock().asleep > 0;
-        if sleeps {
-            self.work_came.notify_one();
-        }
+        let mut state = self.lock();
+        let wake = state.call(1, ON_THEIR_WAY);
+        drop(state);
+        self.wake(wake);
     }
 
     /// What a worker does until the team is dismissed.
     pub(crate) fn help(&self) {
         let mut state = self.lock();
+        let mut just_woke = false;
         loop {
             // The newest work first: older work may be waiting for it.
             if let Some(open) = state.open.iter_mut().rev().find(|open| !open.work.is_used_up()) {
                 open.helpers += 1;
                 let (ticket, work) = (open.ticket, open.work);
+                let wake = if just_woke { state.call(1, ON_THEIR_WAY) } else { 0 };
+                just_woke = false;
                 drop(state);
+                self.wake(wake);
                 let outcome = catch_unwind(AssertUnwindSafe(|| work.take_part()));
                 state = self.lock();
                 let at = state.find(ticket);
@@ -97,6 +107,8 @@ impl Team {
                 state.asleep += 1;
                 state = self.work_came.wait(state).expect(UNPOISONED);
                 state.asleep -= 1;
+                state.called = state.called.saturating_sub(1);
+                just_woke = true;
             }
         }
     }
@@ -112,11 +124,9 @@ impl Team {
         let ticket = state.next_ticket;
         state.next_ticket += 1;
         state.open.push(Open { ticket, work, helpers: 0, panic: None });
-        let wake = helpers.min(state.asleep);
+        let wake = state.call(helpers, usize::MAX);
         drop(state);
-        for _ in 0..wake {
-            self.work_came.notify_one();
-        }
+        self.wake(wake);
         ticket
     }
 
@@ -131,12 +141,26 @@ impl Team {
         }
     }
 
+    fn wake(&self, workers: usize) {
+        for _ in 0..workers {
+            self.work_came.notify_one();
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().expect(UNPOISONED)
     }
 }
 
 impl State {
+    /// Counts up to `wanted` more workers as called, as long as no more than `limit` are on their way, and says how many
+    /// to wake for that.
+    fn call(&mut self, wanted: usize, limit: usize) -> usize {
+        let wake = wanted.min(self.asleep.min(limit).saturating_sub(self.called));
+        self.called += wake;
+        wake
+    }
+
     fn find(&self, ticket: u64) -> usize {
         let at = self.open.iter().position(|open| open.ticket == ticket);
         at.expect("shared work stays in the list until its owner takes it back")
