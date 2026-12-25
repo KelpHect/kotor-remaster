@@ -1915,8 +1915,14 @@ int runApplication(const Options& options)
                         logInfo(concat("Controlling ", game->partyLeaderTag()));
                     }
                 } else if (game && worldKeys() && event.key.key == SDLK_SPACE && !event.key.repeat) {
-                    userPause = !userPause; // retail's pause key; the HUD's TB_PAUSE shows it
-                    pauseReason = 4;
+                    // A script's PauseGame holds the world until the player acknowledges it with this key; no pause
+                    // panel is drawn yet.
+                    if (game->scriptPauseActive()) {
+                        game->clearScriptPause();
+                    } else {
+                        userPause = !userPause; // retail's pause key; the HUD's TB_PAUSE shows it
+                        pauseReason = 4;
+                    }
                 } else if (game && worldKeys() && event.key.key == SDLK_F && !event.key.repeat) {
                     game->cancelCombat(); // keymap.2da row 240 CancleCombat
                 } else if (game && game->dialogue().active && dialogueScreen && !event.key.repeat
@@ -2109,16 +2115,10 @@ int runApplication(const Options& options)
                 mouseDx += keyTurn * static_cast<float>(deltaMs) * 0.5f;
                 // Retail runs by default; Shift holds the controller in its walk mode (half speed, 00679b7b).
                 input.run = keys[SDL_SCANCODE_LSHIFT] == 0 && keys[SDL_SCANCODE_RSHIFT] == 0;
-                input.jump = false; // Space is the pause key (retail has no jump key)
                 input.mouseDx = mouseDx;
                 input.mouseDy = mouseDy;
                 if (options.noMovies && game->moviePlaying()) {
                     game->stopMovie();
-                }
-                // PauseGame holds the world until the player acknowledges it with the
-                // pause key; no pause panel is drawn yet.
-                if (game->scriptPauseActive() && input.jump) {
-                    game->clearScriptPause();
                 }
                 if (const MiniGameWorld* world = game->miniGame()) {
                     // Keys follow the retail layout's meaning (006227e0). Mouse sensitivity

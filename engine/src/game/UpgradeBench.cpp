@@ -202,10 +202,4 @@ void GameSession::closeUpgradeScreen()
     sim_->presentation.upgradeScreen = false;
     sim_->presentation.upgradeItem = script::kObjectInvalid;
 }
-void GameSession::openUpgradeScreenForTest(std::uint32_t item)
-{
-    sim_->presentation.upgradeItem = item;
-    sim_->presentation.upgradeScreen = true;
-}
-
 } // namespace ke

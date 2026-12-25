@@ -537,7 +537,6 @@ struct ScriptApi {
     // Spawns a creature template as a live, script-visible object.
     std::uint32_t spawnCreature(const std::string& resref, kotor::Vec3 position,
                                 float facing) const;
-    bool playerStealthed() const;
     std::array<float, 6>* globalLocation(const std::string& name) const;
     void setGlobalLocation(const std::string& name, const std::array<float, 6>& value) const;
     void log(std::string line) const;
@@ -745,9 +744,6 @@ struct PresentationState {
     std::map<std::int32_t, std::pair<std::string, std::string>> worldJournal; // index -> title, text
     struct AreaVisual { std::int32_t effect = 0; kotor::Vec3 position; };
     std::vector<AreaVisual> areaVisuals;
-    struct SoundFade { std::uint32_t entity = 0; float start = 1.0f; float length = 0.0f; float left = 0.0f; };
-    std::vector<SoundFade> soundFades;
-    std::map<std::uint32_t, float> soundFixedVariance;
 };
 
 // retail 00602eb0 tear-down plus the credits panel timing. Ticked by tickWorldState.

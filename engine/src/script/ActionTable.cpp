@@ -38,11 +38,6 @@ std::span<const ActionSpec> actionTable()
     return kActions;
 }
 
-const ActionSpec* findAction(std::uint16_t id)
-{
-    return id < kActions.size() ? &kActions[id] : nullptr;
-}
-
 int parameterCells(ParamKind kind)
 {
     switch (kind) {

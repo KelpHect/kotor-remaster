@@ -234,22 +234,6 @@ bool GameSession::unlockDoor(std::size_t index, std::uint32_t actor, std::uint32
     return true;
 }
 
-bool GameSession::lockDoor(std::size_t index)
-{
-    if (index >= scene_.entities.size()) {
-        return false;
-    }
-    kotor::Entity& entity = scene_.entities[index];
-    if ((entity.kind != kotor::EntityKind::Door && entity.kind != kotor::EntityKind::Placeable)
-        || !entity.lockable || entity.locked) {
-        return false;
-    }
-    entity.locked = true;
-    ScriptContext extra{{"lastLocked", controlledObject()}};
-    runHook("OnLock", index, controlledObject(), &extra);
-    return true;
-}
-
 bool GameSession::closeDoor(std::size_t index)
 {
     if (index >= scene_.entities.size() || scene_.entities[index].kind != kotor::EntityKind::Door
@@ -501,10 +485,7 @@ void GameSession::updateMineChecks(float dt)
 
 bool GameSession::useMineAction(std::size_t entityIndex, bool recover)
 {
-    if (recover) {
-        return false;
-    }
-    return disarmTrap(entityIndex);
+    return recover ? recoverTrap(entityIndex) : disarmTrap(entityIndex);
 }
 
 bool GameSession::disarmTrap(std::size_t index)
@@ -1052,11 +1033,6 @@ std::vector<std::pair<std::int32_t, std::string>> GameSession::galaxyPlanetNames
     } catch (const kotor::FormatError&) {
     }
     return out;
-}
-
-bool GameSession::mapPinEnabled(const std::string& tag) const
-{
-    return sim_->mapPinsEnabled.contains(lowerText(tag));
 }
 
 bool GameSession::mapRevealed(kotor::Vec3 point) const
@@ -2234,39 +2210,6 @@ Cells playRoomAnimation(ActionCall& call)
     return ActionCall::none();
 }
 
-// ACT_430 MusicBattlePlay 005400c0: the area's battle track.
-Cells musicBattlePlay(ActionCall& call)
-{
-    GameSession& session = call.api().session;
-    call.api().sim().presentation.battleMusic = true;
-    if (AudioSystem* audio = session.audioOrNull()) {
-        audio->playMusic(call.api().scene().areaAudio.musicBattleId);
-    }
-    return ActionCall::none();
-}
-
-// ACT_431 MusicBattleStop 005400c0, shared body: back to the area's own track.
-Cells musicBattleStop(ActionCall& call)
-{
-    GameSession& session = call.api().session;
-    call.api().sim().presentation.battleMusic = false;
-    if (AudioSystem* audio = session.audioOrNull()) {
-        audio->playMusic(call.api().scene().areaAudio.musicDayId);
-    }
-    return ActionCall::none();
-}
-
-// ACT_765 SetMusicVolume 00547ef0.
-Cells setMusicVolume(ActionCall& call)
-{
-    const float volume = static_cast<float>(call.floatArg(0, 1.0));
-    call.api().sim().presentation.musicVolume = volume;
-    if (AudioSystem* audio = call.api().session.audioOrNull()) {
-        audio->mixer().setBusVolume(audio::Bus::Music, volume);
-    }
-    return ActionCall::none();
-}
-
 // ACT_760 HoldWorldFadeInForDialog 00547e30: dialog field +0xb98.
 Cells holdWorldFadeInForDialog(ActionCall& call)
 {
@@ -2407,43 +2350,6 @@ constexpr std::size_t kNoEntity = static_cast<std::size_t>(-1);
 std::size_t soundEntity(ActionCall& call, std::size_t arg)
 {
     return call.api().entityFor(call.objectArgOrInvalid(arg));
-}
-
-// ACT_745 SoundObjectFadeAndStop 00543e60.
-Cells soundObjectFadeAndStop(ActionCall& call)
-{
-    const std::size_t entity = soundEntity(call, 0);
-    if (entity == kNoEntity) {
-        return ActionCall::none();
-    }
-    const float length = std::max(0.0f, static_cast<float>(call.floatArg(1)));
-    PresentationState::SoundFade fade;
-    fade.entity = static_cast<std::uint32_t>(entity);
-    fade.length = length;
-    fade.left = length;
-    call.api().sim().presentation.soundFades.push_back(fade);
-    return ActionCall::none();
-}
-
-// ACT_124 SoundObjectSetFixedVariance 00543c30. Only records the value; registerAmbienceActions, which runs
-// later, replaces this handler with one that changes the sound.
-Cells soundObjectSetFixedVariance(ActionCall& call)
-{
-    const std::size_t entity = soundEntity(call, 0);
-    if (entity != kNoEntity) {
-        call.api().sim().presentation.soundFixedVariance[static_cast<std::uint32_t>(entity)]
-            = static_cast<float>(call.floatArg(1));
-    }
-    return ActionCall::none();
-}
-
-// ACT_689 SoundObjectGetPitchVariance 00543b10.
-Cells soundObjectGetPitchVariance(ActionCall& call)
-{
-    const PresentationState& shown = call.api().sim().presentation;
-    const std::size_t entity = soundEntity(call, 0);
-    const auto found = shown.soundFixedVariance.find(static_cast<std::uint32_t>(entity));
-    return ActionCall::retFloat(found != shown.soundFixedVariance.end() ? static_cast<double>(found->second) : 0.0);
 }
 
 // ACT_771 YavinHackCloseDoor(oDoor) 00548310.
@@ -2811,20 +2717,6 @@ void tickEnding(ScriptApi api, float dt)
         }
     }
 
-    PresentationState& shown = api.sim().presentation;
-    AudioSystem* audio = api.session.audioOrNull();
-    std::erase_if(shown.soundFades, [&](PresentationState::SoundFade& fade) {
-        fade.left -= dt;
-        const float gain = fade.length > 0.0f ? std::max(0.0f, fade.left / fade.length) : 0.0f;
-        if (audio != nullptr) {
-            audio->setSoundObjectVolume(fade.entity, gain * fade.start);
-            if (fade.left <= 0.0f) {
-                audio->stopSoundObject(fade.entity);
-            }
-        }
-        return fade.left <= 0.0f;
-    });
-
     if (!ending.pending || ending.ended) {
         return;
     }
@@ -2845,14 +2737,11 @@ void registerWorldStateActions(HandlerTable& table)
 {
     table.add(53, getSubScreenId);
     table.add(57, pauseGame);
-    table.add(124, soundObjectSetFixedVariance);
     table.add(152, setReturnStrref);
     table.add(265, showLevelUpGui);
     table.add(268, setButtonMashCheck);
     table.add(354, showUpgradeScreen);
     table.add(370, rumbleNoOp);
-    table.add(430, musicBattlePlay);
-    table.add(431, musicBattleStop);
     table.add(461, setDialogPlaceableCamera);
     table.add(512, doSinglePlayerAutoSave);
     table.add(517, showTutorialWindow);
@@ -2861,13 +2750,10 @@ void registerWorldStateActions(HandlerTable& table)
     table.add(564, endGame);
     table.add(671, barkString);
     table.add(677, playVisualAreaEffect);
-    table.add(689, soundObjectGetPitchVariance);
     table.add(738, playRoomAnimation);
-    table.add(745, soundObjectFadeAndStop);
     table.add(749, resetDialogState);
     table.add(757, cancelPostDialogCharacterSwitch);
     table.add(760, holdWorldFadeInForDialog);
-    table.add(765, setMusicVolume);
     table.add(771, yavinHackCloseDoor);
     table.add(10, setFacing);
     table.add(14, setAreaUnescapable);
@@ -2990,7 +2876,6 @@ void tickWorldState(ScriptApi api, float dt)
 
     session.updateMineChecks(dt);
 }
-
 
 // --family-test worldstate.
 //
@@ -3886,7 +3771,7 @@ int runRemainingActionsFamilyTest(GameSession& game)
             check(game.examineTrap(mine), "mine_examined");
             check(game.flagTrap(mine) && host.trapFlagged, "mine_flagged_0050e400");
             const std::int32_t before = stacks();
-            check(game.recoverTrap(mine) && host.trapDisarmed, "mine_recovered_00518c40");
+            check(game.useMineAction(mine, true) && host.trapDisarmed, "mine_recovered_00518c40");
             check(stacks() == before + 1, "recovered_mine_enters_the_inventory");
             host = saved;
         }

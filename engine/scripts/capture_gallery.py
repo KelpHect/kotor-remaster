@@ -4,9 +4,8 @@
 Every shot is one engine run on one backend with a timeout: the engine draws the
 requested screen for a fixed number of frames, writes a BMP (--screenshot), and this
 tool converts it to PNG. Runs are strictly serial. The shots contain art from the
-user's install: keep the output out of the repository (the default is the agent
-scratchpad `screenshots` folder, or $KE_GALLERY_OUT, or ./gallery_out when neither
-exists) and never upload it.
+user's install: keep the output out of the repository (the default is $KE_GALLERY_OUT,
+or ./gallery_out when that isn't set) and never upload it.
 
     capture_gallery.py --list
     capture_gallery.py --backend gl --out <dir> --only mainmenu,options
@@ -34,9 +33,6 @@ from pathlib import Path
 
 ENGINE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_EXE = ENGINE_DIR / "build" / "msvc-release" / "kotor_engine.exe"
-SCRATCH_OUT = Path(
-    r"C:\dev-overflow\claude-tmp\claude\929b2355b375ed58\1737d0b6-d112-4c54-b781-d93fbfc74dc2\scratchpad\screenshots"
-)
 
 # A module is needed behind every screen until the front end runs without a session.
 BASE_MODULE = "end_m01aa"
@@ -350,12 +346,7 @@ def ensure_saves(exe: Path, out_root: Path, install: str | None) -> None:
 
 
 def default_out() -> Path:
-    env = os.environ.get("KE_GALLERY_OUT")
-    if env:
-        return Path(env)
-    if SCRATCH_OUT.parent.exists():
-        return SCRATCH_OUT
-    return Path.cwd() / "gallery_out"
+    return Path(os.environ.get("KE_GALLERY_OUT") or Path.cwd() / "gallery_out")
 
 
 def main() -> int:
@@ -364,7 +355,7 @@ def main() -> int:
     parser.add_argument("--only", help="comma list of shot names, group names or prefix*")
     parser.add_argument("--backend", default="gl", choices=sorted(BACKEND_FLAG), help="gl or vulkan")
     parser.add_argument("--exe", default=str(DEFAULT_EXE), help="engine binary (a private copy avoids link locks)")
-    parser.add_argument("--out", default=None, help="output folder (default: scratchpad screenshots)")
+    parser.add_argument("--out", default=None, help="output folder (default: $KE_GALLERY_OUT or ./gallery_out)")
     parser.add_argument("--install", default=None, help="KotOR install folder")
     parser.add_argument("--no-hidden", action="store_true", help="show the window while capturing")
     args = parser.parse_args()

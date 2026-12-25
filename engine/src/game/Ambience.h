@@ -78,7 +78,6 @@ public:
     void playConversationTrack(const std::string& resref);
     void stopConversationTrack();
     bool playUiMusic(const std::string& resref, float volume);
-    bool playUiMusicRow(std::int32_t row, float volume);
     void stopUiMusic();
     void stopAllMusic();
     MusicLayer musicLayer() const { return music_.layer; }

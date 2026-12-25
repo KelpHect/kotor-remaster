@@ -18,10 +18,6 @@ std::filesystem::path caseResolve(const std::filesystem::path& path)
     return path;
 }
 
-void caseResolveReset()
-{
-}
-
 #else
 
 namespace {
@@ -96,12 +92,6 @@ std::filesystem::path caseResolve(const std::filesystem::path& path)
         out = direct;
     }
     return out;
-}
-
-void caseResolveReset()
-{
-    std::lock_guard<std::mutex> lock(gMutex);
-    listings().clear();
 }
 
 #endif

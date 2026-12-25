@@ -407,7 +407,7 @@ if(KOTOR_ENGINE_BUILD_TESTS)
     set_tests_properties(smoke_imgui_selftest PROPERTIES TIMEOUT 30)
 
     # Formatting and lint on the lines this branch changed (not the whole tree), against the merge-base with
-    # lane/integration, else master. Skipped (exit 77) when clang-format or ruff is not installed. Run: ctest -L format
+    # master. Skipped (exit 77) when clang-format or ruff is not installed. Run: ctest -L format
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         add_test(NAME format_changed_lines

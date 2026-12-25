@@ -29,8 +29,6 @@ enum class Op : std::uint8_t {
     RESTOREBP = 0x2B, STORESTATE = 0x2C, NOP = 0x2D, SCRIPTSIZE = 0x42,
 };
 
-const char* opcodeName(Op op);
-
 struct Instruction {
     std::uint32_t offset = 0;
     std::uint8_t opcode = 0;

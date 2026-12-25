@@ -108,11 +108,4 @@ void applyDisplayGamma(SDL_Window* window, float slider)
 #endif
 }
 
-void restoreDisplayGamma()
-{
-#if defined(_WIN32)
-    state().restore();
-#endif
-}
-
 } // namespace ke

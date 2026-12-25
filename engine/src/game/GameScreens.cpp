@@ -630,13 +630,12 @@ void GameScreens::refreshJournal()
     gui_.setEnabled("BTN_SORT", false);       // the journal keeps one order
 }
 
-// ---- the party member the equip / abilities / character screens show ---------------------------
-// The shipped files carry four controls for it (BTN_CHARLEFT and BTN_CHARRIGHT cycle, BTN_CHANGE1
-// and BTN_CHANGE2 hold the portraits of the other members: equip.gui, abilities.gui, character.gui).
-// Retail's panel constructors (006ba980 for equip) look the four up by name; their click handlers
-// were not read, so the behaviour here is the one the names and art give: the PC first, then the
-// members in join order, the two portraits are the two members not shown, the arrows step through
-// the list. The arrows show with more than two available NPCs (006b5b60, see refreshMemberSwitch).
+// The party member the equip / abilities / character screens show. The shipped files carry four controls for it
+// (BTN_CHARLEFT and BTN_CHARRIGHT cycle, BTN_CHANGE1 and BTN_CHANGE2 hold the portraits of the other members:
+// equip.gui, abilities.gui, character.gui). Retail's panel constructors (006ba980 for equip) look the four up by name;
+// their click handlers were not read, so the behaviour here is the one the names and art give: the PC first, then the
+// members in join order, the two portraits are the two members not shown, the arrows step through the list. The arrows
+// show with more than two available NPCs (006b5b60, see refreshMemberSwitch).
 
 std::vector<int> GameScreens::memberList() const
 {
@@ -690,14 +689,13 @@ bool GameScreens::npcShowable(int npc) const
     return !tag.empty() && game_.findEntity(tag) != static_cast<std::size_t>(-1);
 }
 
-// 006b5b60 (the equip panel's own copy; 006abec0 and 006aee30 are the abilities and character panels'),
-// with the mode bit at +0x104 of the client object set: BTN_CHANGE1 and BTN_CHANGE2 hold the next two
-// switch targets after the member shown, scanning the nine available-NPC slots from the one after the
-// shown member and wrapping; when the shown member is an NPC the player character fills a square that
-// the NPCs left free (005ed540 is the PC's portrait). The arrows draw when more than two NPCs are
-// available (005636d0, `2 < count`). Paired frames req44_* (every state, retail run 2026-11-08):
-// Carth spawned and available with only the PC active fills square 1; Mission available but not
-// spawned does not show; viewing Carth gives (PC, empty), with Mission spawned (Mission, PC).
+// 006b5b60 (the equip panel's own copy; 006abec0 and 006aee30 are the abilities and character panels'), with the mode
+// bit at +0x104 of the client object set: BTN_CHANGE1 and BTN_CHANGE2 hold the next two switch targets after the member
+// shown, scanning the nine available-NPC slots from the one after the shown member and wrapping; when the shown member
+// is an NPC the player character fills a square that the NPCs left free (005ed540 is the PC's portrait). The arrows
+// draw when more than two NPCs are available (005636d0, `2 < count`). Paired frames req44_* (every state): Carth
+// spawned and available with only the PC active fills square 1; Mission available but not spawned does not show;
+// viewing Carth gives (PC, empty), with Mission spawned (Mission, PC).
 void GameScreens::refreshMemberSwitch()
 {
     if (viewedNpc_ != kNpcPlayer && !npcShowable(viewedNpc_)) {

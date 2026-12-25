@@ -46,16 +46,6 @@ constexpr std::array<const char*, kGpuFeatureCount> kFeatureNames = {
 
 } // namespace
 
-const char* gpuFeatureName(GpuFeature feature)
-{
-    for (std::uint32_t i = 0; i < kGpuFeatureCount; ++i) {
-        if (feature == (1u << i)) {
-            return kFeatureNames[i];
-        }
-    }
-    return "unknown";
-}
-
 bool parseGpuFeature(const std::string& name, GpuFeature& out)
 {
     for (std::uint32_t i = 0; i < kGpuFeatureCount; ++i) {

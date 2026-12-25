@@ -40,9 +40,9 @@ public:
     std::string languageName() const;
     std::size_t entryCount() const;
 
-    // Resolve a voice resref through the localized streamwaves layout:
-    //   streamwaves/<module>/<speaker>/<resref>.wav (n<module><speaker>...),
-    // then streamwaves/<resref>.wav and streamsounds/<resref>.wav.
+    // Resolve a voice resref through the localized streamwaves layout: a K2 StreamVoice file (k2VoiceFile) first, then
+    // streamwaves/<module>/<speaker>/<resref>.wav (n<module><speaker>...), streamwaves/<resref>.wav and
+    // streamsounds/<resref>.wav.
     std::filesystem::path voiceFile(const std::string& resref) const;
 
     // lips/<module>_loc.mod plus lips/localization.mod.

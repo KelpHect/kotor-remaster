@@ -3359,7 +3359,6 @@ int CombatOps::gate()
     const auto hpOf = [&](std::uint32_t object) { return hitPoints(object); };
     const std::int32_t redBefore = hpOf(red);
     const std::int32_t blueBefore = hpOf(blue);
-    const std::int32_t xpBeforeFight = s.character_.xp;
     const bool fought = tickUntil(120.0f, [&] {
         return hpOf(red) < redBefore || hpOf(blue) < blueBefore;
     });
@@ -3396,7 +3395,6 @@ int CombatOps::gate()
     }
     const bool oneDied = tickUntil(180.0f, [&] { return !a.isAlive(red) || !a.isAlive(blue); });
     check(oneDied, "npc_killed_by_npc");
-    (void)xpBeforeFight;
     const std::uint32_t survivor = a.isAlive(red) ? red : blue;
     const std::uint32_t corpse = a.isAlive(red) ? blue : red;
     standDown();

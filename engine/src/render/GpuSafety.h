@@ -54,8 +54,7 @@ constexpr std::uint32_t kGpuRayTracingFeatures = kGpuRtShadows | kGpuRtAo | kGpu
 // Features that get the gradual ramp-up (canary) at enable and at every module load.
 constexpr std::uint32_t kGpuHeavyFeatures = kGpuRayTracingFeatures | kGpuFrameGen;
 
-// The settings-key spelling of one feature ("rt_shadows", "pt", "fsr", ...), and back.
-const char* gpuFeatureName(GpuFeature feature);
+// Reads the settings-key spelling of one feature ("rt_shadows", "pt", "fsr", ...).
 bool parseGpuFeature(const std::string& name, GpuFeature& out);
 // "rt_shadows,rt_ao" (empty for 0).
 std::string gpuFeatureList(std::uint32_t features);

@@ -352,21 +352,6 @@ SceneCamera ChargenPreview::hookCamera(int entity) const
     return camera;
 }
 
-void ChargenPreview::showBody(std::int32_t appearance, kotor::BodyVariant body)
-{
-    if (slotEntity_[0] >= 0 && slotAppearance_[0] == appearance && headEntity_ < 0 && sheetEntity_ < 0 && body == bodyVariant_) {
-        return;
-    }
-    rebuild();
-    bodyVariant_ = body;
-    if (appearance < 0) {
-        return;
-    }
-    slotEntity_[0] = spawn(appearance, {0.0f, 0.0f, 0.0f});
-    slotAppearance_[0] = appearance;
-    startIdle();
-}
-
 void ChargenPreview::showSheet(std::int32_t appearance, kotor::BodyVariant body, std::int32_t alignment, const std::string& who)
 {
     // Retail 006100f0: 0 "evil", 100 "good", otherwise "align" + alignment / 5 + 1 (20 has no clip in the shipped model,

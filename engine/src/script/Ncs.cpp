@@ -39,59 +39,6 @@ float beFloat(const std::uint8_t* data, std::size_t size, std::size_t at, const 
 
 } // namespace
 
-const char* opcodeName(Op op)
-{
-    switch (op) {
-    case Op::CPDOWNSP: return "CPDOWNSP";
-    case Op::RSADD: return "RSADD";
-    case Op::CPTOPSP: return "CPTOPSP";
-    case Op::CONST: return "CONST";
-    case Op::ACTION: return "ACTION";
-    case Op::LOGAND: return "LOGAND";
-    case Op::LOGOR: return "LOGOR";
-    case Op::INCOR: return "INCOR";
-    case Op::EXCOR: return "EXCOR";
-    case Op::BOOLAND: return "BOOLAND";
-    case Op::EQUAL: return "EQUAL";
-    case Op::NEQUAL: return "NEQUAL";
-    case Op::GEQ: return "GEQ";
-    case Op::GT: return "GT";
-    case Op::LT: return "LT";
-    case Op::LEQ: return "LEQ";
-    case Op::SHLEFT: return "SHLEFT";
-    case Op::SHRIGHT: return "SHRIGHT";
-    case Op::USHRIGHT: return "USHRIGHT";
-    case Op::ADD: return "ADD";
-    case Op::SUB: return "SUB";
-    case Op::MUL: return "MUL";
-    case Op::DIV: return "DIV";
-    case Op::MOD: return "MOD";
-    case Op::NEG: return "NEG";
-    case Op::COMP: return "COMP";
-    case Op::MOVSP: return "MOVSP";
-    case Op::STORESTATEALL: return "STORESTATEALL";
-    case Op::JMP: return "JMP";
-    case Op::JSR: return "JSR";
-    case Op::JZ: return "JZ";
-    case Op::RETN: return "RETN";
-    case Op::DESTRUCT: return "DESTRUCT";
-    case Op::NOT: return "NOT";
-    case Op::DECSP: return "DECSP";
-    case Op::INCSP: return "INCSP";
-    case Op::JNZ: return "JNZ";
-    case Op::CPDOWNBP: return "CPDOWNBP";
-    case Op::CPTOPBP: return "CPTOPBP";
-    case Op::DECBP: return "DECBP";
-    case Op::INCBP: return "INCBP";
-    case Op::SAVEBP: return "SAVEBP";
-    case Op::RESTOREBP: return "RESTOREBP";
-    case Op::STORESTATE: return "STORESTATE";
-    case Op::NOP: return "NOP";
-    case Op::SCRIPTSIZE: return "SCRIPTSIZE";
-    }
-    return "UNKNOWN";
-}
-
 std::int32_t Instruction::branchTarget() const
 {
     switch (op) {

@@ -166,9 +166,9 @@ int runChargenTest(GameSession& game)
     check(game.character().str == strBefore + 1, "attribute_spent");
 
     {
-        // Retail 006dc3c0 builds the chargen bodies with body variation 2 / texture 1 (the class clothes); the old
-        // preview left classsel and portcust on the row's bare model. 006100f0: the sheet camera rides charrec_light's
-        // camerahook; the retail sheet frames at alignment 10, 50 and 90 (cs_al10, cs_before, cs_al90) keep one framing.
+        // Retail 006dc3c0 builds the chargen bodies with body variation 2 / texture 1 (the class clothes). 006100f0:
+        // the sheet camera rides charrec_light's camerahook; the retail sheet frames at alignment 10, 50 and 90
+        // (cs_al10, cs_before, cs_al90) keep one framing.
         ChargenPreview preview(game.install(), game.rules());
         check(chargenBodyVariant() == kotor::BodyVariant{2, 1}, "chargen_body_clothes");
         preview.showClassSelection(game.rules(), chargen);
@@ -192,7 +192,7 @@ int runChargenTest(GameSession& game)
         // 006100f0 attaches the camera to the hook the clip keys: evil 2.3 m above align11, good 0.77 m below it.
         check(dark > neutral + 2.0f && light < neutral - 0.7f, "sheet_camera_follows_keyed_hook");
         // 006100f0 / 0049f4f0: the camera rides the room hook (align11 keys it at -0.817) raised by the body's own
-        // CAMERAHOOK height (006974d0; 1.5 to 1.7 m on the player bodies), not the old fixed 1.767.
+        // CAMERAHOOK height (006974d0; 1.5 to 1.7 m on the player bodies).
         logInfo(concat("chargen: sheet raise ", preview.sheetRaise(), " eye z ", neutral));
         check(preview.sheetRaise() > 1.4f && preview.sheetRaise() < 1.75f && std::abs(neutral - (preview.sheetRaise() - 0.817f)) < 0.01f,
               "sheet_camera_raised_by_body_camerahook");
@@ -277,7 +277,7 @@ int runCampaignTest(GameSession& base, const std::string& fixtureDirectory)
 
 namespace {
 
-// Tiny NCS builder for the chargen gate (same encoding the objects gate uses).
+// Tiny NCS builder for this test.
 class ChargenNcs {
 public:
     ChargenNcs& constObject(std::uint32_t value)
@@ -466,8 +466,8 @@ int runChargenGuiTest(GameSession& game)
 
     check(click("BTN_SEL2"), "select_scout");
     check(state.chargen.classId() == 1 && state.chargen.gender() == 0, "class_id");
-    // Retail 006eb420: the class opens MAINCG with Quick or Custom (QORCPNL laid in at 322,87), not the
-    // portrait screen. Quick's help is up, the scores blank; the old flow fails here.
+    // Retail 006eb420: the class opens MAINCG with Quick or Custom (QORCPNL laid in at 322,87), not the portrait
+    // screen. Quick's help is up, the scores blank.
     check(state.step == kChargenHub && state.hubPanel == kHubChoice && gui.screenName() == "maincg_qorcpnl",
           "hub_after_class");
     bindChargenScreen(gui, state, game);
@@ -499,7 +499,7 @@ int runChargenGuiTest(GameSession& game)
         logInfo(concat("chargen_gui: LBL_NUM2 file text '", number != nullptr ? number->text : std::string("<none>"),
                        "' strref ", number != nullptr ? number->strref : 0u, " state text ", shown.hasText, " '",
                        shown.text, "' visible ", shown.visible));
-        // The painter prefers a strref over TEXT: the file's 0xFFFFFFFF must survive loading (it read as 0x80000000).
+        // The painter prefers a strref over TEXT: the file's 0xFFFFFFFF must survive loading, not become 0x80000000.
         check(number != nullptr && shown.visible && number->strref == 0xFFFFFFFFu
                   && (shown.hasText ? shown.text : number->text) == "2",
               "hub_custom_numbers");
@@ -566,8 +566,8 @@ int runChargenGuiTest(GameSession& game)
     check(state.step == 2 && gui.screenName() == "abchrgen", "abilities_screen");
     check(act("STR_PLUS_BTN") && act("STR_PLUS_BTN"), "strength_plus");
     check(state.chargen.attribute(0) == 10, "strength_value");
-    // 006f70e0: the first row focused at open, its cost (1 below 14) and modifier ("-" for 0) shown, and the
-    // label over the help keeps the file's "Description". Fails on the old screen, which hid both boxes.
+    // 006f70e0: the first row focused at open, its cost (1 below 14) and modifier ("-" for 0) shown, and the label over
+    // the help keeps the file's "Description".
     bindChargenScreen(gui, state, game);
     check(gui.state("COST_POINTS_LBL").visible && gui.state("COST_POINTS_LBL").text == "1"
               && gui.state("LBL_ABILITY_MOD").visible && gui.state("LBL_ABILITY_MOD").text == "-"
@@ -622,8 +622,8 @@ int runChargenGuiTest(GameSession& game)
     check(act("BTN_ACCEPT") && state.customStep == 4, "feats_accept");
     check(act("BTN_STEPNAME5"), "hub_name");
     check(state.step == 5 && gui.screenName() == "name", "name_screen");
-    // Paired frame cg_name, retail 006f9bf0: a first and last name from the shipped tables, and the
-    // button gives another. Fails on the old "Player" default and the old hidden button.
+    // Paired frame cg_name, retail 006f9bf0: a first and last name from the shipped tables, and the button gives
+    // another.
     {
         const std::string opened = state.nameBuffer;
         check(opened != "Player" && opened.find(' ') != std::string::npos && opened.size() <= 16, "name_generated_on_open");
@@ -1329,14 +1329,13 @@ int runK2Test(GameSession& game)
     check(game.module() == "001EBO", "module");
     check(scene.area == "001ebo", "area");
     check(scene.rooms.size() == 18, "rooms");
-    // One more than before this wave: the shipped OnEnter script a_bet3m4 calls
-    // CreateObject(creature, "c_medbaypc"), which never reached the scene.
+    // The count includes the creature the shipped OnEnter script a_bet3m4 makes with CreateObject(creature,
+    // "c_medbaypc").
     check(scene.entities.size() == 176, "entities");
-    // Room loop meshes whose animloop only tints them (controllers 100 selfillumcolor / 132 alpha) are
-    // dynamic too: a controller's type is the byte offset it writes in the part each frame (00483330 writes
-    // *ctrl + part), PartTriMesh starts +0x64 at 0 and +0x84 at 1.0 (ctor 00445840), and the mesh draw reads
-    // +0x64 as its self illumination (00473ba2) and +0x84 as its alpha (0046f460). Seven 001EBO rooms tint:
-    // 33 meshes without that case, 40 with it; batches 246 -> 242 as those meshes leave the static rooms.
+    // Room loop meshes whose animloop only tints them (controllers 100 selfillumcolor / 132 alpha) are dynamic too: a
+    // controller's type is the byte offset it writes in the part each frame (00483330 writes *ctrl + part), PartTriMesh
+    // starts +0x64 at 0 and +0x84 at 1.0 (ctor 00445840), and the mesh draw reads +0x64 as its self illumination
+    // (00473ba2) and +0x84 as its alpha (0046f460). Seven 001EBO rooms tint; their tint meshes leave the static rooms.
     check(scene.entityMeshes.size() == 40, "entity_meshes");
     check(scene.entities.back().tag == "MEDBAY_PC"
               && scene.entities.back().kind == kotor::EntityKind::Creature,

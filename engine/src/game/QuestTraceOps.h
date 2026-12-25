@@ -2017,12 +2017,6 @@ struct QuestTraceOps {
 
     static std::string familyOf(const std::string& reason) { return reason.substr(0, reason.find(':')); }
 
-    static bool wantsNoFurtherSweep(const std::string& family)
-    {
-        return family == "opaque" || family == "effect_missing_mock" || family == "condition_false_opaque"
-            || family == "condition_false_mock" || family == "unsatisfied" || family == "owner_not_available";
-    }
-
     // Every value shipped code writes to a global, or nothing if a write is not a constant.
     std::optional<std::set<std::int64_t>> writerValues(const Req* req)
     {
@@ -2091,13 +2085,11 @@ struct QuestTraceOps {
             return;
         }
         std::vector<std::map<std::string, std::int64_t>> assignments{{}};
-        bool complete = true;
         for (const auto& [variable, domain] : domains) {
             std::vector<std::map<std::string, std::int64_t>> next;
             for (const auto& partial : assignments) {
                 for (const std::int64_t value : domain) {
                     if (next.size() >= kMostAssignments) {
-                        complete = false;
                         break;
                     }
                     auto extended = partial;
@@ -2108,7 +2100,6 @@ struct QuestTraceOps {
             assignments = std::move(next);
         }
         std::vector<const Edge*> open = group;
-        std::set<std::string> blocked;
         for (const auto& assignment : assignments) {
             if (open.empty()) {
                 break;
@@ -2126,9 +2117,6 @@ struct QuestTraceOps {
                     results[edge->id] = {Status::Pass, seen.reason};
                     continue;
                 }
-                if (wantsNoFurtherSweep(familyOf(seen.reason))) {
-                    blocked.insert(edge->id);
-                }
                 still.push_back(edge);
             }
             open = std::move(still);
@@ -2136,8 +2124,6 @@ struct QuestTraceOps {
         // No value tried working is not a proof: the domain comes from the gate, the walk keeps one
         // arm of a disjunction, and only the clashing variable is varied. The directed search goes
         // on from here; it decides nothing dead either.
-        (void)complete;
-        (void)blocked;
     }
 
     // A query answered once may be asked several times, or ask a real handler's question better

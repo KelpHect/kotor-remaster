@@ -169,7 +169,6 @@ inline std::uint32_t resType(ResType type) { return static_cast<std::uint32_t>(t
 
 std::uint16_t readU16(const std::uint8_t* data, std::size_t size, std::size_t offset, const char* what);
 std::uint32_t readU32(const std::uint8_t* data, std::size_t size, std::size_t offset, const char* what);
-std::int32_t readI32(const std::uint8_t* data, std::size_t size, std::size_t offset, const char* what);
 float readF32(const std::uint8_t* data, std::size_t size, std::size_t offset, const char* what);
 std::string readCString(const std::uint8_t* data, std::size_t size, std::size_t offset, std::size_t maxLength, const char* what);
 std::string normalizeResref(const std::uint8_t* data, std::size_t size, std::size_t offset, std::size_t maxLength, const char* what);
@@ -2509,6 +2508,5 @@ struct CreatureHitPoints {
     std::int32_t max = 1;
 };
 CreatureHitPoints creatureHitPointsFromGff(const Gff& gff, std::uint32_t structure);
-
 
 } // namespace ke::kotor

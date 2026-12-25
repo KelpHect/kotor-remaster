@@ -257,9 +257,8 @@ bool segmentIntersects(const kotor::Vec3& a, const kotor::Vec3& b,
 
 bool wallBlocked(const kotor::Scene& scene, kotor::Vec3 from, kotor::Vec3 to, float radius)
 {
-    // A small square around the path approximates the player's radius. It is
-    // deliberately conservative: the first slice must not tunnel through a
-    // wall, and sliding is handled by trying the two axes separately.
+    // A small square around the path approximates the player's radius. It is deliberately conservative: nothing may
+    // tunnel through a wall, and sliding is handled by trying the two axes separately.
     const float dx = to.x - from.x;
     const float dy = to.y - from.y;
     const float len = std::sqrt(dx * dx + dy * dy);
@@ -343,11 +342,6 @@ std::int32_t GameSession::forceAttackBonus() const
 std::int32_t GameSession::forceDamageBonus() const
 {
     return effectBonus(character_.effects, &kotor::ActiveEffect::damageBonus);
-}
-
-std::int32_t GameSession::forceShield() const
-{
-    return effectBonus(character_.effects, &kotor::ActiveEffect::shield);
 }
 
 bool GameSession::hasEffect(const std::string& label) const
@@ -488,11 +482,6 @@ float GameSession::animationTime(std::size_t entityIndex) const
     return mesh == nullptr ? 0.0f : mesh->animationTime;
 }
 
-std::uint32_t GameSession::effectsTopologyRevision() const
-{
-    return effects_ ? effects_->topologyRevision() : 0;
-}
-
 void GameSession::updateAnimations(float dt)
 {
     // The clip clock (which clip, its time, its blend, its MDL events, the stance controller that picks walk, run and
@@ -501,9 +490,9 @@ void GameSession::updateAnimations(float dt)
     // is on (a GPU backend) and only for a room the camera can see, or for a mesh the camera's hit check tests.
     const bool pose = animationEnabled_;
     updateCreatureStances(dt);
-    // Lane perf: the poses are built after both loops, in parallel (posePending). Building one reads only its own
-    // mesh and the immutable models, and nothing below reads a pose built this frame (a clip-placed mesh's light
-    // offset takes the last frame's centre, as before), so the result is the same as building them in turn.
+    // The poses are built after both loops, in parallel (posePending). Building one reads only its own mesh and the
+    // immutable models, and nothing below reads a pose built this frame (a clip-placed mesh's light offset takes the
+    // last frame's centre), so the result is the same as building them in turn.
     std::vector<kotor::EntityMesh*>& toPose = posePending_;
     toPose.clear();
     for (kotor::EntityMesh& mesh : scene_.entityMeshes) {
@@ -970,8 +959,8 @@ bool GameSession::loadModule(const std::string& module, const kotor::Vec3* spawn
             triggerInside_[i] = true;
         }
     }
-    // A creature is created standing on the walkmesh: the GIT Z can sit above the floor (Taris tar_m02aa twilek is 3.13 in the
-    // GIT and measured at floor height 0 on retail from the first row). Module load 00504a70 puts each creature at
+    // A creature is created standing on the walkmesh: the GIT Z can sit above the floor (a Taris tar_m02aa twilek is
+    // 3.13 in the GIT and measured at floor height 0 on retail). Module load 00504a70 puts each creature at
     // ComputeSafeLocation 004be860 of its GIT position (20 m reach, line test on), one after the other.
     for (std::size_t i = 0; i < scene_.entities.size(); ++i) {
         kotor::Entity& entity = scene_.entities[i];
@@ -1284,10 +1273,8 @@ void GameSession::updateTimers(float dt)
         }
         scriptWorld_.functors.erase(timer.functor);
     }
-    // The world-level queue only ever held closures this tick can run. Action*
-    // now queue per object (ScriptActions.cpp); an Action* no family implements
-    // yet still lands here through ActionRuntime::generic and is discarded, where
-    // it used to accumulate for the life of the module.
+    // The world-level queue holds closures. Action* calls queue per object (ScriptActions.cpp); one that no family
+    // implements lands here through ActionRuntime::generic and is discarded.
     std::size_t executed = 0;
     while (!scriptWorld_.actionQueue.empty() && executed < 32) {
         script::QueuedAction action = std::move(scriptWorld_.actionQueue.front());
@@ -2036,8 +2023,7 @@ void GameSession::initMerchants()
             }
             merchant.stock.push_back(std::move(stock));
         }
-        // UTM carries no gold and the K1 action table has no store-gold call, so a
-        // store has no purse: the old 'max(1000, stock/2)' pool was invented.
+        // UTM carries no gold and the K1 action table has no store-gold call, so a store has no purse.
         merchants_.push_back(std::move(merchant));
     }
 }
@@ -2188,8 +2174,7 @@ bool GameSession::identifyInventoryItem(std::size_t inventoryIndex)
     if (item.identified) {
         return false;
     }
-    // Nothing in the K1 action table or the store data prices identification: it
-    // is free here (the old half-cost charge was invented).
+    // Nothing in the K1 action table or the store data prices identification: it is free here.
     item.identified = true;
     logEvent("identify " + item.resref);
     return true;
@@ -2244,11 +2229,6 @@ void GameSession::spawnEncounters()
         // 00593fb0 wakes a reset encounter once LastSpawnDay and LastSpawnTime are both set and ResetTime has passed.
         state.wiped = !data.active && data.lastSpawnDay != 0 && data.lastSpawnTime != 0;
     }
-}
-
-std::int32_t GameSession::spawnEncounterCreatures(std::size_t encounterIndex)
-{
-    return spawnEncounterWave(encounterIndex);
 }
 
 void GameSession::updateEncounters(float dt)
@@ -3135,7 +3115,7 @@ void GameSession::tickWhilePaused(float realDt)
     }
     tickTempDeathRecovery(ScriptApi{*this}, realDt);
     advanceFade(ScriptApi{*this}, realDt);
-    // Object light fades (004a3f70) take the game's frame time: a pause holds them (RETAIL row 40).
+    // Object light fades (004a3f70) take the game's frame time: a pause holds them (measured on retail).
     scene_.lightFades = true;
     scene_.lightFadeStep = 0.0f;
     ++scene_.lightFrame;
@@ -3287,10 +3267,6 @@ void GameSession::update(float dt, const InputState& rawInput)
 
     float ground = position_.z;
     const bool hasFloor = floorHeight(scene_, position_.x, position_.y, position_.z + 2.0f, ground);
-    if (input.jump && grounded_) {
-        verticalVelocity_ = 5.2f;
-        grounded_ = false;
-    }
     verticalVelocity_ -= kGravity * dt;
     position_.z += verticalVelocity_ * dt;
     if (hasFloor && position_.z <= ground) {
@@ -3856,9 +3832,9 @@ SceneCamera GameSession::camera() const
         if (pose.has_value()) {
             SceneCamera camera;
             camera.eye = pose->translation;
-            // A shipped camerahook is a modeller's camera: it looks along local -Z with local
-            // +Y up. Measured over 236 shipped camera-model clips, local +Y is within 26 degrees
-            // of world up in 90% of them (the old forward) and local -Z is level in 91%.
+            // A shipped camerahook is a modeller's camera: it looks along local -Z with local +Y up. Measured over 236
+            // shipped camera-model clips, local +Y is within 26 degrees of world up in 90% of them and local -Z is
+            // level in 91%.
             camera.forward = kotor::normalize(
                 kotor::Vec3{-pose->rotation.m[0][2], -pose->rotation.m[1][2],
                             -pose->rotation.m[2][2]});
@@ -3932,7 +3908,6 @@ SceneCamera GameSession::camera() const
             return camera;
         }
     }
-    // The camera follows the controlled creature (the PC, or a companion).
     const kotor::Vec3 focus = controlledPosition();
     if (thirdPerson_ && playerVisible_) {
         // camerastyle.2da with the creature's own camerahook height. Measured on retail in two
@@ -4604,7 +4579,7 @@ bool GameSession::placeableUsePoint(std::size_t entityIndex, kotor::Vec3& out)
     const auto isZero = [](const kotor::Vec3& v) { return v.x == 0.0f && v.y == 0.0f && v.z == 0.0f; };
     const auto& hooks = found->second;
     if (isZero(hooks[0])) {
-        return false; // 00584c20 would answer the placeable's own position: keep the old rule
+        return false; // 00584c20 would answer the placeable's own position: the caller's own rule applies
     }
     const float c = std::cos(placeable.bearing);
     const float s = std::sin(placeable.bearing);
@@ -5604,15 +5579,13 @@ std::string GameSession::roomNameAt(kotor::Vec3 point)
         : std::string{};
 }
 
-// RETAIL-PROVEN: when the client finishes loading an area (00602eb0, the branch at 006031be) it
-// fades in from black, wait 0.5 s over 1.0 s (0062abf0 mode 1), unless a conversation is
-// running (client +0xb4, set by 0062ec60 on dialogue start) or a fade-in is already owed (+0xb98);
-// then it only sets +0xb98, and the fade-in waits for the conversation's end (0062ec60(0): wait 0
-// over 1.0 s; 004cf490 does the same when a conversation fails to start). The server runs the
-// arrival first, so a trigger the PC lands in has already started its conversation by then:
-// tar_m03af's tar03_postrace (k_ptar_postswoop) blacks the screen with SetGlobalFadeOut(0, 0) and
-// starts the mechanic's conversation, and the area fades in when that conversation ends.
-// Here the load completes after the first world update in the new module.
+// Retail: when the client finishes loading an area (00602eb0, the branch at 006031be) it fades in from black, wait 0.5
+// s over 1.0 s (0062abf0 mode 1), unless a conversation is running (client +0xb4, set by 0062ec60 on dialogue start) or
+// a fade-in is already owed (+0xb98); then it only sets +0xb98, and the fade-in waits for the conversation's end
+// (0062ec60(0): wait 0 over 1.0 s; 004cf490 does the same when a conversation fails to start). The server runs the
+// arrival first, so a trigger the PC lands in has already started its conversation by then: tar_m03af's tar03_postrace
+// (k_ptar_postswoop) blacks the screen with SetGlobalFadeOut(0, 0) and starts the mechanic's conversation, and the area
+// fades in when that conversation ends. Here the load completes after the first world update in the new module.
 void GameSession::completeArrival()
 {
     if (dialogueView_.active || activeDialogue_.has_value() || deferredFadeIn_) {
@@ -6436,16 +6409,6 @@ bool GameSession::hudTargetHostile() const
     return index < scene_.entities.size() && scene_.entities[index].hostile;
 }
 
-float GameSession::combatTargetHealthRatio() const
-{
-    if (combatTarget_ >= scene_.entities.size()) {
-        return 0.0f;
-    }
-    const kotor::Entity& entity = scene_.entities[combatTarget_];
-    return std::clamp(static_cast<float>(entity.hitPoints) / static_cast<float>(std::max(1, entity.maxHitPoints)),
-                      0.0f, 1.0f);
-}
-
 void GameSession::damageEntity(std::size_t index, std::int32_t amount, std::uint32_t attacker)
 {
     if (index < scene_.entities.size() && !scene_.entities[index].dead) {
@@ -6566,8 +6529,8 @@ void GameSession::updateCombat(float dt)
         }
         combatTarget_ = static_cast<std::uint32_t>(index);
     }
-    // Retail keeps combat rounds running through a conversation: the Endar duel ends and starts its rounds every
-    // 3 s while the Trask dialogue plays (state trace rnd rows).
+    // Retail keeps combat rounds running through a conversation: the Endar duel ends and starts its rounds every 3 s
+    // while the Trask dialogue plays (retail state trace).
     tickCombat(api, dt);
 }
 
@@ -7471,8 +7434,7 @@ std::optional<std::vector<script::Value>> GameSession::action(
         return std::vector<script::Value>{};
     case 369: // GetJournalEntry
         return intCells(journalState(stringArg(0)));
-    // 572-577 and 126 (party membership, count and index) are table handlers in
-    // ScriptParty.cpp; the old stubs here treated RemovePartyMember as a no-op.
+    // 572-577 and 126 (party membership, count and index) are table handlers in ScriptParty.cpp.
     case 255: { // BeginConversation: the caller's conversation, or the given one.
         startConversation(runtime_ != nullptr ? runtime_->contextObject("self") : world.pc,
                           stringArg(0));
@@ -8399,8 +8361,7 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
         logEvent("original save has no module");
         return false;
     }
-    // SAVEGAME.sav mapping for per-object state is a later wave; what this
-    // session captured does not describe the saved game.
+    // What this session captured does not describe the saved game.
     if (asPlayer) {
         stopMovie(); // a movie from the session being left (the start module's crawl) must not hold the loaded game
     }
@@ -8447,10 +8408,9 @@ bool GameSession::loadOriginalSave(const std::filesystem::path& folder, bool asP
     }
     character_.fp = saved.forcePoints;
     character_.maxFp = std::max(saved.maxForcePoints, saved.forcePoints);
-    // The level-up points belong to the loaded creature, not to the session that was running (the
-    // walk's start module left some, which drew the portrait's level-up badge that retail lacks on
-    // this save: XP 0, level 1). The unspent skill points are the creature's own SkillPoints (LoadCreature 005afce0
-    // reads them into stats +0x28 at 005b10e9).
+    // The level-up points belong to the loaded creature, not to the session that was running (retail shows no level-up
+    // badge on a save with XP 0, level 1). The unspent skill points are the creature's own SkillPoints (LoadCreature
+    // 005afce0 reads them into stats +0x28 at 005b10e9).
     character_.attributePoints = 0;
     character_.skillPoints = std::max(0, saved.skillPoints);
     character_.featPoints = 0;

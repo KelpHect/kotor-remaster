@@ -11,8 +11,6 @@ namespace ke {
 // is the table's default, the ends are its minimum and maximum) and the ramp's exponent is 1 / gamma.
 // A no-op on platforms without a gamma ramp or for a window with no device context.
 void applyDisplayGamma(SDL_Window* window, float slider);
-// Puts the display's own ramp back (also done at process exit).
-void restoreDisplayGamma();
 // The gamma value (not the exponent) a slider position stands for.
 float gammaForSlider(float slider);
 

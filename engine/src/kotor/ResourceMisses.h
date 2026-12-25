@@ -16,7 +16,6 @@ struct ResourceMiss {
 };
 
 void setResourceMissRecording(bool on);
-bool resourceMissRecording();
 // Every miss recorded so far, most frequent first; the counters are kept.
 std::vector<ResourceMiss> resourceMisses();
 // Called by Install::find and findTexture.

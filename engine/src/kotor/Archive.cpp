@@ -138,11 +138,6 @@ std::uint32_t readU32(const std::uint8_t* data, std::size_t size, std::size_t of
         | (static_cast<std::uint32_t>(data[offset + 3]) << 24);
 }
 
-std::int32_t readI32(const std::uint8_t* data, std::size_t size, std::size_t offset, const char* what)
-{
-    return static_cast<std::int32_t>(readU32(data, size, offset, what));
-}
-
 float readF32(const std::uint8_t* data, std::size_t size, std::size_t offset, const char* what)
 {
     const std::uint32_t bits = readU32(data, size, offset, what);

@@ -161,8 +161,6 @@ std::string WalkDriver::blockReason(GameSession& game) const
     return {};
 }
 
-// ---------------------------------------------------------------------------------------------- per frame
-
 void WalkDriver::tick(GameSession& game)
 {
     const auto now = std::chrono::steady_clock::now();
@@ -355,8 +353,6 @@ void WalkDriver::scanScripts(GameSession& game)
     }
 }
 
-// ---------------------------------------------------------------------------------------------- dialogue
-
 bool WalkDriver::parsePolicy(const std::vector<std::string>& words, std::size_t from, Policy& out, std::string& error) const
 {
     out = Policy{};
@@ -538,8 +534,6 @@ void WalkDriver::serviceDialogue(GameSession& game, Policy& policy)
     game.chooseDialogueOption(pick);
 }
 
-
-// ---------------------------------------------------------------------------------------------- steps
 
 int WalkDriver::step(GameSession& game, const std::string& line, bool first)
 {
@@ -1161,8 +1155,6 @@ int WalkDriver::poll(GameSession& game)
     return done(game, false, "reason=unknown verb");
 }
 
-// goto ---------------------------------------------------------------------------------------------
-
 int WalkDriver::beginGoto(GameSession& game)
 {
     const std::vector<std::string> args = positional();
@@ -1390,8 +1382,6 @@ int WalkDriver::pollGoto(GameSession& game)
                                     block.empty() ? "-" : block));
 }
 
-// use / talk ---------------------------------------------------------------------------------------
-
 int WalkDriver::beginUse(GameSession& game, bool talk)
 {
     talk_ = talk;
@@ -1605,8 +1595,6 @@ int WalkDriver::pollUse(GameSession& game)
                                     fixed(static_cast<double>(dist2D(at, entity.position))), " move=", static_cast<int>(game.moveOutcome()), blocker));
 }
 
-// dialogue -----------------------------------------------------------------------------------------
-
 int WalkDriver::beginDialogue(GameSession& game)
 {
     std::string error;
@@ -1639,8 +1627,6 @@ int WalkDriver::pollDialogue(GameSession& game)
     }
     return 0;
 }
-
-// fight --------------------------------------------------------------------------------------------
 
 int WalkDriver::pollFight(GameSession& game)
 {
@@ -1823,15 +1809,13 @@ int WalkDriver::pollFight(GameSession& game)
         if (sim_ - lastCast_ < 2.5 && game.controlledQueueSize() > 0) {
             return 0; // the cast is still playing; a new attack command would cancel it
         }
-        // The attack command names the chosen hostile (a click on it) and the controlled creature walks
-        // to it; attackNearestHostile only looks 20 m out, so a hostile 20 to range metres away was
-        // never attacked and the fight timed out with it standing there.
+        // The attack command names the chosen hostile (a click on it) and the controlled creature walks to it;
+        // attackNearestHostile only looks 20 m out and would leave a hostile between 20 m and `range` standing until
+        // the fight timed out.
         game.attackEntity(nearest);
     }
     return 0;
 }
-
-// module -------------------------------------------------------------------------------------------
 
 int WalkDriver::pollModule(GameSession& game)
 {
@@ -1844,8 +1828,6 @@ int WalkDriver::pollModule(GameSession& game)
     }
     return 0;
 }
-
-// expect -------------------------------------------------------------------------------------------
 
 int WalkDriver::doExpect(GameSession& game)
 {
@@ -1983,8 +1965,6 @@ int WalkDriver::doExpect(GameSession& game)
     return done(game, false, "reason=unknown expectation '" + what + "'");
 }
 
-// list ---------------------------------------------------------------------------------------------
-
 // Route authoring: what is around the leader (tags, kinds, positions; resrefs, never text).
 int WalkDriver::doList(GameSession& game)
 {
@@ -2015,8 +1995,6 @@ int WalkDriver::doList(GameSession& game)
     }
     return done(game, true, concat("entities=", printed));
 }
-
-// partyselect --------------------------------------------------------------------------------------
 
 int WalkDriver::pollPartySelect(GameSession& game)
 {
@@ -2055,8 +2033,6 @@ int WalkDriver::pollPartySelect(GameSession& game)
     }
     return 0;
 }
-
-// ---------------------------------------------------------------------------------------------- report
 
 int WalkDriver::finish(GameSession* game, bool scriptFinished, const std::string& exitReason)
 {
@@ -2118,8 +2094,6 @@ int WalkDriver::finish(GameSession* game, bool scriptFinished, const std::string
     }
     return pass ? 0 : 40;
 }
-
-// ---------------------------------------------------------------------------------------------- start state
 
 bool walkStartNewGame(GameSession& game, int classSlot)
 {

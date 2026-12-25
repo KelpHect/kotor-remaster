@@ -74,12 +74,6 @@ void setResourceMissRecording(bool on)
     gOn = on;
 }
 
-bool resourceMissRecording()
-{
-    std::scoped_lock lock(gLock);
-    return gOn;
-}
-
 void setTextureProbe(bool on) { gTextureProbe = on; }
 
 void recordResourceMiss(std::uint32_t type, const std::string& resref)

@@ -12,7 +12,4 @@ namespace ke::kotor {
 // On Windows it is the identity. Results come from a per-directory name cache (install trees are read-only).
 std::filesystem::path caseResolve(const std::filesystem::path& path);
 
-// Forget cached directory listings (tests that create files after a first lookup).
-void caseResolveReset();
-
 } // namespace ke::kotor

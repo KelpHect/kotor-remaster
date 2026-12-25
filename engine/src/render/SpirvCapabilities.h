@@ -39,6 +39,4 @@ struct DeviceShaderSupport {
 // A capability this table does not know is unmet (refused rather than assumed).
 std::string unmetSpirvRequirement(const SpirvDeclarations& module, const DeviceShaderSupport& device);
 
-const char* spirvCapabilityName(std::uint32_t capability);
-
 } // namespace ke

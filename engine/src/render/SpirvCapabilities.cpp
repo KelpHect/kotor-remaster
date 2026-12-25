@@ -283,16 +283,6 @@ SpirvDeclarations scanSpirv(const std::uint32_t* code, std::size_t bytes)
     return out;
 }
 
-const char* spirvCapabilityName(std::uint32_t capability)
-{
-    for (const CapabilityRule& rule : kCapabilities) {
-        if (rule.value == capability) {
-            return rule.name;
-        }
-    }
-    return nullptr;
-}
-
 std::string unmetSpirvRequirement(const SpirvDeclarations& module, const DeviceShaderSupport& device)
 {
     if (!module.valid) {

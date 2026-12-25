@@ -945,9 +945,6 @@ struct ItemOps {
                 unequipTo(creature, offhand);
             }
         }
-        if (slotOf(item) >= 0 && ownerOf(item) == (creature == pc() ? pc() : creature)) {
-            // Moving between slots: just relabel.
-        }
         if (creature == pc()) {
             for (InventoryItem& row : s.character_.inventory) {
                 if (row.object == item) {

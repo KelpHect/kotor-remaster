@@ -106,6 +106,4 @@ struct GuiScreen {
 
 GuiScreen parseGui(const std::vector<std::uint8_t>& bytes, const std::string& name);
 
-const char* guiControlTypeName(int type);
-
 } // namespace ke::kotor

@@ -165,9 +165,6 @@ public:
                const GuiPaintOptions& options);
     const GuiView& view() const { return view_; }
 
-    // Window pixel to design space of the last painted screen.
-    void toGui(float px, float py, float& x, float& y) const;
-
     // Image and font access (screens that draw art themselves: save thumbnails, maps).
     const GuiTexture* texture(const std::string& resref);
     // CSWGuiBorder::GetInnerExtent 00415240: DIMENSION, else the edge art's thickness, in design pixels.
@@ -180,7 +177,6 @@ public:
     bool drawProbe(ImDrawList* draw, const std::string& resref, float x0, float y0, float x1, float y1);
     // Uploads raw RGBA pixels under `key` (replacing any previous upload).
     const GuiTexture* uploadImage(const std::string& key, const kotor::Image& image);
-    void dropTexture(const std::string& key);
     const GuiFont* font(const std::string& resref);
 
     // Text with the control's font, alignment flags and wrapping; used by the screens

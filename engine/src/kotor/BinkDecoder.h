@@ -45,7 +45,6 @@ public:
 
     bool open(const std::string& path, std::string& error);
     void close();
-    bool isOpen() const;
 
     int width() const;
     int height() const;
@@ -55,12 +54,10 @@ public:
     const BinkAudioTrack& audio() const;
     // Hands the decoded samples over; audio() has none afterwards.
     std::vector<float> takeAudioSamples();
-    double audioDurationSeconds() const;
 
     // Decode one frame by index. Sequential playback should ask for
     // decodedFrames() next; random access rewinds the demuxer.
     bool decodeFrame(int index, BinkVideoFrame& out, std::string& error);
-    int decodedFrames() const;
 
 private:
     struct Impl;

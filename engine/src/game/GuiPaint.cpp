@@ -290,18 +290,6 @@ const GuiTexture* GuiPainter::uploadImage(const std::string& key, const kotor::I
     return &*textures_[name];
 }
 
-void GuiPainter::dropTexture(const std::string& key)
-{
-    const auto found = textures_.find(lowerCase(key));
-    if (found == textures_.end()) {
-        return;
-    }
-    if (backend_ != nullptr && found->second.has_value() && found->second->id != 0) {
-        backend_->releaseUiImage(found->second->id);
-    }
-    textures_.erase(found);
-}
-
 const GuiTexture* GuiPainter::texture(const std::string& resref)
 {
     if (resref.empty() || backend_ == nullptr) {
@@ -553,12 +541,6 @@ GuiPixelRect guiControlPixels(const GuiView& view, const kotor::GuiControl& cont
     r.x1 = view.pxX(static_cast<float>(control.extent.left + control.extent.width) + shiftX + offsetX);
     r.y1 = view.pxY(static_cast<float>(control.extent.top + control.extent.height) + shiftY + offsetY);
     return r;
-}
-
-void GuiPainter::toGui(float px, float py, float& x, float& y) const
-{
-    x = view_.guiX(px);
-    y = view_.guiY(py);
 }
 
 float GuiPainter::measureText(const std::string& fontResref, const std::string& text, float width)

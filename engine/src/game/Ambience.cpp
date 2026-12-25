@@ -542,11 +542,6 @@ bool AreaAmbience::playUiMusic(const std::string& resref, float volume)
     return true;
 }
 
-bool AreaAmbience::playUiMusicRow(std::int32_t row, float volume)
-{
-    return playUiMusic(musicRowResource(row), volume);
-}
-
 void AreaAmbience::stopUiMusic()
 {
     if (uiResource_.empty()) {

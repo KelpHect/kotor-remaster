@@ -459,16 +459,6 @@ std::string World::attrString(const std::string& name, const std::string& fallba
     return fallback;
 }
 
-void World::setAttr(const std::string& name, AttrValue value)
-{
-    attrs[name] = std::move(value);
-}
-
-bool World::hasAttr(const std::string& name) const
-{
-    return attrs.contains(name);
-}
-
 std::map<std::string, double> World::summary() const
 {
     std::int64_t validObjects = 0;

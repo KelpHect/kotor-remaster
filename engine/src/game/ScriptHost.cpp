@@ -488,11 +488,6 @@ std::uint32_t ScriptApi::spawnCreature(const std::string& resref, kotor::Vec3 po
     return session.spawnScriptCreature(resref, position, facing);
 }
 
-bool ScriptApi::playerStealthed() const
-{
-    return session.stealthActive_;
-}
-
 std::array<float, 6>* ScriptApi::globalLocation(const std::string& name) const
 {
     const auto it = session.locationGlobals_.find(name);

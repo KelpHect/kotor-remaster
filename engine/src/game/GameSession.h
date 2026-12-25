@@ -41,7 +41,6 @@ struct InputState {
     bool left = false;
     bool right = false;
     bool run = false;
-    bool jump = false;
     float mouseDx = 0.0f;
     float mouseDy = 0.0f;
 };
@@ -465,7 +464,6 @@ public:
     bool upgradeScreenOpen() const;           // ShowUpgradeScreen is waiting for the player
     std::uint32_t upgradeTarget() const;      // its item argument (invalid for the bench)
     void closeUpgradeScreen();
-    void openUpgradeScreenForTest(std::uint32_t item = 0x7f000000);
     const kotor::ItemTemplate* upgradeTemplate(const std::string& resref);
     // Pushes the pack's rows into their item objects (what a row changed directly must do to stay).
     void syncInventoryObjects();
@@ -510,7 +508,6 @@ public:
     UseOutcome openDoor(std::size_t entityIndex, std::uint32_t actor = 0);
     bool closeDoor(std::size_t entityIndex);
     bool unlockDoor(std::size_t entityIndex, std::uint32_t actor = 0, std::uint32_t kit = 0); // key first, then Security (0057d9d0: flat 20 out of combat, else d20, + rank)
-    bool lockDoor(std::size_t entityIndex);
     bool bashDoor(std::size_t entityIndex);        // melee damage less Hardness; not Plot
     bool detectTrap(std::size_t entityIndex);      // Awareness check
     void updateMineChecks(float dt);               // retail 004fa390 UpdateMineCheck, party members
@@ -555,7 +552,6 @@ public:
     }
     std::string substituteTokens(std::string text) const;
     std::vector<std::pair<std::int32_t, std::string>> galaxyPlanetNames();
-    bool mapPinEnabled(const std::string& waypointTag) const;
     bool mapRevealed(kotor::Vec3 point) const;
     bool areaUnescapable() const { return sim_->areaUnescapable; }
     // The SetAreaUnescapable script action without a script (the screen gates).
@@ -579,8 +575,6 @@ public:
     std::size_t controlledQueueSize() const;
     std::uint32_t combatTarget() const { return combatTarget_; }
     std::string combatTargetName() const;
-    // Hit points over maximum of the combat target, 0..1 (0 without a target).
-    float combatTargetHealthRatio() const;
     // The creature the HUD's target block and reticle are on: the combat target, else the client's
     // selected object (CClientExoApp +0x188) while it is a live creature other than the controlled
     // one. 004cf490 (conversation start) writes the conversation owner to +0x188, so the speaker
@@ -592,8 +586,7 @@ public:
     // CSWSCreatureStats::GetCanUseSkill(1), the test 00691f00 makes before offering a mine's actions: Demolitions is trained only.
     bool canUseDemolitions() const { return skillRank("demolitions") > 0; }
     // The HUD's mine actions on a detected mine (CSWCTrigger target actions 00691f00): false Disable Mine (action 0x3f4,
-    // callback 00691900), true Recover Mine (action 0x402, callback 00691950). Recover is refused here, although
-    // recoverTrap (ActionUseSkill Demolitions subskill 101, 00518c40) exists.
+    // callback 00691900), true Recover Mine (action 0x402, callback 00691950).
     bool useMineAction(std::size_t entityIndex, bool recover);
     std::string hudTargetName() const;
     float hudTargetHealthRatio() const;
@@ -781,8 +774,6 @@ public:
     // The party-table half of an XP award (retail PartyTable::AddXP): the shared
     // pool and every member. The PC's own share is giveXp, which calls this.
     void awardPartyXp(std::int32_t amount);
-    // Share of an award an NPC receives (npc.2da PercentXP * GAME_XP_General).
-    float npcXpFactor(int npc);
     // ShowPartySelectionGUI. The UI and the bot drive the same state: open,
     // toggle NPCs, then accept or cancel (both run the exit script).
     const PartySelectionState& partySelection() const { return partySelection_; }
@@ -1031,7 +1022,6 @@ public:
     std::int32_t forceArmorBonus() const;
     std::int32_t forceAttackBonus() const;
     std::int32_t forceDamageBonus() const;
-    std::int32_t forceShield() const;
     bool hasEffect(const std::string& label) const;
     bool forceSuppressed() const { return character_.forceSuppressedTimer > 0.0f; }
     std::int32_t forceJumpBonus() const { return forceJumpBonus_; }
@@ -1048,7 +1038,6 @@ public:
     std::uint32_t animationRevision() const { return animationRevision_; }
     // Gameplay sound and visual effects (game/Effects.h).
     EffectDirector& effects() { return *effects_; }
-    std::uint32_t effectsTopologyRevision() const;
     bool entityHasFacialPose(std::size_t entityIndex) const;
     void initAnimations();
     void updateAnimations(float dt);
@@ -1214,7 +1203,6 @@ private:
     void initMerchants();
     std::int32_t scaledPrice(std::int32_t baseItem, std::int32_t cost, std::int32_t percent) const;
     void spawnEncounters();
-    std::int32_t spawnEncounterCreatures(std::size_t index);
     bool spawnNextEncounterCreature(std::size_t index); // 00591ca0: the spawn list's first creature
     // Encounter entry/spawn rules and trap/trigger helpers live in ScriptWorldState.cpp.
     std::int32_t spawnEncounterWave(std::size_t index);

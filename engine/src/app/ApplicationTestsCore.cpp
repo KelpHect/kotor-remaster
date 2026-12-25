@@ -48,7 +48,7 @@ void updateFighting(GameSession& game)
     game.update(1.0f / 60.0f, InputState{});
 }
 
-// Dialogue camera gate (--dialogue-test). Three measures on shipped data through the real
+// Dialogue camera check (--dialogue-test). Three measures on shipped data through the real
 // camera paths; each reports a number and fails below a stated bound.
 //  1. GIT cameras: the fraction of the module's cameras with a creature, placeable or door
 //     within 20 degrees of the forward axis (25 m range). Measured over all 1,120 shipped
@@ -57,12 +57,13 @@ void updateFighting(GameSession& game)
 //  2. Static-camera dialogue lines (CameraAngle 6) of the module whose speaker stands within
 //     25 m of the camera: the speaker lies inside the view frustum (16:9). Over the whole
 //     install 1,443 of 1,744 resolvable lines are in view (median 8.9 degrees off axis), 8
-//     with the old reading. Lines whose speaker is staged elsewhere by the cutscene script
-//     (camera and speaker 80+ m apart in the GIT) cannot be judged and are counted apart.
+//     when the quaternion is read X-first. Lines whose speaker is staged elsewhere by the
+//     cutscene script (camera and speaker 80+ m apart in the GIT) cannot be judged and are
+//     counted apart.
 //  3. Camera-model hooks (CameraAngle 4): every CUTnnnW clip of every shipped *_cam model
 //     (236 clips). The hook looks along local -Z with local +Y up: forward is level
-//     (|z| < 0.5) in 91% and up is within 26 degrees of world up in 90%; the old forward
-//     (local +Y) was level in 5%.
+//     (|z| < 0.5) in 91% and up is within 26 degrees of world up in 90%; local +Y as forward
+//     would be level in only 5%.
 std::string lowerCopy(std::string text)
 {
     std::transform(text.begin(), text.end(), text.begin(),
@@ -838,9 +839,9 @@ int runScriptTest(GameSession& game)
                        " still_hostile=", game.scene().entities[hostile].hostile ? 1 : 0));
         check(game.scene().entities[hostile].dead, "hostile_died");
         check(scriptLogHas(game, "hook ScriptDeath"), "death_hook_ran");
-        // GetFirst/NextObjectInShape never returns an object GetIsObjectValid rejects: the shipped loops
-        // end on the first invalid object, and a dead creature returned from the middle of the list
-        // ended a nested iteration early, so k_ai_master hit the VM step budget (ScriptObjects.cpp).
+        // GetFirst/NextObjectInShape never returns an object GetIsObjectValid rejects: the shipped loops end on the
+        // first invalid object, so a dead creature returned mid-list would end a nested iteration early (k_ai_master
+        // then hits the VM step budget).
         {
             const std::uint32_t pc = game.scriptWorld().pc;
             const std::uint32_t corpse = game.objectForEntityIndex(hostile);
@@ -930,8 +931,7 @@ int runRulesTest(GameSession& game)
     check(rules.baseAttackBonus(0, 1) == 1, "bab_1");
     check(rules.savingThrow(0, 1, 0) == 2, "fort_2");
     check(soldier.maxHp == 12, "hp_12");
-    // Level 1 awards four times (SkillPointBase/2 + INT mod), at least 4; the old
-    // expectation of 2 used the level-up rule at level 1.
+    // Level 1 awards four times (SkillPointBase/2 + INT mod), at least 4.
     check(soldier.skillPoints == 4, "skill_points_4");
     check(soldier.featPoints == 1, "feat_points_1");
     check(rules.levelForXp(0) == 1, "level_0");
@@ -1422,7 +1422,7 @@ int runPartyTest(GameSession& game)
         check(companion.sheet.maxHp > 0, "companion_hp");
     }
     const std::int32_t xpBefore = game.character().xp;
-    // A companion now starts from its template's level, not from the PC's XP.
+    // A companion starts from its template's level, not from the PC's XP.
     const std::int32_t companionXpBefore =
         game.companions().empty() ? 0 : game.companions().front().sheet.xp;
     game.giveXp(1000);

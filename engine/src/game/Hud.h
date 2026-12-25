@@ -79,8 +79,6 @@ public:
     }
     // The control that stands for an action slot / target slot, for the pointer gates.
     static std::string actionTag(int slot) { return "BTN_ACTION" + std::to_string(slot); }
-    // Arrow of the minimap in radians the leader faces (0 = up).
-    float mapArrowAngle() const;
     // The target reticle (CSWGuiMainInterface 0068a310, its code-built control at +0x5a2c): the art,
     // the square's top left and edge in HUD design units, and its turn in degrees (+0x5aa4).
     struct Reticle {

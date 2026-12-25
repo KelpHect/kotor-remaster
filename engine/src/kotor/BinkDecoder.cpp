@@ -450,11 +450,6 @@ void BinkPlayer::close()
     impl_->close();
 }
 
-bool BinkPlayer::isOpen() const
-{
-    return !impl_->path.empty();
-}
-
 int BinkPlayer::width() const
 {
     return static_cast<int>(impl_->movie.width);
@@ -491,11 +486,6 @@ std::vector<float> BinkPlayer::takeAudioSamples()
     return std::exchange(impl_->audio.samples, {});
 }
 
-double BinkPlayer::audioDurationSeconds() const
-{
-    return impl_->audio.durationSeconds();
-}
-
 bool BinkPlayer::decodeFrame(int index, BinkVideoFrame& out, std::string& error)
 {
 #if defined(KOTOR_HAVE_FFMPEG)
@@ -506,11 +496,6 @@ bool BinkPlayer::decodeFrame(int index, BinkVideoFrame& out, std::string& error)
     error = kDecoderUnavailable;
     return false;
 #endif
-}
-
-int BinkPlayer::decodedFrames() const
-{
-    return impl_->decoded;
 }
 
 } // namespace ke::kotor

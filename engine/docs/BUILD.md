@@ -228,8 +228,7 @@ ctest --preset msvc-release -L format            rem the same check as a test (s
   under `C:\Program Files\LLVM\bin`, on PATH, or in `LLVM_DIR`).
 - Python goes through `ruff format --range` per changed hunk, and `ruff check` findings are listed only when they sit
   on a changed line. Install ruff per user: `uv tool install ruff` (or `pip install --user ruff`).
-- The base is the merge-base with the first of `lane/integration`, `master`, `origin/master` that exists; override with
-  `--base REF` or `KOTOR_FORMAT_BASE`.
+- The base is the merge-base with `master`; override with `--base REF` or `KOTOR_FORMAT_BASE`.
 - Generated files are skipped: the SPIR-V headers `src/render/Vulkan*Shaders.h`, `third_party/`, and the paths listed
   under `extend-exclude` in `ruff.toml`. GLSL under `shaders/` has its own `.clang-format` and is not touched here.
 - Java (the Ghidra scripts) is not set up. If wanted later: `google-java-format --replace --aosp` over the six files.

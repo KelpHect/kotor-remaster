@@ -47,9 +47,6 @@ public:
     void showClassSelection(const Rules& rules, const Chargen& chargen);
     // portcust: one creature, positioned so the head fills the view.
     void showHead(std::int32_t appearance, std::int32_t gender);
-    // An in-game 3D frame (party selection LBL_3D, character sheet LBL_3DCHAR): one body in the
-    // class selection's framing.
-    void showBody(std::int32_t appearance, kotor::BodyVariant body = {});
     // The character sheet (retail 006afda0, 006100f0): the body inside charrec_light, whose emitters and camera
     // follow the alignment (0 dark .. 100 light).
     // `who` (a tag or name, may be empty) picks the companion hooks: t3m4, hk47 and zaalbar have their own.

@@ -1435,19 +1435,6 @@ void EffectDirector::release(std::uint32_t id)
     }
 }
 
-void EffectDirector::releaseOwned(std::int64_t ownerEffect)
-{
-    std::vector<std::uint32_t> ids;
-    for (const FxInstance& fx : instances_) {
-        if (fx.ownerEffect == ownerEffect && !fx.released) {
-            ids.push_back(fx.id);
-        }
-    }
-    for (const std::uint32_t id : ids) {
-        release(id);
-    }
-}
-
 void EffectDirector::dropInstance(std::size_t index)
 {
     FxInstance& fx = instances_[index];

@@ -387,7 +387,7 @@ void drawDebugUi(const RuntimeState& state, std::uint64_t frames, double frameMs
                  ImGuiWindowFlags_AlwaysAutoResize);
 
     const BackendInfo& info = state.backend->info();
-    ImGui::Text("Engine scaffold %s (Lane 08)", kEngineVersion);
+    ImGui::Text("Engine scaffold %s", kEngineVersion);
     ImGui::Text("Backend: %s", info.name.c_str());
     ImGui::Text("API: %s", info.apiVersion.c_str());
     ImGui::Text("Device: %s", info.device.c_str());
@@ -1158,7 +1158,7 @@ void drawSlicePanel(GameSession& game, float fps, const std::string& prompt)
         ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "%s", prompt.c_str());
     }
     ImGui::Separator();
-    ImGui::TextUnformatted("WASD move, mouse look, Shift run, Space jump");
+    ImGui::TextUnformatted("WASD move, mouse look, Shift walk, Space pause");
     ImGui::TextUnformatted("E interact, F attack, Tab next party member, P pazaak");
     ImGui::TextUnformatted("F5 save, F9 load, F1 mouse, Esc quit");
     ImGui::Text("Triangles: %zu  Collision facets: %zu  Entities: %zu",

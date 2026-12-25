@@ -188,18 +188,6 @@ std::string GameSession::templateForNpc(int npc)
     return party_.defaultTemplate[static_cast<std::size_t>(npc)];
 }
 
-// Share of an award an NPC creature receives: npc.2da PercentXP / 100. The
-// GAME_XP_General row scales the base award for everybody before this (see
-// Rules::killXp), so it is not applied again here.
-float GameSession::npcXpFactor(int npc)
-{
-    if (!validNpc(npc)) {
-        return 1.0f;
-    }
-    loadPartyTables();
-    return static_cast<float>(party_.xpPercent[static_cast<std::size_t>(npc)]) * 0.01f;
-}
-
 std::size_t GameSession::entityOfObject(std::uint32_t object) const
 {
     if (object == script::kObjectInvalid || object == 0) {

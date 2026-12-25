@@ -835,11 +835,6 @@ void Hud::bindReticle(float dt)
     reticle_.angleDegrees = angle;
 }
 
-float Hud::mapArrowAngle() const
-{
-    return game_.yaw();
-}
-
 void Hud::update(double timeSeconds, bool userPaused)
 {
     if (gui_.screen() == nullptr || gui_.screenName().rfind("mipc2", 0) != 0) {

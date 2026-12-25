@@ -123,7 +123,6 @@ public:
                              kotor::Vec3 place, float bearing);
     // Moves a duration effect into its cessation (a removed or expired effect).
     void release(std::uint32_t instance);
-    void releaseOwned(std::int64_t ownerEffect);
 
     const std::vector<FxInstance>& instances() const { return instances_; }
     const FxInstance* instance(std::uint32_t id) const;

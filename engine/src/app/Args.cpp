@@ -1144,7 +1144,7 @@ ParseResult parseArguments(int argc, char** argv)
 void printUsage()
 {
     std::cout
-        << "kotor_engine - KotOR Remaster engine scaffold (Lane 08)\n"
+        << "kotor_engine - KotOR Remaster engine\n"
         << "\n"
         << "Usage: kotor_engine [options]\n"
         << "\n"

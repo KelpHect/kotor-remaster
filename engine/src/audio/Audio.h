@@ -81,10 +81,6 @@ public:
     int reverbEnvironment() const;
     bool reverbFading() const;
     void setReverbCrossfadeSeconds(float seconds);
-    // Fraction of a positional voice's signal sent to the reverb (retail keeps
-    // one global effects level, default 0.6 at swkotor.exe 005d8813).
-    void setReverbSend(float level);
-    float reverbSend() const;
     // Denormal floats currently stored in the reverb memory (test hook).
     std::size_t reverbDenormalCount() const;
 

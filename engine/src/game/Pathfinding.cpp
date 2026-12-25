@@ -1072,7 +1072,7 @@ PathResult NavMesh::findPath(Vec3 from, Vec3 to, float radius,
 }
 
 
-// ---- the detour hexagon (retail 005cf1f0, 005cfc70, 005d0160, 005cfae0, 005cf7a0, 005cf650) ------------------
+// The detour hexagon (retail 005cf1f0, 005cfc70, 005d0160, 005cfae0, 005cf7a0, 005cf650).
 
 Hexagon makeHexagon(Vec3 centre, float walkerFacing, float apothem)
 {
@@ -1211,8 +1211,6 @@ std::vector<Vec3> Hexagon::arc(const HexCrossing& entry, const HexCrossing& exit
 }
 
 } // namespace ke::nav
-
-// ---- GameSession: actors on the mesh ------------------------------------------
 
 namespace ke {
 
@@ -1949,7 +1947,7 @@ float GameSession::creatureMoveRate(std::uint32_t object, bool run)
     }
     float rate = row >= 0 && static_cast<std::size_t>(row) < rates.size()
         ? rates[static_cast<std::size_t>(row)]
-        : (run ? 4.0f : 2.0f); // No table entry: the earlier engine defaults, not evidence.
+        : (run ? 4.0f : 2.0f); // No table entry: engine defaults, not evidence.
     // Retail 004f1b20 multiplies the table rate by the creature's movement-rate field (+0xa08), which the
     // speed effects scale (004da910 / 004da990) inside [0.125, 1.5] (004ec3b0). Table rows are pc-independent.
     rate *= movementSpeedFactor(ScriptApi{*this}, object);
@@ -2353,12 +2351,12 @@ ActorStep GameSession::stepActorToward(std::uint32_t object, kotor::Vec3 target,
         return finish(ActorStep::Arrived, MoveOutcome::Arrived, kNoDoor);
     }
     if (!reachable && remaining <= 0.02f) {
-        // At a door that is opening the walker waits for the clip to finish and then goes on (retail 0098: Trask
-        // stands until the door is open); it is not blocked, so no Blocked hook and no walk failure.
-        // Retail 004eb5a0 CSWSCreature::AddPathfindingWaitActionToFront queues a wait action of 0.3 s (0x3e99999a;
-        // 0.1 s, 0x3dcccccd, for an object the server has a client for, i.e. the player) in front of the walk, so
-        // the walker asks again at the end of each wait, not when the door commits (row 32: Trask stopped at the
-        // closed door, ran 251 ms after the commit). The walk step that bumps a door is 00516630.
+        // At a door that is opening the walker waits for the clip to finish and then goes on (retail 0098: Trask stands
+        // until the door is open); it is not blocked, so no Blocked hook and no walk failure. Retail 004eb5a0
+        // CSWSCreature::AddPathfindingWaitActionToFront queues a wait action of 0.3 s (0x3e99999a; 0.1 s, 0x3dcccccd,
+        // for an object the server has a client for, i.e. the player) in front of the walk, so the walker asks again at
+        // the end of each wait, not when the door commits (measured: Trask stopped at the closed door and ran 251 ms
+        // after the commit). The walk step that bumps a door is 00516630.
         if (path.status == nav::PathStatus::DoorBlocked
             && (route.waitLeft > 0.0f || doorStillOpening(scene_, blockingEntity))) {
             if (route.waitLeft <= 0.0f) {
@@ -2756,10 +2754,9 @@ kotor::Vec3 GameSession::slidePlayer(kotor::Vec3 from, kotor::Vec3 to, bool& mov
     return end;
 }
 
-// A slot behind the anchor, pulled back along the line from the anchor to whatever
-// the walkmesh and doors allow. Retail keeps per-slot follow data in the party table
-// (0051c360); the slot offsets themselves were not recovered, so the existing
-// two-column pattern stays.
+// A slot behind the anchor, pulled back along the line from the anchor to whatever the walkmesh and doors allow. Retail
+// keeps per-slot follow data in the party table (0051c360); the slot offsets themselves were not recovered, so the
+// two-column pattern is this engine's.
 kotor::Vec3 GameSession::formationSlot(kotor::Vec3 anchor, float anchorYaw, int slot, float baseDistance)
 {
     const Vec3 forward{std::cos(anchorYaw), std::sin(anchorYaw), 0.0f};
@@ -2924,11 +2921,8 @@ bool GameSession::movePending() const
 
 bool GameSession::openDoorAsPlayer(std::size_t entityIndex)
 {
-    // The world-state family owns locks, keys, traps and door hooks.
     return openDoor(entityIndex, controlledObject()) == UseOutcome::Opened;
 }
-
-// ---- the family gate ------------------------------------------------------------
 
 namespace {
 
@@ -3046,7 +3040,7 @@ int runPathfindingFamilyTest(GameSession& game)
         nav::NavMesh* mesh = game.navMesh();
         std::vector<char>& closed = game.nav_->closed;
 
-        // ---- geometry ----------------------------------------------------------
+        // Geometry.
         float facetArea = 0.0f;
         std::size_t walkableFacets = 0;
         for (const kotor::CollisionFacet& facet : game.scene_.collision) {
@@ -3117,7 +3111,7 @@ int runPathfindingFamilyTest(GameSession& game)
         }
         check(materialsRespected, tag + ".nonwalkable_faces_not_in_mesh");
 
-        // ---- the shipped PTH graph against the walkmesh --------------------------
+        // The shipped PTH graph against the walkmesh.
         std::vector<PthNode> pth;
         if (auto data = game.install_.find(game.scene_.area, 3003); data.has_value()) {
             const kotor::Gff gff = kotor::Gff::parse(std::move(*data), game.scene_.area + ".pth");
@@ -3178,7 +3172,7 @@ int runPathfindingFamilyTest(GameSession& game)
               tag + ".pth_edges_connected_doors_open(" + std::to_string(edgesConnected) + "/"
                   + std::to_string(edges) + ")");
 
-        // ---- the longest route between PTH nodes ---------------------------------
+        // The longest route between PTH nodes.
         const auto farthestFrom = [&](const PthNode& source, nav::PathResult* out) {
             std::size_t best = 0;
             float bestLength = -1.0f;
@@ -3217,8 +3211,8 @@ int runPathfindingFamilyTest(GameSession& game)
         check(polyline + 1.0e-2f >= nav::length3D(pth[endA].point, pth[endB].point),
               tag + ".route_not_shorter_than_straight_line");
 
-        // ---- timing: the real cost of a long query. The bound below is this gate's
-        // choice (a tenth of a 60 Hz frame), not a retail figure.
+        // Timing: the real cost of a long query. The bound below is this test's choice (a tenth of a 60 Hz frame), not
+        // a retail figure.
         {
             const auto built0 = Clock::now();
             const nav::NavMesh rebuilt(game.scene_, buildDoorLines(game.scene_, game.install_),
@@ -3272,7 +3266,7 @@ int runPathfindingFamilyTest(GameSession& game)
             check(kinds[0] * 20 <= plans, tag + ".waypoint_routes_are_planned");
         }
 
-        // ---- walk it, all doors open ---------------------------------------------
+        // Walk it, all doors open.
         for (kotor::Entity& entity : game.scene_.entities) {
             if (entity.kind == kotor::EntityKind::Door) {
                 entity.open = true;
@@ -3308,7 +3302,7 @@ int runPathfindingFamilyTest(GameSession& game)
         check(walk.rooms.size() >= 3, tag + ".walk_visited_3_rooms");
         check(static_cast<float>(walk.frames) * kFrame <= expected * 1.25f + 1.0f, tag + ".walk_at_table_speed");
 
-        // ---- a closed door blocks, an opened one passes ---------------------------
+        // A closed door blocks, an opened one passes.
         for (kotor::Entity& entity : game.scene_.entities) {
             if (entity.kind == kotor::EntityKind::Door) {
                 entity.open = false;
@@ -3352,8 +3346,8 @@ int runPathfindingFamilyTest(GameSession& game)
         info(tag + " door lines from DWK=" + std::to_string(fromDwk) + "/" + std::to_string(mesh->doors().size())
              + ", sealing a walkable gap=" + std::to_string(linkedDoorLines));
         check(fromDwk == static_cast<int>(mesh->doors().size()), tag + ".all_doors_have_dwk");
-        // Placeable walkmeshes (W046, 00506650): the non-walk faces stop a step. A body walking at a face
-        // from either side stops short of it, by about its radius, and does not get through.
+        // Placeable walkmeshes (00506650): the non-walk faces stop a step. A body walking at a face from either side
+        // stops short of it, by about its radius, and does not get through.
         {
             constexpr float kBody = 0.35f;
             int tested = 0;
@@ -3557,7 +3551,7 @@ int runPathfindingFamilyTest(GameSession& game)
             }
         }
 
-        // ---- targets that cannot be stood on -------------------------------------
+        // Targets that cannot be stood on.
         for (kotor::Entity& entity : game.scene_.entities) {
             if (entity.kind == kotor::EntityKind::Door) {
                 entity.open = true;
@@ -3626,7 +3620,7 @@ int runPathfindingFamilyTest(GameSession& game)
             check(length2D(before, game.position()) < 1.0e-3f, tag + ".island_no_movement");
         }
 
-        // ---- speed from the tables ----------------------------------------------
+        // Speed from the tables.
         std::size_t creatureEntity = static_cast<std::size_t>(-1);
         std::size_t secondEntity = static_cast<std::size_t>(-1);
         for (std::size_t i = 0; i < game.scene_.entities.size(); ++i) {
@@ -3658,7 +3652,7 @@ int runPathfindingFamilyTest(GameSession& game)
                   tag + ".pc_speed_is_creaturespeed_row");
         }
 
-        // ---- two creatures in each other's way; force-move timeout ----------------
+        // Two creatures in each other's way; force-move timeout.
         if (secondEntity != static_cast<std::size_t>(-1)) {
             const std::uint32_t mover = game.objectForEntity(creatureEntity);
             const std::uint32_t standing = game.objectForEntity(secondEntity);
@@ -3728,7 +3722,7 @@ int runPathfindingFamilyTest(GameSession& game)
             api.setPosition(standing, pth[endB].point + Vec3{50.0f, 50.0f, 0.0f});
         }
 
-        // ---- the party follows across rooms ---------------------------------------
+        // The party follows across rooms.
         game.position_ = pth[endA].point;
         game.yaw_ = 0.0f;
         if (game.companions_.empty()) {
@@ -3790,7 +3784,7 @@ int runPathfindingFamilyTest(GameSession& game)
         }
     }
 
-    // ---- the route goes round a placeable -------------------------------------------
+    // The route goes round a placeable.
     {
         const std::string tag = "tar_m02ad";
         check(game.loadModule(tag, nullptr, ""), tag + ".load");
@@ -3856,8 +3850,7 @@ int runPathfindingFamilyTest(GameSession& game)
                      + std::to_string(there ? 1 : 0));
                 // The walk to the placeable itself, with the range a click gives (moveTo's stop): 004c3260 plans to the
                 // point that range short of it, and each stride passes 00512fd0, the planner's own placeable test. The
-                // walk must end there and never stand still while it is under way (it used to replan every frame against
-                // a wall line the plan did not know).
+                // walk must end there and never stand still while it is under way.
                 if (approaches < 4) {
                     game.position_ = from;
                     ++approaches;

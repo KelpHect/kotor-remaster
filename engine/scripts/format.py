@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Formatting and lint gate that only looks at lines you changed.
 
-    python engine/scripts/format.py --check            # changed lines vs the merge-base (lane/integration, else master)
+    python engine/scripts/format.py --check            # changed lines vs the merge-base with master
     python engine/scripts/format.py --check --base master
     python engine/scripts/format.py --fix              # reformat just those lines, in place
     python engine/scripts/format.py --check --only cpp # or: --only py
@@ -38,7 +38,7 @@ REPO = Path(
     ).stdout.strip()
 )
 
-BASE_CANDIDATES = ["lane/integration", "master", "origin/master"]
+BASE_CANDIDATES = ["master", "origin/master"]
 CPP_SUFFIXES = (".cpp", ".cc", ".h", ".hpp")
 # Generated or vendored: never formatted. The SPIR-V headers are byte arrays emitted by glslang.
 CPP_EXCLUDE = ["engine/third_party/*", "engine/build/*", "engine/src/render/Vulkan*Shaders.h"]
@@ -226,7 +226,7 @@ def main() -> int:
     mode.add_argument("--fix", action="store_true", help="reformat changed lines in place")
     ap.add_argument(
         "--base",
-        help="ref to diff against (default: merge-base with lane/integration, then master)",
+        help="ref to diff against (default: merge-base with master)",
     )
     ap.add_argument("--only", choices=["cpp", "py"], help="limit to one language")
     ap.add_argument(

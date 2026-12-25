@@ -807,18 +807,6 @@ void Mixer::setReverbCrossfadeSeconds(float seconds)
     impl_->crossfadeSeconds = std::clamp(seconds, 0.01f, 2.0f);
 }
 
-void Mixer::setReverbSend(float level)
-{
-    KE_MIXER_LOCK();
-    impl_->send = std::clamp(level, 0.0f, 1.0f);
-}
-
-float Mixer::reverbSend() const
-{
-    KE_MIXER_LOCK();
-    return impl_->send;
-}
-
 std::size_t Mixer::reverbDenormalCount() const
 {
     KE_MIXER_LOCK();

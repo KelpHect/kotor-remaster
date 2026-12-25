@@ -533,14 +533,6 @@ bool Rules::dialogAnimationLooping(std::int32_t animationId) const
         && cellInt(*dialogAnimations_, std::to_string(rowId), "looping", 0) != 0;
 }
 
-bool Rules::animationStationary(std::int32_t animationId) const
-{
-    if (!animations_) {
-        return false;
-    }
-    return cellInt(*animations_, std::to_string(animationId), "stationary", 0) != 0;
-}
-
 std::string Rules::powerName(std::int32_t powerId) const
 {
     if (!spells_) {
@@ -1412,7 +1404,6 @@ void Rules::weaponPropertyBonus(const InventoryItem& item, std::int32_t& attack,
     }
 }
 
-
 const kotor::ItemTemplate* Rules::itemTemplate(const std::string& resref) const
 {
     if (install_ == nullptr || resref.empty()) {
@@ -1979,24 +1970,6 @@ std::string Rules::className(std::int32_t classId) const
         return {};
     }
     return classes_->cell(std::to_string(classId), "label");
-}
-
-std::string Rules::classConstant(std::int32_t classId) const
-{
-    if (!classes_ || classId < 0
-        || classId >= static_cast<std::int32_t>(classes_->rowCount())) {
-        return {};
-    }
-    return classes_->cell(std::to_string(classId), "constant");
-}
-
-std::string Rules::classDescription(std::int32_t classId) const
-{
-    if (!classes_ || classId < 0
-        || classId >= static_cast<std::int32_t>(classes_->rowCount())) {
-        return {};
-    }
-    return classes_->cell(std::to_string(classId), "description");
 }
 
 std::int32_t Rules::portraitCount() const

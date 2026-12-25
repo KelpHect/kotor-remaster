@@ -271,23 +271,4 @@ bool GuiScreen::hasTag(const std::string& wanted) const
     return false;
 }
 
-const char* guiControlTypeName(int type)
-{
-    switch (type) {
-    case 0: return "control";
-    case 2: return "panel";
-    // RETAIL-PROVEN (0041d3e0, PROTOITEM factory): 4 builds a label (ctor 0041acd0) and 5 a
-    // highlighting label (ctor 0041b5c0).
-    case 4: return "label";
-    case 5: return "label_hilight";
-    case 6: return "button";
-    case 7: return "checkbox";
-    case 8: return "slider";
-    case 9: return "scrollbar";
-    case 10: return "progress";
-    case 11: return "listbox";
-    default: return "unknown";
-    }
-}
-
 } // namespace ke::kotor

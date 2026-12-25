@@ -165,7 +165,6 @@ public:
     std::string scriptAnimationName(std::int32_t scriptId) const;
     bool scriptAnimationLooping(std::int32_t scriptId) const;
     bool scriptAnimationFireAndForget(std::int32_t scriptId) const;
-    bool animationStationary(std::int32_t animationId) const;
     // A DLG AnimList id that names a dialoganimations.2da row (the id itself below 1200, or
     // id - 10000), as the model animation to play ("" when the row has no name or the id is a
     // cutscene clip). The 2DA holds labels (Talk_Normal); the shipped creature models name
@@ -279,8 +278,6 @@ public:
 
     std::int32_t classHitDie(std::int32_t classId) const;
     std::string className(std::int32_t classId) const;
-    std::string classConstant(std::int32_t classId) const;
-    std::string classDescription(std::int32_t classId) const;
     std::int32_t playableClassCount() const { return 3; }
     std::int32_t portraitCount() const;
     PortraitInfo portrait(std::int32_t index) const;

@@ -140,8 +140,6 @@ public:
     std::int64_t attrInt(const std::string& name, std::int64_t fallback = 0) const;
     double attrFloat(const std::string& name, double fallback = 0.0) const;
     std::string attrString(const std::string& name, const std::string& fallback = {}) const;
-    void setAttr(const std::string& name, AttrValue value);
-    bool hasAttr(const std::string& name) const;
 
     std::map<std::string, double> summary() const;
 
