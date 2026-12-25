@@ -2,6 +2,7 @@
 
 use ke_frame::ObjectId;
 use ke_math::{Vec2, Vec3};
+use ke_reflect::Reflect;
 use ke_rules::Body;
 
 use super::ground::{Ground, Next, Stretch};
@@ -54,7 +55,7 @@ pub(super) struct Walker {
 }
 
 /// Whether a place has to be in line with another.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 pub enum Line {
     /// The straight way between the two has to be free, except for creatures.
     Free,

@@ -15,7 +15,7 @@ use crate::journal::Journal;
 use crate::messages::Messages;
 use crate::minigame;
 use crate::module::Visits;
-use crate::movement::Control;
+use crate::movement::{Control, Trail};
 use crate::object::{Ghosts, Object, ObjectType, Objects};
 use crate::party::Party;
 use crate::random::Streams;
@@ -63,6 +63,8 @@ pub struct World {
     pub journal: Journal,
     /// How the player steers the leader.
     pub control: Control,
+    /// Where he has gone, and how far his companions have followed.
+    pub trail: Trail,
     /// What the factions think of each other.
     pub factions: Factions,
     /// What fights keep.
@@ -103,6 +105,7 @@ impl World {
             journal: Journal::default(),
             supplies: Supplies::default(),
             control: Control::default(),
+            trail: Trail::default(),
             factions: Factions::default(),
             combat: combat::Field::default(),
             minigame: minigame::State::default(),

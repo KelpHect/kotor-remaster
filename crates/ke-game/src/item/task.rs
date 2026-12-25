@@ -72,6 +72,17 @@ pub enum Order {
     SwitchWeapons,
 }
 
+impl Order {
+    /// The number of the action that scripts take it for, if they know it (K1 0x0057a2b0).
+    pub(crate) fn action(&self) -> Option<i32> {
+        match self {
+            Self::PickUp { .. } => Some(1),
+            Self::PutDown { .. } => Some(2),
+            _ => None,
+        }
+    }
+}
+
 /// The texts that say why nobody changes armor in a fight.
 pub(super) const NO_ARMOR_ON: u32 = 1506;
 const NO_ARMOR_OFF: u32 = 1507;

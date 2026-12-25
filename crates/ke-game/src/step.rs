@@ -42,7 +42,7 @@ pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mu
     for command in &input.commands {
         obey(&mut ctx, command);
     }
-    movement::steer(&mut ctx, input);
+    movement::before_turns(&mut ctx, input);
     crate::dialogue::update(&mut ctx);
     pazaak::step(&mut ctx);
     combat::recover(&mut ctx);

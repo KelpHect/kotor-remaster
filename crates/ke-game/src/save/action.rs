@@ -13,7 +13,7 @@ use crate::animation::{self, Animation};
 use crate::content::Content;
 use crate::dialogue::{self, Start, Volume};
 use crate::item::Order;
-use crate::movement::{Gait, Walk};
+use crate::movement::{self, Gait, Line, Target, Walk};
 use crate::object::handling::{self, Deed};
 use crate::power::{self, Cast, Casting, Means, Stage};
 use crate::task::{Task, Tasks};
@@ -36,6 +36,9 @@ struct Entry {
 
 mod number {
     pub(super) const MOVE: u32 = 1;
+    /// Looks whether somebody has got far enough away.
+    pub(super) const CHECK_FLIGHT: u32 = 3;
+    pub(super) const JUMP: u32 = 5;
     pub(super) const PLAY_ANIMATION: u32 = 6;
     pub(super) const PICK_UP: u32 = 7;
     pub(super) const PUT_ON: u32 = 8;
@@ -58,7 +61,15 @@ mod number {
     pub(super) const UNLOCK: u32 = 38;
     pub(super) const LOCK: u32 = 39;
     pub(super) const USE: u32 = 40;
+    /// The same as `CHECK_FLIGHT`, for a place.
+    pub(super) const CHECK_FLIGHT_FROM_PLACE: u32 = 44;
+    pub(super) const WANDER: u32 = 45;
+    pub(super) const JUMP_TO_OBJECT: u32 = 48;
+    pub(super) const FACE_PLACE: u32 = 49;
+    pub(super) const FOLLOW_LEADER: u32 = 61;
     pub(super) const BARK: u32 = 62;
+    /// Looks whether a companion has come back to the trail of the leader.
+    pub(super) const CHECK_RETURN: u32 = 64;
 }
 
 /// Bits of the sixth parameter of a walk (K1 0x004f8b60).
@@ -78,6 +89,14 @@ const PATHS: [(i32, FlightPath); 4] = [
     (5, FlightPath::Accelerating),
 ];
 
+fn runs(gait: Gait) -> i32 {
+    if gait == Gait::Run { RUNS } else { 0 }
+}
+
+fn gait(flags: i32) -> Gait {
+    if flags & RUNS != 0 { Gait::Run } else { Gait::Walk }
+}
+
 /// How loud somebody speaks (K1 0x00544090).
 const VOLUMES: [(i32, Volume); 5] =
     [(1, Volume::Talk), (2, Volume::Shout), (3, Volume::Whisper), (13, Volume::SilentTalk), (14, Volume::SilentShout)];
@@ -86,6 +105,7 @@ impl Entry {
     /// The action that a task is, in this area. K1 has none for the weapons of the second set.
     fn new(task: &Task, area: ObjectId) -> Option<Self> {
         use Parameter::{Float, Int, Object, Script, Text};
+        let floats = |place: Vec3| place.to_array().map(Float).into_iter();
         let (id, parameters) = match task {
             Task::Do(piece) => (number::DO_COMMAND, vec![Script(piece.clone())]),
             Task::Wait(millis) => (number::WAIT, vec![Float(*millis as f32 / 1000.0)]),
@@ -98,8 +118,7 @@ impl Entry {
             Task::FaceObject(object) => (number::FACE_OBJECT, vec![Object(*object)]),
             Task::Walk(walk) => {
                 let limit = walk.limit.map(|millis| millis as f32 / 1000.0);
-                let flags = if walk.gait == Gait::Run { RUNS } else { 0 } | if limit.is_some() { HAS_LIMIT } else { 0 };
-                let place = [walk.goal.x, walk.goal.y, walk.goal.z].map(Float);
+                let flags = runs(walk.gait) | if limit.is_some() { HAS_LIMIT } else { 0 };
                 let how = [
                     Object(area),
                     Object(walk.object),
@@ -112,8 +131,44 @@ impl Entry {
                     Int(0),
                     Int(0),
                 ];
-                (number::MOVE, place.into_iter().chain(how).collect())
+                (number::MOVE, floats(walk.goal).chain(how).collect())
             }
+            Task::Move(order) => match *order {
+                movement::Order::Approach { object, gait, range } => {
+                    let how = vec![Object(object), Int(runs(gait)), Float(range), Float(range), Int(0)];
+                    (number::CHECK_MOVE, how)
+                }
+                movement::Order::Jump { to, line } => {
+                    let is_straight = Int((line == Line::Free).into());
+                    match to {
+                        Target::Object(object) => (number::JUMP_TO_OBJECT, vec![Object(object), is_straight]),
+                        Target::Place(place, direction) => {
+                            let how = [Object(area), is_straight].into_iter().chain(floats(direction));
+                            (number::JUMP, floats(place).chain(how).collect())
+                        }
+                    }
+                }
+                movement::Order::Flee { from, gait, range, tries } => {
+                    let how = [Int(runs(gait)), Float(range), Int(tries as i32)];
+                    match from {
+                        Target::Object(object) => {
+                            (number::CHECK_FLIGHT, [Object(object)].into_iter().chain(how).collect())
+                        }
+                        Target::Place(place, _) => {
+                            (number::CHECK_FLIGHT_FROM_PLACE, floats(place).chain(how).collect())
+                        }
+                    }
+                }
+                movement::Order::Wander { around } => (number::WANDER, floats(around).chain([Object(area)]).collect()),
+                movement::Order::FacePlace(place) => (number::FACE_PLACE, floats(place).collect()),
+                movement::Order::FollowLeader => (number::FOLLOW_LEADER, vec![]),
+                // The heartbeat of whom follows its owner in K2 asks for it again.
+                movement::Order::Follow { .. } => return None,
+                movement::Order::BeThere { place, range } => {
+                    let how = [Object(area), Object(ObjectId::INVALID), Int(RUNS), Float(range)];
+                    (number::CHECK_RETURN, floats(place).chain(how).collect())
+                }
+            },
             // Fights begin anew.
             Task::Combat(_) => return None,
             // Going after the target belongs to the walk.
@@ -193,6 +248,11 @@ impl Entry {
         };
         let place = |at: usize| Some(Vec3::new(float(at)?, float(at + 1)?, float(at + 2)?));
         let handle = |deed: Deed| Some(Task::Handle(handling::Task::new(deed, object(0)?)));
+        let line = |at: usize| Some(if int(at)? != 0 { Line::Free } else { Line::Any });
+        let flight = |from: Target, at: usize| {
+            let (gait, range) = (gait(int(at)?), float(at + 1)?);
+            Some(movement::Order::Flee { from, gait, range, tries: u32::try_from(int(at + 2)?).ok()? })
+        };
         let first = self.parameters.first();
         Some(match self.id {
             number::DO_COMMAND => match first? {
@@ -210,11 +270,26 @@ impl Entry {
             number::FACE_OBJECT => Task::FaceObject(object(0)?),
             number::MOVE => {
                 let flags = int(5)?;
-                let gait = if flags & RUNS != 0 { Gait::Run } else { Gait::Walk };
-                let walk = Walk::to(place(0)?).at(gait).within(float(6)?).toward(object(4)?);
+                let walk = Walk::to(place(0)?).at(gait(flags)).within(float(6)?).toward(object(4)?);
                 let limit = float(8).filter(|_| flags & HAS_LIMIT != 0);
                 Task::Walk(limit.map_or(walk, |seconds| walk.for_at_most((seconds * 1000.0) as u64)))
             }
+            number::CHECK_MOVE => {
+                let (object, gait, range) = (object(0)?, gait(int(1)?), float(2)?);
+                Task::Move(movement::Order::Approach { object, gait, range })
+            }
+            number::CHECK_FLIGHT => Task::Move(flight(Target::Object(object(0)?), 1)?),
+            number::CHECK_FLIGHT_FROM_PLACE => Task::Move(flight(Target::Place(place(0)?, Vec3::ZERO), 3)?),
+            number::JUMP_TO_OBJECT => {
+                Task::Move(movement::Order::Jump { to: Target::Object(object(0)?), line: line(1)? })
+            }
+            number::JUMP => {
+                Task::Move(movement::Order::Jump { to: Target::Place(place(0)?, place(5)?), line: line(4)? })
+            }
+            number::WANDER => Task::Move(movement::Order::Wander { around: place(0)? }),
+            number::FACE_PLACE => Task::Move(movement::Order::FacePlace(place(0)?)),
+            number::FOLLOW_LEADER => Task::Move(movement::Order::FollowLeader),
+            number::CHECK_RETURN => Task::Move(movement::Order::BeThere { place: place(0)?, range: float(6)? }),
             number::PICK_UP => Task::Item(Order::PickUp { item: object(0)?, has_stooped: false }),
             number::PUT_ON => Task::Item(Order::PutOn { item: object(0)?, slot: Slot::from_mask(int(1)? as u32)? }),
             number::PUT_DOWN => Task::Item(Order::PutDown { item: object(0)?, place: place(1)?, has_stooped: false }),
@@ -324,23 +399,27 @@ impl Entry {
 /// Reads the tasks of an object. What this engine can't do yet is left out. How long it has been at the first one isn't
 /// saved.
 pub(super) fn read(from: &Struct, content: &Content, numbers: &Numbers) -> Tasks {
-    let mut tasks = Tasks::default();
+    let (mut tasks, mut last) = (Tasks::default(), None);
     for from in from.list("ActionList") {
         let Some(entry) = Entry::read(from, content, numbers) else { continue };
-        match entry.task() {
-            Some(task) => tasks.push(task),
-            // A walk to an object goes on until it is there.
-            None if entry.id == number::CHECK_MOVE => {}
-            None => ke_log::debug!("the action {} is left out", entry.id),
+        let Some(task) = entry.task() else {
+            ke_log::debug!("the action {} is left out", entry.id);
+            continue;
+        };
+        let group = from.u16("GroupActionId");
+        if group.is_some() && std::mem::replace(&mut last, group) == group {
+            tasks.push_along(task);
+        } else {
+            tasks.push(task);
         }
     }
     tasks
 }
 
-/// The tasks of an object, each in a group of its own.
+/// The tasks of an object with their groups.
 pub(super) fn write(tasks: &Tasks, numbers: &Numbers, area: ObjectId) -> Vec<Struct> {
-    let entries = tasks.waiting().filter_map(|task| Entry::new(task, area));
-    entries.zip(0..).map(|(entry, group)| entry.write(group, numbers)).collect()
+    let entries = tasks.with_groups().filter_map(|(task, group)| Some((Entry::new(task, area)?, group)));
+    entries.map(|(entry, group)| entry.write(group as u16, numbers)).collect()
 }
 
 #[cfg(test)]
@@ -358,6 +437,7 @@ mod tests {
         let place = Vec3::new(1.0, 2.5, -3.0);
         let handle = |deed| Task::Handle(handling::Task::new(deed, thing));
         let say = |volume| Task::Dialogue(dialogue::Order::Say(Text::new(b"words"), volume));
+        let flee = |from| Task::Move(movement::Order::Flee { from, gait: Gait::Run, range: 30.0, tries: 10 });
         let talk = Start { target: somebody, file: Text::new(b"a_talk"), private: true, from_afar: false };
         let cast = |means, path, is_fake| {
             let what = Cast { power: PowerId(7), target: somebody, place, item: ObjectId::INVALID };
@@ -370,6 +450,15 @@ mod tests {
             Task::FaceObject(somebody),
             Task::Walk(Walk::to(place).at(Gait::Run).within(1.5).for_at_most(20_000)),
             Task::Walk(Walk::to(place).toward(somebody)),
+            Task::Move(movement::Order::Approach { object: thing, gait: Gait::Run, range: 2.5 }),
+            Task::Move(movement::Order::Jump { to: Target::Object(thing), line: Line::Free }),
+            Task::Move(movement::Order::Jump { to: Target::Place(place, Vec3::Y), line: Line::Any }),
+            flee(Target::Object(somebody)),
+            flee(Target::Place(place, Vec3::ZERO)),
+            Task::Move(movement::Order::Wander { around: place }),
+            Task::Move(movement::Order::FacePlace(place)),
+            Task::Move(movement::Order::FollowLeader),
+            Task::Move(movement::Order::BeThere { place, range: 0.5 }),
             Task::Item(Order::PickUp { item: thing, has_stooped: false }),
             Task::Item(Order::PutOn { item: thing, slot: Slot::Head }),
             Task::Item(Order::TakeOff { item: thing }),

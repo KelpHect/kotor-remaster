@@ -9,6 +9,7 @@ use ke_formats::{Game, ResId, ResType, WalkFace, Walkmesh};
 use ke_frame::{ObjectId, StepInput};
 use ke_game::door::Door;
 use ke_game::event::{Event, What};
+use ke_game::module::Passage;
 use ke_game::movement::{self, Gait, Line, Obstacle, Walk};
 use ke_game::object::{Hook, Kind, Object};
 use ke_game::step;
@@ -274,13 +275,11 @@ fn the_player_has_to_hold_on_to_take_the_leader_from_his_tasks() {
     assert!(position(&play, leader).x > 0.5 && play.object(leader).tasks.is_empty());
 }
 
-/// A script on somebody else's tasks changes nothing for a creature that is on its way.
 #[test]
 fn a_walk_that_is_taken_away_stops_at_once() {
     let mut play = play();
     let creature = play.creature("creature", 0.0);
     play.script("clear", Code::new().call(Action::ClearAllActions).end());
-    play.script("nothing", nothing());
     play.object(creature).tasks.push(Task::Walk(Walk::to(Vec3::X * 10.0)));
     (0..30).for_each(|_| drop(play.step()));
     play.run("clear", creature);
@@ -291,4 +290,161 @@ fn a_walk_that_is_taken_away_stops_at_once() {
     play.object(creature).tasks.push(Task::Walk(Walk::to(Vec3::X * 10.0)));
     until_done(&mut play, creature, Vec3::ZERO);
     assert_eq!(position(&play, creature), Vec3::X * 10.0);
+}
+
+/// The object with a tag, for the next call of a script.
+fn tagged(tag: &str) -> Code {
+    Code::new().int(0).string(tag).call(Action::GetObjectByTag)
+}
+
+/// The place of the object with a tag.
+fn place_of(tag: &str) -> Code {
+    tagged(tag).call(Action::GetLocation)
+}
+
+#[test]
+fn a_creature_that_goes_to_an_object_tries_again_until_it_is_near() {
+    let mut play = play();
+    let (creature, goal) = (play.creature("creature", 0.0), play.creature("goal", 6.0));
+    let there = Code::new().string("there").call(Action::PrintString);
+    let go = Code::new().float(1.0).int(1).with_call(tagged("goal")).call(Action::ActionMoveToObject);
+    play.printed(creature, go.with_call(Code::new().piece(there).call(Action::ActionDoCommand)));
+    let mut busy = 0;
+    while play.output.printed.is_empty() {
+        play.step();
+        busy += 1;
+        // It moves away for as long as the other one is on its way.
+        if busy < 240 {
+            let place = position(&play, goal);
+            play.world.objects.set_position(goal, place + Vec3::X * 0.05);
+        }
+        assert!(busy < 1200, "it never gets there");
+    }
+    let distance = position(&play, goal).distance(position(&play, creature));
+    assert!((1.0..=1.4).contains(&distance), "both spaces and 0.3 m: {distance}");
+    assert!(position(&play, creature).x > 12.0);
+}
+
+#[test]
+fn a_creature_jumps_beside_somebody_or_to_a_free_place() {
+    let mut play = play();
+    let creature = play.creature("creature", 0.0);
+    let (other, waypoint) =
+        (play.creature("other", 20.0), play.place(Kind::Waypoint(Box::default()), "waypoint", 40.0));
+    play.object(waypoint).orientation = Vec3::Y;
+    play.object(creature).orientation = Vec3::NEG_X;
+    let jump = |tag: &str| Code::new().int(1).with_call(tagged(tag)).call(Action::ActionJumpToObject);
+    play.printed(creature, jump("other"));
+    let distance = position(&play, creature).distance(position(&play, other));
+    assert!((1.0..3.0).contains(&distance), "beside it: {distance}");
+    assert_eq!(play.object(creature).orientation, Vec3::X, "it doesn't look at it");
+
+    play.printed(creature, jump("waypoint"));
+    assert_eq!(position(&play, creature), Vec3::X * 40.0);
+    assert_eq!(play.object(creature).orientation, Vec3::Y);
+}
+
+/// The first of these actions waits for the tasks before it, the second doesn't.
+#[test]
+fn jumping_can_wait_or_not() {
+    let after = |action: Action| {
+        let mut play = play();
+        let creature = play.creature("creature", 0.0);
+        play.place(Kind::Waypoint(Box::default()), "waypoint", 40.0);
+        play.object(creature).tasks.push(Task::Wait(500));
+        play.printed(creature, place_of("waypoint").call(action));
+        let at_once = position(&play, creature).x;
+        (0..40).for_each(|_| drop(play.step()));
+        (at_once, position(&play, creature).x)
+    };
+    assert_eq!(after(Action::ActionJumpToLocation), (0.0, 40.0));
+    assert_eq!(after(Action::JumpToLocation), (40.0, 40.0));
+}
+
+#[test]
+fn a_creature_gets_away_from_somebody_as_far_as_it_is_told() {
+    let mut play = play();
+    let (creature, threat) = (play.creature("creature", 2.0), play.creature("threat", 0.0));
+    let flee = Code::new().float(10.0).int(1).with_call(tagged("threat")).call(Action::ActionMoveAwayFromObject);
+    play.printed(creature, flee);
+    let place = position(&play, threat);
+    until_done(&mut play, creature, place);
+    let distance = position(&play, creature).x;
+    assert!(distance >= 10.0, "{distance}");
+    assert!(position(&play, creature).y.abs() < 1e-4, "straight away from it");
+}
+
+#[test]
+fn a_creature_strolls_around_the_place_where_it_was_told_to() {
+    let mut play = play();
+    let creature = play.creature("creature", 30.0);
+    // Somebody of the party has to be in the area.
+    play.player(0.0);
+    play.printed(creature, Code::new().call(Action::ActionRandomWalk));
+    let (mut way, mut last) = (0.0, position(&play, creature));
+    for _ in 0..3600 {
+        play.step();
+        let place = position(&play, creature);
+        way += place.distance(last);
+        last = place;
+        let offset = place - Vec3::X * 30.0;
+        assert!(offset.x.abs() <= 7.01 && offset.y.abs() <= 7.01, "{place:?}");
+    }
+    assert!(way > 20.0, "it hardly moved in a minute: {way} m");
+}
+
+#[test]
+fn scripts_can_ask_what_somebody_is_busy_with() {
+    let mut play = play();
+    let creature = play.creature("creature", 0.0);
+    play.creature("goal", 20.0);
+    let ask = || Code::new().object(0).call(Action::GetCurrentAction).call(Action::PrintInteger);
+    assert_eq!(play.printed(creature, ask()), ["65534"], "nothing");
+    let go = Code::new().float(1.0).int(0).with_call(tagged("goal")).call(Action::ActionMoveToObject);
+    assert_eq!(play.printed(creature, go.with_call(ask())), ["0"], "going somewhere");
+    play.object(creature).tasks.clear();
+    play.object(creature).tasks.push(Task::Wait(1000));
+    assert_eq!(play.printed(creature, ask()), ["36"], "waiting");
+    play.object(creature).tasks.clear();
+    play.object(creature).tasks.push(Task::FaceObject(creature));
+    assert_eq!(play.printed(creature, ask()), ["65535"], "something that has no number");
+}
+
+/// Around the anchor, at an angle from where it looks.
+#[test]
+fn a_formation_has_a_place_for_everybody() {
+    let mut play = play();
+    play.table("formations", "2DA V2.0\n\nangle_0 distance_0\n0 0 0\n1 90 3\n");
+    let (creature, anchor) = (play.creature("creature", 0.0), play.creature("anchor", 10.0));
+    play.object(anchor).orientation = Vec3::Y;
+    let form = Code::new().int(0).int(1).object(0).with_call(tagged("anchor")).call(Action::SetFormation);
+    play.printed(creature, form);
+    until_done(&mut play, creature, Vec3::ZERO);
+    let place = position(&play, creature);
+    assert!(place.distance(Vec3::X * 7.0) < 1e-4, "to the left of the anchor: {place:?}");
+    assert!(play.object(creature).orientation.distance(Vec3::Y) < 1e-4);
+}
+
+#[test]
+fn a_door_to_another_module_is_entered_when_it_is_open_and_opened_when_it_is_not() {
+    let goes_through = |is_open: bool| {
+        let mut play = play();
+        let creature = play.creature("creature", 0.0);
+        let door = door(&mut play, 6.0, 5.0);
+        play.script("blocked", nothing());
+        play.hook(creature, Hook::Blocked, "blocked");
+        play.object(door).door_mut().expect("a door").passage = Some(Passage::default());
+        if is_open {
+            post(&mut play, door, What::Open);
+            (0..70).for_each(|_| drop(play.step()));
+        }
+        play.object(creature).tasks.push(Task::Walk(Walk::to(Vec3::X * 6.0).toward(door)));
+        let mut blocked = false;
+        for _ in 0..400 {
+            blocked |= play.step().contains(&ran("blocked", creature));
+        }
+        (blocked, play.object(creature).tasks.is_empty())
+    };
+    assert_eq!(goes_through(true), (false, true));
+    assert!(goes_through(false).0, "it asks for the door to be opened");
 }

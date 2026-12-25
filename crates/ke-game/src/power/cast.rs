@@ -41,6 +41,13 @@ pub enum Order {
     Cast(Casting, Stage),
 }
 
+impl Order {
+    /// The number that scripts know it by.
+    pub(crate) fn action(&self) -> Option<i32> {
+        matches!(self, Self::Begin(_) | Self::Cast(..)).then_some(4)
+    }
+}
+
 /// How far somebody has come with casting.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(name = "PowerStage")]

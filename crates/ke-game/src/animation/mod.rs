@@ -52,6 +52,7 @@ use state::Moment;
 use crate::ambience;
 use crate::combat;
 use crate::content::Content;
+use crate::movement;
 use crate::object::{Creature, Object};
 use crate::random::Random;
 use crate::script::Ctx;
@@ -231,13 +232,14 @@ pub(crate) fn advance(ctx: &mut Ctx<'_>) {
     for id in ctx.world.objects.placed().to_vec() {
         let is_down = is_down(ctx.world, id);
         hold(ctx, id, is_down, now);
-        let opponent = opponent(ctx.world, id);
+        let (opponent, facing) = (opponent(ctx.world, id), movement::facing(ctx.world, id));
         let World { objects, random, party, .. } = &mut *ctx.world;
         let Some(object) = objects.get_mut(id) else { continue };
         if !is_down {
             // The player's hand turns the leader, so its picture isn't behind.
             let is_steered = party.leader() == id && object.tasks.is_empty();
-            turn(object, opponent, is_steered, now, ctx.content);
+            let facing = facing.unwrap_or(object.orientation);
+            turn(object, facing, opponent, is_steered, now, ctx.content);
         }
         go_on(object, is_down, now, ctx.content, &mut random.motions);
         events::hear(ctx, id, now.step);
@@ -282,9 +284,9 @@ fn opponent(world: &World, id: ObjectId) -> Option<Vec3> {
 
 /// Turns the picture of a creature to where the creature looks. In a fight that is always the opponent, and nobody waits
 /// for it (K1 0x0061a980, 0x00611850). Whoever is stunned or the like stays as it is.
-fn turn(object: &mut Object, opponent: Option<Vec3>, is_steered: bool, now: Moment, content: &Content) {
+fn turn(object: &mut Object, facing: Vec3, opponent: Option<Vec3>, is_steered: bool, now: Moment, content: &Content) {
     let way = opponent.map(|opponent| opponent - object.position()).filter(|way| way.truncate() != Vec2::ZERO);
-    let towards = way.unwrap_or(object.orientation).truncate().extend(0.0).normalize_or_zero();
+    let towards = way.unwrap_or(facing).truncate().extend(0.0).normalize_or_zero();
     let Some(creature) = object.creature().filter(|creature| creature.manner.ambient == Ambient::None) else { return };
     if creature.manner.stand.facing() == Some(towards) {
         return;

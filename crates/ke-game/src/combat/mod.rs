@@ -174,6 +174,17 @@ pub enum Order {
     Surrender,
 }
 
+impl Order {
+    /// The number that scripts know it by.
+    pub(crate) fn action(&self) -> Option<i32> {
+        match self {
+            Self::Fight => Some(39),
+            Self::Attack(_) => Some(3),
+            Self::Reach(_) | Self::Surrender => None,
+        }
+    }
+}
+
 /// What an object hears of in a fight.
 #[derive(Clone, Debug, PartialEq, Reflect)]
 #[reflect(name = "CombatNews")]

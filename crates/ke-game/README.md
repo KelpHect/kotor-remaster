@@ -29,7 +29,7 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 | areas and modules | `area.rs`, `module.rs`, `trigger.rs`, `encounter.rs`, `ambience/`, `map.rs` | going from module to module, what is left behind there, who hears of whom, creatures that come when the party does, music, sounds, time of day, fog and weather, the map and the notes on it |
 | encounters and AI | `ai/` | heartbeats, who notices whom |
 | party, companions, journal | `party/`, `journal.rs` | who can come along, who does, who leads or hides, what is kept of companions who are away, playing another character; alignment and the influence of K2; the galaxy map; the quests; the summary of gains and losses |
-| movement, pathfinding | `movement/` | walls, floors and the view through them, path finding, walks, ways around others, the player's steering; following, jumps and doors to other modules come next |
+| movement, pathfinding | `movement/` | walls, floors and the view through them, path finding, walks, ways around others, the player's steering, jumps, getting away, strolling, companions on the leader's trail; clicks on the ground and the moves of cutscenes come next |
 | items, inventory, stores | `item/` | who has which items, stacks, money, what is worn and what it does, containers and bags, shops, the choice of the best weapon, the workbench and the lab; nobody uses items yet |
 | combat | `combat/` | rounds and who takes turns with whom, attacks and their blows, calls for help and giving up, damage, healing, death and getting up again; jumps to a target, the combat log and what is new in the fights of K2 are missing |
 | effects, Force powers | `effect/`, `power/` | how effects come, last and end; states such as sleep; poison, shields, what the renderer shows; casting a power: range, cost, time, what the target hears of it; what creatures choose by themselves. Not yet: areas of effect, pushing, jumping, dispelling, disguises, what is seen of casting |
@@ -103,7 +103,13 @@ the template between `World::add` and `area::enter`. What somebody wears works t
 **Let a creature walk.** `Task::Walk(Walk::to(place))` is the task; `at`, `within`, `toward` and others of `Walk` say how. A task
 for which its creature has to be somewhere puts itself back with `Tasks::push_front`, then `Task::FaceObject` if it needs that,
 then the walk in front of both, and gives back `Progress::Over`. `movement::way` tells the way without going it, or what
-stands in it. `movement::safe_place` finds room for a body near a point.
+stands in it. `movement::safe_place` finds room for a body near a point. `Task::Move` holds what takes several walks or none:
+going to an object until it is near, jumping, fleeing, strolling, following somebody.
+
+**Keep the party together.** Companions with the task `Order::FollowLeader` walk along `World::trail`, which the leader leaves
+behind him, and beside it where there is room. Their scripts give them the task. `movement::arrive` puts them around the
+leader in a new area, `movement::put` puts somebody to a place where a body has room. Whoever moves a companion in another
+way calls `movement::begin_anew`, so that it doesn't slide back.
 
 **Let somebody fight.** `combat::order_attack` puts an attack into the list of a creature, which takes one entry in each
 round of three seconds; `combat::enlist` does the same with any other task. Whoever casts a power or uses an item calls
@@ -159,6 +165,5 @@ script, action and change of an object. `engine/scripts/compare_traces.py` compa
 ## Known gaps
 
 - Closed doors and placeables don't block the view (K1 `0x005890f0`), and nobody hides.
-- Companions arrive on the player's spot, not around it (K1 `0x00565b00`), and nobody looks for a safe place first.
 - The sound and the choice of visible rooms follow the leader, also in a conversation, where the original takes the place of
   the camera (K1 `0x005ee860`).

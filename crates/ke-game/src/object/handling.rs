@@ -215,6 +215,19 @@ fn act(ctx: &mut Ctx<'_>, usual: Deed, thing: ObjectId, action: i32) {
     }
 }
 
+impl Task {
+    /// The number of the action that scripts take it for (K1 0x0057a2b0).
+    pub(crate) fn action(self) -> i32 {
+        match self.deed {
+            Deed::Open => 5,
+            Deed::Close => 6,
+            Deed::Unlock { .. } => 13,
+            Deed::Lock => 14,
+            Deed::Use => 15,
+        }
+    }
+}
+
 /// Works on such a task. It is over at once; what has to come first is put before it, and then it comes again.
 pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId, task: Task) {
     if combat::is_out(ctx.world, id) || !ctx.world.objects.contains(task.thing) {

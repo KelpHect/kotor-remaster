@@ -134,8 +134,8 @@ fn check(variable: &str, name: &str, without: &[ObjectType]) {
 #[test]
 #[ignore = "needs KOTOR_INSTALL"]
 fn k1_every_path_point_can_be_reached() {
-    // Encounters bring in creatures, who would stand in the way.
-    let without = [ObjectType::Creature, ObjectType::Door, ObjectType::Encounter];
+    // Encounters bring in creatures, who would stand in the way, and scripts of triggers take the walk away for the story.
+    let without = [ObjectType::Creature, ObjectType::Door, ObjectType::Encounter, ObjectType::Trigger];
     ["end_m01aa", "tar_m03aa"].iter().for_each(|name| check("KOTOR_INSTALL", name, &without));
 }
 
@@ -143,6 +143,6 @@ fn k1_every_path_point_can_be_reached() {
 #[test]
 #[ignore = "needs KOTOR2_INSTALL"]
 fn k2_every_path_point_can_be_reached() {
-    let without = [ObjectType::Creature, ObjectType::Door, ObjectType::Placeable];
+    let without = [ObjectType::Creature, ObjectType::Door, ObjectType::Placeable, ObjectType::Trigger];
     ["101per", "202tel", "301nar", "401dxn"].iter().for_each(|name| check("KOTOR2_INSTALL", name, &without));
 }

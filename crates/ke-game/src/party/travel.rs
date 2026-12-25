@@ -1,11 +1,11 @@
 //! What becomes of the companions when the party goes to another module.
 
 use ke_frame::ObjectId;
-use ke_math::Vec3;
 
 use super::lead::{self, LEADER_RANGE};
 use super::{puppets, roster, stealth};
 use crate::content::Content;
+use crate::movement;
 use crate::object::Object;
 use crate::world::World;
 
@@ -56,14 +56,8 @@ pub(crate) fn enter_module(world: &mut World, content: &Content) {
 
 /// Puts the companions beside the player's character, who has arrived. Nobody hides, and nobody stays behind any more
 /// (K1 0x00565b00).
-pub(crate) fn gather(world: &mut World, place: Vec3, direction: Vec3) {
-    let others = world.party.members().iter().copied().filter(|member| *member != world.party.player);
-    for id in others.collect::<Vec<_>>() {
-        world.objects.set_position(id, place);
-        if let Some(object) = world.objects.get_mut(id) {
-            object.orientation = direction;
-        }
-    }
+pub(crate) fn gather(world: &mut World, content: &Content) {
+    movement::arrive(world, content);
     stealth::end_all(world);
     world.party.solo = false;
 }

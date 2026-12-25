@@ -7,8 +7,10 @@
 mod actions;
 mod detour;
 mod faces;
+mod follow;
 mod grid;
 mod ground;
+mod order;
 mod plan;
 mod points;
 mod shape;
@@ -19,13 +21,14 @@ mod terrain;
 mod walk;
 
 use ke_formats::objects::Utc;
-use ke_frame::ObjectId;
+use ke_frame::{ObjectId, StepInput};
 use ke_math::Vec3;
 use ke_reflect::Reflect;
 use ke_rules::SpeedFactor;
 
 use crate::content::Content;
 use crate::object::Object;
+use crate::script::Ctx;
 use crate::world::World;
 use detour::Turn;
 use plan::{Request, plan};
@@ -33,10 +36,20 @@ use terrain::{Terrain, Walker, Way};
 use walk::Route;
 
 pub(crate) use actions::register;
+pub use follow::Trail;
+pub(crate) use follow::{arrive, begin_anew, facing, fetch_stragglers, put};
 pub use ground::{Floor, Ground, Surfaces};
+pub(crate) use order::obey;
+pub use order::{Order, Target};
 pub(crate) use shape::Shapes;
 pub use steer::Control;
-pub(crate) use steer::steer;
+
+/// Moves the leader as the player steers him, and looks whether his companions have to go on. This comes before anybody has
+/// a turn, as on the original's client.
+pub(crate) fn before_turns(ctx: &mut Ctx<'_>, input: &StepInput) {
+    follow::look_back(ctx.world, ctx.content);
+    steer::steer(ctx, input);
+}
 pub use terrain::Line;
 pub use walk::{Gait, Search, Walk};
 pub(crate) use walk::{advance, work};
@@ -112,7 +125,8 @@ pub fn way(world: &World, content: &Content, creature: ObjectId, from: Vec3, to:
     let walker = Walker::new(world, content, creature, ObjectId::INVALID).ok_or(Obstacle::NoWay)?;
     let terrain = Terrain::new(world, content);
     let radius = walker.body.radius;
-    let request = Request { start: from, goal: to, range: 0.0, is_to_goal: false, search: Search::AroundOrStay };
+    let search = Search::AroundOrStay;
+    let request = Request { start: from, goal: to, range: 0.0, is_to_goal: false, search, is_on_grid: false };
     let Some(plan) = plan(&terrain, content.paths(), &walker, &request) else {
         return Err(match terrain.way(&walker, from.truncate(), to.truncate(), radius) {
             Way::Thing(id) | Way::Creature(id) => Obstacle::Object(id),
@@ -152,9 +166,15 @@ pub fn sees(world: &World, content: &Content, from: Vec3, to: Vec3, ignored: [Ob
     Terrain::new(world, content).sees(from, to, ignored)
 }
 
-/// Turns a creature to an object. When it stands in the middle of it, nothing happens (K1 0x0050fc90).
+/// Turns a creature to an object.
 pub(crate) fn face(world: &mut World, creature: ObjectId, object: ObjectId) {
-    let Some(place) = world.objects.get(object).map(Object::position) else { return };
+    if let Some(place) = world.objects.get(object).map(Object::position) {
+        face_place(world, creature, place);
+    }
+}
+
+/// Turns a creature to a place. When it stands right there, nothing happens (K1 0x0050fb60, 0x0050fc90).
+fn face_place(world: &mut World, creature: ObjectId, place: Vec3) {
     let Some(creature) = world.objects.get_mut(creature) else { return };
     let way = (place - creature.position()).truncate();
     if way.length_squared() >= 0.000_01 {

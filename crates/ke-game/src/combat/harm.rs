@@ -13,6 +13,7 @@ use crate::encounter;
 use crate::event::{Event, Signal, What};
 use crate::faction::{ENEMY, PLAYER, reputation};
 use crate::growth::reward_kill;
+use crate::movement;
 use crate::object::{Hook, Object, ObjectType, broke, by_rules};
 use crate::party;
 use crate::script::Ctx;
@@ -389,8 +390,12 @@ pub(crate) fn recover(ctx: &mut Ctx<'_>) {
     }
     if world.combat.recovery.quiet > QUIET {
         for member in fallen {
+            if let Some(place) = world.objects.get(member).map(Object::position) {
+                movement::put(world, ctx.content, member, place, 5.0);
+            }
             resurrect(world, member, 0);
         }
+        movement::fetch_stragglers(world, ctx.content);
     }
 }
 

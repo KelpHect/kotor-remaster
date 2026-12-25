@@ -103,6 +103,20 @@ fn tasks_follow_each_other_and_waiting_takes_its_time() {
 }
 
 #[test]
+fn a_piece_that_asks_for_itself_again_runs_once_in_a_turn() {
+    let mut play = Play::new(Game::K1);
+    let again = Code::new().int(0).object(0).string("again").call(Action::ExecuteScript);
+    let piece = Code::new().int(1).call(Action::PrintInteger).with_call(again);
+    play.script("again", Code::new().piece(piece).call(Action::ActionDoCommand).end());
+    let creature = play.player(0.0);
+    run(&mut play, "again", creature);
+    for _ in 0..3 {
+        assert_eq!(play.output.printed, ["1"]);
+        play.step();
+    }
+}
+
+#[test]
 fn a_missing_handler_ends_the_script_and_names_the_action() {
     let mut play = Play::new(Game::K1);
     let print = Code::new().int(1).call(Action::PrintInteger);

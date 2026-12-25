@@ -8,6 +8,7 @@ use ke_frame::{ObjectId, StepInput};
 use ke_math::{Vec2, Vec3};
 use ke_reflect::Reflect;
 
+use super::follow;
 use super::sweep::Contact;
 use super::terrain::{Line, Terrain, Walker, Way};
 use super::walk::STEP;
@@ -15,6 +16,7 @@ use crate::animation::{self, Animation};
 use crate::content::Content;
 use crate::object::Object;
 use crate::script::Ctx;
+use crate::task;
 use crate::trigger;
 use crate::world::World;
 
@@ -30,6 +32,14 @@ pub struct Control {
     speed: f32,
     /// How many seconds more the player has to hold on before the creature leaves its tasks. 0 when the player doesn't.
     wait: f32,
+}
+
+impl Control {
+    /// How fast the player lets the leader go, in metres per second. When something is in the way he runs on the spot. 0
+    /// when he stands or does something else.
+    pub fn speed(&self) -> f32 {
+        self.speed
+    }
 }
 
 /// Up to this speed a creature stays where it is.
@@ -48,8 +58,8 @@ pub(crate) fn steer(ctx: &mut Ctx<'_>, input: &StepInput) {
         ctx.world.control = Control::default();
         return;
     };
-    // Whoever goes through a door to another module can't turn back (K1 0x00506b30).
-    let is_free = ctx.world.area.crossing.is_none();
+    // Whoever goes through a door to another module can't turn back (K1 0x00506b30), and nobody walks away from a talk.
+    let is_free = ctx.world.area.crossing.is_none() && !ctx.world.dialogue.is_active();
     let wish = if is_free { input.movement } else { Vec2::ZERO };
     let wish = if wish.length_squared() > 1.0 { wish.normalize() } else { wish };
     let wish = leave_tasks(ctx.world, wish);
@@ -108,40 +118,41 @@ pub(crate) fn steer(ctx: &mut Ctx<'_>, input: &StepInput) {
     if !object.tasks.is_empty() || is_acting {
         return;
     }
-    let animation = if speed <= top_speed * WALKING { Animation::WALK } else { Animation::RUN };
-    animation::set(ctx.world, ctx.content, leader, animation, 1.0);
+    animation::set(ctx.world, ctx.content, leader, animation_at(speed, top_speed), 1.0);
     let terrain = Terrain::new(ctx.world, ctx.content);
     if let Some(to) = slide(&terrain, &walker, from, from.truncate() + facing * way) {
         trigger::walk(ctx.world, leader, to);
+        follow::leave_trail(ctx.world, ctx.content, &terrain, &walker);
     }
 }
 
+/// Whether somebody of the party walks or runs at a speed.
+pub(super) fn animation_at(speed: f32, top_speed: f32) -> Animation {
+    if speed <= top_speed * WALKING { Animation::WALK } else { Animation::RUN }
+}
+
 /// Lets a creature leave its tasks when the player holds on for long enough. Until then it doesn't listen, and gives back no
-/// wish (K1 0x006233d0).
+/// wish (K1 0x006227e0).
 fn leave_tasks(world: &mut World, wish: Vec2) -> Vec2 {
     const PATIENCE: f32 = 0.3;
     /// So much longer it takes for somebody who hardly steers.
     const AGAIN: f32 = 0.1;
     let control = &mut world.control;
-    let Some(object) = world.objects.get_mut(control.creature).filter(|object| !object.tasks.is_empty()) else {
+    let creature = control.creature;
+    let object = world.objects.get(creature).filter(|object| !object.tasks.is_empty() && wish != Vec2::ZERO);
+    let Some(object) = object else {
         control.wait = 0.0;
         return wish;
     };
-    if wish == Vec2::ZERO {
-        control.wait = 0.0;
-        return wish;
-    }
     let wait = if control.wait > 0.0 { control.wait } else { PATIENCE };
     control.wait = wait - STEP;
     if control.wait > 0.0 {
         return Vec2::ZERO;
     }
-    if object.commandable {
-        if wish.abs().max_element() > 0.25 {
-            object.tasks.clear();
-        } else {
-            control.wait = AGAIN;
-        }
+    if wish.abs().max_element() > 0.25 {
+        task::clear(world, creature);
+    } else if object.commandable {
+        control.wait = AGAIN;
     }
     wish
 }

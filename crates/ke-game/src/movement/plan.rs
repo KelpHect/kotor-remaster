@@ -19,6 +19,8 @@ pub(super) struct Request {
     pub is_to_goal: bool,
     /// What to do when the straight way isn't free.
     pub search: Search,
+    /// Whether to look on a grid, also when the area has path points.
+    pub is_on_grid: bool,
 }
 
 /// A way that was found.
@@ -50,7 +52,7 @@ pub(super) fn plan(terrain: &Terrain<'_>, paths: Option<&Pth>, walker: &Walker, 
             return Some(straight_to(start, goal, end));
         }
         None
-    } else if let Some(paths) = paths.filter(|paths| !paths.points.is_empty()) {
+    } else if let Some(paths) = paths.filter(|paths| !request.is_on_grid && !paths.points.is_empty()) {
         // One can neither start nor end where nobody can stand. The walk to such a place ends beside it.
         let moved = |place: Vec3| {
             if terrain.can_stand(walker, place) { None } else { terrain.safe_place(walker, place, 2.0, Line::Free) }

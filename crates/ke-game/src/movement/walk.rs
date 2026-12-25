@@ -6,6 +6,7 @@ use ke_math::{Vec2, Vec3};
 use ke_reflect::Reflect;
 
 use super::detour::{self, Detour};
+use super::follow;
 use super::plan::{Request, plan};
 use super::terrain::{EYES, Line, Terrain, Walker};
 use crate::animation::{self, Animation};
@@ -14,6 +15,7 @@ use crate::content::Content;
 use crate::door::{Door, Leaf};
 use crate::event::Signal;
 use crate::faction;
+use crate::object::reach::{self, Reach};
 use crate::object::{Object, ObjectType};
 use crate::script::Ctx;
 use crate::task::{Progress, Task};
@@ -32,6 +34,9 @@ pub struct Walk {
     pub(crate) limit: Option<u64>,
     search: Search,
     ends_in_sight: bool,
+    /// Whether the goal is the place from which one uses the object. Otherwise the creature looks for that.
+    is_use_point: bool,
+    is_to_attack: bool,
 }
 
 /// How a creature goes.
@@ -71,9 +76,9 @@ pub(super) struct Route {
     next: u32,
     /// How often something was in the way.
     bumps: u32,
-    /// Where the object was when the creature last looked.
-    object_at: Vec3,
-    /// Whether it has to look again, because the object has moved.
+    /// Where the goal was when the creature last looked, or the object when it walks to one.
+    looked_at: Vec3,
+    /// Whether it has to look again.
     is_old: bool,
 }
 
@@ -81,6 +86,8 @@ pub(super) struct Route {
 enum Look {
     /// A way.
     Found(Route),
+    /// A closed door that leads to another module. The creature waits until somebody opens it.
+    Shut,
     /// It is there already, or can't get any nearer.
     Over,
 }
@@ -110,6 +117,8 @@ impl Walk {
             limit: None,
             search: Search::Around,
             ends_in_sight: false,
+            is_use_point: false,
+            is_to_attack: false,
         }
     }
 
@@ -144,6 +153,19 @@ impl Walk {
         Self { search, ..self }
     }
 
+    /// To attack the object. The walk ends 0.3 m outside of its range, and on the last metres the creature finds its way
+    /// between others who are close together.
+    #[must_use]
+    pub fn to_attack(self) -> Self {
+        Self { is_to_attack: true, ..self }
+    }
+
+    /// The place is the one from which one uses the object, and the range is to stay.
+    #[must_use]
+    pub(crate) fn on_use_point(self) -> Self {
+        Self { is_use_point: true, ..self }
+    }
+
     /// The way leads all the way to the place, but the walk ends as soon as it is near enough and the place is in sight.
     #[must_use]
     pub fn until_in_sight(self) -> Self {
@@ -157,6 +179,17 @@ impl Route {
         let Some(points) = self.points.get(self.next as usize..) else { return 0.0 };
         let first = points.first().map_or(0.0, |point| from.distance(point.extend(0.0)));
         first + points.windows(2).map(|leg| leg[0].distance(leg[1])).sum::<f32>()
+    }
+
+    /// Leads to another goal from now on. When one doesn't see that from the last corner, the creature has to look again.
+    fn bend(&mut self, goal: Vec3, from: Vec3, terrain: &Terrain<'_>, walker: &Walker) {
+        self.goal = goal;
+        let ahead = &mut self.points[self.next as usize..];
+        let corner = ahead.iter().rev().nth(1).copied().unwrap_or(from.truncate());
+        match ahead.last_mut().filter(|_| terrain.is_clear(walker, corner, goal.truncate())) {
+            Some(end) => *end = goal.truncate(),
+            None => self.is_old = true,
+        }
     }
 }
 
@@ -176,6 +209,7 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId, walk: &Walk, begun: Time) ->
             creature.movement.target = walk.object;
             (Some(route), Progress::Going)
         }
+        Look::Shut => (None, Progress::Going),
         Look::Over => (None, Progress::Last),
     };
     creature.movement.route = route;
@@ -197,9 +231,10 @@ fn look(ctx: &mut Ctx<'_>, id: ObjectId, walk: &Walk, begun: Time, mut goal: Vec
         put_there(world, &terrain, &walker, goal);
         return Look::Over;
     }
-    let mut object_at = Vec3::ZERO;
+    let mut looked_at = goal;
     if let Some(object) = world.objects.get(walk.object) {
-        object_at = object.position();
+        let object_at = object.position();
+        looked_at = object_at;
         if object.object_type() == ObjectType::Creature {
             // A creature that has moved on is followed: to a place beside it when the old goal is no longer near it.
             let away = goal.distance_squared(object_at);
@@ -215,9 +250,23 @@ fn look(ctx: &mut Ctx<'_>, id: ObjectId, walk: &Walk, begun: Time, mut goal: Vec
                 return Look::Over;
             }
         }
-        if goes_through(world, from, walk.object) {
-            world.events.signal(world.clock.now(), id, walk.object, Signal::Click(id));
-            return Look::Over;
+        let is_thing = matches!(object.object_type(), ObjectType::Door | ObjectType::Placeable);
+        match way_out(world, content, id, walk.object) {
+            Some(WayOut::Open) => {
+                world.events.signal(world.clock.now(), id, walk.object, Signal::Click(id));
+                return Look::Over;
+            }
+            Some(WayOut::Shut) => {
+                world.events.signal(world.clock.now(), walk.object, id, Signal::Blocked(walk.object));
+                return Look::Shut;
+            }
+            // Things are used from a certain place, as near as they need it.
+            None if is_thing && !walk.is_use_point => {
+                if let Some(reach) = Reach::of(world, content, id, walk.object) {
+                    (goal, range) = (reach.place, reach.range);
+                }
+            }
+            None => {}
         }
     }
     if from.distance_squared(goal) <= 0.01 {
@@ -226,7 +275,14 @@ fn look(ctx: &mut Ctx<'_>, id: ObjectId, walk: &Walk, begun: Time, mut goal: Vec
         }
         return Look::Over;
     }
-    let request = Request { start: from, goal, range, is_to_goal: walk.ends_in_sight, search: walk.search };
+    let request = Request {
+        start: from,
+        goal,
+        range,
+        is_to_goal: walk.ends_in_sight,
+        search: walk.search,
+        is_on_grid: walk.is_to_attack && from.distance_squared(goal) < 25.0,
+    };
     let Some(plan) = plan(&terrain, content.paths(), &walker, &request) else {
         if deadline.is_some() {
             trigger::jump(world, id, goal);
@@ -244,7 +300,7 @@ fn look(ctx: &mut Ctx<'_>, id: ObjectId, walk: &Walk, begun: Time, mut goal: Vec
         points: plan.points,
         next: 0,
         bumps: 0,
-        object_at,
+        looked_at,
         is_old: false,
     })
 }
@@ -256,18 +312,32 @@ fn put_there(world: &mut World, terrain: &Terrain<'_>, walker: &Walker, goal: Ve
     }
 }
 
-/// Whether an object is a trigger that leads to another module, and a creature here stands in it.
-fn goes_through(world: &World, from: Vec3, id: ObjectId) -> bool {
-    let is_way_out = |object: &Object| object.trigger().is_some_and(|trigger| trigger.passage.is_some());
-    world.objects.get(id).is_some_and(is_way_out) && world.area.region(id).is_some_and(|region| region.contains(from))
+/// A door or trigger that leads to another module, for a creature that has come up to it.
+enum WayOut {
+    /// It can go through.
+    Open,
+    /// The door is shut.
+    Shut,
+}
+
+/// Whether an object is a way out of the module that a creature has reached.
+fn way_out(world: &World, content: &Content, creature: ObjectId, id: ObjectId) -> Option<WayOut> {
+    let object = world.objects.get(id).filter(|object| object.passage().is_some())?;
+    let from = world.objects.get(creature)?.position();
+    if let Some(door) = object.door() {
+        let state = if door.leaf() == Leaf::Closed { WayOut::Shut } else { WayOut::Open };
+        return reach::is_there(world, content, creature, id, 0.0).then_some(state);
+    }
+    world.area.region(id)?.contains(from).then_some(WayOut::Open)
 }
 
 /// Moves everybody of a level on who is on the way (K1 0x0051d9c0).
 pub(crate) fn advance(ctx: &mut Ctx<'_>, level: Level) {
     let world = &*ctx.world;
     let is_under_way = |id: &ObjectId| {
-        let movement = world.objects.get(*id).and_then(Object::creature).map(|creature| &creature.movement);
-        movement.is_some_and(|movement| movement.route.is_some())
+        world.objects.get(*id).is_some_and(|object| {
+            object.creature().is_some_and(|creature| creature.movement.route.is_some()) || follow::is_following(object)
+        })
     };
     let walkers: Vec<ObjectId> = world.turns.members(level).iter().copied().filter(is_under_way).collect();
     if walkers.is_empty() {
@@ -275,6 +345,10 @@ pub(crate) fn advance(ctx: &mut Ctx<'_>, level: Level) {
     }
     let mut terrain = Terrain::new(ctx.world, ctx.content);
     for id in walkers {
+        if ctx.world.objects.get(id).is_some_and(follow::is_following) {
+            follow::follow(ctx, &mut terrain, id);
+            continue;
+        }
         let Some(route) = take(ctx.world, id) else {
             // Somebody has taken the walk away from it.
             animation::set(ctx.world, ctx.content, id, Animation::PAUSE, 1.0);
@@ -324,12 +398,14 @@ fn go_on<'a>(ctx: &mut Ctx<'a>, terrain: &mut Terrain<'a>, id: ObjectId, mut rou
     if speed == 0.0 {
         return Some(route);
     }
-    if is_there(world, terrain, &walker, &route, from) {
+    let speed = follow::speed_of_return(world, content, id, speed);
+    if has_arrived(world, terrain, &walker, &route, from) {
         return None;
     }
-    let before = object.creature()?.movement.pace;
+    let before = world.objects.get(id)?.creature()?.movement.pace;
     let pace = pace(before, route.left(from), speed);
-    let length = (pace + before) * 0.5 * speed * STEP;
+    let mean = (pace + before) * 0.5;
+    let length = mean * speed * STEP;
     world.objects.get_mut(id)?.creature_mut()?.movement.pace = pace;
 
     let go = |length: f32| stride(terrain, &walker, &route, from, facing, length);
@@ -355,15 +431,29 @@ fn go_on<'a>(ctx: &mut Ctx<'a>, terrain: &mut Terrain<'a>, id: ObjectId, mut rou
                 Gait::Walk => Animation::WALK,
                 Gait::Run => Animation::RUN,
             };
-            animation::set(world, content, id, animation, 1.0);
-            if goes_through(world, to, route.walk.object) {
-                world.events.signal(world.clock.now(), id, route.walk.object, Signal::Click(id));
-                return None;
+            animation::set(world, content, id, animation, mean);
+            if world.party.leader() == id {
+                follow::leave_trail(world, content, terrain, &walker);
+            }
+            match way_out(world, content, id, route.walk.object) {
+                Some(WayOut::Open) => {
+                    world.events.signal(world.clock.now(), id, route.walk.object, Signal::Click(id));
+                    return None;
+                }
+                // It goes on as far as it gets, and tries to open the door on the way.
+                Some(WayOut::Shut) => {
+                    world.events.signal(world.clock.now(), route.walk.object, id, Signal::Blocked(route.walk.object));
+                }
+                None => {}
             }
             // It looks again when the creature it walks to has moved two metres.
-            if let Some(object) = world.objects.get(route.walk.object).filter(|object| object.creature().is_some()) {
-                route.is_old = object.position().distance_squared(route.object_at) >= 4.0;
+            let target = world.objects.get(route.walk.object).filter(|object| object.creature().is_some());
+            let mut goal = target.map(Object::position);
+            if !is_last && let Some(place) = follow::goal_of_return(world, content, terrain, &walker) {
+                route.bend(place, to, terrain, &walker);
+                goal = Some(place);
             }
+            route.is_old |= goal.is_some_and(|goal| goal.distance_squared(route.looked_at) >= 4.0);
             (!is_last || route.is_old).then_some(route)
         }
         Err(obstacle) => bump(ctx, terrain, &walker, facing, route, obstacle),
@@ -371,12 +461,17 @@ fn go_on<'a>(ctx: &mut Ctx<'a>, terrain: &mut Terrain<'a>, id: ObjectId, mut rou
 }
 
 /// Whether a creature has come near enough to the object of its walk (K1 0x00516630).
-fn is_there(world: &World, terrain: &Terrain<'_>, walker: &Walker, route: &Route, from: Vec3) -> bool {
+fn has_arrived(world: &World, terrain: &Terrain<'_>, walker: &Walker, route: &Route, from: Vec3) -> bool {
     let object = world.objects.get(route.walk.object);
     let near = match object.map(Object::object_type) {
         Some(ObjectType::Creature) => {
             let other = terrain.neighbour(route.walk.object);
-            other.map(|other| (other.position, walker.body.space + other.body.space + 0.3))
+            other.map(|other| {
+                // Its weapon decides for an attacker (K1 0x005bbbf0).
+                let is_to_attack = route.walk.is_to_attack;
+                let near = if is_to_attack { route.walk.range } else { walker.body.space + other.body.space };
+                (other.position, near + 0.3)
+            })
         }
         Some(ObjectType::Door | ObjectType::Placeable) => Some((route.goal, route.range)),
         _ => None,

@@ -316,7 +316,8 @@ fn companions_come_in_without_the_area_hearing_of_it() {
     let party = play.world.party.members().to_vec();
     assert!(party[0] == player && party.len() == 2 && party[1] != companion, "it is made anew");
     let object = play.world.objects.get(party[1]).expect("it is there");
-    assert_eq!((object.tag(), object.locals.number(0), object.position()), (&"companion".into(), 5, Vec3::X * 100.0));
+    let beside = Vec3::new(99.3, -1.5, 0.0);
+    assert_eq!((object.tag(), object.locals.number(0), object.position()), (&"companion".into(), 5, beside));
     assert!(play.world.objects.placed().contains(&party[1]) && !play.world.objects.contains(companion));
 
     assert_eq!(go(&mut play, "first"), ["player"]);

@@ -24,9 +24,22 @@ use crate::world::World;
 /// The tasks of an object, the next one first.
 #[derive(Clone, Debug, Default, PartialEq, Reflect)]
 pub struct Tasks {
-    waiting: VecDeque<Task>,
+    waiting: VecDeque<Entry>,
     /// When the task at the front was first worked on.
     begun: Option<Time>,
+    /// The number of the last group.
+    last_group: u32,
+    /// The group of the task that is at work and out of the queue.
+    at_work: Option<u32>,
+}
+
+/// A task and its group. What one action of a script asks for can take several tasks, and those that a task puts before
+/// itself belong to it, too.
+#[derive(Clone, Debug, PartialEq, Reflect)]
+#[reflect(name = "TaskEntry")]
+struct Entry {
+    task: Task,
+    group: u32,
 }
 
 /// Something an object can be busy with.
@@ -46,6 +59,8 @@ pub enum Task {
     Walk(Walk),
     /// Turn to an object.
     FaceObject(ObjectId),
+    /// Get somewhere in another way, or away from somewhere.
+    Move(movement::Order),
     /// Do something for a conversation.
     Dialogue(dialogue::Order),
     /// Do something in a fight.
@@ -72,28 +87,54 @@ pub(crate) enum Progress {
 impl Tasks {
     /// Adds a task behind the others.
     pub fn push(&mut self, task: Task) {
-        self.waiting.push_back(task);
+        self.last_group += 1;
+        self.push_along(task);
+    }
+
+    /// Adds a task behind the others that belongs to the one that was added last.
+    pub(crate) fn push_along(&mut self, task: Task) {
+        self.waiting.push_back(Entry { task, group: self.last_group });
     }
 
     /// Takes away the next tasks for as long as they are such ones.
     pub(crate) fn leave_out(&mut self, is_one: impl Fn(&Task) -> bool) {
-        while self.waiting.front().is_some_and(&is_one) {
+        while self.waiting.front().is_some_and(|entry| is_one(&entry.task)) {
             self.waiting.pop_front();
         }
     }
 
     /// Puts a task in the place of the first one for which `is_old` holds, or behind the others when there is none.
     pub(crate) fn replace_or_push(&mut self, is_old: impl Fn(&Task) -> bool, task: Task) {
-        match self.waiting.iter_mut().find(|task| is_old(task)) {
-            Some(old) => *old = task,
+        match self.waiting.iter_mut().find(|entry| is_old(&entry.task)) {
+            Some(old) => old.task = task,
             None => self.push(task),
         }
     }
 
+    /// Keeps only the tasks for which `keep` holds.
+    pub fn retain(&mut self, mut keep: impl FnMut(&Task) -> bool) {
+        self.waiting.retain(|entry| keep(&entry.task));
+    }
+
     /// Adds a task in front of the others. A task that needs something else done first puts itself back with this, and then
-    /// the other one before it.
+    /// the other one before it. The new task belongs to the one that is at work.
     pub fn push_front(&mut self, task: Task) {
-        self.waiting.push_front(task);
+        let Some(group) = self.at_work else { return self.interrupt_with(task) };
+        self.waiting.push_front(Entry { task, group });
+        self.begun = None;
+    }
+
+    /// Adds a task in front of the others that has nothing to do with them.
+    pub(crate) fn interrupt_with(&mut self, task: Task) {
+        self.last_group += 1;
+        self.waiting.push_front(Entry { task, group: self.last_group });
+        self.begun = None;
+    }
+
+    /// Adds a task in front of the others that belongs to the next one.
+    pub(crate) fn help_first(&mut self, task: Task) {
+        let group = self.waiting.front().map_or(self.last_group, |first| first.group);
+        self.waiting.push_front(Entry { task, group });
         self.begun = None;
     }
 
@@ -105,7 +146,8 @@ impl Tasks {
 
     /// Takes all tasks away. Whoever waits for them isn't told; [`clear`] does that.
     pub fn clear(&mut self) {
-        *self = Self::default();
+        self.waiting.clear();
+        self.begun = None;
     }
 
     /// Whether there is nothing to do.
@@ -113,14 +155,41 @@ impl Tasks {
         self.waiting.is_empty()
     }
 
-    /// Takes away all tasks except those that `keep` says yes to.
-    pub fn retain(&mut self, keep: impl FnMut(&Task) -> bool) {
-        self.waiting.retain(keep);
-    }
-
     /// The tasks, the next one first.
     pub fn waiting(&self) -> impl ExactSizeIterator<Item = &Task> {
-        self.waiting.iter()
+        self.waiting.iter().map(|entry| &entry.task)
+    }
+
+    /// The tasks with the numbers of their groups.
+    pub(crate) fn with_groups(&self) -> impl Iterator<Item = (&Task, u32)> {
+        self.waiting.iter().map(|entry| (&entry.task, entry.group))
+    }
+
+    /// What scripts take the object to be busy with: the last task of the first group that has a number for them
+    /// (K1 0x00549040).
+    pub(crate) fn action(&self) -> i32 {
+        const NOTHING_TO_DO: i32 = 65534;
+        const UNKNOWN: i32 = 65535;
+        let Some(first) = self.waiting.front() else { return NOTHING_TO_DO };
+        let group = self.waiting.iter().take_while(|entry| entry.group == first.group);
+        group.filter_map(|entry| entry.task.action()).last().unwrap_or(UNKNOWN)
+    }
+}
+
+impl Task {
+    /// The number that scripts know it by. Few have one (K1 0x0057a240, 0x0057a2b0).
+    fn action(&self) -> Option<i32> {
+        match self {
+            Self::Walk(_) => Some(0),
+            Self::Wait(_) => Some(36),
+            Self::Item(order) => order.action(),
+            Self::Move(order) => order.action(),
+            Self::Combat(order) => order.action(),
+            Self::Dialogue(order) => order.action(),
+            Self::Power(order) => order.action(),
+            Self::Handle(task) => Some(task.action()),
+            Self::Do(_) | Self::Sound(_) | Self::Animate(_) | Self::FaceObject(_) => None,
+        }
     }
 }
 
@@ -128,22 +197,24 @@ impl Tasks {
 /// others counts as done (K1 0x004ccd80).
 pub fn clear(world: &mut World, id: ObjectId) {
     let Some(object) = world.objects.get_mut(id).filter(|object| object.commandable) else { return };
-    for task in std::mem::take(&mut object.tasks).waiting {
-        match task {
+    object.tasks.begun = None;
+    for entry in std::mem::take(&mut object.tasks.waiting) {
+        match entry.task {
             Task::Dialogue(order) => dialogue::dropped(world, id, &order),
             Task::Do(_) | Task::Wait(_) | Task::Sound(_) | Task::Animate(_) | Task::Item(_) => {}
-            Task::Walk(_) | Task::FaceObject(_) | Task::Combat(_) | Task::Handle(_) | Task::Power(_) => {}
+            Task::Walk(_) | Task::Move(_) | Task::FaceObject(_) => {}
+            Task::Combat(_) | Task::Handle(_) | Task::Power(_) => {}
         }
     }
     combat::forget_attacks(world, id);
+    movement::begin_anew(world, id);
 }
 
-/// How many tasks an object may end in one turn. The original gives each object a millisecond instead, and some scripts need
-/// that: they add a task again each time it ends, which it does at once when it can't be done, or do nothing but add
-/// themselves again while somebody talks. No list that ends by itself is as long as this in the games.
-const LIMIT: usize = 32;
-
 /// Works on the tasks of an object until one of them takes longer than this turn (K1 0x0057f4a0).
+///
+/// The original also stops when it has spent a millisecond on one object. For some pieces of scripts that is the only end:
+/// they ask for themselves again without waiting, like one of `k_ptar_alien_ud` in K1 while nobody talks, or after a task
+/// that ends at once because it can't be done. Here such a piece runs once in a turn.
 pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {
     let now = ctx.world.clock.now();
     if let Some(object) = ctx.world.objects.get_mut(id).filter(|object| object.tasks.is_empty()) {
@@ -151,10 +222,18 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {
         combat::forget_targets(ctx.world, id);
         return;
     }
-    for _ in 0..LIMIT {
-        // The task is out of the queue while it runs. What its script adds or clears doesn't touch it.
+    let mut pieces: Vec<Continuation> = Vec::new();
+    loop {
         let Some(object) = ctx.world.objects.get_mut(id) else { return };
-        let Some(mut task) = object.tasks.waiting.pop_front() else { return };
+        if let Some(Entry { task: Task::Do(piece), .. }) = object.tasks.waiting.front() {
+            if pieces.contains(piece) {
+                return;
+            }
+            pieces.push(piece.clone());
+        }
+        // The task is out of the queue while it runs. What its script adds or clears doesn't touch it.
+        let Some(Entry { mut task, group }) = object.tasks.waiting.pop_front() else { return };
+        object.tasks.at_work = Some(group);
         let (begun, place) = (*object.tasks.begun.get_or_insert(now), object.position());
         let progress = match &mut task {
             _ if ctx.world.is_dead(id) => Progress::Over,
@@ -187,6 +266,7 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {
                 movement::face(ctx.world, id, *object);
                 Progress::Over
             }
+            Task::Move(order) => movement::obey(ctx, id, order),
             Task::Dialogue(order) => dialogue::work(ctx, id, order),
             Task::Combat(order) => combat::work(ctx, id, order),
             Task::Handle(task) => {
@@ -196,15 +276,16 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {
             Task::Power(order) => power::work(ctx, id, order, begun),
         };
         let Some(object) = ctx.world.objects.get_mut(id) else { return };
+        object.tasks.at_work = None;
         match progress {
             Progress::Over => object.tasks.begun = None,
             Progress::Last => {
                 object.tasks.begun = None;
                 return;
             }
-            Progress::Later => object.tasks.waiting.push_back(task),
+            Progress::Later => object.tasks.waiting.push_back(Entry { task, group }),
             Progress::Going => {
-                object.tasks.waiting.push_front(task);
+                object.tasks.waiting.push_front(Entry { task, group });
                 return;
             }
         }

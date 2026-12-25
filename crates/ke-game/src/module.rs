@@ -638,7 +638,7 @@ pub(crate) fn finish_opening(world: &mut World, content: &Content, output: &mut 
     area::enter(world, player, Arrival::New);
     ai::look_around(world, content, player);
     if !world.campaign.is_loaded {
-        party::gather(world, entry, direction);
+        party::gather(world, content);
     }
     ambience::begin(world, output);
 }

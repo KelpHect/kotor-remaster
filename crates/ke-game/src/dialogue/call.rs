@@ -28,6 +28,13 @@ pub enum Order {
     Bark(i32),
 }
 
+impl Order {
+    /// The number that scripts know it by.
+    pub(crate) fn action(&self) -> Option<i32> {
+        matches!(self, Self::Start(_)).then_some(7)
+    }
+}
+
 /// Whom to call, and for what.
 #[derive(Clone, Debug, PartialEq, Reflect)]
 #[reflect(name = "DialogueStart")]
