@@ -97,6 +97,12 @@ impl Layers {
         Ok(Self { game, folders: self.folders.iter().map(again).collect::<Result<_, _>>()? })
     }
 
+    /// The folders with loose files, on the disk.
+    pub fn loose_folders(&self) -> Vec<PathBuf> {
+        let own = self.folders.iter().map(|folder| folder.path.clone());
+        own.chain(self.game.loose_folders().map(Path::to_owned)).collect()
+    }
+
     /// The file with this name and type that counts. The name has no capitals.
     pub fn find(&self, name: &str, kind: ResType) -> Option<Found> {
         self.own(name, kind).next().or_else(|| {
@@ -174,7 +180,8 @@ impl Folder {
                 } else if let Some(id) = name_and_kind(&entry.path()) {
                     let file = OwnFile { path: entry.path(), size: details.len() };
                     if let Some(other) = files.insert(id, file) {
-                        ke_log::warn!("two files are called the same: {}; {}", other.path.display(), path.display());
+                        let (one, other) = (entry.path(), other.path);
+                        ke_log::warn!("{} is called the same as {} and covers it", one.display(), other.display());
                     }
                 }
             }

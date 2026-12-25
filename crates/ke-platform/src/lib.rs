@@ -13,6 +13,7 @@ mod player;
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;
 mod thread;
+mod watch;
 mod window;
 
 pub use audio::{SoundOutput, SoundTarget};
@@ -22,6 +23,7 @@ pub use input::{Key, MouseButton};
 pub use message::show_error;
 pub use pipe::{PipeListener, connect_pipe};
 pub use thread::{OnTime, run_on_time};
+pub use watch::FolderWatch;
 pub use window::{Event, Window, WindowDesc, WindowHandle};
 
 /// Shorthand for results of this crate.

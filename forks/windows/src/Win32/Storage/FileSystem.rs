@@ -5,6 +5,25 @@
 use crate::core as windows_core;
 
 #[inline]
+pub unsafe fn FindCloseChangeNotification(hchangehandle: super::super::Foundation::HANDLE) -> windows_core::Result<()> {
+    windows_core::import!("kernel32.dll" "system" fn FindCloseChangeNotification(_: super::super::Foundation::HANDLE) -> windows_core::BOOL);
+    unsafe { FindCloseChangeNotification(hchangehandle) }.ok()
+}
+#[inline]
+pub unsafe fn FindFirstChangeNotificationW<P0>(lppathname: P0, bwatchsubtree: bool, dwnotifyfilter: FILE_NOTIFY_CHANGE) -> windows_core::Result<super::super::Foundation::HANDLE>
+where
+    P0: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::import!("kernel32.dll" "system" fn FindFirstChangeNotificationW(_: windows_core::PCWSTR, _: windows_core::BOOL, _: FILE_NOTIFY_CHANGE) -> super::super::Foundation::HANDLE);
+    let result__ = unsafe { FindFirstChangeNotificationW(lppathname.abi(), bwatchsubtree.into(), dwnotifyfilter) };
+    if result__.is_invalid() { Err(windows_core::Error::from_thread()) } else { Ok(result__) }
+}
+#[inline]
+pub unsafe fn FindNextChangeNotification(hchangehandle: super::super::Foundation::HANDLE) -> windows_core::Result<()> {
+    windows_core::import!("kernel32.dll" "system" fn FindNextChangeNotification(_: super::super::Foundation::HANDLE) -> windows_core::BOOL);
+    unsafe { FindNextChangeNotification(hchangehandle) }.ok()
+}
+#[inline]
 pub unsafe fn GetFileInformationByHandleEx(hfile: super::super::Foundation::HANDLE, fileinformationclass: FILE_INFO_BY_HANDLE_CLASS, lpfileinformation: *mut core::ffi::c_void, dwbuffersize: u32) -> windows_core::Result<()> {
     windows_core::import!("kernel32.dll" "system" fn GetFileInformationByHandleEx(_: super::super::Foundation::HANDLE, _: FILE_INFO_BY_HANDLE_CLASS, _: *mut core::ffi::c_void, _: u32) -> windows_core::BOOL);
     unsafe { GetFileInformationByHandleEx(hfile, fileinformationclass, lpfileinformation, dwbuffersize) }.ok()
@@ -42,6 +61,15 @@ pub struct FILE_ID_INFO {
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct FILE_INFO_BY_HANDLE_CLASS(pub i32);
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct FILE_NOTIFY_CHANGE(pub u32);
+windows_core::flags!(FILE_NOTIFY_CHANGE);
+pub const FILE_NOTIFY_CHANGE_CREATION: FILE_NOTIFY_CHANGE = FILE_NOTIFY_CHANGE(64);
+pub const FILE_NOTIFY_CHANGE_DIR_NAME: FILE_NOTIFY_CHANGE = FILE_NOTIFY_CHANGE(2);
+pub const FILE_NOTIFY_CHANGE_FILE_NAME: FILE_NOTIFY_CHANGE = FILE_NOTIFY_CHANGE(1);
+pub const FILE_NOTIFY_CHANGE_LAST_WRITE: FILE_NOTIFY_CHANGE = FILE_NOTIFY_CHANGE(16);
+pub const FILE_NOTIFY_CHANGE_SIZE: FILE_NOTIFY_CHANGE = FILE_NOTIFY_CHANGE(8);
 pub const FILE_READ_ATTRIBUTES: FILE_ACCESS_RIGHTS = FILE_ACCESS_RIGHTS(128);
 pub const FileBasicInfo: FILE_INFO_BY_HANDLE_CLASS = FILE_INFO_BY_HANDLE_CLASS(0);
 pub const FileIdInfo: FILE_INFO_BY_HANDLE_CLASS = FILE_INFO_BY_HANDLE_CLASS(18);

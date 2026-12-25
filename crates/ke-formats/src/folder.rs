@@ -62,6 +62,10 @@ impl Folder {
         self.index.get(&id).copied()
     }
 
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub(crate) fn path_of(&self, file: &LooseFile) -> PathBuf {
         self.path.join(&file.name)
     }

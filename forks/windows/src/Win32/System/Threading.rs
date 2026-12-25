@@ -53,9 +53,19 @@ pub unsafe fn ResumeThread(hthread: super::super::Foundation::HANDLE) -> u32 {
     unsafe { ResumeThread(hthread) }
 }
 #[inline]
+pub unsafe fn SetEvent(hevent: super::super::Foundation::HANDLE) -> windows_core::Result<()> {
+    windows_core::import!("kernel32.dll" "system" fn SetEvent(_: super::super::Foundation::HANDLE) -> windows_core::BOOL);
+    unsafe { SetEvent(hevent) }.ok()
+}
+#[inline]
 pub unsafe fn SuspendThread(hthread: super::super::Foundation::HANDLE) -> u32 {
     windows_core::import!("kernel32.dll" "system" fn SuspendThread(_: super::super::Foundation::HANDLE) -> u32);
     unsafe { SuspendThread(hthread) }
+}
+#[inline]
+pub unsafe fn WaitForMultipleObjects(lphandles: &[super::super::Foundation::HANDLE], bwaitall: bool, dwmilliseconds: u32) -> super::super::Foundation::WAIT_EVENT {
+    windows_core::import!("kernel32.dll" "system" fn WaitForMultipleObjects(_: u32, _: *const super::super::Foundation::HANDLE, _: windows_core::BOOL, _: u32) -> super::super::Foundation::WAIT_EVENT);
+    unsafe { WaitForMultipleObjects(windows_core::count(lphandles.len()), lphandles.as_ptr(), bwaitall.into(), dwmilliseconds) }
 }
 #[inline]
 pub unsafe fn WaitForSingleObject(hhandle: super::super::Foundation::HANDLE, dwmilliseconds: u32) -> super::super::Foundation::WAIT_EVENT {

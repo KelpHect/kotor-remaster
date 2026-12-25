@@ -3,6 +3,8 @@
 mod common;
 
 use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use common::{BLUE, RED, TestInstall, finish, model, small_scene, tga, waiting_assets};
 use ke_assets::{AssetKind, Assets, Handle, Layer, Layers, Model, Priority, Shape, State, Texture};
@@ -134,6 +136,32 @@ fn a_changed_file_is_swapped_in_place() {
     finish(&assets);
     assert!(matches!(assets.get(wall), State::Ready(texture) if texture.width == 16));
     assert_eq!(assets.problems(), []);
+}
+
+#[test]
+fn a_running_program_notices_changed_files() {
+    let install = small_scene("watched");
+    let assets = install.assets();
+    let _held = assets.hold(assets.handle::<Model>("hero"), Priority::Now);
+    finish(&assets);
+    let watch = assets.watch().expect("folders can be watched");
+    let mut seen = 0;
+    assets.changes(&mut seen);
+    install.write("Override/wall.tga", &tga(8, BLUE));
+    let start = Instant::now();
+    let changed = loop {
+        let changed = assets.changes(&mut seen);
+        if !changed.is_empty() {
+            break changed;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "nobody noticed");
+        thread::sleep(Duration::from_millis(5));
+    };
+    let wall = assets.handle::<Texture>("wall");
+    assert_eq!(changed, [wall.into_any()], "nothing else was loaded again");
+    assert!(matches!(assets.get(wall), State::Ready(texture) if texture.width == 8));
+    drop(assets);
+    drop(watch);
 }
 
 #[test]

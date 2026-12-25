@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard, Weak};
@@ -6,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use ke_formats::{ReadError, ResType, model};
 use ke_jobs::{Background, Requests};
+use ke_platform::FolderWatch;
 use ke_reflect::Reflect;
 
 use crate::asset::AssetKind;
@@ -234,6 +236,26 @@ impl Assets {
     pub fn refresh(&self) -> Result<(), ReadError> {
         self.mount(self.layers().reread()?);
         Ok(())
+    }
+
+    /// Calls [`refresh`](Self::refresh) whenever something changes in a folder with loose files, until the result is dropped.
+    ///
+    /// The folders are those that are there now.
+    ///
+    /// # Errors
+    ///
+    /// Fails when Windows has no more threads or events.
+    pub fn watch(&self) -> io::Result<FolderWatch> {
+        // A program that saves a file writes it in several pieces.
+        const QUIET: Duration = Duration::from_millis(150);
+        let owner = Arc::downgrade(&self.0);
+        FolderWatch::new(&self.layers().loose_folders(), QUIET, move || {
+            if let Some(owner) = owner.upgrade()
+                && let Err(error) = Self(owner).refresh()
+            {
+                ke_log::warn!("changed files are not loaded again: {error}");
+            }
+        })
     }
 
     /// The layers that are searched.

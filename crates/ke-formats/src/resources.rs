@@ -259,6 +259,12 @@ impl Resources {
         folders.for_each(|folder| self.groups[Group::Folders as usize].insert(0, folder));
     }
 
+    /// The folders with loose files, on the disk.
+    pub fn loose_folders(&self) -> impl Iterator<Item = &Path> {
+        self.tables()
+            .filter_map(|table| if let Content::Folder(folder) = &table.content { Some(folder.path()) } else { None })
+    }
+
     /// Lists the folders with loose files again, because files came, went or changed. Archives stay as they were opened.
     ///
     /// # Errors
