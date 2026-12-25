@@ -125,7 +125,7 @@ pub struct Material {
     pub beaming: bool,
     /// Whether the texture turns with the camera.
     pub rotate_texture: bool,
-    /// Whether it belongs to the background, which K2 draws first.
+    /// Whether it belongs to the background, which is drawn first.
     pub background: bool,
     /// The layer of dirt of K2.
     pub dirt: Option<Dirt>,
