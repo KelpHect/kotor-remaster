@@ -3,6 +3,8 @@
 //! It is asked before every step of the game what it does. It sees the world as the last step left it, and answers with
 //! the inputs and commands that a person's hands and screens would give. It never changes anything itself.
 
+mod company;
+mod fight;
 mod look;
 mod things;
 mod tour;
@@ -34,6 +36,7 @@ pub struct Player {
     begun: u32,
     /// How to answer in conversations that no line waits for.
     policy: Option<Policy>,
+    fallen: fight::Fallen,
     done: Vec<LineReport>,
     helped: Vec<String>,
     troubles: Troubles,
@@ -130,6 +133,7 @@ impl Player {
             steps: 0,
             begun: 0,
             policy: None,
+            fallen: fight::Fallen::default(),
             done: Vec::new(),
             helped: Vec::new(),
             troubles: Troubles::default(),
@@ -139,6 +143,7 @@ impl Player {
     /// What the player does in the next step. Nothing any more when the route is over.
     pub fn act(&mut self, sight: Sight<'_>) -> Option<StepInput> {
         self.troubles.collect(sight.content.game(), sight.world, sight.output);
+        self.fallen.look(sight);
         let mut hands = Hands::default();
         // Several lines can be done at once, such as checks. The next step of the game only follows one that isn't.
         while let Some(line) = self.route.lines.get(self.at).filter(|_| !self.has_failed()) {
@@ -238,6 +243,9 @@ impl Player {
             Step::Goto { place, stop, slowly, through, timeout } => {
                 Box::new(walk::Goto::new(place.clone(), *stop, *slowly, *through, *timeout, sight))
             }
+            Step::Leader { companion } => return company::lead(*companion, sight, hands, elapsed),
+            Step::Solo(solo) => return company::go_alone(*solo, sight, hands, elapsed),
+            Step::Fight(how) => Box::new(fight::Fighting::new(how.clone(), sight, &mut self.fallen)),
             Step::Loot { wanted, timeout } => return things::loot(wanted, *timeout, sight, hands, elapsed),
             Step::Deposit { item } => return things::deposit(item, sight, hands),
             Step::CloseLoot => return things::close(sight, hands),

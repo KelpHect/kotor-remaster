@@ -1,0 +1,148 @@
+//! Fights: the player orders attacks, one enemy after the other, until none is near.
+
+use std::collections::BTreeSet;
+
+use ke_frame::{Command, ObjectId, PlayerAction};
+use ke_game::faction::{self, ENEMY};
+use ke_game::object::{Object, ObjectType};
+
+use super::walk::hindrance;
+use super::{Hands, Progress, Sight, Work};
+use crate::route::Fight;
+
+/// Which enemies have fallen since the player last looked for a fight. The party fights on its own while other lines are
+/// worked on, and a fight that follows them counts those, too.
+#[derive(Debug, Default)]
+pub(super) struct Fallen {
+    /// Everybody who was seen lying dead.
+    dead: BTreeSet<ObjectId>,
+    /// The enemies among them that no line has counted yet.
+    new: BTreeSet<ObjectId>,
+}
+
+impl Fallen {
+    /// Looks around once more.
+    pub(super) fn look(&mut self, sight: Sight<'_>) {
+        /// How far away somebody can fall and still belong to the player's fights, in metres.
+        const NEAR: f32 = 40.0;
+        for creature in creatures(sight).filter(|creature| sight.world.is_dead(creature.id())) {
+            if self.dead.insert(creature.id()) && is_enemy(sight, creature) && distance(sight, creature) <= NEAR {
+                self.new.insert(creature.id());
+            }
+        }
+    }
+}
+
+/// The creatures of the area that don't belong to the party.
+fn creatures(sight: Sight<'_>) -> impl Iterator<Item = &Object> {
+    let world = sight.world;
+    let creatures = world.objects.of_type(ObjectType::Creature).filter(|object| !world.party.contains(object.id()));
+    creatures.filter(|object| world.objects.placed().contains(&object.id()))
+}
+
+fn is_enemy(sight: Sight<'_>, creature: &Object) -> bool {
+    let world = sight.world;
+    let (creature, leader) = (creature.id(), sight.leader());
+    faction::reputation(&world.objects, &world.party, &world.factions, creature, leader) <= ENEMY
+}
+
+/// How far somebody is from the nearest member of the party that stands.
+fn distance(sight: Sight<'_>, creature: &Object) -> f32 {
+    let world = sight.world;
+    let members = world.party.members().iter().filter(|member| !world.is_dead(**member));
+    let places = members.filter_map(|member| world.objects.get(*member)).map(Object::position);
+    let distances = places.map(|place| (place - creature.position()).truncate().length());
+    distances.fold(f32::INFINITY, f32::min)
+}
+
+/// A line that lets the player fight.
+#[derive(Debug)]
+pub(super) struct Fighting {
+    how: Fight,
+    /// The module object at the beginning. Another one means that the party has left.
+    module: ObjectId,
+    /// The enemies that were near and still lived when they were last seen.
+    met: BTreeSet<ObjectId>,
+    fallen: BTreeSet<ObjectId>,
+    /// Since when nobody is there to fight, in seconds since the line began.
+    calm: Option<f32>,
+    /// When the player last ordered an attack.
+    last_order: f32,
+}
+
+impl Fighting {
+    pub(super) fn new(how: Fight, sight: Sight<'_>, before: &mut Fallen) -> Self {
+        let counts = |id: &ObjectId| sight.world.objects.get(*id).is_none_or(|fallen| is_wanted(&how, fallen));
+        let fallen = std::mem::take(&mut before.new).into_iter().filter(counts).collect();
+        let module = sight.world.module.object;
+        Self { how, module, met: BTreeSet::new(), fallen, calm: None, last_order: -10.0 }
+    }
+
+    fn result(&self, is_over: bool) -> Progress {
+        let detail = format!("{} fell, {} are left", self.fallen.len(), self.met.len());
+        let needed = self.how.kills.unwrap_or(u32::from(!self.how.optional)) as usize;
+        if is_over && self.fallen.len() >= needed { Progress::Done(detail) } else { Progress::Failed(detail) }
+    }
+}
+
+/// Whether the line is about this enemy.
+fn is_wanted(how: &Fight, creature: &Object) -> bool {
+    let has_tag = |tag: &String| creature.tag().as_bytes().eq_ignore_ascii_case(tag.as_bytes());
+    how.targets.is_empty() || how.targets.iter().any(has_tag)
+}
+
+impl Work for Fighting {
+    fn go_on(&mut self, sight: Sight<'_>, hands: &mut Hands, elapsed: f32) -> Progress {
+        /// How long nobody may be there before the fight is over, and how long the player waits before the next order.
+        const CALM: f32 = 1.5;
+        const PAUSE: f32 = 0.75;
+        let world = sight.world;
+        if self.module != world.module.object {
+            let detail = format!("the party left for {}", world.module.name);
+            let has_met = !self.met.is_empty() || !self.fallen.is_empty();
+            return if self.how.through && has_met { Progress::Done(detail) } else { Progress::Failed(detail) };
+        }
+        if world.party.members().iter().all(|member| world.is_dead(*member)) {
+            return Progress::Failed("the whole party is down".to_owned());
+        }
+        for id in self.met.clone() {
+            if world.is_dead(id) {
+                self.met.remove(&id);
+                self.fallen.insert(id);
+            }
+        }
+        let near = creatures(sight).filter(|creature| {
+            !world.is_dead(creature.id())
+                && is_wanted(&self.how, creature)
+                && is_enemy(sight, creature)
+                && distance(sight, creature) <= self.how.range
+        });
+        let near: Vec<&Object> = near.collect();
+        self.met.extend(near.iter().map(|enemy| enemy.id()));
+        if elapsed >= self.how.timeout {
+            return self.result(false);
+        }
+        let is_busy = hindrance(sight).is_some();
+        let nearest = near.iter().min_by(|a, b| {
+            let place = |enemy: &Object| (enemy.position() - sight.place()).length();
+            place(a).total_cmp(&place(b))
+        });
+        let Some(nearest) = nearest else {
+            let since = *self.calm.get_or_insert(elapsed);
+            if is_busy {
+                self.calm = None;
+            } else if !self.how.through && elapsed >= 1.0 && elapsed - since >= CALM {
+                return self.result(true);
+            }
+            return Progress::Going;
+        };
+        self.calm = None;
+        let leader = world.objects.get(sight.leader()).and_then(Object::creature);
+        let has_orders = leader.is_some_and(|leader| leader.combat.list().len() > 0);
+        if !is_busy && !has_orders && elapsed - self.last_order >= PAUSE {
+            self.last_order = elapsed;
+            hands.give(Command::Act { action: PlayerAction::Attack, target: nearest.id() });
+        }
+        Progress::Going
+    }
+}
