@@ -1,8 +1,8 @@
 # Recon 73 - how a creature finds and walks its way
 
 KOTOR 1, `swkotor.exe` 1.0.3 (image base 0x400000). Everything here was read out of the executable unless a line says
-otherwise. The C++ engine on master does not follow it yet: the last section lists where it differs, and its fix lands
-after this note. Distances are metres, angles are in plan view (x, y), "2D" leaves the height out.
+otherwise. The C++ engine does not follow it: the last section lists where. Distances are metres, angles are in plan view
+(x, y), "2D" leaves the height out.
 
 A walk has four parts:
 
@@ -368,9 +368,13 @@ At load, creatures are put on a safe place within 20 m, line asked for, before t
 ## Companions behind their leader
 
 A companion that follows does not plan a way. The leader leaves a trail, and each companion walks along it, beside it
-where there is room. The follow action (61, queued by ActionFollowLeader 0052cbe0) stays at the head of the queue as long
-as the companion may follow (00511130), and each update runs 0051c360. Times are milliseconds and rates millimetres a
-second there, so a stride is rate * time * 1e-6 metres.
+where there is room. The follow action (61, queued when somebody joins, 006364c0, and by ActionFollowLeader, 0052cbe0)
+stays in the queue as long as the companion may follow (00511130), and each update runs 0051c360. The scripts give the
+action back after a fight and leave it out in solo mode. Times are milliseconds and rates millimetres a second there, so
+a stride is rate * time * 1e-6 metres.
+
+The first companion is the member after the leader in the party's order, the second the one after that. A new leader
+turns the order round until he comes first (00635480): with player, A and B, leader A makes it A, B, player.
 
 ### The trail
 
@@ -386,24 +390,31 @@ at most).
    and the new position becomes the last one in sight.
 3. The new position is written, with its direction, when it is 0.5 m or more from the last place, or when the line was
    not clear.
-4. When there are three places or more, and the companion farthest back is 7 m or more from the leader or all of them are
-   moving (0.1 m/s or more), the trail is smoothed.
-5. A companion without the follow action in its queue has its place on the trail set to its goal.
+4. When a place was written and there are three or more: the trail is smoothed if the companion farthest back has its
+   place 7 m or more from the leader, or if all companions are moving (0.1 m/s or more). Then each companion without the
+   follow action has its place on the trail set to its goal.
 
 **Smoothing** (00635af0) starts at the place of the companion nearest to the leader and runs to the newest one. It keeps
 a point only where the line test from the last kept one no longer reaches further (companions do not block it), then
 writes the way through the kept points anew, a point at least every metre, each with the direction it was reached in.
+New goals follow.
 
 **A goal on the trail** (006359c0, 006350f0): so many metres back from the newest place, measured along the trail, but
 never behind the place where the companion already is. The distance is the follow range less 1 m for the first companion
 and plus 1 m for the second. The range (00634a70) is `ranges.2da` row 14, 3 m, or row 15, 20 m, when the party is told to
-hold back (party table +232). A place on the trail is a point and the number of the next entry in front of it. The goals
-are found anew each frame while the companion farthest back is 7 m or more from the leader and nobody talks (00637050).
+hold back (party table +232). A place on the trail is a point and the number of the next entry in front of it. Besides
+after smoothing the goals are found anew each frame while the companion farthest back has its place 7 m or more from the
+leader and nobody talks (00637050).
+
+So two companions stand until the second is 7 m behind. Then they come up to 2 m and 4 m, keep there while the leader
+goes on and both of them move, and stop at their goals when he stops. A single companion follows more closely: the
+"farthest" is then the missing second one (00634da0), whose place stays where the trail began, so from 7 m on every new
+place gives new goals.
 
 **Reset** (00637890, 00637630): a jump, a new module and a change of leader empty the trail. After a jump or a change of
 leader it gets the safe places (reach 2 m, line asked for) 1.5 m and 3 m behind the leader, which are also the goals of
 the two, and the leader's own. In a new module (00565b00) each companion is put on the safe place within 10 m of the
-leader's position plus its offset.
+leader's position plus its offset. After a loaded game they keep the places they had.
 
 ### The record
 
@@ -411,14 +422,14 @@ One a member, 136 bytes, from party +36; the leader's is the first.
 
 | Offset | Content |
 |---|---|
-| +4 | state, -1 at first |
+| +4 | state, -1 at first. ClearAllActions (004ccd80) sets -1; when the follow action goes, the record is wiped (004fab0d) |
 | +24, +36 | the companion's place on the trail: point and entry |
 | +40, +52 | its goal |
 | +56 | its offset from the trail, x to the right of the trail's direction, y ahead: (1.5, -0.7) for the first companion and (-1.5, 0.8) for the second (00636170). Two other formations are in the table, and nothing picks them |
 | +68 | states run without a step |
 | +72 | speed of the last update |
 | +76 | direction it faces |
-| +92 | where its body goes next |
+| +92 | where its body goes next; every other walk of the companion keeps it at its position |
 | +108 | time on the trail itself |
 
 When the leader turns back (00636840: the way of the nearest companion and the last direction of the trail point apart by
@@ -446,28 +457,36 @@ line test meets a member of the party, the companion waits for the next update u
 |---|---|---|
 | -1 | the body goes nowhere | 5 |
 | 5 waiting for a trail (005127d0) | nothing with fewer than five places. Then its place and goal are the point its own distance (+8: 1.5 m, 3 m) back on the trail | 4 when the line from the body to the place beside the trail is nearly clear, 2 when the one to the place itself is, else 0 |
-| 0 find a way (0051ac10) | its place is the goal. It walks there with the planner: to the goal plus the offset if one can stand there, else to the safe place within 3 m of the goal; within 0.5 m, 30 s at most | 6 beside the trail, 7 on it |
+| 0 find a way (0051ac10) | new goals, and its place is the goal. It walks there with the planner: to the goal plus the offset if one can stand there, else to the safe place within 3 m of the goal | 6 beside the trail, 7 on it |
 | 1 beside the trail (00511290) | its place moves along the trail by the stride. The body goes to the place plus the offset, turned by the direction of the trail: between two entries the point between their two offset points in the same proportion | stays when the lines from the body to there and from there to the trail are clear (for the second a companion does not count), else 2 |
-| 2 to the trail (00511860) | 0.7 of the stride straight to its place | 3 on arrival; 10 when a stranger is in the way; a door or another thing gives it OnBlocked |
-| 3 on the trail (00511b60) | its place moves by the stride, the body with it. A stranger in the way: only to the next entry | 4 after 3 s, when the lines from its place to the place beside it and on through the places beside the next 5 m of the trail are all clear; 10 when a stranger still is in the way; OnBlocked as in 2 |
+| 2 to the trail (00511860) | 0.7 of the stride straight to its place | 3 on arrival; 10 when a stranger is in the way; anything else in the way gives it OnBlocked |
+| 3 on the trail (00511b60) | its place moves by the stride, the body with it. A stranger in the way: only to the next entry | 4 after 3 s, when the lines from its place to the place beside it and on through the places beside the next 5 m of the trail are all clear (beyond the goal the last of them goes straight on); 10 when a stranger still is in the way; OnBlocked as in 2 |
 | 4 to its side (00512430) | 0.7 of the stride straight to its place plus the offset | 1 on arrival; not clear: 2 when the line to its place on the trail is, else 10 |
 | 6, 7, 8, 9 waiting for the goal (00512a60, 00512b40, 00512c20, 00512d00) | nothing until the goal lies ahead of its place | 1, 3, 4, 2 |
 | 10 jump ahead (00512de0) | its place and its body go to the next entry somebody can stand on | 2 |
 
-When the follow range changes, the states 1, 2, 3 and 4 become 6, 9, 7 and 8 (006369d0). On arrival in the states 2 and 4
-what is left of the stride is used by the next state: the way divided by 0.7 is taken off.
+- When the follow range changes, the states 1, 2, 3 and 4 become 6, 9, 7 and 8 (006369d0). On arrival in the states 2 and
+  4 what is left of the stride is used by the next state: the way divided by 0.7 is taken off.
+- **The walk of state 0** is a move action in front of the follow action, 30 s at most. Its rate (0051d9c0) is the running
+  rate, or the leader's speed if that is higher and the goal has moved on, with the factors for D from above. Once the
+  leader is 7 m from where he was when it began, it leads to the new goal on every update. When it ends more than 0.5 m
+  from where it led at first, the state is 5 (00510ab0).
 
 **The body** then goes **half** the way to +92 (half of the rest again on the next update), with the line test between;
-when that is not clear it is put there at once if one can stand there. It enters and leaves triggers on the way. It faces
-the way it went. When it stood still it looks at the leader, and turns to him when he is further to the side than its
-head turns.
+when that is not clear it is put there at once if one can stand there. So a companion may be seen to jump a few metres
+ahead. It enters and leaves triggers on the way.
+
+**Facing.** It faces the way it went. When it stood still it looks at the leader, and turns to him when he is further to
+the side than its head turns (`head_arc_h` of `appearance.2da`); right behind it he may stand. It turns by up to 4 * k
+radians a second, k = 3 * (1 - cos of what is left), between 0.55 and 1 (00611850).
 
 Its speed (+72) is then the way it went divided by the time, taken with the last value as a mean, 0 under 10 mm/s, and
-never more than the rate of the table above.
+never more than the rate of the table above. It picks the clip (00615e80): walking under 0.6 of the running rate, else
+running, played at speed / the clip's own speed.
 
 **Scripts** (00637050): `k_hen_enter5m` and `k_hen_exit5m` run on a companion that comes within 5 m of the leader or goes
-further away, and `k_hen_retreat` each second (row 16 of `ranges.2da`, the second column) while it is 25 m or more away
-(the first).
+further away, `k_hen_retreat` each second (row 16 of `ranges.2da`, the second column) while it is 25 m or more away (the
+first), and `k_hen_leadchng` on a new leader (00635480). In K1 the first three do nothing.
 
 ## Numbers
 
@@ -484,7 +503,7 @@ further away, and `k_hen_retreat` each second (row 16 of `ranges.2da`, the secon
 | 0074c454 | 0.866025 | inner to outer radius of the hexagon |
 | 00747504 | 0.00001 | "at this position already", squared |
 
-## What the port leaves out
+## What a port can leave out
 
 - The search's share of an update. The original spreads a plan over updates by the clock and, when a grid pass overruns,
   takes the nearest node so far: that result depends on the machine.
@@ -492,13 +511,15 @@ further away, and `k_hen_retreat` each second (row 16 of `ranges.2da`, the secon
 
 ## Measured
 
-With the corrected C++ engine, which is not on master yet: walks through whole modules with all doors open and nobody
-about, `end_m01aa` 218.0 m of a way of 217.2 m in 40.9 s, at the speed of the tables 40.2 s; `tar_m03aa` 320.1 of 320.4
-m in 59.7 s, 59.3 s by the tables. Every pair of waypoints tried gives a route: 410 and 74 of them, about 1 ms each.
+With a trial port of this note (C++, not kept): walks through whole modules with all doors open and nobody about,
+`end_m01aa` 218.0 m of a way of 217.2 m in 40.9 s, at the speed of the tables 40.2 s; `tar_m03aa` 320.1 of 320.4 m in
+59.7 s, 59.3 s by the tables. Every pair of waypoints tried gives a route: 410 and 74 of them, about 1 ms each. A
+companion that followed the leader through both stayed within 2 m of his way all the time and came within 4 m of him 2.1 s
+and 0.4 s after the time the tables give for the way, with one jump of 4.8 m in `tar_m03aa`.
 
-## Where the C++ engine on master differs
+## Where the C++ engine differs
 
-In the order of what it costs:
+It gets no more fixes. In the order of what it costs:
 
 1. The node offset of door and placeable meshes is left out: the fins of open doors stand in their doorways. The walk
    through `end_m01aa` ends at the second door, after 94 m, and the test takes that for the original's behaviour.
@@ -509,3 +530,4 @@ In the order of what it costs:
    "stopped short". The walk is right, the tests' rule is not.
 6. Ways round a creature are measured with PERSPACE instead of CREPERSPACE.
 7. Doors and placeables are used from a fixed distance to their middle, and a scripted conversation walks up first.
+8. Companions walk to slots by the leader instead of along his trail.
