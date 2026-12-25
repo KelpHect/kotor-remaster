@@ -8,10 +8,11 @@ use crate::decoder::Decoder;
 use crate::echo::Echoes;
 use crate::file::Channels;
 use crate::groups::{Groups, Volumes, is_held};
-use crate::library::{Library, SoundFile, Walls, read};
+use crate::library::{Library, SoundFile, read};
 use crate::mixer::{Desk, Level, Mixer, MovieFeed, RATE, mixer};
 use crate::place;
 use crate::random::Random;
+use crate::walls::{Walls, kept_away};
 
 /// How much of a placed sound the room echoes: the setting "Environment Effects Level" of K1.
 const ECHO: f32 = 0.6;
@@ -729,7 +730,7 @@ impl Playing {
 
     fn hidden(&self, sound: &Sound) -> f32 {
         match (&self.walls, sound.request.place) {
-            (Some(walls), Some(place)) => walls.between(place, self.listener.place).clamp(0.0, 1.0),
+            (Some(walls), Some(place)) => kept_away(&**walls, place, self.listener.place),
             _ => 0.0,
         }
     }
@@ -785,7 +786,10 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::file::tests::wave;
+    use ke_frame::ObjectId;
+
     use crate::groups::tests::groups;
+    use crate::walls::{Barrier, Hit};
 
     /// Sounds made up by a test.
     #[derive(Default)]
@@ -1157,8 +1161,8 @@ pub(crate) mod tests {
     fn walls_are_measured_again_only_for_sounds_that_somebody_holds() {
         struct Curtain;
         impl Walls for Curtain {
-            fn between(&self, from: Vec3, to: Vec3) -> f32 {
-                if from.x * to.x < 0.0 { 0.4 } else { 0.0 }
+            fn first_hit(&self, from: Vec3, to: Vec3, _: Option<ObjectId>) -> Option<Hit> {
+                (from.x * to.x < 0.0).then_some(Hit { place: Vec3::ZERO, barrier: Barrier::Wall })
             }
         }
         let mut test = Test::new(Game::K1, &[]);

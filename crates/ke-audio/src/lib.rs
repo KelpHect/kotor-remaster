@@ -25,15 +25,17 @@ mod ring;
 mod score;
 mod stage;
 mod tables;
+mod walls;
 
 pub use audio::{Audio, MovieSound, Setting, Studio};
 pub use decoder::Decoder;
 pub use echo::Echoes;
 pub use file::{Channels, SoundInfo};
-pub use library::{Library, SoundFile, Walls};
+pub use library::{Library, SoundFile};
 pub use mixer::{Mixer, RATE};
 pub use playing::Hearing;
 pub use tables::Tables;
+pub use walls::{Barrier, Hit, Walls};
 
 #[cfg(test)]
 #[global_allocator]

@@ -1,5 +1,4 @@
 use ke_formats::{ReadError, ResId, ResRef, ResType, Resources, Stream};
-use ke_math::Vec3;
 
 /// The file of a sound.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -44,10 +43,4 @@ pub(crate) fn read(library: &dyn Library, file: SoundFile) -> Option<Vec<u8>> {
             None
         }
     }
-}
-
-/// What stands between the listener and a sound.
-pub trait Walls {
-    /// How much of a sound is kept away on this way, from 0 to 1.
-    fn between(&self, from: Vec3, to: Vec3) -> f32;
 }

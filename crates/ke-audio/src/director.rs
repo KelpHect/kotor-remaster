@@ -9,12 +9,13 @@ use ke_frame::{
 use crate::echo::Echoes;
 use crate::emitters::Emitters;
 use crate::groups::Volumes;
-use crate::library::{Library, Walls};
+use crate::library::Library;
 use crate::mixer::{Mixer, MovieFeed, RATE};
 use crate::playing::{Hearing, Key, Life, Pitch, Playing, Request};
 use crate::score::Score;
 use crate::stage::{Stage, sample, stream};
 use crate::tables::Tables;
+use crate::walls::Walls;
 
 /// How long the music of menus and conversations fades (K1 0x0062fb90).
 const FADE: u32 = 500;

@@ -7,10 +7,11 @@ use ke_frame::{Listener, SoundEvent, SoundSettings};
 
 use crate::director::Director;
 use crate::echo::Echoes;
-use crate::library::{Library, Walls};
+use crate::library::Library;
 use crate::mixer::{Mixer, MovieFeed, RATE};
 use crate::playing::Hearing;
 use crate::tables::Tables;
+use crate::walls::Walls;
 
 /// How often it is looked what plays next and has to be decoded.
 const PERIOD: Duration = Duration::from_millis(5);

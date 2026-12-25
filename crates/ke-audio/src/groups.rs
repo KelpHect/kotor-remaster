@@ -39,7 +39,11 @@ impl Groups {
             volume: table.int(row, volume).unwrap_or(127) as u8,
             most: table.int(row, most).unwrap_or(255) as u8,
             gives_way: table.int(row, interrupt).unwrap_or(1) != 0,
-            reach: Reach { near: table.float(row, near).unwrap_or(10.0), far: table.float(row, far).unwrap_or(20.0) },
+            // One distance alone doesn't count.
+            reach: match (table.float(row, near), table.float(row, far)) {
+                (Some(near), Some(far)) => Reach { near, far },
+                _ => Reach { near: 10.0, far: 20.0 },
+            },
             variance: table.float(row, variance).unwrap_or(0.0),
         }))
     }
@@ -117,7 +121,7 @@ pub(crate) mod tests {
     #[test]
     fn empty_cells_have_the_values_of_the_original() {
         let table = "2DA V2.0\n\nlabel priority volume_pc maxplaying interrupt maxvolumedist_pc minvolumedist_pc volume\n\
-                     0 a 7 90 3 0 2.5 40 1\n1 b **** **** **** **** **** **** 1\n";
+                     0 a 7 90 3 0 2.5 40 1\n1 b **** **** **** **** **** **** 1\n2 c **** **** **** **** 5 **** 1\n";
         let groups = Groups::read(&TwoDa::read(table.as_bytes()).expect("a table"), Game::K2);
         let reach = Reach { near: 2.5, far: 40.0 };
         let first = Group { priority: 7, volume: 90, most: 3, gives_way: false, reach, variance: 0.0 };
@@ -125,6 +129,7 @@ pub(crate) mod tests {
         let reach = Reach { near: 10.0, far: 20.0 };
         let empty = Group { priority: 0, volume: 127, most: 255, gives_way: true, reach, variance: 0.0 };
         assert_eq!(*groups.get(SoundGroup::Stinger), empty);
+        assert_eq!(*groups.get(SoundGroup::Music), empty, "one distance alone");
         assert_eq!(*groups.get(SoundGroup::Bark), empty, "a table that is too short");
     }
 
