@@ -93,9 +93,14 @@ impl<'a> Column<'a> {
         self.find(row).unwrap_or(0)
     }
 
+    /// The number with a fraction in a cell, or `None` when it is empty.
+    pub fn find_float(self, row: usize) -> Option<f32> {
+        self.table.data.float(row, self.index)
+    }
+
     /// The number with a fraction in a cell, 0 when it is empty.
     pub fn float(self, row: usize) -> f32 {
-        self.table.data.float(row, self.index).unwrap_or(0.0)
+        self.find_float(row).unwrap_or(0.0)
     }
 
     /// Whether the number in a cell isn't 0.

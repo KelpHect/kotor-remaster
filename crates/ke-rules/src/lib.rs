@@ -8,6 +8,7 @@
 mod ability;
 mod alignment;
 mod base_item;
+mod body;
 mod bonus;
 mod class;
 mod combat;
@@ -37,6 +38,7 @@ mod testing;
 pub use ability::{Abilities, Ability, modifier};
 pub use alignment::{Alignment, AlignmentGroup};
 pub use base_item::{BaseItem, Wearer, Wield};
+pub use body::{Bodies, Body, Drive, Speed, SpeedFactor};
 pub use bonus::{
     DefenceBonus, ability_bonus, attack_bonus, damage_immunity, force_resistance, save_bonus, skill_bonus,
 };

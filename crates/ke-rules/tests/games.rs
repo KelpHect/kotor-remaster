@@ -3,8 +3,8 @@
 use ke_formats::gff::Gff;
 use ke_formats::{Install, ResId, ResRef, ResType, TwoDa};
 use ke_rules::{
-    Ability, AbilityPurchase, Alignment, BaseItemId, ClassId, Creature, Equipment, FeatId, FeatOffer, ItemKey, LevelUp,
-    PowerKind, Rules, Save, Sheet, Skill, Slot, Strike, Wield, modifier,
+    Ability, AbilityPurchase, Alignment, BaseItemId, Bodies, ClassId, Creature, Equipment, FeatId, FeatOffer, ItemKey,
+    LevelUp, PowerKind, Rules, Save, Sheet, Skill, Slot, SpeedFactor, Strike, Wield, modifier,
 };
 
 fn open(variable: &str) -> Install {
@@ -12,12 +12,13 @@ fn open(variable: &str) -> Install {
     Install::open(root).expect("an installed game")
 }
 
+fn table(install: &Install, name: &str) -> Option<TwoDa> {
+    let bytes = install.read(ResId { name: ResRef::new(name)?, kind: ResType::TWO_DA }).ok()?;
+    Some(TwoDa::read(&bytes).expect("a whole table"))
+}
+
 fn load(install: &Install) -> Rules {
-    let find = |name: &str| {
-        let bytes = install.read(ResId { name: ResRef::new(name)?, kind: ResType::TWO_DA }).ok()?;
-        Some(TwoDa::read(&bytes).expect("a whole table"))
-    };
-    Rules::load(install.game(), find).expect("rules that make sense")
+    Rules::load(install.game(), |name| table(install, name)).expect("rules that make sense")
 }
 
 fn k1() -> Rules {
@@ -252,4 +253,35 @@ fn k1_powers_cost_what_the_original_asks() {
             Some(ke_rules::Side::Dark) => assert!(extremes.0 < extremes.1, "{power:?} {extremes:?}"),
         }
     }
+}
+
+/// The human player, a bantha, and a turret that stands still. Both games have them in the same rows; K2 changed the walk
+/// of the player's character.
+fn check_bodies(variable: &str, player_walk: f32) {
+    let install = open(variable);
+    let bodies = Bodies::load(|name| table(&install, name)).expect("whole tables");
+    let player = bodies.body(91);
+    assert_eq!((player.radius, player.space, player.height), (0.35, 0.4, 1.6));
+    assert_eq!((player.drive.acceleration, player.drive.top_speed), (50.0, 5.4));
+    let normal = SpeedFactor::default();
+    let speeds = |number: i32, appearance: i32| {
+        let speed = bodies.speed(bodies.speed_row(number, appearance));
+        (speed.walk(normal), speed.run(normal))
+    };
+    assert_eq!(speeds(0, 91), (player_walk, 5.4), "the row of the player's character");
+    assert_eq!(speeds(7, 91), (1.7, 5.4));
+    assert_eq!((bodies.body(53).radius, bodies.body(53).space, speeds(7, 53)), (1.0, 2.2, (1.25, 2.5)));
+    assert_eq!(speeds(7, 182), (0.0, 1.0));
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn k1_bodies_have_their_sizes_and_speeds() {
+    check_bodies("KOTOR_INSTALL", 3.2);
+}
+
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn k2_bodies_have_their_sizes_and_speeds() {
+    check_bodies("KOTOR2_INSTALL", 1.7);
 }
