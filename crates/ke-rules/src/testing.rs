@@ -95,7 +95,8 @@ label name spelldesc iconresref forcepoints goodevil usertype prerequisites mast
 1 Heal    501  601  ip_hea 10 G    1  ****  **** 0    0    0    0    sp_hea 500   1000 0    0x0000 0x0000 2    ****
 2 Cure    502  602  ip_cur 25 G    1  1_3   **** 6    6    6    6    sp_cur 500   1000 0    0x0000 0x0000 1    ****
 3 Push    503  603  ip_psh 15 -    1  ****  **** 0    0    0    0    sp_psh 500   1000 0    0x003f 0x0040 **** 5
-4 Stance  504  604  ip_sta 0  -    2  ****  **** -1   **** **** 1    sp_sta 0     0    0    0x0000 0x0000 **** ****"
+4 Stance  504  604  ip_sta 0  -    2  ****  **** -1   **** **** 1    sp_sta 0     0    0    0x0000 0x0000 **** ****
+5 Fear    505  605  ip_fea 10 E    1  ****  **** 0    0    0    0    sp_fea 500   1000 0    0x0000 0x0000 9    3"
         }
         "baseitems" => {
             "
@@ -146,7 +147,14 @@ numdice die rank\n0 **** **** ****\n1 **** **** 1\n2 **** **** 2\n3 **** **** 4\
             "param1resref\n0 1\n1 1\n2 1\n3 1\n4 1\n5 1\n6 2\n7 10\n8 5\n9 3\n10 ****"
         }
         "iprp_onhitdur" => "effectchance durationrounds\n0 25 2\n1 50 3",
-        "exptable" => "level xp\n0 1 0\n1 2 1000\n2 3 3000\n3 4 0xFFFFFFFF",
+        "xptable" => "level c0 c1 c2\n0 1 50 75 200\n1 2 25 60 150\n2 3 20 50 100",
+        "npc" => {
+            "
+tag percentxp\n0 Friend 80\n1 Robot 0\n2 c 80\n3 d 80\n4 e 80\n5 f 80\n6 g 80\n7 h 80\n8 i 80\n9 All 100\n10 Each 0"
+        }
+        "exptable" => {
+            "level xp\n0 1 0\n1 2 1000\n2 3 3000\n3 4 6000\n4 5 10000\n5 6 15000\n6 7 21000\n7 8 28000\n8 9 0xFFFFFFFF"
+        }
         _ => return None,
     })
 }

@@ -58,6 +58,12 @@ impl Table {
         }
     }
 
+    /// The column at `index`, from 0.
+    pub fn column_at(&self, index: usize) -> Option<Column<'_>> {
+        let name = self.data.columns().get(index)?;
+        Some(Column { table: self, name, index: self.data.column(name) })
+    }
+
     pub fn error(&self, problem: String) -> TableError {
         TableError { table: self.name.clone(), problem }
     }

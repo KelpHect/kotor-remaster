@@ -1,5 +1,6 @@
 use crate::base_item::{BaseItem, read_base_items};
 use crate::class::{Class, SharedTables, read_classes};
+use crate::experience::Rewards;
 use crate::feat::{Feat, read_feats};
 use crate::power::{ForceCosts, Power, read_powers, recommended_power};
 use crate::property::{Property, PropertyTables, RawProperty};
@@ -22,6 +23,7 @@ pub struct Rules {
     force_costs: ForceCosts,
     /// The experience for the level after each one, from level 0.
     experience: Vec<u32>,
+    pub(crate) rewards: Rewards,
 }
 
 impl Rules {
@@ -60,6 +62,7 @@ impl Rules {
             properties: PropertyTables::read(&mut source)?,
             race_adjustments: read_race_adjustments(&source.table("racialtypes")?)?,
             force_costs: ForceCosts::read(&source.table("forceadjust")?)?,
+            rewards: Rewards::read(game, &mut source)?,
             classes,
             feats,
             experience,
@@ -81,6 +84,11 @@ impl Rules {
         self.feats.iter().enumerate().filter_map(|(row, feat)| Some((FeatId(row as u16), feat.as_ref()?)))
     }
 
+    /// How many rows the table of feats has.
+    pub(crate) fn feat_count(&self) -> u16 {
+        self.feats.len() as u16
+    }
+
     /// What a skill is about.
     pub fn skill(&self, skill: Skill) -> &SkillRule {
         &self.skills[skill as usize]
@@ -94,6 +102,11 @@ impl Rules {
     /// All powers and other rows of their table, by number.
     pub fn powers(&self) -> impl Iterator<Item = (PowerId, &Power)> {
         self.powers.iter().enumerate().map(|(row, power)| (PowerId(row as u16), power))
+    }
+
+    /// How many rows the table of powers has.
+    pub(crate) fn power_count(&self) -> u16 {
+        self.powers.len() as u16
     }
 
     /// The kind of item with this number.
@@ -256,7 +269,7 @@ mod tests {
         assert_eq!(recommended(AlignmentGroup::Neutral, 2), Some(PowerId(1)), "the light side's order");
         assert_eq!(recommended(AlignmentGroup::Dark, 5), Some(PowerId(3)));
         assert_eq!(recommended(AlignmentGroup::Dark, 1), Some(PowerId(1)), "the first without a place, not the second");
-        assert_eq!(recommended(AlignmentGroup::Light, 9), Some(PowerId(3)), "row 0 is no power to learn");
+        assert_eq!(recommended(AlignmentGroup::Light, 8), Some(PowerId(3)), "row 0 is no power to learn");
     }
 
     #[test]
@@ -281,8 +294,8 @@ mod tests {
     #[test]
     fn the_experience_table_ends_the_climb() {
         let rules = rules();
-        assert_eq!(rules.max_level(), 3);
-        assert_eq!([0, 1, 2, 3, 4].map(|level| rules.experience_after(level)), [0, 1000, 3000, u32::MAX, u32::MAX]);
+        assert_eq!(rules.max_level(), 8);
+        assert_eq!([0, 1, 2, 8, 9].map(|level| rules.experience_after(level)), [0, 1000, 3000, u32::MAX, u32::MAX]);
     }
 
     #[test]

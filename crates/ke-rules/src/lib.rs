@@ -11,15 +11,18 @@ mod base_item;
 mod bonus;
 mod class;
 mod combat;
+mod creation;
 mod creature;
 mod damage;
 mod damage_bonus;
 mod damage_type;
 mod dice;
 mod effect;
+mod experience;
 mod feat;
 mod ids;
 mod item;
+mod level_up;
 mod power;
 mod property;
 mod rules;
@@ -40,6 +43,7 @@ pub use class::{Class, ClassFeat, ClassSkill, FeatGain, FeatOffer, Rank};
 pub use combat::{
     Attack, AttackResult, AttackRoll, Certainty, CombatMove, Deflection, Hand, Hit, SaveResult, SaveRoll, SneakView,
 };
+pub use creation::AbilityPurchase;
 pub use creature::{AttackBonus, Creature, Defence, Sight};
 pub use damage::{Damage, Protection, Wear, Weighting, take_damage};
 pub use damage_bonus::DamageBonus;
@@ -52,6 +56,7 @@ pub use effect::{
 pub use feat::Feat;
 pub use ids::{BaseItemId, ClassId, FeatId, PowerId};
 pub use item::{Equipment, Grip, Item, ItemProperty, WearError, WearerTraits, item_price};
+pub use level_up::LevelUp;
 pub use power::{ForceCosts, Power, PowerKind, Side};
 pub use property::{OnHit, OnHitKind, Property, RawProperty, Uses};
 pub use rules::Rules;

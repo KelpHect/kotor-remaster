@@ -78,6 +78,25 @@ impl Sheet {
         self.classes.last()
     }
 
+    /// Whether it is the character that the player made, who gains levels by other rules than everyone else.
+    pub fn is_player(&self) -> bool {
+        matches!(self.growth, Growth::Levels(_))
+    }
+
+    /// Adds a feat unless it is known.
+    pub(crate) fn learn(&mut self, feat: FeatId) {
+        if !self.feats.contains(&feat) {
+            self.feats.push(feat);
+        }
+    }
+
+    /// Adds a power to the class that gains levels.
+    pub(crate) fn learn_power(&mut self, power: PowerId) {
+        if let Some(entry) = self.classes.last_mut() {
+            entry.powers.push(power);
+        }
+    }
+
     /// Whether `power` was learned, with any class.
     pub fn knows(&self, power: PowerId) -> bool {
         self.classes.iter().any(|entry| entry.powers.contains(&power))

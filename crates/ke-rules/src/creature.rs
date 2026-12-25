@@ -104,12 +104,7 @@ impl<'a> Creature<'a> {
 
     /// The bonus to attack rolls from its classes. K1 0x005a60d0.
     pub fn base_attack(&self) -> i32 {
-        self.by_class(|class, level| class.attack_bonus(level))
-    }
-
-    fn by_class(&self, value: impl Fn(&crate::Class, u8) -> i32) -> i32 {
-        let classes = self.sheet.classes.iter();
-        classes.filter_map(|entry| Some(value(self.rules.class(entry.class)?, entry.level))).sum()
+        self.rules.base_attack(self.sheet)
     }
 
     /// The item in `slot` and its kind.
@@ -188,7 +183,7 @@ impl<'a> Creature<'a> {
         let limit = body.and_then(|body| body.max_dexterity);
         let dexterity = limit.map_or(self.dexterity(), |limit| self.dexterity().min(limit.into()));
         Defence {
-            class: self.by_class(|class, level| class.defence_bonus(level)),
+            class: self.rules.by_class(self.sheet, |class, level| class.defence_bonus(level)),
             natural: i32::from(self.sheet.natural_defence) + bonus.natural,
             armor: body.map_or(0, |body| body.defence.into()) + bonus.armor,
             shield: bonus.shield,
@@ -320,7 +315,7 @@ impl<'a> Creature<'a> {
         };
         let conditioning =
             self.feat_rank([FeatId::CONDITIONING, FeatId::IMPROVED_CONDITIONING, FeatId::MASTER_CONDITIONING]);
-        let class = self.by_class(|class, level| class.save_bonus(save, level));
+        let class = self.rules.by_class(self.sheet, |class, level| class.save_bonus(save, level));
         class + conditioning + ability + self.sheet.save_bonuses.get(save)
     }
 

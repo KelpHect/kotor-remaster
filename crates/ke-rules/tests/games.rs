@@ -1,7 +1,10 @@
 //! The rules of the installed games. These tests need the games, which are only read.
 
 use ke_formats::{Install, ResId, ResRef, ResType, TwoDa};
-use ke_rules::{Alignment, BaseItemId, ClassId, FeatId, FeatOffer, PowerKind, Rules, Save, Skill, Wield};
+use ke_rules::{
+    Ability, AbilityPurchase, Alignment, BaseItemId, ClassId, Creature, Equipment, FeatId, FeatOffer, LevelUp,
+    PowerKind, Rules, Save, Sheet, Skill, Slot, Strike, Wield, modifier,
+};
 
 fn load(variable: &str) -> Rules {
     let root = std::env::var(variable).expect("the folder of the game");
@@ -113,6 +116,75 @@ fn k1_classes_grow_as_they_do_in_the_original() {
     assert_eq!([1, 5, 6].map(|level| class(ClassId::JEDI_CONSULAR).power_gain(level)), [2, 2, 1]);
     assert!(soldier.granted_feats(1).any(|feat| feat == FeatId::POWER_ATTACK), "a soldier knows it from the start");
     assert_eq!(soldier.recommended_skill(1), Some(Skill::TreatInjury));
+}
+
+/// A new character with the scores that the game recommends, before the choices of the first level.
+fn first_level(rules: &Rules, class: ClassId) -> LevelUp<'_> {
+    let mut abilities = AbilityPurchase::default();
+    abilities.recommend(rules.class(class).expect("a class of the game").recommended_abilities);
+    if class <= ClassId::SCOUNDREL {
+        assert_eq!(abilities.points(), 0, "the scores recommended to {class:?} cost all points");
+    }
+    LevelUp::new(rules, &Sheet::new(class, abilities.scores())).expect("a first level")
+}
+
+/// What `look` sees in someone who wears nothing.
+fn bare<T>(rules: &Rules, sheet: &Sheet, look: impl FnOnce(Creature) -> T) -> T {
+    let equipment = &Equipment::default();
+    look(Creature { rules, sheet, equipment, effects: &[], size: 3, is_helpless: false, is_blind: false })
+}
+
+/// Values that the C++ engine's `kotor_rules`, `kotor_chargen` and `kotor_chargen_gui` check. The last one leaves out the
+/// 40 Force points of every Jedi, which come with the feat Force Sensitive (0x004fd490).
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn k1_new_characters_start_like_those_of_the_original() {
+    let rules = k1();
+    let soldier = first_level(&rules, ClassId::SOLDIER);
+    assert_eq!((soldier.sheet().skill_points, soldier.feat_gain().normal), (4, 1));
+    assert!(!soldier.can_choose_feat(FeatId::ADVANCED_JEDI_DEFENSE));
+    let feats = [FeatId(4), FeatId(44), FeatId::JEDI_DEFENSE].map(|feat| soldier.sheet().feats.contains(&feat));
+    assert_eq!(feats, [true, true, false]);
+    let numbers = bare(&rules, soldier.sheet(), |it| {
+        (it.max_hit_points(), it.defence().total(), it.attack_bonus(Strike::Unarmed, None).total())
+    });
+    assert_eq!(numbers, (12, 12, 4));
+    for class in (0..6).map(ClassId) {
+        let mut level = first_level(&rules, class);
+        level.recommend_skills();
+        level.recommend_feats();
+        level.recommend_powers();
+        assert!(level.sheet().skill_points <= 1, "{class:?} has {} points left", level.sheet().skill_points);
+        assert_eq!(level.feats().len(), usize::from(level.feat_gain().normal), "the feats of {class:?}");
+        assert_eq!(level.powers().len(), usize::from(level.power_gain()), "the powers of {class:?}");
+        let sheet = level.finish();
+        let rule = rules.class(class).expect("a class of the game");
+        let score = |ability| modifier(sheet.abilities[ability].into());
+        let (hit_points, force_points) = bare(&rules, &sheet, |it| (it.max_hit_points(), it.max_force_points()));
+        assert_eq!(hit_points, i32::from(rule.hit_die) + score(Ability::Constitution), "{class:?}");
+        let force = i32::from(rule.force_die) + score(Ability::Wisdom) + score(Ability::Charisma) + 40;
+        assert_eq!(force_points, if rule.uses_force { force } else { 0 }, "{class:?}");
+    }
+    let guardian = first_level(&rules, ClassId::JEDI_GUARDIAN);
+    assert!([FeatId(43), FeatId::JEDI_DEFENSE].iter().all(|feat| guardian.sheet().feats.contains(feat)));
+}
+
+/// The rows of the screens for skills: a scout with 8 in intelligence, whose awareness is a class skill and whose
+/// persuasion isn't.
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn k1_skills_cost_what_the_screens_of_the_original_say() {
+    let rules = k1();
+    let mut level =
+        LevelUp::new(&rules, &Sheet::new(ClassId::SCOUT, AbilityPurchase::default().scores())).expect("a level");
+    assert_eq!(level.sheet().skill_points, 8, "four times 6 / 2 - 1");
+    assert_eq!([level.skill_cost(Skill::Awareness), level.skill_cost(Skill::Persuade)], [1, 2]);
+    while level.raise_skill(Skill::Awareness) {}
+    while level.raise_skill(Skill::Persuade) {}
+    let ranks = [Skill::Awareness, Skill::Persuade].map(|skill| level.sheet().skills.get(skill));
+    assert_eq!((ranks, level.sheet().skill_points), ([4, 2], 0));
+    let sword = rules.base_item(BaseItemId(2)).expect("a long sword");
+    assert_eq!(sword.slots, Slot::RightWeapon.mask() | Slot::LeftWeapon.mask());
 }
 
 /// No whole number of Force points may depend on how a compiler rounds: only the factors 0.9 and 0.7 lose a point.
