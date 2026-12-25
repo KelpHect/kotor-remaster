@@ -18,7 +18,7 @@ use ke_script::Text;
 pub(crate) use handlers::register;
 pub(crate) use notice::{look_out, show};
 pub use work::{Order, can_disable, can_recover, lay};
-pub(crate) use work::{command, use_skill, work};
+pub(crate) use work::{command, has_room, use_skill, work};
 
 use crate::animation::{self, Animation};
 use crate::area;

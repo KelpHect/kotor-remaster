@@ -249,12 +249,17 @@ pub(super) struct New {
     pub faction: i32,
 }
 
-/// Lays a mine where a creature stands. `total` is what its roll and its rank make together: the better it does this, the
-/// harder the mine is to find and to take away. An area takes no more than fifteen of the party (K1 0x00519e30, 0x005089d0).
-pub fn lay(ctx: &mut Ctx<'_>, kind: u8, by: ObjectId, place: Vec3, total: i32) -> Option<ObjectId> {
+/// Whether another mine fits into the area. It takes no more than fifteen of the party (K1 0x005089d0).
+pub(crate) fn has_room(world: &World) -> bool {
     const MOST: usize = 15;
-    let mines = ctx.world.area.regions.iter().filter_map(|region| super::of(ctx.world, region.object));
-    if mines.filter(|trap| trap.is_of_party).count() >= MOST {
+    let mines = world.area.regions.iter().filter_map(|region| super::of(world, region.object));
+    mines.filter(|trap| trap.is_of_party).count() < MOST
+}
+
+/// Lays a mine where a creature stands. `total` is what its roll and its rank make together: the better it does this, the
+/// harder the mine is to find and to take away (K1 0x00519e30).
+pub fn lay(ctx: &mut Ctx<'_>, kind: u8, by: ObjectId, place: Vec3, total: i32) -> Option<ObjectId> {
+    if !has_room(ctx.world) {
         return None;
     }
     let faction = ctx.world.objects.get(by)?.faction;

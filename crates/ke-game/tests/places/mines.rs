@@ -1,16 +1,19 @@
 //! Mines: who sets them off, who notices them, and how they are laid and taken away.
 
 use crate::common;
+use crate::common::goods::property;
 use crate::common::{Code, Play, begin, install, load, nothing, ran, resref};
+use ke_formats::gff::Value;
 use ke_formats::{Game, ResRef, TwoDa};
 use ke_frame::{Command, ObjectId, PlayerAction, SoundEvent, StepInput};
+use ke_game::ai::Senses;
 use ke_game::animation::{self, Animation};
 use ke_game::area::Destination;
 use ke_game::faction::Factions;
 use ke_game::object::{Hook, Kind, Object};
 use ke_game::trap::{self, Trap};
 use ke_game::trigger::{Around, Region, Trigger, jump, walk};
-use ke_game::{Content, Happening, Output, World, item, module, snapshot, step};
+use ke_game::{Content, Happening, Output, Streams, World, combat, item, module, snapshot, step};
 use ke_math::Vec3;
 use ke_rules::{FeatId, SkillRanks, testing};
 use ke_script::Action;
@@ -401,6 +404,79 @@ fn a_laid_mine_is_as_good_as_its_maker_and_never_hurts_his_friends() {
     let guard = play.creature("guard", 5.0);
     play.object(guard).faction = HOSTILE;
     assert_eq!(go(&mut play, guard, 10.0), [ran("goes_off", mine)]);
+}
+
+/// The player with this rank in demolitions lays the mine that he carries, in a fight or not. Gives back the mine, if it lies
+/// then, whether he still carries one, and what the player reads.
+fn laid(demolitions: i8, fights: bool, seed: u32) -> (Option<Trap>, bool, Vec<String>) {
+    let (mut play, player) = play(Game::K1, demolitions, 0);
+    play.texts(&[
+        (324, "Demolitions"),
+        (1392, "Success"),
+        (1393, "Failure"),
+        (1408, "<CUSTOM2> <CUSTOM3>"),
+        (1530, ""),
+    ]);
+    play.world.random = Streams::new(seed);
+    play.uti("kit", common::goods::MEDPAC, &[("PropertiesList", Value::List(vec![property(46, 0, 0, 0)]))]);
+    let kit = play.give(player, "kit", 1);
+    if fights {
+        let foe = play.fighter("foe", 2.0);
+        play.object(foe).faction = HOSTILE;
+        for id in [player, foe] {
+            play.object(id).hit_points = 500;
+            play.object(id).creature_mut().expect("a creature").routine.senses = Senses::new(20.0, 20.0);
+        }
+        // They have to notice each other first.
+        (0..300).for_each(|_| drop(play.step()));
+        play.act(|ctx| combat::order_attack(ctx, player, combat::Assault::on(foe)));
+        (0..3).for_each(|_| drop(play.step()));
+    }
+    play.obey(Command::Act { action: PlayerAction::Item(kit), target: player });
+    let find =
+        |play: &Play| play.world.area.regions.iter().find_map(|region| trap::of(&play.world, region.object).cloned());
+    let told = |play: &Play| {
+        let is_test = |line: &String| line.starts_with("Success") || line.starts_with("Failure");
+        lines(play).into_iter().filter(is_test).collect::<Vec<_>>()
+    };
+    let steps = (1..600).find(|_| {
+        play.step();
+        !told(&play).is_empty()
+    });
+    let steps = steps.unwrap_or(600);
+    assert!(
+        steps >= 120 && (fights || steps < 125 || demolitions == 0),
+        "he kneels for two seconds, not {steps} steps"
+    );
+    let lines = told(&play);
+    (find(&play), is_there(&play, kit), lines)
+}
+
+#[test]
+fn whoever_knows_mines_lays_the_one_that_he_carries() {
+    // It takes 15. He gets a 20 when nobody troubles him, and is better by two from rank five on.
+    let (mine, has_kit, lines) = laid(5, false, 1);
+    let mine = mine.expect("it lies");
+    assert_eq!((mine.detect_dc, mine.disarm_dc, mine.is_of_party, has_kit), (47, 39, true, false));
+    assert_eq!(lines, ["Success 27"]);
+    assert_eq!(laid(4, false, 1).0.expect("it lies").detect_dc, 44);
+    let (mine, has_kit, lines) = laid(0, false, 1);
+    assert_eq!((mine, has_kit, lines), (None, true, vec![]), "he knows nothing of mines");
+}
+
+#[test]
+fn in_a_fight_a_mine_can_go_wrong() {
+    let results: Vec<_> = (1..40).map(|seed| laid(1, true, seed)).collect();
+    for (mine, has_kit, lines) in &results {
+        let total: i32 = lines[0].rsplit(' ').next().expect("a number").parse().expect("a number");
+        assert!((2..=21).contains(&total));
+        // A very bad roll does it as well.
+        let fails = (5..15).contains(&total);
+        assert_eq!((mine.is_some(), *has_kit), (!fails, fails), "{lines:?}");
+        assert_eq!(lines[0].starts_with("Success"), total >= 15);
+    }
+    let failed = results.iter().filter(|(mine, ..)| mine.is_none()).count();
+    assert!((5..35).contains(&failed), "{failed} of 39 failed");
 }
 
 #[test]

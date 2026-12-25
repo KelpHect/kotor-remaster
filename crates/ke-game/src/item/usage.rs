@@ -7,12 +7,13 @@ use ke_reflect::Reflect;
 use ke_rules::{PowerId, Race, Skill, Slot};
 
 use super::inventory::{item, item_mut};
+use super::mine::{self, Laying, TRAP};
 use super::task::Order;
 use super::{Item, Property, base, view, wear};
 use crate::animation::{self, Animation};
 use crate::area;
 use crate::clock::Time;
-use crate::combat;
+use crate::combat::{self, Forbidden};
 use crate::content::Content;
 use crate::effect;
 use crate::messages::tell;
@@ -64,8 +65,6 @@ mod kind {
 
 /// `itempropdef.2da`: it helps to open locks.
 const SPIKE: u16 = 37;
-/// `itempropdef.2da`: a mine that can be laid.
-const TRAP: u16 = 46;
 
 /// The text that says that nothing is left of an item.
 const EMPTY: u32 = 1434;
@@ -221,7 +220,7 @@ struct Manner {
     by_target: bool,
 }
 
-/// Lets somebody use a property of an item: a power in one of the next rounds, a spike at a lock. `number` counts the
+/// Lets somebody use a property of an item: a power in one of the next rounds, a spike at a lock, a mine. `number` counts the
 /// properties that are used (K1 0x004fc210, 0x004f8c70). Whether he will.
 pub fn order_use(ctx: &mut Ctx<'_>, who: ObjectId, id: ObjectId, number: u32, target: ObjectId, place: Vec3) -> bool {
     let (world, content) = (&mut *ctx.world, ctx.content);
@@ -244,14 +243,23 @@ pub fn order_use(ctx: &mut Ctx<'_>, who: ObjectId, id: ObjectId, number: u32, ta
                 task::clear(world, who);
             }
             combat::enlist(ctx, who, Task::Item(Order::Use(Usage::new(id, number, target, place))));
+            forfeit(ctx, who, id);
             true
         }
         SPIKE => {
             handling::order(ctx, who, Deed::Unlock { tool: Some((id, number)) }, target);
             true
         }
+        TRAP => mine::order(ctx, who, Laying::new(id, place)),
         _ => false,
     }
+}
+
+/// Duels of K2 can forbid items, or all but shields (K2 0x0057b4c0, 0x0058b360).
+fn forfeit(ctx: &mut Ctx<'_>, who: ObjectId, id: ObjectId) {
+    let is_shield = kind_of(ctx, id) == Some(kind::SHIELD);
+    let deeds = [Some(Forbidden::Item), (!is_shield).then_some(Forbidden::OtherItem)];
+    combat::check(ctx.world, who, deeds.into_iter().flatten());
 }
 
 /// The leader uses an item because the player wants it. In K1 one that isn't for himself goes to the place where the other
@@ -278,6 +286,7 @@ pub(super) fn use_now(ctx: &mut Ctx<'_>, id: ObjectId) {
     let place = world.objects.get(who).map(Object::position).unwrap_or_default();
     let Some(cast) = cast(ctx, who, &Usage::new(id, number as u32, who, place)) else { return };
     power::release(ctx, who, &cast);
+    forfeit(ctx, who, id);
     spend(ctx.world, ctx.content, id, number);
     let now = ctx.world.clock.now();
     if let Some(creature) = ctx.world.objects.get_mut(who).and_then(Object::creature_mut)

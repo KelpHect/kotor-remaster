@@ -12,7 +12,7 @@ use super::numbers::{Numbers, change_script};
 use crate::animation::{self, Animation};
 use crate::content::Content;
 use crate::dialogue::{self, Start, Volume};
-use crate::item::{Order, Usage};
+use crate::item::{Laying, Order, Usage};
 use crate::movement::{self, Gait, Line, Target, Walk};
 use crate::object::handling::{self, Deed};
 use crate::power::{self, Cast, Casting, Means, Stage};
@@ -57,6 +57,7 @@ mod number {
     pub(super) const DISABLE_MINE: u32 = 25;
     pub(super) const RECOVER_MINE: u32 = 26;
     pub(super) const FLAG_MINE: u32 = 27;
+    pub(super) const LAY_MINE: u32 = 29;
     pub(super) const WAIT: u32 = 30;
     pub(super) const RESUME_TALK: u32 = 32;
     pub(super) const GIVE: u32 = 34;
@@ -246,6 +247,10 @@ impl Entry {
                 }
                 Order::Take { item, from } => (number::TAKE, vec![Object(item), Object(from), Int(1)]),
                 Order::SwitchWeapons => (number::SWITCH_WEAPONS, vec![]),
+                Order::Lay(Laying { item, place, .. }) => {
+                    let place = place.to_array().map(Float);
+                    (number::LAY_MINE, [Object(item), Object(ObjectId::INVALID)].into_iter().chain(place).collect())
+                }
                 Order::Use(Usage { item, property, target, place, .. }) => {
                     let place = place.to_array().map(Float);
                     let what = [Object(item), Int(property as i32), Int(0), Object(target)];
@@ -328,6 +333,7 @@ impl Entry {
                 Task::Item(Order::Give { item: object(0)?, to: object(1)?, count })
             }
             number::TAKE => Task::Item(Order::Take { item: object(0)?, from: object(1)? }),
+            number::LAY_MINE => Task::Item(Order::Lay(Laying::new(object(0)?, place(2)?))),
             number::USE_ITEM => {
                 Task::Item(Order::Use(Usage::new(object(0)?, u32::try_from(int(1)?).ok()?, object(3)?, place(4)?)))
             }
@@ -508,6 +514,7 @@ mod tests {
             Task::Item(Order::Take { item: thing, from: somebody }),
             Task::Item(Order::SwitchWeapons),
             Task::Item(Order::Use(Usage::new(thing, 1, somebody, place))),
+            Task::Item(Order::Lay(Laying::new(thing, place))),
             Task::Dialogue(dialogue::Order::Start(talk)),
             Task::Dialogue(dialogue::Order::Resume),
             Task::Dialogue(dialogue::Order::Bark(1234)),

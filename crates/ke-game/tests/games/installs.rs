@@ -169,9 +169,8 @@ fn the_ebon_hawk_of_the_second_game_comes_to_life() {
     assert_eq!(first, expected);
 }
 
-/// Prints the actions without a handler and how many shipped scripts call each. There may never be more than `before` that
-/// one of them calls.
-fn list_missing(install: &Install, before: usize) {
+/// Prints the actions without a handler and how many shipped scripts call each. There may be none that one of them calls.
+fn list_missing(install: &Install) {
     let mut scripts = BTreeMap::new();
     for resource in install.every_resource().expect("readable archives") {
         if resource.id().kind == ResType::NCS {
@@ -206,17 +205,17 @@ fn list_missing(install: &Install, before: usize) {
     for (count, number, action) in missing.iter().filter(|(count, ..)| *count > 0) {
         println!("{count:6} scripts  {number:4} {action}");
     }
-    assert!(used <= before, "{used} actions that scripts use have no handler, there were {before}");
+    assert_eq!(used, 0, "every action that a shipped script calls has to do something");
 }
 
 #[test]
 #[ignore = "needs KOTOR_INSTALL"]
 fn actions_of_the_first_game_without_a_handler() {
-    list_missing(&install("KOTOR_INSTALL"), 300);
+    list_missing(&install("KOTOR_INSTALL"));
 }
 
 #[test]
 #[ignore = "needs KOTOR2_INSTALL"]
 fn actions_of_the_second_game_without_a_handler() {
-    list_missing(&install("KOTOR2_INSTALL"), 345);
+    list_missing(&install("KOTOR2_INSTALL"));
 }

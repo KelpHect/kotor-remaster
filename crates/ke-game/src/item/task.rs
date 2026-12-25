@@ -6,6 +6,7 @@ use ke_reflect::Reflect;
 use ke_rules::Slot;
 
 use super::inventory::{self, item, split};
+use super::mine::{self, Laying};
 use super::usage::{self, Usage};
 use super::{Coin, base, choice, kind, purse_mut, wear};
 use crate::animation::{self, Animation};
@@ -74,6 +75,8 @@ pub enum Order {
     SwitchWeapons,
     /// Use a power of it.
     Use(Usage),
+    /// Lay the mine that it is.
+    Lay(Laying),
 }
 
 impl Order {
@@ -82,6 +85,8 @@ impl Order {
         match self {
             Self::PickUp { .. } => Some(1),
             Self::PutDown { .. } => Some(2),
+            Self::Lay(_) => Some(12),
+            Self::Use(_) => Some(19),
             Self::SwitchWeapons => Some(44),
             _ => None,
         }
@@ -187,6 +192,7 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, who: ObjectId, order: &mut Order, begun: T
                 combat::order_attack(ctx, who, Assault::on(opponent));
             }
         }
+        Order::Lay(laying) => mine::work(ctx, who, laying),
         Order::Use(_) => {}
     }
     Progress::Over
