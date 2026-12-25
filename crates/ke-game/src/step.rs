@@ -1,0 +1,38 @@
+use ke_frame::{Command, StepInput};
+use ke_script::Machine;
+
+use crate::content::Content;
+use crate::globals::Global;
+use crate::output::Output;
+use crate::script::Ctx;
+use crate::turn;
+use crate::world::World;
+
+/// Brings the world forward by one sixtieth of a second.
+///
+/// Within a step the original's order holds (K1 0x004babb0): what the player asked for, then the turns of all objects
+/// with the events between them, then the module and the area. The result depends on nothing but the arguments.
+pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mut Output) {
+    output.clear();
+    world.clock.advance();
+    let mut machine = Machine::new(content.game());
+    let mut ctx = Ctx::new(world, content, output, &mut machine);
+    for command in &input.commands {
+        obey(&mut ctx, command);
+    }
+    turn::run(&mut ctx);
+    turn::run_module(&mut ctx);
+}
+
+fn obey(ctx: &mut Ctx<'_>, command: &Command) {
+    match command {
+        Command::SetGlobalNumber { name, value } => {
+            // Like a script, it keeps only the lowest byte.
+            ctx.world.globals.set(name, Global::Number(*value as i8));
+        }
+        Command::SetGlobalBoolean { name, value } => ctx.world.globals.set(name, Global::Boolean(*value)),
+        Command::RunScript { script, object } => {
+            ctx.run(*script, *object);
+        }
+    }
+}

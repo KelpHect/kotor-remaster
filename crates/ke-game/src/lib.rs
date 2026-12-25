@@ -1,6 +1,43 @@
 //! The simulation of both games, in fixed steps of 1/60 s.
 //!
-//! Its state lives in one world and in nothing else. The same start, inputs and random seeds give the same state at
-//! every step.
+//! Its state lives in one [`World`] and in nothing else. The same start, inputs and random seeds give the same state at
+//! every step. The README of this crate says how the parts fit together and where a new one goes.
 
 #![forbid(unsafe_code)]
+
+pub mod ai;
+pub mod area;
+mod clock;
+mod content;
+pub mod event;
+mod globals;
+pub mod object;
+mod output;
+mod party;
+mod random;
+pub mod script;
+mod step;
+pub mod task;
+mod turn;
+mod world;
+
+pub use clock::{Clock, Time};
+pub use content::{Content, Resource};
+pub use globals::{Global, Globals};
+pub use output::{Happening, Output};
+pub use party::Party;
+pub use random::{Random, Streams};
+pub use step::step;
+pub use turn::{Level, Turns};
+pub use world::World;
+
+/// Fills the table of script actions. Each family has one line here.
+fn register(table: &mut script::Table) {
+    script::basic::register(table);
+    object::handlers::register(table);
+    event::register(table);
+    globals::register(table);
+    area::register(table);
+    party::register(table);
+    task::register(table);
+}

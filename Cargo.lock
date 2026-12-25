@@ -36,12 +36,21 @@ dependencies = [
 name = "ke-frame"
 version = "0.1.0"
 dependencies = [
+ "ke-formats",
+ "ke-math",
  "ke-reflect",
 ]
 
 [[package]]
 name = "ke-game"
 version = "0.1.0"
+dependencies = [
+ "ke-formats",
+ "ke-frame",
+ "ke-log",
+ "ke-math",
+ "ke-script",
+]
 
 [[package]]
 name = "ke-gpu"

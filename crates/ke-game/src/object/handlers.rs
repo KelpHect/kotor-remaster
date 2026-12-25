@@ -1,0 +1,166 @@
+//! Script actions that look at objects: tags, places, distances, lists and variables.
+
+use ke_frame::ObjectId;
+use ke_math::Vec3;
+use ke_script::{Action, Text};
+
+use super::{Object, ObjectType, Origin};
+use crate::script::{Ctx, Table};
+
+pub(crate) fn register(table: &mut Table) {
+    table.add(Action::GetIsObjectValid, get_is_object_valid);
+    table.add(Action::GetObjectType, get_object_type);
+    table.add(Action::GetTag, get_tag);
+    table.add(Action::ObjectToString, object_to_string);
+    table.add(Action::GetObjectByTag, get_object_by_tag);
+    table.add(Action::GetWaypointByTag, get_waypoint_by_tag);
+    table.add(Action::GetFirstObjectInArea, get_first_object_in_area);
+    table.add(Action::GetNextObjectInArea, get_next_object_in_area);
+    table.add(Action::GetNearestObject, get_nearest_object);
+    table.add(Action::GetNearestObjectByTag, get_nearest_object_by_tag);
+    table.add(Action::GetPosition, get_position);
+    table.add(Action::GetFacing, get_facing);
+    table.add(Action::GetDistanceBetween, get_distance_between);
+    table.add(Action::GetDistanceBetween2D, get_distance_between_2d);
+    table.add(Action::GetDistanceToObject, get_distance_to_object);
+    table.add(Action::GetDistanceToObject2D, get_distance_to_object_2d);
+    table.add(Action::GetLocalBoolean, get_local_boolean);
+    table.add(Action::SetLocalBoolean, set_local_boolean);
+    table.add(Action::GetLocalNumber, get_local_number);
+    table.add(Action::SetLocalNumber, set_local_number);
+}
+
+/// An object that has a place, which the module and the area don't.
+fn placed<'a>(ctx: &'a Ctx<'_>, id: ObjectId) -> Option<&'a Object> {
+    let object = ctx.world.objects.get(id)?;
+    (!matches!(object.object_type(), ObjectType::Module | ObjectType::Area)).then_some(object)
+}
+
+fn get_is_object_valid(ctx: &mut Ctx<'_>, object: ObjectId) -> bool {
+    ctx.world.objects.contains(object)
+}
+
+/// The `OBJECT_TYPE_*` bit. The module, the area and an object that is gone have none (K1 0x0053c610).
+fn get_object_type(ctx: &mut Ctx<'_>, object: ObjectId) -> i32 {
+    ctx.world.objects.get(object).map_or(0, |object| object.object_type().bit())
+}
+
+fn get_tag(ctx: &mut Ctx<'_>, object: ObjectId) -> Text {
+    ctx.world.objects.get(object).map(|object| object.tag().into()).unwrap_or_default()
+}
+
+/// The number in hexadecimal (K1 0x00540170).
+fn object_to_string(_: &mut Ctx<'_>, object: ObjectId) -> Text {
+    format!("{:x}", object.raw()).as_str().into()
+}
+
+/// K1 0x0053c280. Counts from 0, among all objects of the module.
+fn get_object_by_tag(ctx: &mut Ctx<'_>, tag: Text, nth: i32) -> ObjectId {
+    let found = usize::try_from(nth).ok().and_then(|nth| ctx.world.objects.by_tag(&tag.to_string()).get(nth).copied());
+    found.unwrap_or_default()
+}
+
+fn get_waypoint_by_tag(ctx: &mut Ctx<'_>, tag: Text) -> ObjectId {
+    let objects = &ctx.world.objects;
+    let is_waypoint = |id: &&ObjectId| objects.get(**id).map(Object::object_type) == Some(ObjectType::Waypoint);
+    objects.by_tag(&tag.to_string()).iter().find(is_waypoint).copied().unwrap_or_default()
+}
+
+/// Which area the lists go through (K1 0x0053c390): the one given, or that of the object that runs the script. There is
+/// one area, so it is that or none.
+fn is_area_known(ctx: &Ctx<'_>, area: ObjectId) -> bool {
+    let caller = ctx.world.objects.get(ctx.caller()).map(Object::object_type);
+    area == ctx.world.area.object && ctx.world.objects.contains(area)
+        || !matches!(caller, None | Some(ObjectType::Module))
+}
+
+fn get_first_object_in_area(ctx: &mut Ctx<'_>, area: ObjectId, filter: i32) -> ObjectId {
+    ctx.world.area.cursor = 0;
+    find_from_cursor(ctx, area, filter)
+}
+
+fn get_next_object_in_area(ctx: &mut Ctx<'_>, area: ObjectId, filter: i32) -> ObjectId {
+    ctx.world.area.cursor = ctx.world.area.cursor.saturating_add(1);
+    find_from_cursor(ctx, area, filter)
+}
+
+/// Goes through the area's list from the cursor on. There is one cursor for all scripts, and an object that moves during
+/// a loop can be passed over or come twice.
+fn find_from_cursor(ctx: &mut Ctx<'_>, area: ObjectId, filter: i32) -> ObjectId {
+    if !is_area_known(ctx, area) {
+        return ObjectId::INVALID;
+    }
+    let placed = ctx.world.objects.placed();
+    let rest = placed.iter().zip(0..).skip(ctx.world.area.cursor as usize);
+    let mut matching = rest
+        .filter(|(id, _)| ctx.world.objects.get(**id).is_some_and(|object| object.object_type().bit() & filter != 0));
+    let found = matching.next().map(|(id, at)| (*id, at));
+    ctx.world.area.cursor = found.map_or(placed.len() as u32, |(_, at)| at);
+    found.map_or(ObjectId::INVALID, |(id, _)| id)
+}
+
+/// K1 0x0054b550. Counts from 1.
+fn get_nearest_object(ctx: &mut Ctx<'_>, filter: i32, target: ObjectId, nth: i32) -> ObjectId {
+    let matches = |object: &Object| object.object_type().bit() & filter != 0;
+    ctx.world.objects.nearest(Origin::Object(target), nth, matches).unwrap_or_default()
+}
+
+fn get_nearest_object_by_tag(ctx: &mut Ctx<'_>, tag: Text, target: ObjectId, nth: i32) -> ObjectId {
+    let tag = tag.to_string();
+    let matches = |object: &Object| object.tag().eq_ignore_ascii_case(&tag);
+    ctx.world.objects.nearest(Origin::Object(target), nth, matches).unwrap_or_default()
+}
+
+fn get_position(ctx: &mut Ctx<'_>, object: ObjectId) -> Vec3 {
+    placed(ctx, object).map(Object::position).unwrap_or(Vec3::ZERO)
+}
+
+/// The direction in degrees from 0 to 360 against the clock from +X, or -1 for no object (K1 0x00537fe0).
+fn get_facing(ctx: &mut Ctx<'_>, object: ObjectId) -> f32 {
+    let Some(object) = placed(ctx, object) else { return -1.0 };
+    let direction = object.orientation.truncate().normalize_or_zero();
+    let degrees = (f64::from(direction.y).atan2(f64::from(direction.x)) * f64::from(57.29578_f32)) as f32;
+    if direction.y < 0.0 { degrees + 360.0 } else { degrees }
+}
+
+/// In metres, 0 when one of them doesn't exist (K1 0x00537370).
+fn get_distance_between(ctx: &mut Ctx<'_>, a: ObjectId, b: ObjectId) -> f32 {
+    distance(ctx, a, b).map_or(0.0, |between| between.length())
+}
+
+fn get_distance_between_2d(ctx: &mut Ctx<'_>, a: ObjectId, b: ObjectId) -> f32 {
+    distance(ctx, a, b).map_or(0.0, |between| between.truncate().length())
+}
+
+/// In metres, -1 when it doesn't exist (K1 0x00537820).
+fn get_distance_to_object(ctx: &mut Ctx<'_>, object: ObjectId) -> f32 {
+    distance(ctx, ctx.caller(), object).map_or(-1.0, |between| between.length())
+}
+
+fn get_distance_to_object_2d(ctx: &mut Ctx<'_>, object: ObjectId) -> f32 {
+    distance(ctx, ctx.caller(), object).map_or(-1.0, |between| between.truncate().length())
+}
+
+fn distance(ctx: &Ctx<'_>, from: ObjectId, to: ObjectId) -> Option<Vec3> {
+    Some(placed(ctx, to)?.position() - placed(ctx, from)?.position())
+}
+
+fn get_local_boolean(ctx: &mut Ctx<'_>, object: ObjectId, index: i32) -> i32 {
+    ctx.world.objects.get(object).map_or(0, |object| object.locals.switch(index))
+}
+
+fn set_local_boolean(ctx: &mut Ctx<'_>, object: ObjectId, index: i32, value: bool) {
+    if let Some(object) = ctx.world.objects.get_mut(object) {
+        object.locals.set_switch(index, value);
+    }
+}
+
+fn get_local_number(ctx: &mut Ctx<'_>, object: ObjectId, index: i32) -> i32 {
+    ctx.world.objects.get(object).map_or(0, |object| object.locals.number(index))
+}
+
+fn set_local_number(ctx: &mut Ctx<'_>, object: ObjectId, index: i32, value: i32) {
+    if let Some(object) = ctx.world.objects.get_mut(object) {
+        object.locals.set_number(index, value);
+    }
+}

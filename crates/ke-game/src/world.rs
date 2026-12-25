@@ -1,0 +1,82 @@
+use ke_frame::ObjectId;
+
+use crate::area::{Area, Module};
+use crate::clock::Clock;
+use crate::event::Events;
+use crate::globals::Globals;
+use crate::object::{Object, ObjectType, Objects};
+use crate::party::Party;
+use crate::random::Streams;
+use crate::turn::{Level, Turns};
+
+/// The whole state of the game, in parts.
+///
+/// Nothing else keeps state, and nothing in here points to anything outside: it can be copied, compared, stored and
+/// read back. A function takes the parts it needs, such as `&mut Objects` and `&Party`, so that its signature says what
+/// it can change.
+#[derive(Clone, Debug, PartialEq)]
+pub struct World {
+    /// The game's time.
+    pub clock: Clock,
+    /// The random numbers of each part of the game.
+    pub random: Streams,
+    /// Everything scripts can name.
+    pub objects: Objects,
+    /// Who has its turn when.
+    pub turns: Turns,
+    /// What happens later.
+    pub events: Events,
+    /// The module.
+    pub module: Module,
+    /// The area.
+    pub area: Area,
+    /// The player's character and its companions.
+    pub party: Party,
+    /// The variables of the campaign.
+    pub globals: Globals,
+    /// The number that `GetRunScriptVar` gives: the last one that a script passed to `ExecuteScript`, whichever it was
+    /// (K1 0x00535b70).
+    pub run_script_variable: i32,
+}
+
+impl World {
+    /// A world with nothing in it. The same seed gives the same campaign.
+    pub fn new(seed: u32) -> Self {
+        Self {
+            clock: Clock::default(),
+            random: Streams::new(seed),
+            objects: Objects::default(),
+            turns: Turns::default(),
+            events: Events::default(),
+            module: Module::default(),
+            area: Area::default(),
+            party: Party::default(),
+            globals: Globals::default(),
+            run_script_variable: -1,
+        }
+    }
+
+    /// Takes in a new object. It has turns from now on, unless it is of a type that never does anything. It isn't in the
+    /// area before [`enter`](crate::area::enter).
+    pub fn add(&mut self, object: Object) -> ObjectId {
+        let has_turns = !matches!(
+            object.object_type(),
+            ObjectType::Module | ObjectType::Area | ObjectType::Waypoint | ObjectType::Sound
+        );
+        let id = self.objects.add(object);
+        if has_turns {
+            self.turns.set(id, Level::Idle);
+        }
+        id
+    }
+
+    /// Whether an object has no life left (K1 0x004cb810). The player's character is only dead at -10 hit points.
+    pub fn is_dead(&self, id: ObjectId) -> bool {
+        let Some(object) = self.objects.get(id) else { return false };
+        match object.object_type() {
+            ObjectType::Module | ObjectType::Area => false,
+            _ if self.party.player == id => object.hit_points < -9,
+            _ => object.hit_points < 1,
+        }
+    }
+}

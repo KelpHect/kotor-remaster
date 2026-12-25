@@ -1,0 +1,152 @@
+use ke_frame::ObjectId;
+
+use crate::content::Content;
+use crate::event::{Sense, Signal};
+use crate::object::Object;
+use crate::world::World;
+
+/// The creatures that one notices, in the order in which it noticed them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Senses {
+    noticed: Vec<Noticed>,
+    /// How far it sees, in metres.
+    pub sight: f32,
+    /// How far it hears.
+    pub hearing: f32,
+}
+
+/// A creature that another notices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Noticed {
+    /// Which.
+    pub creature: ObjectId,
+    /// Whether it sees it.
+    pub seen: bool,
+    /// Whether it hears it.
+    pub heard: bool,
+}
+
+impl Senses {
+    /// How it notices this creature, if it does.
+    pub fn of(&self, creature: ObjectId) -> Option<Noticed> {
+        self.noticed.iter().find(|noticed| noticed.creature == creature).copied()
+    }
+}
+
+/// Whom a creature looks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Look {
+    /// The members of the party.
+    Party,
+    /// All creatures but those of the party.
+    Others,
+    /// All creatures.
+    Everybody,
+}
+
+/// Compares what a creature noticed so far with what it notices now, and lets it hear of every difference
+/// (K1 0x0051b050).
+pub(super) fn look(world: &mut World, _content: &Content, id: ObjectId, whom: Look) {
+    let is_player = world.party.player == id;
+    if !is_player && world.is_dead(id) {
+        return;
+    }
+    let Some(observer) = world.objects.get(id) else { return };
+    let Some(senses) = observer.creature().map(|creature| &creature.routine.senses) else { return };
+    let range = senses.sight.max(senses.hearing);
+    let from = observer.position();
+    let in_range = |other: &Object| other.position().distance_squared(from) <= range * range;
+
+    if whom == Look::Party {
+        let members = world.party.members().to_vec();
+        for member in members {
+            let near = world.objects.get(member).is_some_and(in_range);
+            if near || noticed(world, id, member).is_some() {
+                compare(world, id, member);
+            }
+        }
+        return;
+    }
+
+    // First whom it knows already, the last one first, then who came near, from west to east.
+    let looks_for = |world: &World, other: ObjectId| whom == Look::Everybody || !world.party.contains(other);
+    let known: Vec<ObjectId> = senses.noticed.iter().rev().map(|noticed| noticed.creature).collect();
+    for other in known {
+        if !world.objects.contains(other) {
+            forget(world, id, other);
+        } else if looks_for(world, other) {
+            compare(world, id, other);
+        }
+    }
+    let near: Vec<ObjectId> = world
+        .objects
+        .placed()
+        .iter()
+        .filter_map(|other| world.objects.get(*other))
+        .filter(|other| other.creature().is_some() && other.id() != id && in_range(other))
+        .map(Object::id)
+        .collect();
+    for other in near {
+        if noticed(world, id, other).is_none() && looks_for(world, other) {
+            compare(world, id, other);
+        }
+    }
+}
+
+fn noticed(world: &World, observer: ObjectId, other: ObjectId) -> Option<Noticed> {
+    world.objects.get(observer)?.creature()?.routine.senses.of(other)
+}
+
+fn forget(world: &mut World, observer: ObjectId, other: ObjectId) {
+    if let Some(creature) = world.objects.get_mut(observer).and_then(Object::creature_mut) {
+        creature.routine.senses.noticed.retain(|noticed| noticed.creature != other);
+    }
+}
+
+/// Notes how a creature notices another now, and signals what changed (K1 0x00502ac0).
+///
+/// Members of the party always see and hear each other. Nobody hides yet and walls don't block the view yet.
+fn compare(world: &mut World, id: ObjectId, other: ObjectId) {
+    if id == other {
+        return;
+    }
+    let (Some(observer), Some(target)) = (world.objects.get(id), world.objects.get(other)) else { return };
+    let Some(senses) = observer.creature().map(|creature| &creature.routine.senses) else { return };
+    let distance = target.position().distance_squared(observer.position());
+    let together = world.party.contains(id) && world.party.contains(other);
+    let seen = together || distance <= senses.sight * senses.sight;
+    let heard = together || distance <= senses.hearing * senses.hearing;
+
+    let before = senses.of(other);
+    let was = before.unwrap_or(Noticed { creature: other, seen: false, heard: false });
+    // What is lost comes before what is new. A stranger is heard before it is seen; one that is known already is seen
+    // first.
+    let mut changes = Vec::new();
+    let mut signal = |changed: bool, sense: Sense| {
+        if changed {
+            changes.push(sense);
+        }
+    };
+    signal(was.heard && !heard, Sense::Inaudible);
+    signal(was.seen && !seen, Sense::Vanished);
+    if before.is_some() {
+        signal(!was.seen && seen, Sense::Seen);
+        signal(!was.heard && heard, Sense::Heard);
+    } else {
+        signal(heard, Sense::Heard);
+        signal(seen, Sense::Seen);
+    }
+
+    let Some(creature) = world.objects.get_mut(id).and_then(Object::creature_mut) else { return };
+    let noticed = &mut creature.routine.senses.noticed;
+    let now = Noticed { creature: other, seen, heard };
+    match noticed.iter().position(|noticed| noticed.creature == other) {
+        Some(at) if !seen && !heard => drop(noticed.remove(at)),
+        Some(at) => noticed[at] = now,
+        None if seen || heard => noticed.push(now),
+        None => {}
+    }
+    for sense in changes {
+        world.events.signal(world.clock.now(), other, id, Signal::Noticed(other, sense));
+    }
+}

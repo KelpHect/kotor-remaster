@@ -1,0 +1,135 @@
+//! When creatures think, and what they notice.
+
+mod senses;
+
+use ke_frame::ObjectId;
+
+pub use senses::{Noticed, Senses};
+
+use crate::clock::Time;
+use crate::object::{Hook, Objects};
+use crate::random::Random;
+use crate::script::Ctx;
+use crate::task;
+use crate::turn::Level;
+use senses::Look;
+
+/// When a creature thinks and looks around.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Routine {
+    /// Whether its spawn script has run.
+    pub spawned: bool,
+    /// What it notices.
+    pub senses: Senses,
+    /// When its heartbeat script ran last, or when it had its first turn.
+    beat: Option<Time>,
+    /// How long after that the next one is due, in milliseconds.
+    interval: u32,
+    /// How many turns it has had since then. Counts only while nobody of the party is in the area.
+    turns: i32,
+    /// When it last looked around.
+    looked: Option<Time>,
+    /// How many turns it has had since then, less a random number. Counts like `turns`.
+    turns_since_look: i32,
+}
+
+impl Routine {
+    /// The routine of a new creature. A spread at the start keeps creatures from thinking all at once
+    /// (K1 0x004f7a10).
+    pub fn new(random: &mut Random) -> Self {
+        let interval = next_interval(random);
+        Self { interval, turns: random.below(100), turns_since_look: random.below(100), ..Self::default() }
+    }
+}
+
+/// Three seconds and a random part of 1.2 more (K1 0x004eb6e0).
+fn next_interval(random: &mut Random) -> u32 {
+    3000 + random.below(1200) as u32
+}
+
+/// Why a creature thinks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Occasion {
+    /// It is its turn.
+    Turn,
+    /// Something happened to it before it ever had a turn.
+    Event,
+}
+
+/// A creature's turn (K1 0x004fe210): it thinks, works on its tasks and changes its level.
+pub(crate) fn take_turn(ctx: &mut Ctx<'_>, id: ObjectId) {
+    if ctx.world.party.contains(id) {
+        ctx.world.turns.set(id, Level::Party);
+    }
+    think(ctx, id, Occasion::Turn);
+    task::work(ctx, id);
+}
+
+/// Brings a new creature to life before the first event reaches it.
+pub(crate) fn spawn(ctx: &mut Ctx<'_>, id: ObjectId) {
+    think(ctx, id, Occasion::Event);
+}
+
+/// Runs the spawn script and, when they are due, the heartbeat script and the looks around (K1 0x004eb6e0).
+fn think(ctx: &mut Ctx<'_>, id: ObjectId, occasion: Occasion) {
+    let now = ctx.world.clock.now();
+    let in_party = ctx.world.party.contains(id);
+    let Some(creature) = ctx.world.objects.get(id).and_then(|object| object.creature()) else { return };
+    let mut spawned = creature.routine.spawned;
+    let from_encounter = creature.encounter.is_valid();
+    if !spawned {
+        ctx.run_hook(id, Hook::Spawn);
+        // Members of the party and creatures of encounters do everything else at once, too.
+        spawned = !from_encounter && !in_party;
+    }
+    let active = ctx.world.turns.level(id) > Some(Level::Idle);
+    let due = |last: Option<Time>, interval: u32| {
+        !spawned || occasion == Occasion::Turn && now.since(last.unwrap_or_default()) >= u64::from(interval)
+    };
+
+    let Some(routine) = routine_of(&mut ctx.world.objects, id) else { return };
+    if due(routine.beat, routine.interval) {
+        routine.turns += 1;
+        if active || !spawned || routine.turns >= (routine.interval >> 6) as i32 {
+            // The first time in an ordinary creature's life only starts the clock.
+            let beats = !spawned || routine.beat.is_some();
+            routine.turns = 0;
+            routine.beat = Some(now);
+            if beats && !ctx.world.is_dead(id) {
+                ctx.run_hook(id, Hook::Heartbeat);
+            }
+            let interval = next_interval(&mut ctx.world.random.turns);
+            let Some(routine) = routine_of(&mut ctx.world.objects, id) else { return };
+            routine.interval = interval;
+        }
+    }
+
+    // The original has an interval for this look too, but never notes its time, so it is always due.
+    if !spawned || !in_party && occasion == Occasion::Turn {
+        senses::look(ctx.world, ctx.content, id, Look::Party);
+    }
+
+    let interval = if ctx.world.party.player == id { 200 } else { 4000 };
+    let Some(routine) = routine_of(&mut ctx.world.objects, id) else { return };
+    if due(routine.looked, interval) {
+        routine.turns_since_look += 1;
+        if active || !spawned || routine.turns_since_look >= 150 {
+            let looks = !spawned || routine.looked.is_some();
+            routine.looked = Some(now);
+            routine.turns_since_look = ctx.world.random.turns.below(50);
+            if looks {
+                senses::look(ctx.world, ctx.content, id, if in_party { Look::Everybody } else { Look::Others });
+            }
+            if !ctx.world.area.occupied && active {
+                ctx.world.turns.set(id, Level::Idle);
+            }
+        }
+    }
+    if let Some(routine) = routine_of(&mut ctx.world.objects, id) {
+        routine.spawned = true;
+    }
+}
+
+fn routine_of(objects: &mut Objects, id: ObjectId) -> Option<&mut Routine> {
+    Some(&mut objects.get_mut(id)?.creature_mut()?.routine)
+}

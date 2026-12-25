@@ -1,0 +1,255 @@
+//! What happens later: every delayed piece of a script and every message to an object waits in one queue.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+
+use ke_formats::ResRef;
+use ke_frame::ObjectId;
+use ke_script::{Action, Continuation, Text};
+
+use crate::ai;
+use crate::area;
+use crate::clock::Time;
+use crate::object::{Hook, ObjectType};
+use crate::script::{Ctx, Table};
+
+/// The queue, ordered by time. Events of the same moment stay in the order in which they were posted
+/// (K1 0x004afdb0).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Events {
+    waiting: VecDeque<Event>,
+}
+
+/// Something that happens to an object at a set time.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Event {
+    /// When.
+    pub due: Time,
+    /// Who caused it.
+    pub caller: ObjectId,
+    /// Whom it happens to. When it is gone by then, nothing happens.
+    pub target: ObjectId,
+    /// What.
+    pub what: What,
+}
+
+/// What can happen to an object.
+#[derive(Clone, Debug, PartialEq)]
+pub enum What {
+    /// A piece of a script goes on: `DelayCommand` and `AssignCommand`.
+    Run(Continuation),
+    /// It hears of something and runs its script for that.
+    Signal(Signal),
+    /// It is taken out of the world.
+    Destroy,
+}
+
+/// Something an object hears of.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Signal {
+    /// It is time for its heartbeat script.
+    Heartbeat,
+    /// It noticed or lost a creature.
+    Noticed(ObjectId, Sense),
+    /// A script sent it a number.
+    UserDefined(i32),
+    /// A creature came in.
+    Enter(ObjectId),
+    /// A creature left.
+    Exit(ObjectId),
+    /// The module is loaded.
+    ModuleLoad,
+    /// The player's character arrived in the module.
+    PlayerEnter(ObjectId),
+}
+
+/// How a creature noticed or lost another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sense {
+    /// It sees it now.
+    Seen,
+    /// It no longer sees it.
+    Vanished,
+    /// It hears it now.
+    Heard,
+    /// It no longer hears it.
+    Inaudible,
+}
+
+/// What an object remembers of the last events it got. `GetEnteringObject`, `GetLastPerceived` and the like read it,
+/// also from scripts that another event started later.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Last {
+    /// Who came in last.
+    pub entering: ObjectId,
+    /// Who left last.
+    pub exiting: ObjectId,
+    /// The number of the last user-defined event.
+    pub user_defined: i32,
+    /// The creature that it last noticed or lost.
+    pub perceived: ObjectId,
+    /// How.
+    pub sense: Option<Sense>,
+}
+
+impl Events {
+    /// Adds an event behind all others that are due at the same time or earlier.
+    pub fn post(&mut self, event: Event) {
+        let at = self.waiting.partition_point(|other| other.due <= event.due);
+        self.waiting.insert(at, event);
+    }
+
+    /// Lets an object hear of something at once, which is before the next object has its turn.
+    pub fn signal(&mut self, now: Time, caller: ObjectId, target: ObjectId, signal: Signal) {
+        self.post(Event { due: now, caller, target, what: What::Signal(signal) });
+    }
+
+    /// Whether something is due.
+    pub fn is_due(&self, now: Time) -> bool {
+        self.waiting.front().is_some_and(|event| event.due <= now)
+    }
+
+    /// Takes the next event that is due.
+    fn take_due(&mut self, now: Time) -> Option<Event> {
+        if self.is_due(now) { self.waiting.pop_front() } else { None }
+    }
+
+    /// The events that wait, in their order.
+    pub fn waiting(&self) -> impl ExactSizeIterator<Item = &Event> {
+        self.waiting.iter()
+    }
+}
+
+/// How many events one round may bring. The original has no limit, and two objects that answer each other's events
+/// without delay freeze it.
+const LIMIT: usize = 100_000;
+
+/// Lets everything happen that is due, also what these events cause without delay (K1 0x004b0b70).
+pub(crate) fn deliver_due(ctx: &mut Ctx<'_>) {
+    let now = ctx.world.clock.now();
+    for _ in 0..LIMIT {
+        let Some(event) = ctx.world.events.take_due(now) else { return };
+        deliver(ctx, event);
+    }
+    ke_log::error!("{LIMIT} events in one round, the others wait");
+}
+
+fn deliver(ctx: &mut Ctx<'_>, event: Event) {
+    let Event { caller, target, what, .. } = event;
+    let Some(object) = ctx.world.objects.get(target) else { return };
+    // A creature that is new to the world comes to itself before anything else happens to it (K1 0x004fece0).
+    if object.creature().is_some_and(|creature| !creature.routine.spawned) {
+        ai::spawn(ctx, target);
+    }
+    match what {
+        What::Run(piece) => ctx.resume(piece, target),
+        What::Signal(signal) => hear(ctx, caller, target, signal),
+        What::Destroy => area::destroy(ctx, target),
+    }
+}
+
+/// The object remembers what the event says, and runs its script for it.
+fn hear(ctx: &mut Ctx<'_>, caller: ObjectId, target: ObjectId, signal: Signal) {
+    let Some(object) = ctx.world.objects.get_mut(target) else { return };
+    let last = &mut object.last;
+    let hook = match signal {
+        Signal::Heartbeat => Hook::Heartbeat,
+        Signal::Noticed(creature, sense) => {
+            (last.perceived, last.sense) = (creature, Some(sense));
+            Hook::Notice
+        }
+        Signal::UserDefined(number) => {
+            last.user_defined = number;
+            // The script of a trigger runs on whoever sent the event, not on the trigger (K1 0x0058f140).
+            if object.object_type() == ObjectType::Trigger {
+                if let Some(script) = object.hooks.get(Hook::UserDefined) {
+                    ctx.run(script, caller);
+                }
+                return;
+            }
+            Hook::UserDefined
+        }
+        Signal::Enter(creature) => {
+            last.entering = creature;
+            Hook::Enter
+        }
+        Signal::Exit(creature) => {
+            last.exiting = creature;
+            Hook::Exit
+        }
+        Signal::ModuleLoad => Hook::ModuleLoad,
+        Signal::PlayerEnter(creature) => {
+            last.entering = creature;
+            Hook::PlayerEnter
+        }
+    };
+    ctx.run_hook(target, hook);
+}
+
+pub(crate) fn register(table: &mut Table) {
+    table.add(Action::DelayCommand, delay_command);
+    table.add(Action::AssignCommand, assign_command);
+    table.add(Action::ExecuteScript, execute_script);
+    table.add(Action::GetRunScriptVar, |ctx: &mut Ctx<'_>| ctx.world.run_script_variable);
+    table.add(Action::EventUserDefined, event_user_defined);
+    table.add(Action::SignalEvent, signal_event);
+    table.add(Action::GetUserDefinedEventNumber, |ctx: &mut Ctx<'_>| last(ctx).user_defined);
+    table.add(Action::GetEnteringObject, |ctx: &mut Ctx<'_>| last(ctx).entering);
+    table.add(Action::GetExitingObject, |ctx: &mut Ctx<'_>| last(ctx).exiting);
+    table.add(Action::GetLastPerceived, |ctx: &mut Ctx<'_>| last(ctx).perceived);
+    table.add(Action::GetLastPerceptionSeen, |ctx: &mut Ctx<'_>| last(ctx).sense == Some(Sense::Seen));
+    table.add(Action::GetLastPerceptionHeard, |ctx: &mut Ctx<'_>| last(ctx).sense == Some(Sense::Heard));
+    table.add(Action::GetLastPerceptionVanished, |ctx: &mut Ctx<'_>| last(ctx).sense == Some(Sense::Vanished));
+    table.add(Action::GetLastPerceptionInaudible, |ctx: &mut Ctx<'_>| last(ctx).sense == Some(Sense::Inaudible));
+}
+
+/// What the object that runs the script remembers. Nothing, when there is none.
+fn last(ctx: &Ctx<'_>) -> Last {
+    ctx.world.objects.get(ctx.caller()).map(|object| object.last.clone()).unwrap_or_default()
+}
+
+/// K1 0x0052fe30. Without an object that runs the script, or when it is gone, the piece is dropped.
+fn delay_command(ctx: &mut Ctx<'_>, seconds: f32, piece: Continuation) {
+    let caller = ctx.caller();
+    if ctx.world.objects.contains(caller) {
+        // The original makes a whole number of 64 bits of it and hands on the lower half, so a negative delay lies
+        // weeks in the future.
+        let millis = (f64::from(seconds) * 1000.0) as i64 as u32;
+        let due = ctx.world.clock.now() + u64::from(millis);
+        ctx.world.events.post(Event { due, caller, target: caller, what: What::Run(piece) });
+    }
+}
+
+/// K1 0x0052e720. The piece runs after this script, but before the next object has its turn.
+fn assign_command(ctx: &mut Ctx<'_>, target: ObjectId, piece: Continuation) {
+    if ctx.world.objects.contains(target) {
+        let (due, caller) = (ctx.world.clock.now(), ctx.caller());
+        ctx.world.events.post(Event { due, caller, target, what: What::Run(piece) });
+    }
+}
+
+/// K1 0x00535b70. The number stays set after the script, also for scripts that have nothing to do with it.
+fn execute_script(ctx: &mut Ctx<'_>, script: Text, object: ObjectId, variable: i32) {
+    ctx.world.run_script_variable = variable;
+    if let Some(script) = ResRef::from_bytes(script.as_bytes()) {
+        ctx.run(script, object);
+    }
+}
+
+/// The number of a user-defined event among the kinds of events (K1 0x004af630).
+const USER_DEFINED: u16 = 11;
+
+fn event_user_defined(_: &mut Ctx<'_>, number: i32) -> ke_script::Event {
+    ke_script::Event { kind: USER_DEFINED, ints: vec![number], ..Default::default() }
+}
+
+/// K1 0x005439d0. The object hears of it before the next one has its turn.
+fn signal_event(ctx: &mut Ctx<'_>, target: ObjectId, event: Arc<ke_script::Event>) {
+    let signal = match (event.kind, event.ints.as_slice()) {
+        (USER_DEFINED, [number, ..]) => Signal::UserDefined(*number),
+        _ => return,
+    };
+    if ctx.world.objects.contains(target) {
+        ctx.world.events.signal(ctx.world.clock.now(), ctx.caller(), target, signal);
+    }
+}

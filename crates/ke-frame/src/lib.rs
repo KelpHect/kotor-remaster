@@ -3,6 +3,18 @@
 //! Input and commands go to the game; snapshots, interface views and sound events come out. No logic lives here, so
 //! that the game, the renderer, the interface and the audio don't depend on each other.
 
-mod object;
+#![forbid(unsafe_code)]
 
+mod command;
+mod input;
+mod object;
+mod snapshot;
+mod sound;
+mod view;
+
+pub use command::Command;
+pub use input::StepInput;
 pub use object::ObjectId;
+pub use snapshot::{AreaSettings, Attachment, Camera, Emitter, Fog, Instance, Light, Motion, Place, Snapshot};
+pub use sound::{SoundEvent, SoundSource};
+pub use view::{InterfaceView, MemberView};

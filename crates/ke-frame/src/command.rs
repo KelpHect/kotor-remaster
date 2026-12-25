@@ -1,0 +1,31 @@
+use ke_formats::ResRef;
+
+use crate::ObjectId;
+
+/// Something a screen, the console, a tool or a test route wants the game to do.
+///
+/// Only the game decides whether it is allowed. It runs with the next step and is part of a recording.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command {
+    /// Give a global number a value.
+    SetGlobalNumber {
+        /// The name in `globalcat.2da`.
+        name: String,
+        /// The new value.
+        value: i32,
+    },
+    /// Give a global switch a value.
+    SetGlobalBoolean {
+        /// The name in `globalcat.2da`.
+        name: String,
+        /// The new value.
+        value: bool,
+    },
+    /// Run a script as if `object` had called it.
+    RunScript {
+        /// The script.
+        script: ResRef,
+        /// The object it runs on.
+        object: ObjectId,
+    },
+}

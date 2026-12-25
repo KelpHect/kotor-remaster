@@ -1,0 +1,81 @@
+use std::collections::BTreeSet;
+
+use ke_formats::ResRef;
+use ke_frame::{ObjectId, SoundEvent};
+use ke_script::{Action, ScriptError};
+
+/// What happened in a step, for everybody outside the game.
+#[derive(Debug, Default)]
+pub struct Output {
+    /// What the audio has to do.
+    pub sounds: Vec<SoundEvent>,
+    /// Texts that scripts printed.
+    pub printed: Vec<String>,
+    /// Scripts that ended early. In tests each one is an error.
+    pub failed: Vec<ScriptError>,
+    /// Content that the files of the game don't have although something asked for it.
+    pub missing: BTreeSet<ResRef>,
+    /// Every script and action in their order, when somebody wants to know.
+    record: Option<Vec<Happening>>,
+}
+
+/// One entry of the record of a step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Happening {
+    /// A script started.
+    Script {
+        /// The script.
+        script: ResRef,
+        /// The object it runs on.
+        object: ObjectId,
+    },
+    /// A piece of a script went on.
+    Piece {
+        /// The script it is from.
+        script: ResRef,
+        /// The object it runs on.
+        object: ObjectId,
+    },
+    /// The running script called an action.
+    Action(Action),
+}
+
+impl Output {
+    /// An output that also records every script and action.
+    pub fn recording() -> Self {
+        Self { record: Some(Vec::new()), ..Self::default() }
+    }
+
+    /// Every script and action of the step, in the order in which they ran.
+    pub fn happenings(&self) -> &[Happening] {
+        self.record.as_deref().unwrap_or_default()
+    }
+
+    /// Empties it for the next step and keeps its memory.
+    pub fn clear(&mut self) {
+        self.sounds.clear();
+        self.printed.clear();
+        self.failed.clear();
+        self.missing.clear();
+        if let Some(record) = &mut self.record {
+            record.clear();
+        }
+    }
+
+    pub(crate) fn record(&mut self, happening: impl FnOnce() -> Happening) {
+        if let Some(record) = &mut self.record {
+            record.push(happening());
+        }
+    }
+
+    pub(crate) fn failed(&mut self, error: ScriptError) {
+        ke_log::warn!("{error}");
+        self.failed.push(error);
+    }
+
+    pub(crate) fn missing(&mut self, name: ResRef) {
+        if self.missing.insert(name) {
+            ke_log::warn!("{name} is missing");
+        }
+    }
+}

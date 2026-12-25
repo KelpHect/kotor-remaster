@@ -1,0 +1,133 @@
+//! What an object does one after the other.
+//!
+//! Scripts call these entries actions: `ActionWait` adds one, `ClearAllActions` takes them away. Here they are tasks,
+//! because `ke_script::Action` is a function that scripts call.
+
+use std::collections::VecDeque;
+
+use ke_frame::ObjectId;
+use ke_script::{Action, Continuation};
+
+use crate::clock::Time;
+use crate::script::{Ctx, Table};
+
+/// The tasks of an object, the next one first.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tasks {
+    waiting: VecDeque<Task>,
+    /// When the task at the front was first worked on.
+    begun: Option<Time>,
+}
+
+/// Something an object can be busy with.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Task {
+    /// Run a piece of a script: `ActionDoCommand`.
+    Do(Continuation),
+    /// Do nothing for some milliseconds: `ActionWait`.
+    Wait(u64),
+}
+
+/// How far a task got in one turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Progress {
+    /// It is over, done or not. The next one follows at once.
+    Over,
+    /// It goes on in the next turn.
+    Going,
+}
+
+impl Tasks {
+    /// Adds a task behind the others.
+    pub fn push(&mut self, task: Task) {
+        self.waiting.push_back(task);
+    }
+
+    /// Takes all tasks away.
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// The tasks, the next one first.
+    pub fn waiting(&self) -> impl ExactSizeIterator<Item = &Task> {
+        self.waiting.iter()
+    }
+}
+
+/// Works on the tasks of an object until one of them takes longer than this turn (K1 0x0057f4a0).
+///
+/// The original also stops when it has spent too much time on one object. Here only the game's own rules count.
+pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {
+    let now = ctx.world.clock.now();
+    loop {
+        // The task is out of the queue while it runs. What its script adds or clears doesn't touch it.
+        let Some(object) = ctx.world.objects.get_mut(id) else { return };
+        let Some(task) = object.tasks.waiting.pop_front() else { return };
+        let begun = *object.tasks.begun.get_or_insert(now);
+        let progress = match &task {
+            _ if ctx.world.is_dead(id) => Progress::Over,
+            Task::Do(piece) => {
+                ctx.resume(piece.clone(), id);
+                Progress::Over
+            }
+            Task::Wait(millis) => {
+                if now.since(begun) < *millis {
+                    Progress::Going
+                } else {
+                    Progress::Over
+                }
+            }
+        };
+        let Some(object) = ctx.world.objects.get_mut(id) else { return };
+        match progress {
+            Progress::Over => object.tasks.begun = None,
+            Progress::Going => {
+                object.tasks.waiting.push_front(task);
+                return;
+            }
+        }
+    }
+}
+
+pub(crate) fn register(table: &mut Table) {
+    table.add(Action::ActionDoCommand, action_do_command);
+    table.add(Action::ActionWait, action_wait);
+    table.add(Action::ClearAllActions, clear_all_actions);
+    table.add(Action::SetCommandable, set_commandable);
+    table.add(Action::GetCommandable, get_commandable);
+}
+
+/// The object that runs the script, when it takes tasks. Few actions ask, so a script can still add some to an object
+/// that isn't commandable.
+fn action_do_command(ctx: &mut Ctx<'_>, piece: Continuation) {
+    let caller = ctx.caller();
+    if let Some(object) = ctx.world.objects.get_mut(caller) {
+        object.tasks.push(Task::Do(piece));
+    }
+}
+
+/// K1 0x00545800.
+fn action_wait(ctx: &mut Ctx<'_>, seconds: f32) {
+    let caller = ctx.caller();
+    if let Some(object) = ctx.world.objects.get_mut(caller).filter(|object| object.commandable) {
+        object.tasks.push(Task::Wait(u64::from((seconds * 1000.0) as u32)));
+    }
+}
+
+/// Does nothing to an object that isn't commandable (K1 0x004ccd80).
+fn clear_all_actions(ctx: &mut Ctx<'_>) {
+    let caller = ctx.caller();
+    if let Some(object) = ctx.world.objects.get_mut(caller).filter(|object| object.commandable) {
+        object.tasks.clear();
+    }
+}
+
+fn set_commandable(ctx: &mut Ctx<'_>, commandable: bool, target: ObjectId) {
+    if let Some(object) = ctx.world.objects.get_mut(target) {
+        object.commandable = commandable;
+    }
+}
+
+fn get_commandable(ctx: &mut Ctx<'_>, target: ObjectId) -> bool {
+    ctx.world.objects.get(target).is_some_and(|object| object.commandable)
+}
