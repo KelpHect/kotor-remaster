@@ -23,6 +23,29 @@ K2 ships dialogue outside the area RIM, in `modules/<stem>_dlg.erf` (`001EBO_dlg
 holds ARE, GIT and IFO; `001EBO_s.rim` holds scripts, templates, sounds and a PTH. The LYT comes from `Layouts.bif`,
 and room models and textures from the BIF set, as in K1.
 
+### Search order (static)
+
+The resource manager searches the same five passes as in K1 (`FUN_00712360`), and what is mounted last comes first
+(`FUN_00711750`). `23_BINARY_P1.md` §A describes K1; K2 differs in what it mounts.
+
+* **At the start** (`FUN_00788d90`): the folders `TEMPCLIENT:` and `OVERRIDE:`, `HD0:CHITIN`, the folder `RIMS:`,
+  `HD0:patch` with tag 1 (no such file is shipped), the folder `HD0:MOVIES`, `RIMS:GLOBAL` (not shipped), the texture
+  packs. The stream folders are not mounted.
+* **Folders in Override count,** one level deep (`FUN_00723220`). Files directly in Override come first, then the
+  folders in the order Windows lists them; the first of several with the same name wins. This holds only for the table
+  named `OVERRIDE:`.
+* **A module** (`FUN_0055fa90`, worker `FUN_00715c00`): `LIPS:<mod>_loc`, `LIPS:localization`, `RIMS:<mod>_a` and `_adx`
+  if they exist; then `modules/<mod>.mod`, or without one `<mod>_s.rim` and `<mod>_dlg.erf` (tag 2); at last the area
+  RIM or the state from a save, as in K1. `players` is not mounted.
+* **More roots.** `FUN_00407800` lists folders laid out like the install: `localized\<language>` (the language comes
+  from Steam, `FUN_00407260`), then Workshop items, then a folder in the player's documents. Of each, `override` is
+  mounted over Override (flat), `lips` and `modules\<mod>_dlg` over their counterparts, and `modules\<mod>` over the
+  `.mod`. The first root with a `<mod>_s` replaces the one of the install. `dialog.tlk` and streamed sounds are taken
+  from the last root that has them, before the install.
+* **Streamed voices** (`FUN_0070c0c0`): a name that begins with `gbl`, `avo`, `000` or a number above zero lies in
+  `StreamVoice\<first three letters>\<all but the first and last three>\`; any other directly in `StreamVoice`. That
+  finds all 17,098 shipped files but one with a double extension.
+
 ## Not done
 
 Original save read and write is K1 only (`supportsOriginalSaves`). K2 systems such as influence, crafting and prestige

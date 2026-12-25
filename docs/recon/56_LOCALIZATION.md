@@ -13,10 +13,18 @@ Target install:
 0x10 u32 text table offset
 ```
 
-Each entry is 40 bytes and holds a 16-byte sound resref at +4.
+Each entry is 40 bytes and holds flags at +0 and a 16-byte sound resref at +4. The flags count (`FUN_0041e1a0`): 1 there
+is a text, 2 a sound, 4 a sound length, `0x8000` the number is not in use (307 of K1's entries, 61,777 of the 136,329 in
+K2). Only the lower 24 bits of a StrRef are the number; `0xFFFFFFFF` is no text.
 
-Mods patch it TSLPatcher style: `Override/replace.tlk` replaces the first StrRefs (an empty text or sound field keeps
-the base one), then `Override/append.tlk` appends after the base and keeps every base index (`Tlk::merge`).
+A second file with an `F` behind the name, `dialogF.tlk`, has the wording for women (`FUN_0041d920`; K2 the same). A
+number it doesn't have comes from `dialog.tlk`. An entry that is there without a text stays empty.
+
+The language number changes little in the program: 5 (Polish) sets another locale, and from 1000 on an input method for
+Asian letters is opened (`FUN_005f8550`).
+
+The C++ engine also reads `Override/replace.tlk` and `Override/append.tlk` (`Tlk::merge`). The original knows neither;
+TSLPatcher changes `dialog.tlk` itself.
 
 Voice-over lives at `streamwaves/<module>/<speaker>/<resref>.wav` for `n<module><speaker>...` resrefs
 (`nm01aatras02000_` is in `streamwaves/m01aa/tras02/`); other sounds are flat in `streamwaves/` or `streamsounds/`.

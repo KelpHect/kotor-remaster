@@ -5,7 +5,7 @@ Precedence model (docs/recon/02_TECHNICAL_NOTES.md section 7):
 
   1. Directories: Override/, streammusic/, streamwaves/, movies/
   2. ERFs tagged 1: patch.erf, Override/textures.erf
-  3. RIMs: active module area/static/adx RIMs, menu/chargen RIMs, rims/global.rim
+  3. RIMs: active module RIMs (area, _s, _adx, _a), menu/chargen RIMs, rims/global.rim
   4. ERFs tagged 2: saved module ERF, module .mod, TexturePacks, lips/*.mod,
      players
   5. chitin.key + BIFs
@@ -20,9 +20,9 @@ Rules implemented:
   directory-table special case.
 
 Intra-pass orders and the texture-quality mapping were measured in-process
-(docs/recon/08, 10, 22); the pass-3 ``_a``/``_adx`` positions
-are proven from the shipped mount code at ``FUN_004c44d0`` (docs/recon/23
-#23-#25; no such files ship in retail, so the order is static evidence).
+(docs/recon/08, 10, 22); the order of the module archives in pass 3 is read
+from the shipped mount code at ``FUN_004c4150`` and ``FUN_004094a0``
+(docs/recon/23 section A).
 ``mounts`` and every Resolution carry notes.  The resolver never writes to the
 game directory.
 """
@@ -400,8 +400,8 @@ class Vfs:
         self.notes: list[str] = [
             "five-pass precedence follows docs/recon/02_TECHNICAL_NOTES.md section 7",
             "intra-pass orders measured in-process 2026-10-24/2026-11-01 "
-            "(docs/recon/08, 10, 22); pass-3 _a/_adx order proven statically "
-            "(docs/recon/23 #23-#25; no retail files)",
+            "(docs/recon/08, 10, 22); pass-3 module order proven statically "
+            "(docs/recon/23 section A)",
             "texture quality 2/1/0 -> tpa/tpb/tpc verified, swpc_tex_gui always loaded; "
             "quality=auto assumes tpa",
         ]
@@ -471,48 +471,36 @@ class Vfs:
         p2.notes.append("patch.erf searched before Override/textures.erf (last-added-first; measured)")
         self.passes.append(p2)
 
-        # Pass 3: RIMs.  Search order assumes global/menu are mounted first and
-        # module RIMs last; static is last of the module RIMs.
+        # Pass 3: RIMs, the last one mounted first.  FUN_004c4150 and its worker
+        # FUN_004094a0 mount a module's _a, _adx and _s and at last its area RIM
+        # (copied to CURRENTGAME).  A .mod replaces _s and the area RIM; the
+        # state from a save replaces the area RIM (docs/recon/23 section A).
         p3 = Pass(3, PASS_NAMES[3])
-        self._add_rim(p3, "global.rim", "rims/global.rim")
-        if self.main_menu:
-            self._add_rim(p3, "mainmenudx.rim", "rims/mainmenudx.rim")
-            self._add_rim(p3, "mainmenu.rim", "rims/mainmenu.rim")
-        if self.chargen:
-            self._add_rim(p3, "chargendx.rim", "rims/chargendx.rim")
-            self._add_rim(p3, "chargen.rim", "rims/chargen.rim")
+        save_table = self._load_save_table()
         if self.active_module:
             root = self.active_module
+            whole = self._path(f"modules/{root}.mod").exists()
+            if not whole and save_table is None:
+                self._add_rim(p3, f"{root}.rim", f"modules/{root}.rim")
+            if not whole:
+                self._add_rim(p3, f"{root}_s.rim", f"modules/{root}_s.rim")
             self._add_rim(p3, f"{root}_adx.rim", f"rims/{root}_adx.rim")
             self._add_rim(p3, f"{root}_a.rim", f"rims/{root}_a.rim")
-            self._add_rim(p3, f"{root}.rim", f"modules/{root}.rim")
-            self._add_rim(p3, f"{root}_adx.rim", f"modules/{root}_adx.rim")
-            self._add_rim(p3, f"{root}_s.rim", f"modules/{root}_s.rim")
+        if self.chargen:
+            self._add_rim(p3, "chargen.rim", "rims/chargen.rim")
+        if self.main_menu:
+            self._add_rim(p3, "mainmenu.rim", "rims/mainmenu.rim")
+        self._add_rim(p3, "global.rim", "rims/global.rim")
         for rel in self.extra_rims:
             self._add_rim(p3, Path(rel).name, rel)
-        # Reorder them into last-added-first search order: static, adx, area,
-        # menu, global.  Tables are appended above in roughly add order.
-        if self.active_module:
-            root = self.active_module
-            wanted = [f"{root}_s.rim", f"{root}_adx.rim", f"{root}_a.rim",
-                      f"{root}.rim", "mainmenudx.rim", "mainmenu.rim",
-                      "chargendx.rim", "chargen.rim", "global.rim"]
-            ordered = []
-            for name in wanted:
-                for t in p3.tables:
-                    if t.name == name and t not in ordered:
-                        ordered.append(t)
-            p3.tables = ordered + [t for t in p3.tables if t not in ordered]
-        p3.notes.append("search order measured 2026-10-24/2026-11-01 and statically "
-                        "proven: _s > _adx > _a > area > menu > global "
-                        "(docs/recon/08, 10, 22, 23 #23-#25; no retail _a/_adx files)")
+        p3.notes.append("search order read from the mounting code: area > _s > _adx > _a > "
+                        "menu > global (docs/recon/23 section A; no retail _a/_adx files)")
         self.passes.append(p3)
 
         # Pass 4: ERFs tagged 2.  Measured search order (docs/recon/08, 10, 22):
         # save nested ERF > module .mod > LIPS:localization > players > texture
         # packs, with swpc_tex_gui searched before the quality tier pack.
         p4 = Pass(4, PASS_NAMES[4])
-        save_table = self._load_save_table()
         if save_table is not None:
             p4.tables.append(save_table)
         if self.active_module:

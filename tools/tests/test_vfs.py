@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 import unittest
 
 import support
@@ -12,6 +13,14 @@ SAVE = support.VFS_GAME / "saves" / "000002 - TEST"
 def fixture_vfs(**kwargs) -> Vfs:
     support.ensure_fixtures()
     return Vfs(support.VFS_GAME, active_module="active", loaded_save=SAVE, **kwargs)
+
+
+def fixture_vfs_without_mod(**kwargs) -> Vfs:
+    """The fixture game without modules/active.mod, which replaces the module's RIMs."""
+    support.ensure_fixtures()
+    game = support.clean_tmp("vfs-without-mod") / "game"
+    shutil.copytree(support.VFS_GAME, game, ignore=shutil.ignore_patterns("active.mod"))
+    return Vfs(game, active_module="active", **kwargs)
 
 
 def winner(vfs: Vfs, resref: str, res_type: int):
@@ -43,11 +52,19 @@ class VfsFixtureTests(unittest.TestCase):
         v = fixture_vfs()
         self.assertEqual(winner(v, "global_probe", 2010)[1], "global.rim")
         self.assertEqual(winner(v, "rim_vs_bif", 2017)[1], "global.rim")
-        # Active module RIMs outrank the pass-4 .mod.
+        # A .mod replaces the RIMs of the module, but global.rim still outranks it.
+        self.assertEqual(winner(v, "mod_vs_rim", 2017)[1], "global.rim")
+        self.assertIsNone(winner(v, "area_vs_static", 2010)[1])
+
+    def test_pass3_module_rims(self):
+        # FUN_004094a0 mounts the area RIM last, so it is searched first.
+        v = fixture_vfs_without_mod()
+        self.assertEqual(winner(v, "area_vs_static", 2010)[2], b"AREA_RIM")
         self.assertEqual(winner(v, "mod_vs_rim", 2017)[1], "active_s.rim")
-        self.assertEqual(winner(v, "mod_vs_rim", 2017)[2], b"STATIC_RIM")
-        # Intra-pass order is inferred: static RIM before area RIM.
+        # The state from a save replaces the area RIM and leaves the static one.
+        v = fixture_vfs_without_mod(loaded_save=SAVE)
         self.assertEqual(winner(v, "area_vs_static", 2010)[2], b"STATIC_RIM")
+        self.assertEqual(winner(v, "save_vs_rim", 2010)[2], b"STATIC_RIM")
 
     def test_pass4_texture_module_save(self):
         v = fixture_vfs()
@@ -57,11 +74,11 @@ class VfsFixtureTests(unittest.TestCase):
         self.assertEqual(winner(v, "gui_tex_probe", 3007)[1], "swpc_tex_gui.erf")
         self.assertEqual(winner(v, "lips_probe", 2029)[1], "localization.mod")
         self.assertEqual(winner(v, "lips_loc_probe", 2029)[1], "active_loc.mod")
-        # Save table shadows module .mod but not pass-3 RIMs, and only stores
-        # resources it actually contains.
+        # Save table shadows module .mod, and only stores resources it
+        # actually contains.
         self.assertEqual(winner(v, "save_only", 2010)[2], b"SAVE_ERF")
         self.assertEqual(winner(v, "mod_vs_save", 2017)[2], b"SAVE_ERF")
-        self.assertEqual(winner(v, "save_vs_rim", 2010)[2], b"STATIC_RIM")
+        self.assertEqual(winner(v, "save_vs_rim", 2010)[2], b"SAVE_ERF")
         self.assertEqual(winner(v, "mod_vs_bif", 2017)[1], "active.mod")
 
     def test_pass5_base(self):

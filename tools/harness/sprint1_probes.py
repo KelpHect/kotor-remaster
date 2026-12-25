@@ -118,12 +118,12 @@ PROBE_PLAN = {
                 "addkey": 0x40E990,
             },
             "targets": ["end_m01aa", "module"],
-            "expected_static_model": ("kotor_vfs pass 3 order: <root>_s.rim, <root>_adx.rim, "
-                                      "<root>_a.rim, <root>.rim before menu/global "
-                                      "(statically proven, docs/recon/23 #23-#25); .mod "
-                                      "mounted instead of _s when present (verified for "
-                                      "loaded saves)"),
-            "status": ("statically closed (docs/recon/23 #23-#25); live observation of "
+            "expected_static_model": ("kotor_vfs pass 3 order: <root>.rim, <root>_s.rim, "
+                                      "<root>_adx.rim, <root>_a.rim before menu/global "
+                                      "(statically proven, docs/recon/23 section A); .mod "
+                                      "mounted instead of the area RIM and _s when present "
+                                      "(verified for loaded saves)"),
+            "status": ("statically closed (docs/recon/23 section A); live observation of "
                        "_s firing remains blocked by the chargen PLAY input path"),
         },
         "b_streamwaves": {

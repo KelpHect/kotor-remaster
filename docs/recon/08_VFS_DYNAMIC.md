@@ -13,7 +13,7 @@ filter; the two ERF-tagged passes share one list and differ by filter. The resul
 |---:|---|---:|---|
 | 1 | `...cc` | 0 | directories (`Override`, streams, movies) |
 | 2 | `...d0` | 1 | ERFs tagged 1 (`patch.erf`, `Override/textures.erf`) |
-| 3 | `...d4` | 0 | RIMs (module `_a/_adx/_s`, `global.rim`, menus) |
+| 3 | `...d4` | 0 | RIMs (module area, `_s`, `_adx`, `_a`; menus; `global.rim`) |
 | 4 | `...d0` | 2 | ERFs tagged 2 (module `.mod`, saves, `lips`, `players`, TexturePacks) |
 | 5 | `...c8` | 0 | `chitin.key` + BIFs |
 
@@ -48,7 +48,7 @@ The engine probes `.mod`, `.nwm`, and `.sav` siblings for each texture pack befo
   `HD0:MOVIES`, `HD0:STREAMWAVES`, `HD0:STREAMMUSIC`, and the lookup returned `HD0:STREAMMUSIC`.
 * **Pass 2:** `Override/textures.erf` loads first and `patch.erf` second, so **`patch.erf` is
   searched first**.
-* **Pass 3:** `MAINMENU.rim` beats `GLOBAL.rim`; `_s` beats `global.rim`.
+* **Pass 3:** `MAINMENU.rim` beats `GLOBAL.rim`; `_s` beats `global.rim`. The whole order is in `23_BINARY_P1.md` §A.
 * **Pass 4:** save nested ERF > `.mod` > `LIPS:localization` > `HD0:players` > texture packs;
   `swpc_tex_gui` beats the quality tier.
 
@@ -67,7 +67,7 @@ Only the selected tier plus `swpc_tex_gui.erf` is opened.
 * **Duplicate key inside one archive: first entry wins** (ERF, RIM, `.mod`); the second `AddKey`
   returns 0 and the duplicate is never read. A duplicate appended to `chitin.key` also loses to the
   first record.
-* **`.mod` vs RIM:** when a `.mod` is present it is mounted *instead of* `_s.rim`. A mounted RIM
+* **`.mod` vs RIM:** when a `.mod` is present it is mounted *instead of* `_s.rim` and the area RIM. A mounted RIM
   (`rims/global.rim`) beats `.mod` because pass 3 precedes pass 4. `.mod` beats
   `lips/localization.mod`.
 * **Save vs module:** the save's nested module ERF loses to the module `_s` RIM for a stored key,
@@ -80,8 +80,22 @@ Only the selected tier plus `swpc_tex_gui.erf` is opened.
   directory. `MOVIES` honours its ini alias; `streammusic`/`streamwaves` use HD0 root paths and
   ignore their aliases.
 * **Enumeration order is the OS order** (NTFS name order); the engine does not sort.
-* Reported by community sources: a loose `.wav` in `streamwaves/` can beat Override on the first
-  launch, and Override moves to the head after a game start or load.
+* **Names of loose files** (static, `FUN_004065a0`, `FUN_00406650`): the name ends at the *first* dot and is cut at 16
+  letters; three letters after that dot are the type. `a.tga.bak` is the texture `a`.
+* Reported by community sources: a loose `.wav` in `streamwaves/` can beat Override on the first launch, and Override
+  moves to the head after a game start or load. The code doesn't show the second (`23_BINARY_P1.md` §A).
+
+## Which format of a texture (static)
+
+A texture can exist as TPC (3007), DDS (2033), 4PC (2059) and TGA (3). The kind of place decides first: a loose file,
+then one in a RIM, in an ERF, and in the BIF files. For places of the same kind the formats count in the order above. So
+a TGA in a RIM beats a TPC in `patch.erf`, although pass 2 comes before pass 3 (`FUN_0070d510`, `FUN_0070d380`,
+`FUN_0070d6b0`; K2 `FUN_0093cde0`).
+
+## `global.rim` and the tables
+
+13 of the 153 tables in `rims/global.rim` differ from the copies in `2da.bif`, among them `appearance` and `baseitems`:
+their column names and row labels end with zeros instead of tabs. All cells are the same.
 
 ## Filesystem and registry
 

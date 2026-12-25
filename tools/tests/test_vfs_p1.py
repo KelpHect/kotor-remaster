@@ -4,12 +4,11 @@ docs/recon/10_SAVE_VFS.md.
 Each test builds a synthetic discriminating tree with ``kotor_archive``
 writers and asserts the resolver rule.  Rules measured in-process
 (docs/recon/08_VFS_DYNAMIC.md, ``artifacts/lanes/06-dynamic/
-vfs-precedence/runs2/``) are pinned here synthetically.  The fresh-module
-area-RIM mount order is closed statically: the shipped mounter at
-``FUN_004c44d0`` probes ``.mod`` first, then mounts ``MODULES:<mod>_s`` before
-LIPS and the optional ``_a``/``_adx`` RIMs (docs/recon/23 #23-#25).  Only real
-streamwaves audio requests still need dynamic measurement; that item
-is listed in ``OPEN_FOR_S1_06``.
+vfs-precedence/runs2/``) are pinned here synthetically.  The order of the
+module's RIMs is read from the mounting code at ``FUN_004c4150`` and
+``FUN_004094a0`` (docs/recon/23 section A).  Only real streamwaves audio
+requests still need dynamic measurement; that item is listed in
+``OPEN_FOR_S1_06``.
 
 The tests below pin the measured ``kotor_vfs.py`` defaults:
 
@@ -23,6 +22,7 @@ Build under test: SHA-256 0290889e0cea6ebc00021c1bdb945704fc4c45afaf7fcebabb0e82
 """
 from __future__ import annotations
 
+import shutil
 import unittest
 from pathlib import Path
 
@@ -30,9 +30,7 @@ import support
 import kotor_archive as ka
 from kotor_vfs import (Vfs, DirectoryTable, ArchiveTable, KeyTable)
 
-# Items that still need dynamic measurement.  The fresh-module
-# area-RIM order was closed statically (docs/recon/23 #23-#25), so only the
-# per-file streamwaves audio request remains.
+# Items that still need dynamic measurement.
 OPEN_FOR_S1_06 = [
     "streamwaves audio requests before gameplay (directory and pass-1 index "
     "measured; actual audio lookups unobserved)",
@@ -63,9 +61,9 @@ def build_game(root: Path) -> Path:
         ("dup_rim", 2010, b"RIM_FIRST"),
         ("dup_rim", 2010, b"RIM_SECOND"),
     ])
-    for name, tag in (("active.rim", b"AREA_RIM"), ("active_a.rim", b"A_RIM"),
-                      ("active_adx.rim", b"ADX_RIM"), ("active_s.rim", b"S_RIM")):
-        ka.write_rim(game / "modules" / name, [("shared", 2010, tag)])
+    for name, tag in (("modules/active.rim", b"AREA_RIM"), ("rims/active_a.rim", b"A_RIM"),
+                      ("rims/active_adx.rim", b"ADX_RIM"), ("modules/active_s.rim", b"S_RIM")):
+        ka.write_rim(game / name, [("shared", 2010, tag)])
     # pass 4: .mod, lips, players-like erf, texture packs, all sharing 'shared'
     ka.write_erf(game / "modules" / "active.mod", [("shared", 2010, b"MOD"),
                                                     ("mod_only", 2011, b"MODONLY")])
@@ -143,25 +141,37 @@ class DuplicateKeyTests(VfsP1Fixture, unittest.TestCase):
 
 
 class ModRimSaveTests(VfsP1Fixture, unittest.TestCase):
+    def without_mod(self) -> Path:
+        """The same game without the .mod, which replaces the area RIM and _s."""
+        game = support.clean_tmp("vfs-p1-without-mod") / "game"
+        shutil.copytree(self.game, game, ignore=shutil.ignore_patterns("active.mod"))
+        return game
+
     def test_rim_beats_mod(self):
-        # measured (08): a mounted RIM beats .mod because pass 3
-        # precedes pass 4; on the loaded-save path the engine mounts .mod
-        # INSTEAD of _s (no _s loader) - modeled here by dropping _s.
+        # measured (08): a mounted RIM beats .mod because pass 3 precedes
+        # pass 4; the engine mounts .mod INSTEAD of _s and the area RIM.
         v = self.vfs(active_module="active")
-        res = v.trace("shared", 2010)
-        self.assertEqual(res.winner.pass_no, 3)
-        self.assertEqual(res.winner.table.name, "active_s.rim")
-        self.assertEqual(res.read_payload(), b"S_RIM")
+        names = [t.name for t in v.passes[2].tables]
+        self.assertEqual(names, ["active_adx.rim", "active_a.rim", "global.rim"])
+        self.assertEqual(v.trace("shared", 2010).read_payload(), b"ADX_RIM")
+        self.assertEqual(v.trace("mod_only", 2011).winner.table.name, "active.mod")
+
+    def test_module_rims_last_mounted_first(self):
+        v = Vfs(self.without_mod(), active_module="active", quality="tpa")
+        order = [h.table.name for h in v.trace("shared", 2010).traces if h.pass_no == 3]
+        self.assertEqual(order, ["active.rim", "active_s.rim", "active_adx.rim",
+                                 "active_a.rim", "global.rim"])
 
     def test_save_beats_mod_but_loses_to_s_rim(self):
         # measured (08): save nested ERF > .mod (same pass 4, save first),
         # but _s RIM (pass 3) beats the save; save only shadows stored keys
-        v = self.vfs(active_module="active", loaded_save=self.save)
+        v = Vfs(self.without_mod(), active_module="active", loaded_save=self.save,
+                quality="tpa")
         res = v.trace("shared", 2010)
         self.assertEqual(res.winner.table.name, "active_s.rim")
-        self.assertEqual(res.read_payload(), b"S_RIM")
-        # without any RIM mounted (loaded-save path mounts no _s), the save
-        # wins over .mod within pass 4
+        self.assertNotIn("active.rim", [t.name for t in v.passes[2].tables])
+        # without any RIM the save wins over .mod within pass 4
+        v = self.vfs(active_module="active", loaded_save=self.save)
         v.passes[2].tables.clear()
         res = v.trace("shared", 2010)
         self.assertEqual(res.winner.pass_no, 4)
@@ -252,24 +262,11 @@ class LooseDirTests(VfsP1Fixture, unittest.TestCase):
             (self.game / "streammusic" / "ov_probe.tga").unlink()
 
 
-class OpenItemsTests(VfsP1Fixture, unittest.TestCase):
+class OpenItemsTests(unittest.TestCase):
     def test_s1_06_open_items_are_explicit(self):
-        # only the real streamwaves audio-request observation still needs
-        # a dynamic run; the fresh-module area-RIM order is statically closed.
+        # only the real streamwaves audio-request observation still needs a dynamic run
         self.assertEqual(len(OPEN_FOR_S1_06), 1)
         self.assertTrue(any("streamwaves audio" in s for s in OPEN_FOR_S1_06))
-        self.assertFalse(any("area-RIM" in s for s in OPEN_FOR_S1_06))
-        # the resolver still mounts all four area RIMs for an active module;
-        # the static mounter proves the search order _s > _adx > _a > area.
-        v = self.vfs(active_module="active")
-        names = [t.name for t in v.passes[2].tables]
-        for suffix in ("active_s.rim", "active_adx.rim", "active_a.rim", "active.rim"):
-            self.assertIn(suffix, names)
-        self.assertLess(names.index("active_s.rim"), names.index("active_adx.rim"))
-        self.assertLess(names.index("active_adx.rim"), names.index("active_a.rim"))
-        self.assertLess(names.index("active_a.rim"), names.index("active.rim"))
-        self.assertTrue(any("proven" in n for n in v.passes[2].notes))
-        self.assertFalse(any("inferred" in n for n in v.passes[2].notes))
 
 
 if __name__ == "__main__":

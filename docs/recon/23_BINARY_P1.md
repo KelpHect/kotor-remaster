@@ -107,51 +107,59 @@ Evidence #18, #19, #20.
 consumer — parsed, relocated, copied, freed, dead on PC (corpus: 537 aux4 blocks of exporter scratch,
 docs/recon/15). Evidence #21, #22.
 
-## A. Module mount order (New Game path) — VERIFIED statically
+## A. Module mount order — VERIFIED statically
 
-Entry chain (all addresses build `0290889e…74e6`):
+`FUN_004c4150` and its worker `FUN_004094a0` mount a module; `FUN_004c44d0` takes the archives of the last one down
+again. The resource manager's functions tell them apart, each a call of one of two others:
 
-1. Main-loop handlers call the thunk `FUN_004ae860` (`0x4ae860 mov ecx,[ecx+4]` /
-   `0x4ae863 jmp 0xbabb0`) from `0x401cf3` (after the `DAT_007a39fc+8` non-null check,
-   `0x401ce3–0x401cf3`) and `0x404757`.
-2. `FUN_004babb0` (`[4babb0,4bb335]`, module transition handler): request object
-   `puVar10 = *(DAT_007a39fc+0x14)`; kind `puVar10[1]`: `1`/`3` with `puVar10[3]==0` →
-   `FUN_004c9050` at `0x4bb0e8` (loaded-save path, builds `CURRENTGAME:<mod>`);
-   `puVar10[3]==puVar10[2]` → `FUN_004c5880`; **else → `FUN_004c5720(puVar10[2],puVar10[3])`
-   at `0x4bb142`** (new/different module).
-3. `FUN_004c5720` (`[4c5720,4c587a]`): `*(param_1+0x1c8)==0` is the **new-game** branch
-   (default `0x7f000000`), else `*(param_1+0x40)`; both call the mounter
-   **`FUN_004c44d0(param_1+0x5c)`** at `0x4c57c8` (`0x4c57c2 lea eax,[esi+0x5c];
-   0x4c57c5 push eax; 0x4c57c8 call 0xc44d0`) and `0x4c5805`. (`FUN_004c9050` also calls it at
-   `0x4c9132`; `FUN_004c68a0` at `0x4c69b4`.)
-
-Mount order inside `FUN_004c44d0` (`[4c44d0,4c4b7d]`, resman `DAT_007a39e8`), disasm-cited:
-
-| # | site | action |
+| add (`FUN_00406e20`) | remove (`FUN_00407830`) | what |
 |---|---|---|
-| 1 | `0x4c44fb call 0x8820` | mount caller's full table `param_1` (`TAG:name`; `:` split at `0x4c450c`) from the pass-3 ERF list (`FUN_00408820 = FUN_00407830(name,3)`) |
-| 2 | `0x4c458f/0x4c45d1/0x4c4621/0x4c465f` | `CURRENTGAME:` create pass-2 (`0x8800 = FUN_00406e20(name,2,0)`), mount `CURRENTGAME:<mod>` (RIM list `0x8830` / ERF list `0x8820`), remove pass-2 (`0x88d0`) |
-| 3 | `0x4c468f call 0x8800` | create pass-2 `MODULES:` table (for a potential `<mod>.mod`) |
-| 4 | `0x4c46b6 push 0x7db; 0x4c46c0 call 0x8bc0` | **probe `modules/<mod>.mod` (resref `<mod>`, type 2011)**; if found → `0x4c46f9 call 0x8820` mount `MODULES:<mod>` **from the .mod** |
-| 5 | `0x4c4743 push 0xbba; 0x4c4753 call 0x8bc0` | else probe `<mod>_s` (type 3002 RIM); if found: new game (`edi==0`) → `0x4c47dc call 0x8830` mount **RIM `MODULES:<mod>_s`**; otherwise `0x4c4851 call 0x8830` mount `LIVE%d:MODULES\<mod>_s` (fmt `0x7458c4`) |
-| 6 | `0x4c488f call 0x88d0` | remove pass-2 `MODULES:` |
-| 7 | `0x4c48d6 / 0x4c48f9 call 0x8820` | mount `LIPS:<loc>_loc` (sprintf `0x7458ac`) and `LIPS:localization` (`0x745898`) |
-| 8 | `0x4c494e call 0x8bc0` (type 0xbba) → `0x4c49d0 call 0x8830` | if `<mod>_a.rim` exists, mount RIM `RIMS:<mod>_a` |
-| 9 | `0x4c4a4f call 0x8bc0` → `0x4c4ad1 call 0x8830` | if `<mod>_adx.rim` exists, mount RIM `RIMS:<mod>_adx` |
-| 10 | `0x4c4b2c call 0x8820` | mount `HD0:players` (`0x7458b8`) |
+| `0x4087e0` | `0x4088c0` | key file |
+| `0x408800` | `0x4088d0` | folder |
+| `0x4087a0` | `0x408820` | ERF, with a tag 1 or 2 that says in which pass it is searched |
+| `0x4087c0` | `0x408830` | RIM |
 
-Loader dispatch (claim #25): `FUN_00410190` switches pass: 1→`FUN_0040fb80` (KEY, `0x4101df`),
-2→`FUN_0040f200`, 3→`FUN_0040f3c0` (ERF, `0x41021d` — the live `loader_erf` hook),
-4→`FUN_0040f990` (RIM, `0x41023c` — the live `loader_rim` hook); `FUN_00406e20` creates the
-0x34-byte table object and calls it at `0x406fbc`. `FUN_00408830` mounts from the pass-4 RIM
-list (`+0x1c`); `FUN_00408bc0` = find (nonzero eax = exists).
+`FUN_00406e20` puts a new table at the head of its list, so what is mounted last is searched first. A name that is
+mounted already is read again and keeps its place. `FUN_00408bc0` asks whether a resource exists; through a folder that
+is mounted for a moment (`MODULES:`, `CURRENTGAME:`) the game uses it to look for files.
 
-**Answer:** on a fresh New Game load with no `modules/<mod>.mod`, the **first module RIM mounted
-is `<mod>_s.rim` as `MODULES:<mod>_s`** (step 5); a `modules/<mod>.mod` would instead be mounted
-as `MODULES:<mod>` (step 4) and suppress the `_s` mount; `_a`/`_adx` RIMs open only if present,
-after the LIPS ERFs (steps 8–9). Retail `modules/` = 117 `<mod>.rim` + 117 `<mod>_s.rim`
-(e.g. `end_m01aa.rim` holds IFO/ARE/GIT, `end_m01aa_s.rim` 368 static entries), no `.mod` and no
-`_a`/`_adx`. Claims #23, #24, #25.
+**Before mounting**, `FUN_004b95b0` copies the module to `CURRENTGAME:` under its own extension: the `.rsv` or `.sav` of
+the game in progress; without one `modules/<mod>.mod`; without that `modules/<mod>.rim`.
+
+**Mounting:** `FUN_004c9050` calls `FUN_004c44d0` for the old module and then `FUN_004c4150` for the new one. That does
+the first three steps and wakes a worker thread (`FUN_004064f0`), which does the rest in `FUN_004094a0`:
+
+| # | mounts | when | list |
+|---|---|---|---|
+| 1 | `HD0:players` | always (not in retail) | ERF, tag 2 |
+| 2 | `LIPS:<mod>_loc` | always | ERF, tag 2 |
+| 3 | `LIPS:localization` | always | ERF, tag 2 |
+| 4 | `RIMS:<mod>_a` | `rims/<mod>_a.rim` exists (not in retail) | RIM |
+| 5 | `RIMS:<mod>_adx` | `rims/<mod>_adx.rim` exists (not in retail) | RIM |
+| 6 | `MODULES:<mod>` | `modules/<mod>.mod` exists | ERF, tag 2 |
+| | `MODULES:<mod>_s` | otherwise | RIM |
+| 7 | `CURRENTGAME:<mod>`, a `.sav` | the module comes from a save | ERF, tag 2 |
+| | `CURRENTGAME:<mod>`, a `.rsv` or `.rim` | otherwise, unless the copy is a `.mod` | RIM |
+
+**Search order:** in pass 3 the area RIM, `_s`, `_adx`, `_a`, then the RIM of the main menu or character creation and
+`global.rim`; in pass 4 the saved state, the `.mod`, `localization`, `<mod>_loc`, `players`, then the texture packs. The
+loader events of a loaded save (`22_DYNAMIC_P1.md` §1) come in this order. A `.mod` stands in for both RIMs of the
+module, so files of the module itself never hide it, but `global.rim` does.
+
+The `dx` RIMs in `rims/` are never mounted: only downloaded content asks for such a name (`FUN_005f4180`).
+
+**At the start** `FUN_005f8550` mounts, in this order: the folders `TEMPCLIENT:`, `OVERRIDE:`, `ERRORTEX:`;
+`HD0:CHITIN`; the folders `RIMS:`, `SERVERVAULT:`, `PORTRAITS:`; `OVERRIDE:textures` and `HD0:patch` with tag 1; the
+folders `HD0:MOVIES`, `HD0:STREAMWAVES`, `HD0:STREAMMUSIC`; `RIMS:GLOBAL`; then the texture packs that `texpacks.2da`
+names for the quality (`FUN_005f14a0`). `global.rim` stays until the program ends. The main menu and character creation
+mount their RIM and take it down when their screen closes.
+
+The server part mounts `OVERRIDE:` a second time (`0x4b6633`), but only when `DAT_007a39dc` is 2. Nothing writes that
+value, so Override doesn't move to the head of the folders when a game is started or loaded.
+
+Loader dispatch: `FUN_00410190` reads a table by kind: 1 `FUN_0040fb80` (KEY), 2 `FUN_0040f200` (folder), 3
+`FUN_0040f3c0` (ERF; tries `.nwm`, `.mod`, `.sav`, `.erf`, `.hak` in this order and refuses one without entries), 4
+`FUN_0040f990` (RIM; tries `.rsv` before `.rim`).
 
 ## B. Dialogue-start camera path — VERIFIED statically (construction-zero holds)
 

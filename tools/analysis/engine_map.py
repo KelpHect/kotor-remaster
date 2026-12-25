@@ -43,11 +43,12 @@ SUBSYSTEMS = [
     {
         "name": "resource-vfs",
         "owner": "resource manager / module loader",
-        "evidence": "docs/recon/23 #23-#25; docs/recon/21",
+        "evidence": "docs/recon/23 §A",
         "functions": [
-            ("0x004c44d0", "five-pass module/area mounter"),
+            ("0x004c4150", "mounts a module's archives"),
+            ("0x004094a0", "the same on the worker thread"),
+            ("0x004c44d0", "takes them down"),
             ("0x004babb0", "game-loop module load/transition path"),
-            ("0x004c5720", "area module mount"),
         ],
     },
     {
