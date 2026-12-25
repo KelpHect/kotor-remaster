@@ -54,6 +54,16 @@ impl Scene {
         find(&self.after.snapshot, object)
     }
 
+    /// Where those stand that the camera of the player doesn't go through, and how near it comes to them. It goes through
+    /// the one that it follows.
+    pub fn crowd(&self) -> Vec<(Vec3, f32)> {
+        let followed = self.after.snapshot.follow.map(|follow| follow.object);
+        let stands = |instance: &Instance| Some((self.place(instance.object)?, instance.camera_space));
+        let all = self.after.snapshot.instances.iter();
+        let others = all.filter(|instance| instance.camera_space > 0.0 && Some(instance.object) != followed);
+        others.filter_map(stands).collect()
+    }
+
     fn between(&self, before: Vec3, after: Vec3) -> Vec3 {
         if before.distance(after) < FARTHEST { before.lerp(after, self.fraction) } else { after }
     }

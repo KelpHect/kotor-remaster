@@ -19,7 +19,9 @@ use std::time::Instant;
 use ke_assets::{Handle, Texture};
 use ke_audio::Setting;
 use ke_formats::{ResRef, TwoDa};
-use ke_frame::{Activity, Command, DrawList, KeySetting, Listener, MovieView, ObjectId, ProgramCommand, ProgramView};
+use ke_frame::{
+    Activity, Command, DrawList, KeySetting, Listener, MovieView, ObjectId, ProgramCommand, ProgramView, Settings,
+};
 use ke_jobs::Background;
 use ke_math::{Vec2, Vec3};
 use ke_movie::Picture;
@@ -40,7 +42,7 @@ use choice::Choice;
 use controls::Controls;
 use sight::Scene;
 use source::{GameSource, Pictures};
-use steering::{Keys, Steering};
+use steering::{Keys, Riding, Steering};
 use theater::Theater;
 use walls::Rooms;
 
@@ -158,13 +160,29 @@ impl Screens {
         self.theater.close();
         self.scene = Scene::new(glance.moments, glance.now);
         if let Some(scene) = &mut self.scene {
-            let steering = open.steer(&self.controls, view, glance.size[0]);
-            let listener = open.follow_leader(scene, moment, &mut self.camera, &steering, glance.seconds);
+            let settings = &view.settings;
+            let keys = open.keys(settings);
+            let steering = match &moment.play.minigame {
+                Some(ride) => {
+                    let riding = keys.map(|keys| Riding::read(&self.controls, keys, settings, ride.kind));
+                    self.look.is_looking = riding.is_some() && !moment.play.paused;
+                    let riding = riding.unwrap_or_default();
+                    (wishes.steering, wishes.mouse) = (riding.steering, riding.mouse);
+                    wishes.commands.extend(riding.buttons.into_iter().map(Command::Minigame));
+                    Steering::default()
+                }
+                None => {
+                    let steering = keys.map(|keys| Steering::read(&self.controls, keys, settings, glance.size[0]));
+                    let steering = steering.unwrap_or_default();
+                    self.look.is_looking = steering.is_looking;
+                    steering
+                }
+            };
+            let listener = open.follow_leader(scene, &mut self.camera, &steering, glance.seconds);
             if let Some(speakers) = &moment.speakers {
                 speakers.audio.set(Setting::Listener(listener));
             }
             (wishes.movement, wishes.heading) = (steering.movement, self.camera.heading());
-            self.look.is_looking = steering.is_looking;
         }
         let seen = self.scene.as_ref().map(|scene| sight::View {
             scene,
@@ -178,7 +196,7 @@ impl Screens {
         let shown = View { notices, sight, ..View::new(view, &moment.play) };
         let (list, output) = open.interface.frame(shown, &deeds.inputs, glance.seconds, glance.size);
         self.list = list;
-        wishes.commands = output.commands;
+        wishes.commands.extend(output.commands);
         wishes.program.extend(output.program);
         (wishes.sounds, wishes.hum) = (output.sounds, output.hum);
         wishes.is_covered = open.interface.covers_world();
@@ -282,38 +300,38 @@ impl Open {
         self.is_loading = view.loading.is_some();
     }
 
-    /// What the player does with the leader and the camera, as long as no other screen has the keys.
-    fn steer(&mut self, controls: &Controls, view: &ProgramView, width: u32) -> Steering {
+    /// The keys for walking and riding, as long as no other screen has them.
+    fn keys(&mut self, settings: &Settings) -> Option<&Keys> {
         if self.interface.top_layout() != Some(Playing::default().look().layout) {
-            return Steering::default();
+            return None;
         }
-        let settings = &view.settings;
         if self.keys.as_ref().is_none_or(|(changes, _)| *changes != settings.keys) {
             let table = ResRef::new("keymap").and_then(|name| TwoDa::read(self.game.interface.table(name)?).ok());
             let keys = table.map(|table| Keys::new(&table, settings)).unwrap_or_default();
             self.keys = Some((settings.keys.clone(), keys));
         }
-        let Some((_, keys)) = &self.keys else { return Steering::default() };
-        Steering::read(controls, keys, settings, width)
+        self.keys.as_ref().map(|(_, keys)| keys)
     }
 
     /// Puts the camera behind the leader, and says where the player hears from.
     fn follow_leader(
         &mut self,
         scene: &mut Scene,
-        moment: &Moment,
         camera: &mut FreeCamera,
         steering: &Steering,
         seconds: f32,
     ) -> Listener {
         /// The height of the head of a man, until the model is loaded.
         const USUAL_HEAD: f32 = 1.68;
-        let leader = moment.play.party.first().and_then(|leader| scene.instance(leader.object));
+        let follow = scene.after.snapshot.follow;
+        let leader = follow.and_then(|follow| scene.instance(follow.object));
         let head = leader.and_then(|leader| self.bodies.node(&self.game.assets, leader.model, "camerahook"));
+        let higher = follow.map_or(0.0, |follow| follow.height);
         let (area, content) = (scene.after.snapshot.area.layout, &scene.after.content);
-        let (place, head) = (scene.focus(), head.map_or(USUAL_HEAD, |head| head.z));
+        let (place, head) = (scene.focus(), head.map_or(USUAL_HEAD, |head| head.z) + higher);
         let walls = self.rooms.of(area, content, &self.game.assets);
-        let followed = Followed { area, content, walls, leader, place, head };
+        let crowd = &scene.crowd();
+        let followed = Followed { area, content, walls, leader, place, crowd, head };
         let own = camera.follow(&followed, steering, seconds);
         // It hears from between the camera and the head of the leader, nearer to that (K1 0x005f5370). A camera of the game
         // hears for itself.

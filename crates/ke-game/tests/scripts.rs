@@ -4,13 +4,13 @@ mod common;
 
 use common::{Code, Play, ran, resref};
 use ke_formats::Game;
-use ke_frame::{Command, SoundEvent, StepInput};
+use ke_frame::{Command, ObjectId, SoundEvent, StepInput};
 use ke_game::{Global, World, step};
 use ke_math::Vec3;
 use ke_script::Action;
 
 /// A command that runs a script now.
-fn run(play: &mut Play, script: &str, object: ke_frame::ObjectId) {
+fn run(play: &mut Play, script: &str, object: ObjectId) {
     let commands = vec![Command::RunScript { script: resref(script), object }];
     step(&mut play.world, &play.content, &StepInput { commands, ..StepInput::default() }, &mut play.output);
 }
@@ -26,6 +26,23 @@ fn a_delayed_piece_runs_in_the_step_that_reaches_its_time() {
     assert_eq!(play.until_something_runs(), (30, vec![ran("piece of later", creature)]));
     assert_eq!(play.world.clock.now().millis(), started + 500);
     assert_eq!(play.output.printed, ["1"]);
+}
+
+#[test]
+fn scripts_know_which_page_of_the_menu_is_open() {
+    let mut play = Play::new(Game::K1);
+    for script in ["k_sup_guiopen", "k_pend_screenchg", "ask"] {
+        play.script(script, Code::new().call(Action::GetSubScreenID).call(Action::PrintInteger).end());
+    }
+    let module = play.world.module.object;
+    let (opened, changed) = (ran("k_sup_guiopen", module), ran("k_pend_screenchg", ObjectId::INVALID));
+    assert_eq!(play.obey(Command::ShowPage(Some(2))), [opened, changed.clone()]);
+    assert_eq!(play.output.printed, ["3", "3"]);
+    assert_eq!(play.obey(Command::ShowPage(Some(2))), []);
+    assert_eq!(play.obey(Command::ShowPage(Some(0))), [changed]);
+    assert_eq!(play.obey(Command::ShowPage(None)), []);
+    run(&mut play, "ask", module);
+    assert_eq!(play.output.printed, ["0"]);
 }
 
 #[test]

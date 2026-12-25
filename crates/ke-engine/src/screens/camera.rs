@@ -2,7 +2,7 @@ use ke_formats::area::Are;
 use ke_formats::{ResId, ResRef, ResType};
 use ke_frame::{Camera, Instance};
 use ke_game::Content;
-use ke_math::{Segment, Vec3};
+use ke_math::{Segment, Vec2, Vec3};
 
 use super::steering::Steering;
 use super::walls::Walls;
@@ -43,6 +43,8 @@ pub struct Followed<'a> {
     pub leader: Option<&'a Instance>,
     /// Where the leader stands in this picture.
     pub place: Vec3,
+    /// Where others stand, and how near the camera comes to them.
+    pub crowd: &'a [(Vec3, f32)],
     /// How high the leader's head is.
     pub head: f32,
 }
@@ -79,7 +81,8 @@ impl FreeCamera {
             let last = (eye - head).truncate().length();
             style.distance + (last - style.distance) * 0.5_f32.powf(seconds * 60.0)
         });
-        let eye = keep_clear(head, head - ahead * distance + Vec3::Z * style.height, followed.walls);
+        let eye = head - ahead * distance + Vec3::Z * style.height;
+        let eye = keep_clear(head, pass_by(head, eye, followed.crowd), followed.walls);
         self.eye = Some(eye);
         let (sin, cos) = style.down.to_radians().sin_cos();
         Camera {
@@ -109,6 +112,28 @@ impl FreeCamera {
 
 /// How much room the camera needs on each side, in metres (K1 0x007a241c).
 const SPACE: f32 = 0.35;
+
+/// Brings the camera in front of somebody who stands where it would be (K1 0x004bf650). `crowd` says who stands where, and
+/// how near it comes to them.
+fn pass_by(head: Vec3, eye: Vec3, crowd: &[(Vec3, f32)]) -> Vec3 {
+    let (from, way) = (head.truncate(), (eye - head).truncate());
+    let mut end = eye;
+    // In front of one it may stand in another. Each round brings it nearer, and a few are enough for a crowd.
+    for _ in 0..8 {
+        let is_inside = |point: Vec2, (place, space): (Vec3, f32)| point.distance(place.truncate()) < space;
+        let other = crowd.iter().find(|other| is_inside(end.truncate(), **other) && !is_inside(from, **other));
+        let Some((place, space)) = other else { break };
+        // Where the way from the head enters the circle around the other.
+        let to = from - place.truncate();
+        let (a, b, c) = (way.length_squared(), to.dot(way), to.length_squared() - space * space);
+        let share = (-b - (b * b - a * c).max(0.0).sqrt()) / a - 0.001 / a.sqrt();
+        if !(0.0..1.0).contains(&share) {
+            break;
+        }
+        end = (from + way * share).extend(head.z + (eye.z - head.z) * share * share - 0.01);
+    }
+    end
+}
 
 /// Keeps the camera out of walls: four lines go from the head of the leader past it, on both sides, above and below. The one
 /// that is cut off most pushes it nearer, and a little up (K1 0x0063b050).
@@ -165,6 +190,7 @@ mod tests {
             walls: &walls,
             leader: Some(&leader),
             place: Vec3::new(1.0, 2.0, 0.5),
+            crowd: &[],
             head: 1.5,
         };
         let mut camera = FreeCamera::default();
@@ -188,7 +214,8 @@ mod tests {
         let leader = Instance::default();
         let area = ResRef::new("yard").expect("short");
         let (place, head) = (Vec3::ZERO, 1.5);
-        let followed = Followed { area, content: &content, walls: &walls, leader: Some(&leader), place, head };
+        let followed =
+            Followed { area, content: &content, walls: &walls, leader: Some(&leader), place, crowd: &[], head };
         let mut camera = FreeCamera::default();
         let still = Steering::default();
         let near = (0..60).map(|_| camera.follow(&followed, &still, 1.0 / 60.0).eye).last().expect("sixty pictures");
@@ -197,6 +224,15 @@ mod tests {
         let place = Vec3::new(0.0, 9.0, 0.0);
         let far = (0..60).map(|_| camera.follow(&Followed { place, ..followed }, &still, 1.0 / 60.0).eye).last();
         assert!(far.expect("sixty pictures").distance(Vec3::new(0.0, 5.8, 1.95)) < 0.01, "{far:?}");
+    }
+
+    #[test]
+    fn it_comes_in_front_of_somebody_who_stands_behind_the_leader() {
+        let (head, eye) = (Vec3::new(0.0, 0.0, 1.5), Vec3::new(0.0, -4.0, 2.0));
+        assert_eq!(pass_by(head, eye, &[(Vec3::new(1.0, -4.0, 0.0), 0.5)]), eye, "beside it");
+        assert_eq!(pass_by(head, eye, &[(Vec3::new(0.1, 0.0, 0.0), 0.5)]), eye, "in one with the leader");
+        let near = pass_by(head, eye, &[(Vec3::new(0.0, -4.2, 0.0), 0.5), (Vec3::new(0.0, -3.5, 0.0), 0.5)]);
+        assert!((near.y + 3.0).abs() < 0.01 && (1.7..1.8).contains(&near.z), "{near:?}");
     }
 
     #[test]

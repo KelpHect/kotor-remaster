@@ -91,6 +91,9 @@ pub struct Program {
     /// A saved game waits for the picture of the world.
     photo: Option<SyncSender<Capture>>,
     hearing: Hearing,
+    /// The conversations of the module are decoded while the player already plays, so that none keeps the game waiting when it
+    /// begins.
+    decoding: Option<Requests<()>>,
     /// What the next step tells the speakers.
     sounds: Vec<SoundEvent>,
     is_ending: bool,
@@ -169,6 +172,7 @@ impl Program {
             notices: Vec::new(),
             photo: None,
             hearing: Hearing::default(),
+            decoding: None,
             sounds: Vec::new(),
             is_ending: false,
             workers,
@@ -232,7 +236,8 @@ impl Program {
 
     /// Does what a sixtieth of a second brings, and gives what can be seen after it.
     pub fn step(&mut self, wishes: Wishes, due: Instant) -> Result<Moment, Failure> {
-        let Wishes { movement, heading, commands, program, sounds, hum, is_away, is_covered, drawn } = wishes;
+        let Wishes { movement, heading, steering, mouse, commands, program, sounds, hum, is_away, is_covered, drawn } =
+            wishes;
         self.steps += 1;
         self.due = due;
         // Those who asked for it in an earlier step have handed over the picture of the world by now.
@@ -242,7 +247,7 @@ impl Program {
         for command in std::mem::take(&mut self.asked).into_iter().chain(program) {
             self.obey(command);
         }
-        self.go_on(StepInput { movement, heading, commands, ..StepInput::default() }, drawn)?;
+        self.go_on(StepInput { movement, heading, steering, mouse, commands }, drawn)?;
         self.sounds.extend(sounds.iter().map(|sound| SoundEvent::Interface(sound.0)));
         self.hearing.set_mode(self.covering_sound(is_away, is_covered), &mut self.sounds);
         self.hearing.set_hum(hum, &mut self.sounds);
@@ -579,6 +584,10 @@ impl Program {
                 if self.session.world.module.stage == module::Stage::Open {
                     // A saved world is in the middle of a visit, so nothing tells the speakers where they are.
                     self.sounds.push(SoundEvent::EnterArea(Box::new(heard(&self.session.world))));
+                }
+                if let (Pace::Live, Some(content)) = (self.pace, self.session.files().and_then(Files::content)) {
+                    let content = content.clone();
+                    self.decoding.insert(self.workers.requests()).ask(move || content.decode_conversations());
                 }
                 self.observe();
                 self.stage = Stage::Arriving(Arrival { opened: Instant::now(), complete: None, most: 0 });

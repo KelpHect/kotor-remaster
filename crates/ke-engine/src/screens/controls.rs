@@ -16,6 +16,12 @@ pub struct Controls {
     mouse: [i32; 2],
     /// The main button of the mouse is down.
     is_pressed: bool,
+    /// The keys that went down in this frame.
+    pressed: Vec<u8>,
+    /// Whether the main button of the mouse went down in it, and the other one.
+    clicked: [bool; 2],
+    /// The controller in the frame before.
+    last_pad: Pad,
     pad: Pad,
     /// The buttons of the controller that are down, and when each of them repeats.
     held: Vec<(PadButton, f32)>,
@@ -65,6 +71,9 @@ impl Default for Controls {
             pointer: None,
             mouse: [0; 2],
             is_pressed: false,
+            pressed: Vec::new(),
+            clicked: [false; 2],
+            last_pad: Pad::default(),
             pad: Pad::default(),
             held: Vec::new(),
         }
@@ -90,6 +99,21 @@ impl Controls {
         self.mouse
     }
 
+    /// Whether a key has just gone down, by its scan code.
+    pub fn went_down(&self, key: u8) -> bool {
+        self.pressed.contains(&key)
+    }
+
+    /// Whether the main button of the mouse has just gone down, and the other one.
+    pub fn is_clicked(&self) -> [bool; 2] {
+        self.clicked
+    }
+
+    /// Whether a button of the controller has just gone down.
+    pub fn pad_went_down(&self, key: PadKey) -> bool {
+        self.pad.is_down(key) && !self.last_pad.is_down(key)
+    }
+
     /// Whether the main button of the mouse is down.
     pub fn is_pressed(&self) -> bool {
         self.is_pressed
@@ -103,6 +127,8 @@ impl Controls {
     pub fn take_in(&mut self, events: &[Event], pad: Option<Pad>, settings: &Settings, seconds: f32) -> Deeds {
         let mut deeds = Deeds::default();
         self.mouse = [0; 2];
+        (self.clicked, self.last_pad) = ([false; 2], self.pad);
+        self.pressed.clear();
         // The player may have exchanged the two main buttons.
         let (main, other) = match settings.mouse.reverse_buttons {
             true => (MouseButton::Right, MouseButton::Left),
@@ -124,10 +150,13 @@ impl Controls {
                     None
                 }
                 Event::ButtonDown(button) if button == main => {
-                    self.is_pressed = true;
+                    (self.is_pressed, self.clicked[0]) = (true, true);
                     Some(Input::ButtonDown)
                 }
-                Event::ButtonDown(button) if button == other => Some(Input::RightButtonDown),
+                Event::ButtonDown(button) if button == other => {
+                    self.clicked[1] = true;
+                    Some(Input::RightButtonDown)
+                }
                 Event::ButtonUp(button) if button == main => {
                     self.is_pressed = false;
                     // K1 0x00405190: a movie ends when the button comes up.
@@ -138,6 +167,7 @@ impl Controls {
                 Event::Wheel(notches) => Some(Input::Wheel(notches)),
                 Event::KeyDown(key) => {
                     self.keys[usize::from(key.0)] = true;
+                    self.pressed.push(key.0);
                     deeds.skips |= key == ESCAPE;
                     Some(Input::KeyDown { key: key.0, is_repeat: false })
                 }

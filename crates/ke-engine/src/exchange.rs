@@ -68,6 +68,9 @@ pub struct Wishes {
     /// Where the player steers now, seen from the camera, and which way that looks: see [`StepInput`](ke_frame::StepInput).
     pub movement: Vec2,
     pub heading: f32,
+    /// The same for a race or a turret, and how far the mouse has gone since the last step.
+    pub steering: Vec2,
+    pub mouse: Vec2,
     pub commands: Vec<Command>,
     pub program: Vec<ProgramCommand>,
     /// Sounds of the screens, and one that is heard all the time.
@@ -141,16 +144,20 @@ impl Wishes {
     /// Adds what came later.
     pub fn add(&mut self, later: Self) {
         let mut all = later;
+        // A gun shoots as long as its button is down, so each picture asks for it. Once is enough for a step.
+        all.commands.retain(|command| !matches!(command, Command::Minigame(_)) || !self.commands.contains(command));
         all.commands.splice(0..0, self.commands.drain(..));
         all.program.splice(0..0, self.program.drain(..));
         all.sounds.splice(0..0, self.sounds.drain(..));
+        all.mouse += self.mouse;
         *self = all;
     }
 
     /// Takes everything out but what the player still holds down.
     pub fn take(&mut self) -> Self {
         let (commands, program) = (mem::take(&mut self.commands), mem::take(&mut self.program));
-        Self { commands, program, sounds: mem::take(&mut self.sounds), ..self.clone() }
+        let (sounds, mouse) = (mem::take(&mut self.sounds), mem::take(&mut self.mouse));
+        Self { commands, program, sounds, mouse, ..self.clone() }
     }
 }
 

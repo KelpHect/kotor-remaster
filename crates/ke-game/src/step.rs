@@ -4,6 +4,7 @@ use ke_script::Machine;
 
 use crate::animation;
 use crate::area::Destination;
+use crate::campaign;
 use crate::clock;
 use crate::combat;
 use crate::content::Content;
@@ -106,10 +107,7 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
         Command::NewCharacter => creation::begin(ctx),
         Command::LevelUp(creature) => creation::begin_level(ctx, *creature),
         Command::Creation(command) => creation::obey(ctx, command),
-        // These wait for the families that can do them.
-        Command::ShowPage(_) => {
-            ke_log::debug!("nobody obeys {command:?} yet")
-        }
+        Command::ShowPage(page) => campaign::show_page(ctx, *page),
     }
 }
 

@@ -13,6 +13,7 @@ use ke_math::real::atan2;
 use ke_reflect::Reflect;
 use ke_rules::{BaseItem, Skill, Slot};
 
+use crate::animation;
 use crate::cinema;
 use crate::clock::Time;
 use crate::combat;
@@ -159,8 +160,13 @@ fn is_enemy(thing: &Near<'_>) -> bool {
 
 /// Chooses the target of the leader, except while the player can't do anything (K1 0x00602eb0).
 pub(crate) fn choose(ctx: &mut Ctx<'_>) {
+    /// How far away the leader's head follows it, in metres.
+    const GAZE: f32 = 10.0;
     if !ctx.world.dialogue.is_active() && cinema::fade_view(ctx.world).is_none() {
         ctx.world.target = choice(ctx.world, ctx.content, &mut ctx.output.notices);
+        // K1 0x005f9c60.
+        let target = Some(ctx.world.target.object).filter(|target| ctx.world.objects.contains(*target));
+        animation::look_at(ctx.world, ctx.world.party.leader(), target, GAZE);
     }
 }
 

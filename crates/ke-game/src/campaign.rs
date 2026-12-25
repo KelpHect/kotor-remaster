@@ -1,3 +1,5 @@
+use ke_formats::ResRef;
+use ke_frame::ObjectId;
 use ke_reflect::Reflect;
 use ke_script::Action;
 
@@ -14,6 +16,8 @@ pub struct Campaign {
     pub is_loaded: bool,
     /// Whether the player has ever used the developer's console.
     pub has_cheated: bool,
+    /// The page of the menu that is open, by its place at the top of it.
+    pub page: Option<u8>,
     /// How many steps it has lasted, also those in which the time of the game stood still.
     steps: u64,
     /// How many of them since it was saved or loaded.
@@ -65,7 +69,23 @@ pub fn saves_itself(world: &World, content: &Content, wants: bool) -> bool {
     }
 }
 
+/// Notes which page of the menu is open, and lets the scripts of the game know that it has opened (K1 0x0062c9b0) or that
+/// there is another page (K1 0x0062cf10). Nobody hears that it closes.
+pub(crate) fn show_page(ctx: &mut Ctx<'_>, page: Option<u8>) {
+    let before = std::mem::replace(&mut ctx.world.campaign.page, page);
+    if page.is_none() || page == before {
+        return;
+    }
+    if before.is_none() {
+        ctx.run(ResRef::new("k_sup_guiopen").unwrap_or_default(), ctx.world.module.object);
+    }
+    ctx.run(ResRef::new("k_pend_screenchg").unwrap_or_default(), ObjectId::INVALID);
+}
+
 pub(crate) fn register(table: &mut Table) {
+    // K1 0x005464d0.
+    table
+        .add(Action::GetSubScreenID, |ctx: &mut Ctx<'_>| ctx.world.campaign.page.map_or(0, |page| i32::from(page) + 1));
     table.add(Action::GetLoadFromSaveGame, |ctx: &mut Ctx<'_>| ctx.world.campaign.is_loaded);
     // Whatever the player's options say (K1 0x00530660).
     table.add(Action::DoSinglePlayerAutoSave, |ctx: &mut Ctx<'_>| ctx.output.save = true);

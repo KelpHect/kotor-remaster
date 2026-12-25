@@ -8,12 +8,14 @@ use common::{Code, Play, resref};
 use ke_formats::gff::{Gff, Struct, Value};
 use ke_formats::model::{Clip, ClipList, Event};
 use ke_formats::{Game, Lyt, LytModel, ResId, ResRef, ResType, TwoDa, WalkBox, WalkBoxContent, WalkFace, Walkmesh};
-use ke_frame::{EffectLook, EffectTarget, Follow, Footstep, Look, Motion, ObjectId, Place, SoundChange, SoundEvent};
+use ke_frame::{
+    Command, EffectLook, EffectTarget, Follow, Footstep, Look, Motion, ObjectId, Place, SoundChange, SoundEvent,
+};
 use ke_game::animation::{self, Ambient, Animation};
 use ke_game::combat::kill;
 use ke_game::event::{Event as Happening, What};
 use ke_game::object::{Creature, Kind};
-use ke_game::placeable::Pose;
+use ke_game::placeable::{Placeable, Pose};
 use ke_game::trap::Trap;
 use ke_game::trigger::{Trigger, jump, walk};
 use ke_game::{World, snapshot, step};
@@ -574,6 +576,31 @@ fn a_head_follows_who_is_near_until_the_fight() {
     animation::set_ready(&mut play.world, &play.content, man, false);
     animation::look_at(&mut play.world, man, Some(other), 10.0);
     assert_eq!(look(&play), None, "a beast doesn't do that");
+}
+
+#[test]
+fn the_leader_looks_at_his_target() {
+    let mut play = world(Game::K1);
+    let player = play.player(7.0);
+    let look = |play: &Play| {
+        let picture = snapshot(&play.world, &play.content);
+        let leader = picture.instances.into_iter().find(|instance| instance.object == player);
+        leader.expect("it is there").look.map(|look| look.at)
+    };
+    let things = [8.0, 9.0].map(|x| {
+        let kind = Kind::Placeable(Box::new(Placeable { usable: true, ..Placeable::default() }));
+        play.place(kind, "thing", x)
+    });
+    play.object(player).orientation = Vec3::X;
+    play.steps(2);
+    assert_eq!(look(&play), Some(things[0]));
+    play.obey(Command::SetTarget(things[1]));
+    assert_eq!(look(&play), Some(things[1]));
+    for thing in things {
+        play.object(thing).placeable_mut().expect("a placeable").usable = false;
+    }
+    play.step();
+    assert_eq!(look(&play), None, "straight ahead");
 }
 
 /// The sounds of the last step.
