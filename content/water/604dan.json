@@ -16,10 +16,13 @@
       "liquid": "clear",
       "exposure": 0.04,
       "depth": 2.42,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.008, 0.018, 0.022],
       "shore": {
         "surf": 0.0,
         "run_up": 0.0,
-        "wet": 0.15
+        "wet": 0.15,
+        "slope": 0.06
       }
     },
     {
@@ -30,10 +33,13 @@
       "liquid": "clear",
       "exposure": 0.04,
       "depth": 1.87,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.01, 0.019, 0.018],
       "shore": {
         "surf": 0.0,
         "run_up": 0.0,
-        "wet": 0.05
+        "wet": 0.05,
+        "slope": 0.06
       }
     }
   ],

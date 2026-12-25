@@ -12,13 +12,26 @@ use crate::shaders::remaster::{BLENDED_PS, SURFACE_MS};
 /// Draws the parts of models that let something shine through, each with its light, the farthest first.
 #[derive(Debug)]
 pub(crate) struct Blended {
-    one_sided: Pipeline,
-    two_sided: Pipeline,
+    /// By [`BlendedState::number`].
+    pipelines: Vec<Pipeline>,
+}
+
+impl BlendedState {
+    const ALL: [Self; 4] = [
+        Self { hides: false, is_two_sided: false },
+        Self { hides: false, is_two_sided: true },
+        Self { hides: true, is_two_sided: false },
+        Self { hides: true, is_two_sided: true },
+    ];
+
+    fn number(self) -> usize {
+        usize::from(self.hides) * 2 + usize::from(self.is_two_sided)
+    }
 }
 
 impl Blended {
     pub(super) fn new(device: &Device) -> Result<Self, RenderError> {
-        let pipeline = |two_sided| {
+        let pipeline = |state: BlendedState| {
             device.create_mesh_pipeline(&MeshDesc {
                 name: "blended",
                 amplification: Some(&SURFACE_AS),
@@ -26,12 +39,12 @@ impl Blended {
                 pixel: Some(&BLENDED_PS),
                 colors: &[Targets::PICTURE, Targets::MOTION],
                 depth_format: Some(Targets::DEPTH),
-                depth: DepthTest::ReadOnly,
+                depth: if state.hides { DepthTest::Write } else { DepthTest::ReadOnly },
                 blend: BlendMode::Premultiplied,
-                two_sided,
+                two_sided: state.is_two_sided,
             })
         };
-        Ok(Self { one_sided: pipeline(false)?, two_sided: pipeline(true)? })
+        Ok(Self { pipelines: BlendedState::ALL.into_iter().map(pipeline).collect::<Result<_, _>>()? })
     }
 
     pub(super) fn add<'f>(
@@ -49,11 +62,9 @@ impl Blended {
         stage.read_in(&mut pass);
         pass.color(stage.targets.picture, Contents::Keep);
         pass.color(stage.targets.motion, Contents::Keep);
-        pass.test_depth(stage.targets.depth);
-        let (one_sided, two_sided) = (self.one_sided.clone(), self.two_sided.clone());
-        pass.record(move |commands| {
-            tasks.draw(commands, |state| if state.is_two_sided { two_sided.clone() } else { one_sided.clone() });
-        });
+        pass.depth(stage.targets.depth, Contents::Keep);
+        let pipelines = self.pipelines.clone();
+        pass.record(move |commands| tasks.draw(commands, |state| pipelines[state.number()].clone()));
         Ok(())
     }
 }

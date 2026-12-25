@@ -22,6 +22,8 @@ pub struct Sheet {
     pub ground: Option<u32>,
     /// Whether nothing is seen of it but the shadow that it throws.
     pub only_shadow: bool,
+    /// How far the texture moves in a second.
+    pub scroll: [f32; 2],
 }
 
 impl Sheet {
@@ -40,6 +42,7 @@ impl Sheet {
             alpha: 1.0,
             ground: None,
             only_shadow: false,
+            scroll: [0.0; 2],
         }
     }
 }
@@ -172,6 +175,10 @@ impl Writer {
         self.set(mesh, 60, &floats([sheet.diffuse, sheet.ambient].into_iter().flat_map(Vec3::to_array)));
         self.set(mesh, 88, &text(sheet.texture));
         self.set(mesh, 120, &text(if sheet.lightmap.is_empty() { "NULL" } else { sheet.lightmap }));
+        if sheet.scroll != [0.0; 2] {
+            self.set(mesh, 232, &bytes![1_u32]);
+            self.set(mesh, 236, &floats(sheet.scroll));
+        }
         let none = u32::MAX;
         self.set(mesh, 252, &bytes![stride, 0x27_u32, 0_u32, 12_u32, none, 24_u32, 32_u32, none, none, none, none]);
         self.set(mesh, 304, &bytes![4_u16, 2_u16, u8::from(!sheet.lightmap.is_empty())]);

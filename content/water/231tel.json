@@ -16,14 +16,17 @@
       "name": "sea",
       "kind": "Sea",
       "meshes": ["231telsb/Plane02new"],
-      "level": 93.53,
+      "level": 94.07,
       "liquid": "sea",
       "exposure": 1.0,
       "depth": 19.84,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": null,
       "shore": {
-        "surf": 0.0,
-        "run_up": 0.0,
-        "wet": 0.15
+        "surf": 0.35,
+        "run_up": 0.2,
+        "wet": 0.45,
+        "slope": 0.05
       }
     },
     {
@@ -34,14 +37,17 @@
       "liquid": "fresh",
       "exposure": 0.1,
       "depth": 3.64,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": null,
       "shore": {
         "surf": 0.0,
         "run_up": 0.0,
-        "wet": 0.15
+        "wet": 0.15,
+        "slope": 0.06
       }
     }
   ],
   "falls": [],
-  "painted": ["231teld/Object09"],
+  "painted": ["231teld/Object09", "231teld/Box12"],
   "below": null
 }

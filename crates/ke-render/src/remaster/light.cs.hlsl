@@ -1,5 +1,13 @@
 // Lights the solid surfaces: adds what they give back to what they give off.
-#include "remaster/pass.hlsli"
+#include "remaster/light.hlsli"
+#include "water/light.hlsli"
+
+struct Constants {
+    View view;
+    Light light;
+    WaterAround water;
+};
+ConstantBuffer<Constants> pass : register(b2);
 
 struct Push { uint picture; uint albedo; uint normal; uint matter; uint baked; uint depth; };
 ConstantBuffer<Push> push : register(b0);
@@ -20,6 +28,14 @@ void main(uint2 pixel : SV_DispatchThreadID)
     const Surface surface = unpack_surface(albedo[pixel], normal[pixel], matter[pixel]);
     const float4 around = baked[pixel];
     const float3 way = way_to(pass.view, uv_of(pass.view, pixel), depths[pixel]);
-    const float3 light = light_surface(pass.light, pass.view, surface, unpack_baked(around), around.a > 0.5, way, pixel);
+    float3 light = light_surface(pass.light, pass.view, surface, unpack_baked(around), around.a > 0.5, way, pixel);
+    if (pass.water.caustics != 0xffffffff) {
+        const float3 world = pass.view.eye + way;
+        const float detail = length(way) * pass.view.pixel;
+        const WaterLight water = water_light(pass.water, world, surface.normal, pass.light.sun_way, detail);
+        // The light of lightmaps comes from the sun and from all around at once.
+        light *= 0.65 * water.sun + 0.35 * water.sky;
+        light += surface.albedo * pass.light.sun * water.thrown;
+    }
     picture[pixel] = float4(picture[pixel].rgb + light, 1);
 }

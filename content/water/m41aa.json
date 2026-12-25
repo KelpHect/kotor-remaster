@@ -16,18 +16,21 @@
       "name": "sea",
       "kind": "Sea",
       "meshes": ["m41aa_01e/Water"],
-      "level": 19.7,
+      "level": 19.77,
       "liquid": "lehon_sea",
       "exposure": 1.0,
       "depth": 40.0,
+      "bed": [0.6, 0.56, 0.48],
+      "room_light": null,
       "shore": {
-        "surf": 0.0,
-        "run_up": 0.0,
-        "wet": 0.15
+        "surf": 0.35,
+        "run_up": 0.2,
+        "wet": 0.45,
+        "slope": 0.08
       }
     }
   ],
   "falls": [],
-  "painted": ["m41aa_01e/OceanFloor", "m41aa_01c/HShadow"],
+  "painted": ["m41aa_01e/OceanFloor", "m41aa_01c/HShadow", "m41aa_01d/Shore", "m41aa_01a/Plane01"],
   "below": null
 }

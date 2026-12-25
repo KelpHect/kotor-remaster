@@ -16,7 +16,7 @@ use super::materials::Paint;
 use super::models::Loaded;
 use body::Plan;
 
-pub(crate) use body::{Body, PartRow, Piece};
+pub(crate) use body::{Body, MeshKey, PartRow, Piece};
 pub(crate) use head::Gaze;
 
 /// A model that stands in the world, with what hangs on it. Every mesh has a row in the table of parts.
@@ -230,7 +230,8 @@ impl Figure {
         };
         if !is_known {
             self.leave_body(stock);
-            let plan = Plan { moving: self.moving, paint: self.paint, lights: self.lights };
+            let model = self.dress.model;
+            let plan = Plan { model, moving: self.moving, paint: self.paint, lights: self.lights };
             self.body = there.map(|(model, skeleton)| Body::new(&plan, model, skeleton, stock));
             self.add_children_of_model(stock);
         }

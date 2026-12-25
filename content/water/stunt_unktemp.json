@@ -20,10 +20,13 @@
       "liquid": "lehon_sea",
       "exposure": 1.0,
       "depth": 40.0,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": null,
       "shore": {
         "surf": 0.0,
         "run_up": 0.0,
-        "wet": 0.15
+        "wet": 0.15,
+        "slope": 0.06
       }
     }
   ],

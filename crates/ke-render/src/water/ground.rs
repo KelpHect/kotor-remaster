@@ -28,8 +28,14 @@ pub struct Cell {
     pub depth: f32,
     /// How far it is to the nearest shore, in metres. Less than zero on land.
     pub shore: f32,
+    /// How far it is to the edge of the meshes that the original shows the water with. Less than zero beside them.
+    pub edge: f32,
     /// How the water moves, in metres per second.
     pub flow: Vec2,
+    /// How much water falls into it here: 0 none, 1 what a waterfall brings.
+    pub stir: f32,
+    /// Whether the area has ground here. Else the depth is a guess, and nobody has modelled what one sees down there.
+    pub is_modelled: bool,
 }
 
 impl Ground {
@@ -65,16 +71,23 @@ impl Ground {
         }
 
         let depths = depths(&grid, body, &levels, &heights, &has_water, &is_dry);
-        let shores = shores(&grid, &depths);
+        let is_water: Vec<bool> = depths.iter().map(|depth| *depth > 0.0).collect();
+        // Waves follow the shore, but not into every corner.
+        let shores = grid.smooth(&distances(&grid, &is_water), if body.kind == Kind::Sea { 1.5 } else { 0.0 });
         let flows = match body.kind {
             Kind::Stream { speed } => flows(&grid, &own, &depths, &heights, speed),
             _ => vec![Vec2::ZERO; depths.len()],
         };
+        let edges = distances(&grid, &has_water);
+        let stirs = stirs(&grid, scenery, water, &levels);
         let cells = (0..depths.len()).map(|cell| Cell {
             level: levels[cell],
             depth: depths[cell],
             shore: shores[cell],
+            edge: edges[cell],
             flow: flows[cell],
+            stir: stirs[cell],
+            is_modelled: !heights[cell].is_nan(),
         });
         Self { origin: grid.origin, cell: grid.cell, size: grid.size, cells: cells.collect() }
     }
@@ -182,7 +195,7 @@ fn depths(grid: &Grid, body: &Body, levels: &[f32], heights: &[f32], has_water: 
     }
     // The ground goes on as it was last seen, and further out falls away from the shore until the water has its full depth.
     let start: Vec<f32> = known.iter().map(|depth| if depth.is_nan() { f32::NAN } else { depth.max(0.0) }).collect();
-    let falling = grid.lowest_cones(&start, SLOPE);
+    let falling = grid.lowest_cones(&start, body.shore.slope);
     let is_known: Vec<bool> = known.iter().map(|depth| !depth.is_nan()).collect();
     let nearest = grid.nearest(&is_known);
     let guess = |cell: usize| {
@@ -199,19 +212,44 @@ fn depths(grid: &Grid, body: &Body, levels: &[f32], heights: &[f32], has_water: 
 /// How far out the last ground that is modelled still says how deep a sea is, in metres.
 const GOES_ON: f32 = 15.0;
 
-/// How quickly the ground of a sea falls away where it isn't modelled.
-const SLOPE: f32 = 0.06;
+/// How strongly the falls of the area stir the water. It gets still over about a metre.
+fn stirs(grid: &Grid, scenery: &Scenery, water: &AreaWater, levels: &[f32]) -> Vec<f32> {
+    let mut stirs = grid.values(0.0_f32);
+    for fall in &water.falls {
+        let mut lands = vec![false; levels.len()];
+        for name in super::falls::meshes_of(water, fall) {
+            for part in scenery.parts.iter().filter(|part| name.is(part.name.model, &part.name.node)) {
+                for [a, b, c] in &part.triangles {
+                    // The lowest edge of a sheet reaches the water, or ends a little above or below it.
+                    for (from, to) in [(a, b), (b, c), (c, a)] {
+                        let steps = (from.distance(*to) / grid.cell).ceil().max(1.0) as usize;
+                        for step in 0..=steps {
+                            let place = from.lerp(*to, step as f32 / steps as f32);
+                            let cell = grid.cell_at(place.truncate());
+                            let is_near = grid.middle(cell).distance(place.truncate()) < grid.cell;
+                            lands[cell] |= is_near && (place.z - levels[cell]).abs() < 0.6;
+                        }
+                    }
+                }
+            }
+        }
+        for (stir, near) in stirs.iter_mut().zip(grid.nearest(&lands)) {
+            let here = near.map_or(0.0, |(_, distance)| fall.density * (-distance / 0.55).exp());
+            *stir = stir.max(here);
+        }
+    }
+    stirs
+}
 
-/// How far it is to the shore, from depths that are positive over water.
-fn shores(grid: &Grid, depths: &[f32]) -> Vec<f32> {
-    let is_water: Vec<bool> = depths.iter().map(|depth| *depth > 0.0).collect();
-    let is_land: Vec<bool> = is_water.iter().map(|water| !water).collect();
-    let (to_land, to_water) = (grid.nearest(&is_land), grid.nearest(&is_water));
+/// How far it is to the border of the cells that are set. Less than zero outside of them.
+fn distances(grid: &Grid, set: &[bool]) -> Vec<f32> {
+    let others: Vec<bool> = set.iter().map(|set| !set).collect();
+    let (to_others, to_set) = (grid.nearest(&others), grid.nearest(set));
     let far = MOST * grid.cell;
     // The line runs between the middles of the cells.
     let distance = |near: Option<(usize, f32)>| near.map_or(far, |(_, distance)| distance - grid.cell * 0.5);
-    let cells = to_land.into_iter().zip(to_water).zip(is_water);
-    cells.map(|((land, water), is_water)| if is_water { distance(land) } else { -distance(water) }).collect()
+    let cells = to_others.into_iter().zip(to_set).zip(set);
+    cells.map(|((others, own), is_set)| if *is_set { distance(others) } else { -distance(own) }).collect()
 }
 
 /// How a stream runs through its bed.

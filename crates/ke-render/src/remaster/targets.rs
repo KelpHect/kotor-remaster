@@ -1,5 +1,5 @@
 use ke_gpu::Format;
-use ke_graph::{Extent, Frame, TextureId};
+use ke_graph::{Extent, Frame, Name, TextureId};
 
 /// The textures that the stages of a picture share. `targets.hlsli` packs and unpacks them.
 #[derive(Clone, Copy, Debug)]
@@ -29,15 +29,27 @@ impl<'f> Targets<'f> {
     pub(crate) const MATTER: Format = Format::Rg8Unorm;
     pub(crate) const BAKED: Format = Format::Rgb10A2Unorm;
 
+    /// Those of the player's picture.
     pub(crate) fn new(frame: &mut Frame<'f>, size: Extent) -> Self {
+        Self::named(frame, size, Name::from)
+    }
+
+    /// Those of a picture that is only a part of the player's, such as a mirror or a side of a probe. They are called
+    /// `depth 1` and so on, so that whoever looks for `depth` finds the player's.
+    pub(crate) fn of_a_part(frame: &mut Frame<'f>, size: Extent) -> Self {
+        Self::named(frame, size, |name| Name::from((name, 1)))
+    }
+
+    fn named(frame: &mut Frame<'f>, size: Extent, name: impl Fn(&'static str) -> Name) -> Self {
+        let mut texture = |text, format| frame.texture(name(text), format, size);
         Self {
-            picture: frame.texture("picture", Self::PICTURE, size),
-            depth: frame.texture("depth", Self::DEPTH, size),
-            motion: frame.texture("motion", Self::MOTION, size),
-            albedo: frame.texture("albedo", Self::ALBEDO, size),
-            normal: frame.texture("normal", Self::NORMAL, size),
-            matter: frame.texture("matter", Self::MATTER, size),
-            baked: frame.texture("baked light", Self::BAKED, size),
+            picture: texture("picture", Self::PICTURE),
+            depth: texture("depth", Self::DEPTH),
+            motion: texture("motion", Self::MOTION),
+            albedo: texture("albedo", Self::ALBEDO),
+            normal: texture("normal", Self::NORMAL),
+            matter: texture("matter", Self::MATTER),
+            baked: texture("baked light", Self::BAKED),
         }
     }
 }

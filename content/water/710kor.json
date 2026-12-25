@@ -16,10 +16,13 @@
       "liquid": "clear",
       "exposure": 0.03,
       "depth": 0.09,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.029, 0.037, 0.045],
       "shore": {
         "surf": 0.0,
         "run_up": 0.0,
-        "wet": 0.05
+        "wet": 0.05,
+        "slope": 0.06
       }
     },
     {
@@ -30,10 +33,13 @@
       "liquid": "clear",
       "exposure": 0.03,
       "depth": 1.5,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.026, 0.024, 0.035],
       "shore": {
         "surf": 0.0,
         "run_up": 0.0,
-        "wet": 0.05
+        "wet": 0.05,
+        "slope": 0.06
       }
     },
     {
@@ -44,10 +50,13 @@
       "liquid": "clear",
       "exposure": 0.03,
       "depth": 0.61,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.01, 0.01, 0.013],
       "shore": {
         "surf": 0.0,
         "run_up": 0.0,
-        "wet": 0.15
+        "wet": 0.15,
+        "slope": 0.06
       }
     },
     {
@@ -58,10 +67,13 @@
       "liquid": "clear",
       "exposure": 0.03,
       "depth": 0.23,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.005, 0.005, 0.006],
       "shore": {
         "surf": 0.0,
         "run_up": 0.0,
-        "wet": 0.15
+        "wet": 0.15,
+        "slope": 0.06
       }
     },
     {
@@ -72,10 +84,13 @@
       "liquid": "clear",
       "exposure": 0.03,
       "depth": 0.12,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.034, 0.03, 0.04],
       "shore": {
         "surf": 0.0,
         "run_up": 0.0,
-        "wet": 0.05
+        "wet": 0.05,
+        "slope": 0.06
       }
     },
     {
@@ -86,10 +101,13 @@
       "liquid": "clear",
       "exposure": 0.03,
       "depth": 0.29,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.029, 0.027, 0.035],
       "shore": {
         "surf": 0.0,
         "run_up": 0.0,
-        "wet": 0.05
+        "wet": 0.05,
+        "slope": 0.06
       }
     },
     {
@@ -100,10 +118,13 @@
       "liquid": "clear",
       "exposure": 0.03,
       "depth": 0.28,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.005, 0.005, 0.006],
       "shore": {
         "surf": 0.0,
         "run_up": 0.0,
-        "wet": 0.15
+        "wet": 0.15,
+        "slope": 0.06
       }
     }
   ],

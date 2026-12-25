@@ -16,10 +16,13 @@
       "liquid": "dxun_swamp",
       "exposure": 0.03,
       "depth": 1.18,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.246, 0.246, 0.216],
       "shore": {
         "surf": 0.0,
         "run_up": 0.0,
-        "wet": 0.05
+        "wet": 0.05,
+        "slope": 0.06
       }
     },
     {
@@ -30,10 +33,13 @@
       "liquid": "dxun_swamp",
       "exposure": 0.03,
       "depth": 0.63,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.062, 0.062, 0.107],
       "shore": {
         "surf": 0.0,
         "run_up": 0.0,
-        "wet": 0.05
+        "wet": 0.05,
+        "slope": 0.06
       }
     },
     {
@@ -44,10 +50,13 @@
       "liquid": "dxun_swamp",
       "exposure": 0.03,
       "depth": 0.94,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.069, 0.069, 0.104],
       "shore": {
         "surf": 0.0,
         "run_up": 0.0,
-        "wet": 0.05
+        "wet": 0.05,
+        "slope": 0.06
       }
     }
   ],

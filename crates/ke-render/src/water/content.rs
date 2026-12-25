@@ -87,6 +87,13 @@ pub struct Body {
     /// How deep it is where the area has no ground under it.
     #[reflect(unit = "m", range = 0.05..=5000.0)]
     pub depth: f32,
+    /// The colour of the ground there under white light.
+    #[reflect(default = Body::SAND)]
+    pub bed: Vec3,
+    /// The light from all around in the room that it lies in: what a white surface gives back of it. Nothing under the open
+    /// sky, where the light of the area falls on it.
+    #[reflect(default)]
+    pub room_light: Option<Vec3>,
     /// What it does where it meets the land.
     #[reflect(default)]
     pub shore: Shore,
@@ -123,6 +130,9 @@ pub struct Shore {
     /// How far above the level sand and stone are wet.
     #[reflect(unit = "m", range = 0.0..=2.0, default = 0.05)]
     pub wet: f32,
+    /// How much the ground falls for every metre out from the shore, where the area has none.
+    #[reflect(range = 0.005..=2.0, default = 0.06)]
+    pub slope: f32,
 }
 
 /// Water that falls, or runs down a slope too steep for a [`Body`].
@@ -182,6 +192,11 @@ pub struct Liquid {
     pub glow: Vec3,
 }
 
+impl Body {
+    /// The colour of light sand.
+    pub const SAND: Vec3 = Vec3::new(0.41, 0.36, 0.29);
+}
+
 impl AreaWater {
     /// Reads the file of an area.
     ///
@@ -210,6 +225,19 @@ impl Liquids {
     }
 }
 
+/// Clear water.
+impl Default for Liquid {
+    fn default() -> Self {
+        Self {
+            absorption: Vec3::new(0.32, 0.06, 0.02),
+            scattering: Vec3::new(0.01, 0.012, 0.015),
+            forwards: 0.5,
+            foam: Vec3::splat(0.85),
+            glow: Vec3::ZERO,
+        }
+    }
+}
+
 impl Default for Wind {
     fn default() -> Self {
         Self { speed: 3.0, direction: 0.0, fetch: 20.0 }
@@ -218,7 +246,7 @@ impl Default for Wind {
 
 impl Default for Shore {
     fn default() -> Self {
-        Self { surf: 0.0, run_up: 0.0, wet: 0.05 }
+        Self { surf: 0.0, run_up: 0.0, wet: 0.05, slope: 0.06 }
     }
 }
 

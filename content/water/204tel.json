@@ -16,10 +16,13 @@
       "liquid": "clear",
       "exposure": 0.1,
       "depth": 0.64,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.483, 0.739, 0.779],
       "shore": {
         "surf": 0.0,
         "run_up": 0.0,
-        "wet": 0.05
+        "wet": 0.05,
+        "slope": 0.06
       }
     },
     {
@@ -30,10 +33,13 @@
       "liquid": "clear",
       "exposure": 0.03,
       "depth": 0.28,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.574, 0.872, 0.92],
       "shore": {
         "surf": 0.0,
         "run_up": 0.0,
-        "wet": 0.05
+        "wet": 0.05,
+        "slope": 0.06
       }
     },
     {
@@ -44,10 +50,13 @@
       "liquid": "clear",
       "exposure": 0.03,
       "depth": 0.14,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [1.0, 1.0, 1.0],
       "shore": {
         "surf": 0.0,
         "run_up": 0.0,
-        "wet": 0.05
+        "wet": 0.05,
+        "slope": 0.06
       }
     },
     {
@@ -58,10 +67,13 @@
       "liquid": "clear",
       "exposure": 0.03,
       "depth": 0.12,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.91, 1.0, 1.0],
       "shore": {
         "surf": 0.0,
         "run_up": 0.0,
-        "wet": 0.05
+        "wet": 0.05,
+        "slope": 0.06
       }
     },
     {
@@ -72,10 +84,13 @@
       "liquid": "clear",
       "exposure": 0.03,
       "depth": 0.12,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.91, 1.0, 1.0],
       "shore": {
         "surf": 0.0,
         "run_up": 0.0,
-        "wet": 0.05
+        "wet": 0.05,
+        "slope": 0.06
       }
     }
   ],

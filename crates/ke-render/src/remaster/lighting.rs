@@ -1,15 +1,22 @@
 use ke_gpu::{ComputeDesc, Device, Pipeline, ViewIndex, shader_data};
 use ke_graph::Frame;
 
-use super::Stage;
+use super::{LightConstants, Stage, ViewConstants};
 use crate::RenderError;
 use crate::shaders::remaster::LIGHT_CS;
+use crate::water::{WaterAround, WaterFrame};
 
 /// Lights the solid surfaces.
 #[derive(Debug)]
 pub(crate) struct Lighting(Pipeline);
 
 shader_data! {
+    struct Constants {
+        view: ViewConstants,
+        light: LightConstants,
+        water: WaterAround,
+    }
+
     struct Push {
         picture: ViewIndex,
         albedo: ViewIndex,
@@ -25,7 +32,7 @@ impl Lighting {
         Ok(Self(device.create_compute_pipeline(&ComputeDesc { name: "light", shader: &LIGHT_CS })?))
     }
 
-    pub(super) fn add<'f>(&self, frame: &mut Frame<'f>, stage: &Stage<'_, 'f>) {
+    pub(super) fn add<'f>(&self, frame: &mut Frame<'f>, stage: &Stage<'_, 'f>, water: Option<&WaterFrame<'f>>) {
         let targets = stage.targets;
         let size = frame.size_of(targets.picture);
         let mut pass = frame.pass("light");
@@ -37,7 +44,9 @@ impl Lighting {
             baked: pass.read(targets.baked),
             depth: pass.read(targets.depth),
         };
-        stage.read_in(&mut pass);
+        let water = water.map(|water| water.read_in(&mut pass)).unwrap_or_default();
+        let light = stage.light.read_in(&mut pass);
+        pass.constants(&Constants { view: stage.view.constants(), light, water });
         pass.dispatch(&self.0, &push, size.groups(8));
     }
 }

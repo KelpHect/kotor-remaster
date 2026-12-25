@@ -16,10 +16,13 @@
       "liquid": "acid",
       "exposure": 0.1,
       "depth": 0.33,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.066, 0.064, 0.075],
       "shore": {
         "surf": 0.0,
         "run_up": 0.0,
-        "wet": 0.15
+        "wet": 0.15,
+        "slope": 0.06
       }
     }
   ],

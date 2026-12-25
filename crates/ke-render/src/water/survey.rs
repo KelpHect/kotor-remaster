@@ -288,6 +288,8 @@ fn body(scenery: &Scenery, group: &Group<'_>) -> Body {
         liquid: liquid(group.color(), kind).to_owned(),
         exposure,
         depth: rounded(bed.unwrap_or(depth)).max(0.05),
+        bed: Body::SAND,
+        room_light: (!is_open).then_some(Vec3::splat(0.2)),
         shore: if is_open { Shore { wet: 0.15, ..Shore::default() } } else { Shore::default() },
     }
 }

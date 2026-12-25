@@ -65,6 +65,26 @@ impl<'f> Light<'f> {
         self.fog.map_or(Vec3::ZERO, |fog| fog.color)
     }
 
+    /// The way to the sun, of length 1.
+    pub(crate) fn sun_way(&self) -> Vec3 {
+        self.sun_way
+    }
+
+    /// What a white matte surface that faces the sun gives back of its light.
+    pub(crate) fn sun(&self) -> Vec3 {
+        self.sun
+    }
+
+    /// The light of the sky without the sun.
+    pub(crate) fn sky(&self) -> Vec3 {
+        self.sky
+    }
+
+    /// The same light without any fog.
+    pub(crate) fn without_fog(self) -> Self {
+        Self { fog: None, ..self }
+    }
+
     pub(crate) fn has_fog(&self) -> bool {
         self.fog.is_some()
     }

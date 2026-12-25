@@ -16,10 +16,13 @@
       "liquid": "manaan_sea",
       "exposure": 0.03,
       "depth": 1.5,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.046, 0.075, 0.125],
       "shore": {
         "surf": 0.0,
         "run_up": 0.0,
-        "wet": 0.05
+        "wet": 0.05,
+        "slope": 0.06
       }
     },
     {
@@ -30,10 +33,13 @@
       "liquid": "clear",
       "exposure": 0.03,
       "depth": 0.05,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.037, 0.035, 0.026],
       "shore": {
         "surf": 0.0,
         "run_up": 0.0,
-        "wet": 0.05
+        "wet": 0.05,
+        "slope": 0.06
       }
     }
   ],

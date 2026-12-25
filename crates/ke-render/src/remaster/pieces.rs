@@ -1,6 +1,6 @@
 use ke_math::Vec3;
 
-use crate::scene::{Cover, Piece, Scene, Tasks};
+use crate::scene::{Cover, MeshKey, Piece, Scene, Tasks};
 use crate::surfaces::SurfaceKind;
 
 /// The parts of all models, by the stage that draws them.
@@ -24,15 +24,18 @@ pub(crate) struct SolidState {
 /// The same for parts that let something shine through.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BlendedState {
+    /// Whether something behind it is still hidden after it was drawn.
+    pub(crate) hides: bool,
     pub(crate) is_two_sided: bool,
 }
 
 impl Pieces {
-    /// Sorts what `eye` may see.
-    pub(crate) fn sort(scene: &Scene, eye: Vec3) -> Self {
+    /// Sorts what `eye` may see, without the meshes in place of which a stage draws something else.
+    pub(crate) fn sort(scene: &Scene, eye: Vec3, replaced: &[MeshKey]) -> Self {
         let mut pieces = Self::default();
-        scene.solid_pieces().iter().for_each(|piece| pieces.add(scene, piece));
-        scene.moving_pieces(eye).for_each(|piece| pieces.add(scene, &piece));
+        let is_drawn = |piece: &Piece| !replaced.contains(&piece.mesh);
+        scene.solid_pieces().iter().filter(|piece| is_drawn(piece)).for_each(|piece| pieces.add(scene, piece));
+        scene.moving_pieces(eye).filter(is_drawn).for_each(|piece| pieces.add(scene, &piece));
         pieces
     }
 
@@ -52,9 +55,9 @@ impl Pieces {
             Cover::Holes if part.is_opaque() => {
                 self.solid.add(piece, SolidState { has_holes: true, is_two_sided });
                 // The edges of the holes are smooth.
-                self.blended.add(piece, BlendedState { is_two_sided });
+                self.blended.add(piece, BlendedState { hides: false, is_two_sided });
             }
-            _ => self.blended.add(piece, BlendedState { is_two_sided }),
+            _ => self.blended.add(piece, BlendedState { hides: material.writes_depth(), is_two_sided }),
         }
     }
 }

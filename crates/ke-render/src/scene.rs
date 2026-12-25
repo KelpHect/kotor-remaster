@@ -45,7 +45,7 @@ use moved::{MovedBuffers, MovedVertices};
 use rigs::Rigs;
 use stage::Stage;
 
-pub(crate) use figure::{Figure, FigureId, PartRow, Piece};
+pub(crate) use figure::{Figure, FigureId, MeshKey, PartRow, Piece};
 pub(crate) use lamps::Lamp;
 pub(crate) use materials::{Cover, MaterialRow};
 pub(crate) use shadows::{CasterRow, Shadows};

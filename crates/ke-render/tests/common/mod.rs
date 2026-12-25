@@ -34,6 +34,11 @@ pub const SIZE: u32 = 128;
 impl Studio {
     /// A game whose archive holds these files.
     pub fn new(test: &str, files: &[(&str, Vec<u8>)]) -> Self {
+        Self::with(Validation::CallsAndShaders, test, files)
+    }
+
+    /// The same with other checks. Those of what shaders read and write take ten times as long as the shaders.
+    pub fn with(validation: Validation, test: &str, files: &[(&str, Vec<u8>)]) -> Self {
         let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
         let _ = fs::remove_dir_all(&folder);
         ke_formats::made_up::install(&folder, Game::K1, files);
@@ -44,7 +49,7 @@ impl Studio {
             &background,
             &ke_assets::Options { store: None, budget: 1 << 30 },
         );
-        let device = open_device();
+        let device = open_device(validation);
         let mut graph = Graph::new(&device, Renderer::UPLOAD_BYTES).expect("a graph");
         // Whoever reads something that nobody has written gets nonsense, and not by chance the right thing.
         graph.scramble_leftovers(true).expect("the pipeline for that");
@@ -140,12 +145,12 @@ impl Drop for Studio {
     }
 }
 
-/// The software adapter with every check that Direct3D has.
-fn open_device() -> Device {
+/// The software adapter with these checks of Direct3D.
+fn open_device(validation: Validation) -> Device {
     let sdk = PathBuf::from(env!("KE_DIRECTX_SDK"));
     Device::new(&DeviceDesc {
         adapter: AdapterChoice::Software(Some(sdk.join("microsoft.direct3d.warp/build/native/bin/x64/d3d10warp.dll"))),
-        validation: Validation::CallsAndShaders,
+        validation,
         agility: Some(sdk.join("microsoft.direct3d.d3d12/build/native/bin/x64")),
         ..Default::default()
     })

@@ -12,7 +12,7 @@
   "painted": [],
   "below": {
     "level": 64.0,
-    "liquid": "manaan_sea",
+    "liquid": "manaan_deep",
     "drift": [0.1, 0.0, 0.0]
   }
 }

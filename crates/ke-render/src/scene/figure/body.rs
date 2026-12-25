@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use ke_anim::{Moment, Play, Pose, Skeleton};
 use ke_assets::{Bone, MeshKind};
+use ke_formats::ResRef;
 use ke_formats::model::{Node, NodeKind, Property};
 use ke_math::{Affine3, Vec3, Vec4};
 
@@ -28,6 +29,8 @@ pub(crate) struct Body {
     first_material: u32,
     /// Whether it has materials of its own.
     is_painted: bool,
+    /// The names of its meshes.
+    names: Vec<MeshKey>,
     /// Where its nodes are, in the space of the model.
     nodes: Vec<Affine3>,
     /// The same after the step of the game that the frame is in, if something swings with it.
@@ -51,15 +54,22 @@ pub(crate) struct Body {
 /// What a figure says about its body.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Plan {
+    /// What the model is called.
+    pub(super) model: ResRef,
     pub(super) moving: Moving,
     pub(super) paint: Paint,
     /// The row of the lamps that shine on it.
     pub(super) lights: u32,
 }
 
+/// A mesh by the names of its model and its node, as content names it. Capitals don't count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MeshKey(u64);
+
 /// A mesh of a figure that can be drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Piece {
+    pub(crate) mesh: MeshKey,
     /// Its row in the table of parts.
     pub(crate) part: u32,
     /// Its row in the table of materials.
@@ -84,6 +94,16 @@ rows! {
         moved: u32,
         /// Around all of it in the world: middle and radius.
         sphere: Vec4,
+    }
+}
+
+impl MeshKey {
+    pub(crate) fn new(model: ResRef, node: &str) -> Self {
+        // FNV-1a. With 64 bits no two meshes of the games meet.
+        let bytes = model.as_str().bytes().chain(*b"/").chain(node.bytes());
+        Self(bytes.fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+            (hash ^ u64::from(byte.to_ascii_lowercase())).wrapping_mul(0x0100_0000_01b3)
+        }))
     }
 }
 
@@ -157,6 +177,8 @@ impl Body {
             }
         };
         let rows: Vec<PartRow> = meshes.iter().enumerate().map(row).collect();
+        let name = |mesh: &ke_assets::Mesh| MeshKey::new(plan.model, &nodes[mesh.node as usize].name);
+        let names = meshes.iter().map(name).collect();
         let is_light = |node: &usize| matches!(nodes[*node].kind, NodeKind::Light(_));
         let lights = (0..nodes.len()).filter(is_light).collect();
         Self {
@@ -165,6 +187,7 @@ impl Body {
             first_part: stock.parts.take(rows.into_iter()),
             first_material,
             is_painted,
+            names,
             nodes: vec![Affine3::IDENTITY; nodes.len()],
             nodes_ahead: Vec::new(),
             goal: None,
@@ -232,6 +255,7 @@ impl Body {
     pub(super) fn piece(&self, mesh: usize) -> Piece {
         let level = &self.model.asset.meshes[mesh].levels[0];
         Piece {
+            mesh: self.names[mesh],
             part: self.first_part + mesh as u32,
             material: self.first_material + mesh as u32,
             meshlets: [level.first, level.count],
