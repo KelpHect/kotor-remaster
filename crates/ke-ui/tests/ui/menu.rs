@@ -588,6 +588,7 @@ fn the_map_leads_to_the_party_and_home() {
     player.press("BTN_PRTYSLCT");
     assert_eq!(player.screen(), "partyselection");
     player.key(ESCAPE);
+    assert_eq!(player.orders(), [Command::Party(PartyCommand::Keep)]);
     player.press("BTN_RETURN");
     assert_eq!(told(&mut player), player.string(38451));
     let map = player.game.map.as_mut().expect("a map");
@@ -650,6 +651,11 @@ fn a_script_wants_an_answer_about_the_party() {
     player.press("BTN_OK");
     let choice = Command::Party(PartyCommand::Choose(vec![2, 0]));
     assert_eq!(player.orders(), [choice, Command::SetPaused(false)]);
+    // Sometimes he may leave everything as it is.
+    let choice = Some(ChoiceOfParty { required: vec![2], can_keep: true });
+    let mut player = open_with(PartySelection::default(), MenuView { choice, ..party::menu() });
+    player.key(ESCAPE);
+    assert_eq!(player.orders(), [Command::Party(PartyCommand::Keep), Command::SetPaused(false)]);
 }
 
 #[test]

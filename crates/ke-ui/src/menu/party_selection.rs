@@ -162,7 +162,7 @@ impl Screen for PartySelection {
         }
         ui.text("LBL_COUNT", MOST.saturating_sub(chosen.len()).to_string());
 
-        let has_to_choose = menu.choice.is_some();
+        let has_to_choose = menu.choice.as_ref().is_some_and(|choice| !choice.can_keep);
         if has_to_choose {
             ui.color("BTN_BACK", color::DISABLED);
         }
@@ -172,7 +172,7 @@ impl Screen for PartySelection {
         } else if ui.pressed("BTN_DONE") {
             // A script's choice is asked about, unless there was nothing to choose (K1 0x006bf3b0).
             let can_come = companions.iter().flatten().filter(|companion| companion.is_selectable).count();
-            if !has_to_choose || can_come == 0 || required.len() == MOST {
+            if menu.choice.is_none() || can_come == 0 || required.len() == MOST {
                 Self::accept(ui, &chosen);
             } else {
                 let is_alone = can_come > 1 && chosen.len() < MOST;
@@ -184,6 +184,7 @@ impl Screen for PartySelection {
             if has_to_choose {
                 tell(ui, texts::HAS_TO_CHOOSE);
             } else {
+                ui.command(Command::Party(PartyCommand::Keep));
                 ui.close();
             }
         }
