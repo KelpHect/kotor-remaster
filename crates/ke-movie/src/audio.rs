@@ -77,8 +77,7 @@ impl AudioDecoder {
 
     /// Decodes `packet` and appends its samples to `output`, left and right. A single channel goes to both sides.
     ///
-    /// 1 is the largest value that 16 bits can hold. Movies of both games are louder in places, up to 1.31; the original
-    /// cuts that off.
+    /// The samples are those of the original before it rounds them to 16 bits, where 1 stands for 32768.
     ///
     /// # Errors
     ///
@@ -114,7 +113,11 @@ impl AudioDecoder {
             self.read_coefficients(bits);
             let block = &mut self.block;
             let channels = self.channels;
-            self.transform.run(&self.coefficients, scale, |place, sample| block[place * channels + channel] = sample);
+            self.transform.run(&self.coefficients, scale, |place, sample| {
+                // Movies of both games are louder than 16 bits in places. The original cuts that off here, before the blocks
+                // go over into each other (0x3001aa20).
+                block[place * channels + channel] = sample.clamp(-1.0, 1.0);
+            });
         }
         let shared = self.end_before.len();
         for (i, (sample, before)) in self.block.iter_mut().zip(&self.end_before).enumerate() {
@@ -276,6 +279,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn what_is_louder_than_16_bits_is_cut_off_before_the_blocks_meet() {
+        let track = AudioTrack { id: 0, rate: 11025, channels: 1 };
+        // A steady level of 3 and then silence: the first coefficient alone gives the same value everywhere.
+        let mut stream = BitWriter::default();
+        stream.put(0, 2);
+        write_float(&mut stream, 3.0 * 32768.0 * 512_f64.sqrt() / 2.0);
+        stream.end_word();
+        stream.bytes.resize(200, 0);
+        stream.bytes.resize(400, 0);
+        let mut samples = Vec::new();
+        let packet = AudioPacket { samples: 960, blocks: &stream.bytes };
+        AudioDecoder::new(&track).decode(&packet, &mut samples).expect("a whole packet");
+        assert!(samples[..480].iter().all(|sample| *sample == [1.0; 2]));
+        assert_eq!(samples[480 + 8], [0.75; 2], "a quarter of the way from 1 to 0");
+        assert!(samples[512..].iter().all(|sample| *sample == [0.0; 2]));
     }
 
     #[test]

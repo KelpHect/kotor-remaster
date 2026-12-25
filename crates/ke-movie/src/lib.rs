@@ -9,8 +9,8 @@
 //! an endless loop or an allocation by a size that wasn't checked.
 //!
 //! What the format means comes from the published descriptions (MultimediaWiki: Bink Container, Bink Video, Bink Audio)
-//! and, where they stop, from the original's own decoder, `binkw32.dll` 1.5v of K1. Addresses in this crate are places in
-//! that file. K2 has version 1.6b with the same tables.
+//! and, where they stop, from the original's own decoder, `binkw32.dll` 1.5v of K1. Addresses without the name of a game are
+//! places in that file. K2 has version 1.6b with the same tables.
 
 #![forbid(unsafe_code)]
 

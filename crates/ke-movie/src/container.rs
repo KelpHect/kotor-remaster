@@ -89,10 +89,17 @@ pub struct AudioPacket<'a> {
 
 impl Info {
     /// How long the movie takes, if its last frame stays on as long as the others.
-    ///
-    /// Both games leave the last frame out and go on when its turn comes, one frame earlier (K1 0x00404c80, K2 0x0040d6f0).
     pub fn duration(&self) -> Duration {
         self.rate.start_of(self.frames)
+    }
+
+    /// When the movie is over for the games: as soon as the turn of its last frame comes. Neither of them shows that frame
+    /// (K1 0x00404c80, K2 0x0040d6f0).
+    ///
+    /// A clock that counts the samples of the sound always gets here, but not always to [`duration`](Self::duration): the
+    /// sound can be some microseconds shorter than the pictures.
+    pub fn end(&self) -> Duration {
+        self.rate.start_of(self.frames - 1)
     }
 }
 
@@ -340,6 +347,7 @@ mod tests {
             vec![AudioTrack { id: 0, rate: 44100, channels: 2 }, AudioTrack { id: 9, rate: 22050, channels: 1 }];
         assert_eq!(movie, Info { width: 640, height: 272, frames: 3, rate: NTSC, audio });
         assert_eq!(movie.duration(), Duration::from_nanos(100_100_101));
+        assert_eq!(movie.end(), NTSC.start_of(2));
     }
 
     #[test]

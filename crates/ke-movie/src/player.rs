@@ -19,7 +19,7 @@ const UNPOISONED: &str = "decoding runs outside the lock";
 /// Plays a movie: decodes ahead on a thread of its own, and hands out the picture and the sound for a time.
 ///
 /// The player has no clock. The caller says what time it is in the movie, best by the samples that the sound device has
-/// played. The movie is over after [`Info::duration`], whether or not everything was decoded by then.
+/// played. The movie is over at [`Info::end`], whether or not everything was decoded by then.
 ///
 /// Dropping the player stops everything at once.
 #[derive(Debug)]

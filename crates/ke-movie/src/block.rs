@@ -3,7 +3,7 @@ use crate::bundle::Bundle;
 use crate::error::Damage;
 use crate::tables::COEFFICIENT_PLACES;
 
-/// Entries of a [`Search`] are `4 * coefficient + kind`. The kinds say what a set bit in the stream means for the entry.
+/// Entries of a [`List`] are `4 * coefficient + kind`. The kinds say what a set bit in the stream means for the entry.
 ///
 /// Four coefficients follow, and after them the entry stands for the 16 behind them, as [`TREE_OF_4`].
 const FOUR_AND_TREE: u8 = 0;
@@ -14,147 +14,270 @@ const FOUR: u8 = 2;
 /// The single coefficient follows.
 const ONE: u8 = 3;
 
-/// The list of coefficients that may turn out to be different from 0, most likely ones first.
+/// How many bits are left of those that were filled in, when an entry was found that is large enough.
+const FILLED_FOR_FOUND: u32 = Bits::FILLED - List::AT_ONCE as u32 - 1;
+
+/// Reads the coefficients of blocks. They are sent bit by bit, from the highest to the lowest: in each round, a bit for
+/// every entry of a list says whether something in it is that large.
 ///
-/// Coefficients are sent bit by bit, from the highest to the lowest. In each round, a bit for every entry of the list says
-/// whether something in it is that large.
-struct Search {
-    entries: [u8; Self::SIZE],
-    start: usize,
-    end: usize,
+/// The memory for the lists is used again for every block.
+#[derive(Debug)]
+pub(crate) struct Search {
+    lists: [List; 2],
+}
+
+/// The coefficients that nothing is known of yet, most likely ones first.
+#[derive(Debug)]
+struct List {
+    /// A place is a `u8`, and up to [`AT_ONCE`](Self::AT_ONCE) entries are moved together.
+    entries: [u8; 256 + Self::AT_ONCE],
+    start: u8,
+    end: u8,
+}
+
+/// What is done with a coefficient that turns out to be large enough. At least [`FILLED_FOR_FOUND`] bits are filled in for
+/// it. The functions return false when nothing follows any more.
+trait Found {
+    /// Reads coefficient `number`.
+    fn one(&mut self, bits: &mut Bits<'_>, number: u8) -> bool;
+
+    /// Reads four coefficients from `first` on. Those that are smaller go to the front of `later`.
+    fn four(&mut self, bits: &mut Bits<'_>, first: u8, later: &mut List) -> bool;
+}
+
+/// Coefficients that have all their bits at once.
+struct Coefficients {
+    values: [i32; 64],
+    /// The places of those that aren't 0.
+    found: [u8; 64],
+    count: usize,
+    /// How many bits follow the highest one.
+    width: u32,
+}
+
+/// Differences that get their lower bits one by one, for as long as the block has corrections left.
+struct Differences {
+    values: [i8; 64],
+    found: [u8; 64],
+    count: usize,
+    corrections: u32,
+    step: i8,
+}
+
+impl List {
+    const AT_ONCE: usize = 8;
+    /// Room for 64 single coefficients in front, and for all entries that can follow behind.
+    const MIDDLE: u8 = 64;
+
+    fn new() -> Self {
+        Self { entries: [0; 256 + Self::AT_ONCE], start: Self::MIDDLE, end: Self::MIDDLE }
+    }
+
+    fn set(&mut self, first: &[u8]) {
+        self.entries[usize::from(Self::MIDDLE)..][..first.len()].copy_from_slice(first);
+        (self.start, self.end) = (Self::MIDDLE, Self::MIDDLE + first.len() as u8);
+    }
+
+    /// The entries from `at` on.
+    #[inline(always)]
+    fn entries_at(&mut self, at: u8) -> &mut [u8; Self::AT_ONCE] {
+        self.entries[usize::from(at)..].first_chunk_mut().expect("the list is longer than its places")
+    }
+}
+
+/// Goes through `list` once. Entries that are still open afterwards go to `later`.
+#[inline(always)]
+fn round(list: &mut List, later: &mut List, bits: &mut Bits<'_>, found: &mut impl Found) -> bool {
+    const AT_ONCE: u32 = List::AT_ONCE as u32;
+    later.set(&[]);
+    let mut at = list.start;
+    loop {
+        bits.fill();
+        // A run of zeros passes that many entries.
+        let zeros = (bits.peek() as u32 | 1 << AT_ONCE).trailing_zeros();
+        let left = u32::from(list.end - at);
+        let passed = zeros.min(left);
+        *later.entries_at(later.end) = *list.entries_at(at);
+        later.end += passed as u8;
+        at += passed as u8;
+        if zeros >= left {
+            bits.skip(left);
+            return true;
+        }
+        if zeros == AT_ONCE {
+            bits.skip(AT_ONCE);
+            continue;
+        }
+        bits.skip(zeros + 1);
+        let entry = &mut list.entries[usize::from(at)];
+        let (number, kind) = (*entry / 4, *entry % 4);
+        let goes_on = match kind {
+            TREE_OF_4 => {
+                *entry = 4 * number + FOUR;
+                for group in 1..4 {
+                    list.entries[usize::from(list.end)] = 4 * (number + 4 * group) + FOUR;
+                    list.end += 1;
+                }
+                true
+            }
+            ONE => {
+                at += 1;
+                found.one(bits, number)
+            }
+            _ => {
+                // The entry stands for the coefficients behind these four now. A `FOUR` is finished, and what its entry
+                // turns into doesn't matter.
+                *entry = entry.wrapping_add(4 * 4 + TREE_OF_4 - FOUR_AND_TREE);
+                at += u8::from(kind == FOUR);
+                found.four(bits, number, later)
+            }
+        };
+        if !goes_on {
+            return false;
+        }
+    }
 }
 
 impl Search {
-    /// Enough for 64 single coefficients in front of the first entries, and all entries that can follow behind them.
-    const SIZE: usize = 128;
-    const MIDDLE: usize = 64;
-
-    fn new(first: &[u8]) -> Self {
-        let mut entries = [0; Self::SIZE];
-        let end = Self::MIDDLE + first.len();
-        entries[Self::MIDDLE..end].copy_from_slice(first);
-        Self { entries, start: Self::MIDDLE, end }
+    pub(crate) fn new() -> Self {
+        Self { lists: [List::new(), List::new()] }
     }
 
-    /// Goes through the list once. `found` gets each coefficient that starts in this round, and may end the search with
-    /// an error.
+    /// Reads the coefficients of a block after the first, which is `mean`, and brings all of them to scale (0x30020c70).
+    ///
+    /// The result is ready for [`transform`](crate::transform::transform).
+    pub(crate) fn coefficients(&mut self, bits: &mut Bits<'_>, mean: i16, scales: &[[i32; 64]; 16]) -> [i32; 64] {
+        const FIRST: [u8; 6] =
+            [4 * 4 + FOUR_AND_TREE, 4 * 24 + FOUR_AND_TREE, 4 * 44 + FOUR_AND_TREE, 4 + ONE, 4 * 2 + ONE, 4 * 3 + ONE];
+        // A copy, so that it can stay in registers.
+        let mut local = bits.clone();
+        let mut all = Coefficients { values: [0; 64], found: [0; 64], count: 0, width: 0 };
+        let [list, later] = &mut self.lists;
+        let (mut list, mut later) = (list, later);
+        list.set(&FIRST);
+        for width in (0..local.read(4)).rev() {
+            all.width = width;
+            round(list, later, &mut local, &mut all);
+            std::mem::swap(&mut list, &mut later);
+        }
+        let scales = &scales[local.read(4) as usize % 16];
+        *bits = local;
+        let scaled = |value: i32, place: u8| value.wrapping_mul(scales[usize::from(place % 64)]) >> 11;
+        for place in &all.found[..all.count.min(64)] {
+            let value = &mut all.values[usize::from(place % 64)];
+            *value = scaled(*value, *place);
+        }
+        all.values[0] = scaled(mean.into(), 0);
+        all.values
+    }
+
+    /// Reads the differences between a block and the part of the picture before that it is made from (0x30021590).
+    pub(crate) fn differences(&mut self, bits: &mut Bits<'_>) -> [i8; 64] {
+        const FIRST: [u8; 4] = [4 * 4 + FOUR_AND_TREE, 4 * 24 + FOUR_AND_TREE, 4 * 44 + FOUR_AND_TREE, FOUR];
+        let mut local = bits.clone();
+        let corrections = local.read(7) + 1;
+        let mut all = Differences { values: [0; 64], found: [0; 64], count: 0, corrections, step: 0 };
+        let [list, later] = &mut self.lists;
+        let (mut list, mut later) = (list, later);
+        list.set(&FIRST);
+        let highest = local.read(3);
+        all.step = (1_u8 << highest) as i8;
+        for _ in 0..=highest {
+            if !all.correct(&mut local) || !round(list, later, &mut local, &mut all) {
+                break;
+            }
+            std::mem::swap(&mut list, &mut later);
+            // The original halves a signed byte (0x30021a44). 128 is -128 there, so all steps after it are negative too.
+            // FFmpeg doesn't do this, and has 24 wrong samples in three movies of K1 (43, 56 and 56b).
+            all.step >>= 1;
+        }
+        *bits = local;
+        all.values
+    }
+}
+
+impl Found for Coefficients {
     #[inline(always)]
-    fn round<'a, E>(
-        &mut self,
-        bits: &mut Bits<'a>,
-        mut found: impl FnMut(&mut Bits<'a>, u8) -> Result<(), E>,
-    ) -> Result<(), E> {
-        let mut at = self.start;
-        while at < self.end {
-            let entry = self.entries[at % Self::SIZE];
-            // An entry that was dealt with is 0. No other can be: coefficient 0 is never sent with the others.
-            if entry == 0 || !bits.flag() {
-                at += 1;
-                continue;
+    fn one(&mut self, bits: &mut Bits<'_>, number: u8) -> bool {
+        let lower = bits.take(self.width + 1);
+        self.put(number, lower, true);
+        true
+    }
+
+    #[inline(always)]
+    fn four(&mut self, bits: &mut Bits<'_>, first: u8, later: &mut List) -> bool {
+        // Only very large coefficients have so many lower bits.
+        let is_wide = 4 * (self.width + 2) > FILLED_FOR_FOUND;
+        for number in first..first + 4 {
+            if is_wide {
+                bits.fill();
             }
-            let (coefficient, kind) = (entry / 4, entry % 4);
-            match kind {
-                TREE_OF_4 => {
-                    self.entries[at % Self::SIZE] = 4 * coefficient + FOUR;
-                    for group in 1..4 {
-                        self.entries[self.end % Self::SIZE] = 4 * (coefficient + 4 * group) + FOUR;
-                        self.end += 1;
-                    }
-                    continue;
-                }
-                FOUR_AND_TREE => self.entries[at % Self::SIZE] = 4 * (coefficient + 4) + TREE_OF_4,
-                _ => {
-                    self.entries[at % Self::SIZE] = 0;
-                    at += 1;
-                }
-            }
-            if kind == ONE {
-                found(bits, coefficient)?;
-                continue;
-            }
-            for coefficient in coefficient..coefficient + 4 {
-                if bits.flag() {
-                    // Smaller than this round's bit: it comes first in the next one.
-                    self.start = (self.start - 1) % Self::SIZE;
-                    self.entries[self.start] = 4 * coefficient + ONE;
-                } else {
-                    found(bits, coefficient)?;
-                }
-            }
+            // A set bit says that the coefficient is smaller. After any other its lower bits follow. Which one it is can't
+            // be foreseen, so both are done here and one of them has no effect.
+            let next = bits.peek() as u32;
+            let is_smaller = next & 1 != 0;
+            self.put(number, next >> 1 & ((2 << self.width) - 1), !is_smaller);
+            later.entries[usize::from(later.start.wrapping_sub(1))] = 4 * number + ONE;
+            later.start -= u8::from(is_smaller);
+            bits.skip(if is_smaller { 1 } else { self.width + 2 });
         }
-        Ok(())
+        true
     }
 }
 
-/// Reads the coefficients of a block after the first, which is `mean`, and brings all of them to scale (0x30020c70).
-///
-/// The result is ready for [`transform`](crate::transform::transform).
-pub(crate) fn read_coefficients(bits: &mut Bits<'_>, mean: i16, scales: &[[i32; 64]; 16]) -> [i32; 64] {
-    const FIRST: [u8; 6] =
-        [4 * 4 + FOUR_AND_TREE, 4 * 24 + FOUR_AND_TREE, 4 * 44 + FOUR_AND_TREE, 4 + ONE, 4 * 2 + ONE, 4 * 3 + ONE];
-    let mut coefficients = [0; 64];
-    let mut found = [0; 64];
-    let mut count = 0;
-    let mut search = Search::new(&FIRST);
-    for width in (0..bits.read(4)).rev() {
-        let done: Result<(), std::convert::Infallible> = search.round(bits, |bits, coefficient| {
-            let place = COEFFICIENT_PLACES[usize::from(coefficient % 64)];
-            let size = (1 << width | bits.read(width)) as i32;
-            coefficients[usize::from(place % 64)] = if bits.flag() { -size } else { size };
-            found[count % 64] = place;
-            count += 1;
-            Ok(())
-        });
-        let Ok(()) = done;
+impl Coefficients {
+    /// Stores coefficient `number` with its lower bits and the sign above them, if `is_found`.
+    #[inline(always)]
+    fn put(&mut self, number: u8, lower: u32, is_found: bool) {
+        let place = COEFFICIENT_PLACES[usize::from(number % 64)];
+        let size = (lower | 1 << self.width) as i32;
+        let value = if lower >> self.width != 0 { -size } else { size };
+        self.values[usize::from(place % 64)] = if is_found { value } else { 0 };
+        self.found[self.count % 64] = place;
+        self.count += usize::from(is_found);
     }
-    let scales = &scales[bits.read(4) as usize % 16];
-    let scaled = |value: i32, place: u8| value.wrapping_mul(scales[usize::from(place % 64)]) >> 11;
-    for place in &found[..count.min(64)] {
-        let value = &mut coefficients[usize::from(place % 64)];
-        *value = scaled(*value, *place);
-    }
-    coefficients[0] = scaled(mean.into(), 0);
-    coefficients
 }
 
-/// Reads the differences between a block and the part of the picture before that it is made from (0x30021590).
-///
-/// Unlike coefficients they get their lower bits one by one, for as long as the block has corrections left.
-pub(crate) fn read_differences(bits: &mut Bits<'_>) -> [i8; 64] {
-    const FIRST: [u8; 4] = [4 * 4 + FOUR_AND_TREE, 4 * 24 + FOUR_AND_TREE, 4 * 44 + FOUR_AND_TREE, FOUR];
-    let mut differences = [0_i8; 64];
-    let mut found = [0_u8; 64];
-    let mut count = 0;
-    let mut corrections = bits.read(7) + 1;
-    let mut search = Search::new(&FIRST);
-    // The error isn't one: it says that no corrections are left.
-    let mut spend = || {
-        corrections -= 1;
-        if corrections == 0 { Err(()) } else { Ok(()) }
-    };
-    for round in (0..=bits.read(3)).rev() {
-        let step = (1_u8 << round) as i8;
-        for place in &found[..count] {
+impl Differences {
+    /// Reads the next bit of every difference that is known already.
+    fn correct(&mut self, bits: &mut Bits<'_>) -> bool {
+        for place in &self.found[..self.count.min(64)] {
             if bits.flag() {
-                let difference = &mut differences[usize::from(place % 64)];
-                *difference = difference.wrapping_add(if *difference < 0 { step.wrapping_neg() } else { step });
-                if spend().is_err() {
-                    return differences;
+                let value = &mut self.values[usize::from(place % 64)];
+                *value = value.wrapping_add(if *value < 0 { self.step.wrapping_neg() } else { self.step });
+                self.corrections -= 1;
+                if self.corrections == 0 {
+                    return false;
                 }
             }
         }
-        let done = search.round(bits, |bits, number| {
-            let place = COEFFICIENT_PLACES[usize::from(number % 64)];
-            differences[usize::from(place % 64)] = if bits.flag() { step.wrapping_neg() } else { step };
-            found[count % 64] = place;
-            count += 1;
-            spend()
-        });
-        if done.is_err() {
-            break;
-        }
+        true
     }
-    differences
+}
+
+impl Found for Differences {
+    #[inline(always)]
+    fn one(&mut self, bits: &mut Bits<'_>, number: u8) -> bool {
+        let place = COEFFICIENT_PLACES[usize::from(number % 64)];
+        self.values[usize::from(place % 64)] = if bits.flag() { self.step.wrapping_neg() } else { self.step };
+        self.found[self.count % 64] = place;
+        self.count += 1;
+        self.corrections -= 1;
+        self.corrections > 0
+    }
+
+    #[inline(always)]
+    fn four(&mut self, bits: &mut Bits<'_>, first: u8, later: &mut List) -> bool {
+        for number in first..first + 4 {
+            if bits.flag() {
+                later.start -= 1;
+                later.entries[usize::from(later.start)] = 4 * number + ONE;
+            } else if !self.one(bits, number) {
+                return false;
+            }
+        }
+        true
+    }
 }
 
 /// Fills a block with runs of colours along `path` (0x3001d3b0).
@@ -203,6 +326,7 @@ mod tests {
     #[test]
     fn coefficients_come_back_in_their_places_and_scales() {
         let mut random = noise(1);
+        let mut search = Search::new();
         for case in 0..2000 {
             let values = some_values(&mut random, 14);
             let (mean, level) = (random(4096) as i16 - 2048, random(16));
@@ -217,7 +341,7 @@ mod tests {
                 expected[usize::from(*place)] = value.wrapping_mul(scale) >> 11;
             }
             let mut bits = Bits::new(&stream.bytes);
-            assert_eq!(read_coefficients(&mut bits, mean, &INTRA_SCALES), expected, "case {case}: {values:?}");
+            assert_eq!(search.coefficients(&mut bits, mean, &INTRA_SCALES), expected, "case {case}: {values:?}");
             assert_eq!(bits.read(3), 0b101, "case {case} ends elsewhere");
         }
     }
@@ -225,6 +349,7 @@ mod tests {
     #[test]
     fn differences_come_back_with_all_their_bits() {
         let mut random = noise(2);
+        let mut search = Search::new();
         let mut cases = 0;
         while cases < 2000 {
             let mut values = some_values(&mut random, 6);
@@ -243,8 +368,19 @@ mod tests {
                 expected[usize::from(place)] = *value as i8;
             }
             let mut bits = Bits::new(&stream.bytes);
-            assert_eq!(read_differences(&mut bits), expected, "case {cases}: {values:?}");
+            assert_eq!(search.differences(&mut bits), expected, "case {cases}: {values:?}");
             assert_eq!(bits.read(3), 0b101, "case {cases} ends elsewhere");
         }
+    }
+
+    #[test]
+    fn steps_after_128_are_negative() {
+        let mut values = [0; 64];
+        values[..4].copy_from_slice(&[128, 64, -32, 16]);
+        let mut stream = BitWriter::default();
+        write_differences(&mut stream, &values);
+        let differences = Search::new().differences(&mut Bits::new(&stream.bytes));
+        assert_eq!(COEFFICIENT_PLACES[..4], [0, 1, 8, 9]);
+        assert_eq!([0, 1, 8, 9].map(|place| differences[place]), [-128, -64, 32, -16]);
     }
 }

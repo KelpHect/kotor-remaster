@@ -1,7 +1,7 @@
 use ke_formats::FormatError;
 
 use crate::bits::Bits;
-use crate::block::{fill_along_path, read_coefficients, read_differences};
+use crate::block::{Search, fill_along_path};
 use crate::bundle::{Bundle, ColourTrees, FirstMean};
 use crate::error::Damage;
 use crate::picture::{Picture, Plane};
@@ -46,6 +46,7 @@ pub struct VideoDecoder {
     means: Bundle<i16>,
     difference_means: Bundle<i16>,
     runs: Bundle<u8>,
+    search: Search,
 }
 
 /// The codes of a plane.
@@ -73,6 +74,7 @@ impl VideoDecoder {
             means: Bundle::new(blocks),
             difference_means: Bundle::new(blocks),
             runs: Bundle::new(blocks * 48),
+            search: Search::new(),
         }
     }
 
@@ -127,8 +129,16 @@ impl VideoDecoder {
         let (columns, rows) = (plane.width().div_ceil(8), plane.height().div_ceil(8));
         let stride = plane.stride();
         let mut trees = self.start_plane(columns, bits);
+        let mut copied = 0;
         for row in 0..rows {
             self.fill_bundles(&mut trees, bits)?;
+            if row % 2 == 0 {
+                // Most blocks stay as they are. The others are drawn over them, and blocks of double size reach into the
+                // next row. Moved blocks come from up to 15 lines below, so the copy runs ahead to have those in the cache.
+                let end = (8 * (row + 4) * stride).min(plane.samples().len());
+                plane.samples_mut()[copied..end].copy_from_slice(&previous.samples()[copied..end]);
+                copied = end;
+            }
             let mut column = 0;
             while column < columns {
                 let at = (row * stride + column) * 8;
@@ -143,19 +153,22 @@ impl VideoDecoder {
                     column += 2;
                     continue;
                 }
+                if kind == kind::SAME {
+                    column += 1;
+                    continue;
+                }
                 let block = match kind {
-                    kind::SAME => block_at(previous, at)?,
                     kind::MOVED | kind::MOVED_WITH_DIFFERENCES | kind::MOVED_WITH_TRANSFORM => {
                         let (right, down) = (isize::from(self.right.take()?), isize::from(self.down.take()?));
                         let from = at.wrapping_add_signed(down * stride as isize + right);
                         let mut block = block_at(previous, from)?;
                         if kind == kind::MOVED_WITH_DIFFERENCES {
-                            for (sample, difference) in block.iter_mut().zip(read_differences(bits)) {
+                            for (sample, difference) in block.iter_mut().zip(self.search.differences(bits)) {
                                 *sample = sample.wrapping_add_signed(difference);
                             }
                         } else if kind == kind::MOVED_WITH_TRANSFORM {
                             let mean = self.difference_means.take()?;
-                            let differences = transform(&read_coefficients(bits, mean, &INTER_SCALES));
+                            let differences = transform(&self.search.coefficients(bits, mean, &INTER_SCALES));
                             for (sample, difference) in block.iter_mut().zip(differences) {
                                 *sample = sample.wrapping_add(difference);
                             }
@@ -181,7 +194,7 @@ impl VideoDecoder {
                 let path = &PATHS[bits.read(4) as usize % 16];
                 fill_along_path(bits, path, &mut self.runs, &mut self.colours)
             }
-            kind::TRANSFORM => Ok(transform(&read_coefficients(bits, self.means.take()?, &INTRA_SCALES))),
+            kind::TRANSFORM => Ok(transform(&self.search.coefficients(bits, self.means.take()?, &INTRA_SCALES))),
             kind::COLOUR => Ok([self.colours.take()?; 64]),
             kind::PATTERN => {
                 let colours = [self.colours.take()?, self.colours.take()?];
@@ -246,8 +259,8 @@ fn block_at(plane: &Plane, at: usize) -> std::result::Result<[u8; 64], Damage> {
     let samples = plane.samples().get(at..).and_then(|samples| samples.get(..7 * stride + 8));
     let samples = samples.ok_or("a block is made from a place outside the picture")?;
     let mut block = [0; 64];
-    for (row, samples) in block.as_chunks_mut::<8>().0.iter_mut().zip(samples.chunks(stride)) {
-        row.copy_from_slice(&samples[..8]);
+    for (row, pixels) in block.as_chunks_mut::<8>().0.iter_mut().enumerate() {
+        pixels.copy_from_slice(&samples[row * stride..][..8]);
     }
     Ok(block)
 }
@@ -255,8 +268,9 @@ fn block_at(plane: &Plane, at: usize) -> std::result::Result<[u8; 64], Damage> {
 #[inline(always)]
 fn put(block: &[u8; 64], plane: &mut Plane, at: usize) {
     let stride = plane.stride();
-    for (row, samples) in block.as_chunks::<8>().0.iter().zip(plane.samples_mut()[at..].chunks_mut(stride)) {
-        samples[..8].copy_from_slice(row);
+    let samples = &mut plane.samples_mut()[at..];
+    for (row, pixels) in block.as_chunks::<8>().0.iter().enumerate() {
+        samples[row * stride..][..8].copy_from_slice(pixels);
     }
 }
 
@@ -264,10 +278,11 @@ fn put(block: &[u8; 64], plane: &mut Plane, at: usize) {
 #[inline(always)]
 fn put_double(block: &[u8; 64], plane: &mut Plane, at: usize) {
     let stride = plane.stride();
-    for (row, samples) in block.as_chunks::<8>().0.iter().zip(plane.samples_mut()[at..].chunks_mut(2 * stride)) {
-        let double: [u8; 16] = std::array::from_fn(|i| row[i / 2]);
-        samples[..16].copy_from_slice(&double);
-        samples[stride..][..16].copy_from_slice(&double);
+    let samples = &mut plane.samples_mut()[at..];
+    for (row, pixels) in block.as_chunks::<8>().0.iter().enumerate() {
+        let double: [u8; 16] = std::array::from_fn(|i| pixels[i / 2]);
+        samples[2 * row * stride..][..16].copy_from_slice(&double);
+        samples[(2 * row + 1) * stride..][..16].copy_from_slice(&double);
     }
 }
 

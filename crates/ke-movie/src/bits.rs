@@ -26,18 +26,12 @@ impl<'a> Bits<'a> {
     pub(crate) fn fill(&mut self) {
         let loaded = match self.bytes.get(self.next..).and_then(|rest| rest.first_chunk()) {
             Some(bytes) => u64::from_le_bytes(*bytes),
-            None => self.last_bytes(),
+            None => last_bytes(self.bytes, self.next),
         };
         // Bits above `cached` may be there from the load before; they are the same ones.
         self.cache |= loaded << self.cached;
         self.next += ((63 - self.cached) / 8) as usize;
         self.cached |= Self::FILLED;
-    }
-
-    #[cold]
-    fn last_bytes(&self) -> u64 {
-        let rest = self.bytes.get(self.next..).unwrap_or_default();
-        rest.iter().rev().fold(0, |loaded, byte| loaded << 8 | u64::from(*byte))
     }
 
     /// The bits that come next. Only as many of them are certain as were filled in and not taken.
@@ -88,6 +82,14 @@ impl<'a> Bits<'a> {
     pub(crate) fn is_past_end(&self) -> bool {
         self.position() > self.bytes.len() * 8
     }
+}
+
+/// The bytes from `next` on, where fewer than 8 are left. Doesn't get the reader itself, so that its cache can stay in a
+/// register.
+#[cold]
+fn last_bytes(bytes: &[u8], next: usize) -> u64 {
+    let rest = bytes.get(next..).unwrap_or_default();
+    rest.iter().rev().fold(0, |loaded, byte| loaded << 8 | u64::from(*byte))
 }
 
 #[cfg(test)]
