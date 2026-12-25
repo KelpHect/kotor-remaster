@@ -221,10 +221,11 @@ impl Screen for Playing {
             self.rising = Rising::default();
             return ui.hide_all();
         }
+        // For these screens the game stops the time itself, so nobody has paused it.
+        let is_elsewhere = places::follow(ui) || ui.game.menu.choice.is_some();
         if ui.game.menu.choice.is_some() {
             ui.open_once(PartySelection::default());
         }
-        places::follow(ui);
         if ui.game.playing.way_out.is_some() {
             ui.open_beside(WayOut::new(self.bark_end.clone()));
         }
@@ -237,7 +238,9 @@ impl Screen for Playing {
         {
             self.pause(ui, reason);
         }
-        self.show_pause(ui);
+        if !is_elsewhere {
+            self.show_pause(ui);
+        }
         self.show_row(ui);
         self.show_toggles(ui);
         match party::show(ui) {

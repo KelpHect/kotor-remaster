@@ -121,8 +121,9 @@ fn party() -> MenuView {
     }
 }
 
+/// The game stops the time itself while the player is there.
 fn game(visit: VisitView) -> InterfaceView {
-    InterfaceView { menu: Arc::new(party()), visit: Some(Arc::new(visit)), ..InterfaceView::default() }
+    InterfaceView { menu: Arc::new(party()), visit: Some(Arc::new(visit)), paused: true, ..InterfaceView::default() }
 }
 
 fn container(items: Vec<ItemView>) -> Player {
@@ -137,7 +138,7 @@ fn asked(player: &mut Player) -> Vec<Command> {
 }
 
 fn leave(player: &mut Player) {
-    player.game.visit = None;
+    (player.game.visit, player.game.paused) = (None, false);
     player.wait(0.0);
     assert_eq!(player.screen(), "mipc2");
 }
@@ -146,7 +147,8 @@ fn leave(player: &mut Player) {
 #[ignore = "needs KOTOR_INSTALL"]
 fn everything_is_taken_out_of_a_container_at_once() {
     let mut player = container(vec![thing(11, "Mask", MASK, 1), thing(12, "Packs", MEDICINE, 3)]);
-    assert_eq!((player.screen(), player.game.paused), ("container".into(), true));
+    let open: Vec<&str> = player.interface.open_layouts().collect();
+    assert_eq!(open, ["mipc2", "container"], "without the box that says that the player has paused the game");
     assert_eq!(player.text("LB_ITEMS"), "Mask|Packs");
     assert_eq!([player.text("LBL_MESSAGE"), player.text("BTN_OK")], [393, 38542].map(|text| player.string(text)));
     let other = format!("{} {}", player.string(47884), player.string(38543));

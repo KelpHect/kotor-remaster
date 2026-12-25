@@ -5,7 +5,9 @@ use std::env;
 use std::path::PathBuf;
 
 use ke_formats::{Game, ResRef};
+use ke_frame::{Command, PlayerAction, StepInput};
 use ke_game::area::Destination;
+use ke_game::view;
 use ke_jobs::Background;
 
 use super::*;
@@ -329,4 +331,94 @@ fn a_new_game_of_k1_can_be_played() {
 #[ignore = "needs KOTOR2_INSTALL"]
 fn a_new_game_of_k2_can_be_played() {
     play_from_the_main_menu(Game::K2, "001ebo", "101per");
+}
+
+/// The places in which the world stands still for a screen. Scripts of the game open them: a shop in a conversation, the
+/// workbench and the galaxy map on the ship, and Pazaak in a cantina. The leader opens a locker by itself.
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn the_player_visits_places_and_acts_there() {
+    const ENTER: u8 = 28;
+    let folder = Folder::new("places");
+    let mut host = start(&folder, vec![installed(Game::K1)], |wanted| wanted.skips_intro = true);
+    after(&mut host, 6);
+    let name = |name: &str| ResRef::new(name).expect("short");
+    let order = |host: &mut Host, command: Command| {
+        let input = StepInput { commands: vec![command], ..StepInput::default() };
+        host.program.session.step(&input).expect("the module is in memory");
+    };
+    // Goes on until a screen is open, past everything that somebody says or the game explains.
+    let wait_for = |host: &mut Host, screen: &str| {
+        for _ in 0..200 {
+            let open = after(host, 10).0;
+            match open.last().map(String::as_str) {
+                Some(top) if top == screen => return open,
+                Some("mipc2") => {}
+                _ => drop(host.key(ENTER, 1, soon()).expect("the game hears it")),
+            }
+        }
+        panic!("{screen} didn't open: {:?}", after(host, 1));
+    };
+    let visit = |host: &mut Host, module: &str, script: &str, screens: &[&str]| {
+        host.enter(name(module), String::new(), soon()).expect("the module is there");
+        let object = host.program.session.world.party.leader();
+        order(host, Command::RunScript { script: name(script), object });
+        assert_eq!(wait_for(host, screens[screens.len() - 1]), [&["mipc2"], screens].concat(), "{script}");
+    };
+    let press =
+        |host: &mut Host, button: &str| host.press(button.into(), None, soon()).expect("the button is there").open;
+    let goods = |host: &Host| {
+        let session = &host.program.session;
+        let content = session.files().and_then(|files| files.content()).expect("a module is open");
+        let game = view(&session.world, content, session.output());
+        (game.menu.credits, game.menu.items.len())
+    };
+
+    visit(&mut host, "danm13", "k_pdan_droids", &["store"]);
+    host.program.session.world.supplies.purse.credits = 1000;
+    after(&mut host, 2);
+    let before = goods(&host);
+    // Somebody without a level is asked about every price.
+    assert_eq!(press(&mut host, "BTN_Accept"), ["mipc2", "store", "confirm"]);
+    press(&mut host, "BTN_OK");
+    let after_deal = goods(&host);
+    assert!(after_deal.0 < before.0 && after_deal.1 == before.1 + 1, "{before:?} {after_deal:?}");
+    assert_eq!(press(&mut host, "BTN_Cancel"), ["mipc2"]);
+
+    for (script, screen) in [("k_pebo_upgrade", "upgradesel"), ("k_pebn_galaxy", "galaxymap")] {
+        visit(&mut host, "ebo_m41aa", script, &[screen]);
+        assert_eq!(press(&mut host, "BTN_BACK"), ["mipc2"]);
+    }
+
+    visit(&mut host, "tar_m02ae", "k_ptar_pazup", &["pazaaksetup", "pazaakwager"]);
+    assert_eq!(press(&mut host, "BTN_WAGER"), ["mipc2", "pazaaksetup"]);
+    for card in 0..10 {
+        press(&mut host, &format!("BTN_AVAIL0{}", card / 2));
+    }
+    assert_eq!(press(&mut host, "BTN_ATEXT"), ["mipc2", "pazaaksetup", "confirm"]);
+    assert_eq!(press(&mut host, "BTN_OK"), ["mipc2", "pazaaksetup", "pazaakgame"]);
+    after(&mut host, 60);
+    press(&mut host, "BTN_XTEXT");
+    let now = host.screens(300, soon()).expect("the opponent plays");
+    let total = now.controls.iter().find(|control| control.tag == "LBL_NPCTOTAL").expect("it has points");
+    assert_ne!(total.name, "0");
+    let asked = host.key(ESCAPE, 1, soon()).expect("the screen hears it").open;
+    assert_eq!(asked.last().map(String::as_str), Some("confirm"));
+    assert!(!press(&mut host, "BTN_OK").iter().any(|screen| screen.starts_with("pazaak")));
+
+    host.enter(name("end_m01aa"), String::new(), soon()).expect("the module is there");
+    click_through(&mut host);
+    let target = host.program.session.world.objects.by_tag(b"end_locker01")[0];
+    for _ in 0..20 {
+        order(&mut host, Command::Act { action: PlayerAction::Use, target });
+        if after(&mut host, 200).0.last().is_some_and(|top| top == "container") {
+            break;
+        }
+        // Somebody has begun to talk, and the leader has forgotten where it was going.
+        click_through(&mut host);
+    }
+    assert_eq!(after(&mut host, 0).0, ["mipc2", "container"]);
+    let before = goods(&host);
+    press(&mut host, "BTN_OK");
+    assert!(goods(&host).1 > before.1, "what was in it is in the bag");
 }
