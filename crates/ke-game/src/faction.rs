@@ -1,6 +1,6 @@
 //! Who is whose friend or enemy.
 
-use ke_formats::{Game, TwoDa};
+use ke_formats::{Fac, Game, TwoDa};
 use ke_frame::ObjectId;
 use ke_reflect::Reflect;
 use ke_script::Action;
@@ -63,6 +63,19 @@ impl Factions {
         if let Some(old) = self.standings.get_mut(place) {
             *old = standing.clamp(0, 100) as u8;
         }
+    }
+
+    /// The standings in a saved game, which leaves out everybody who is somebody's best friend (K1 0x0052bbe0).
+    pub(crate) fn from_save(file: &Fac) -> Self {
+        let others = file.factions.len().saturating_sub(1);
+        let mut standings = vec![100; (others + 1) * others];
+        for reputation in &file.reputations {
+            let (of, by) = (reputation.of as usize, reputation.with as usize);
+            if of <= others && (1..=others).contains(&by) {
+                standings[of * others + by - 1] = reputation.value;
+            }
+        }
+        Self { standings, others: others as u32, newcomers: Vec::new(), cursor: 0 }
     }
 
     /// What the faction `by` thinks of the faction `of` (K1 0x0052b420). The player's opinion and the opinion about the

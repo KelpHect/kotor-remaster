@@ -236,8 +236,18 @@ impl Code {
         self.with(&[&[0x2c, 0x10], &[0; 8], &[0x1d, 0x00], &over.to_be_bytes(), &body.0])
     }
 
+    /// Pushes the cell on top of the stack once more.
+    pub fn copy_top(self) -> Self {
+        self.with(&[&[0x03, 0x01], &(-4_i32).to_be_bytes(), &4_u16.to_be_bytes()])
+    }
+
     pub fn end(self) -> Self {
         self.with(&[&[0x20, 0x00]])
+    }
+
+    /// The instructions.
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
     }
 }
 

@@ -3,6 +3,7 @@ use ke_reflect::binary::{DocumentError, from_document, to_document};
 use ke_reflect::{Reflect, hash};
 
 use crate::area::{Area, Destination, Module};
+use crate::campaign::Campaign;
 use crate::clock::Clock;
 use crate::combat;
 use crate::event::Events;
@@ -56,6 +57,8 @@ pub struct World {
     pub combat: combat::Field,
     /// The variables of the campaign.
     pub globals: Globals,
+    /// What belongs to the whole campaign and to no family.
+    pub campaign: Campaign,
     /// The number that `GetRunScriptVar` gives: the last one that a script passed to `ExecuteScript`, whichever it was
     /// (K1 0x00535b70).
     pub run_script_variable: i32,
@@ -83,6 +86,7 @@ impl World {
             factions: Factions::default(),
             combat: combat::Field::default(),
             globals: Globals::default(),
+            campaign: Campaign::default(),
             run_script_variable: -1,
             script_parameters: Parameters::default(),
         }

@@ -160,6 +160,16 @@ pub fn jump(world: &mut World, creature: ObjectId, to: Vec3) {
     world.objects.set_position(creature, to);
 }
 
+/// Puts a creature somewhere as if it had always been there, as loading a game does. Nobody hears of it
+/// (K1 0x0051b940).
+pub fn settle(world: &mut World, creature: ObjectId, to: Vec3) {
+    let now = world.area.regions_at(to);
+    if let Some(creature) = world.objects.get_mut(creature).and_then(Object::creature_mut) {
+        creature.inside = now;
+    }
+    world.objects.set_position(creature, to);
+}
+
 /// Where a creature is and which regions know that it is in them.
 fn surroundings(world: &World, creature: ObjectId) -> Option<(Vec3, Vec<ObjectId>)> {
     let object = world.objects.get(creature)?;

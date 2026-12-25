@@ -34,7 +34,7 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 | combat | `combat/` | damage, healing, death and getting up again (`harm.rs`); rounds and attacks follow |
 | effects, Force powers | `effects/` | nothing yet |
 | dialogue | `dialogue/` | nothing yet, apart from the parameters for scripts of K2 |
-| saves | `saves/` | `World::store` and `restore`; not the original's files |
+| saves | `save/`, `campaign.rs` | `World::store` and `restore`; loading the saves of the original |
 | minigames | `minigames/` | nothing yet |
 | character creation, level-up | `growth/` | nothing yet, apart from `module::add_player` |
 | bodies | `animation/`, `appearance.rs` | which clips play on creatures, doors and placeables, one after the other, and which models they have; no speeds of walking and no weapons yet |

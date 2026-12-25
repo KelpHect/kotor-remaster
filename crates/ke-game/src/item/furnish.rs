@@ -16,6 +16,11 @@ use crate::world::World;
 pub(crate) trait Furnish: Template {
     /// Makes the items that belong to the object `id`.
     fn furnish(&self, _world: &mut World, _content: &Content, _id: ObjectId) {}
+
+    /// The numbers that these items have in a saved game, in the order in which they are made.
+    fn numbers(&self) -> Vec<u32> {
+        Vec::new()
+    }
 }
 
 impl Furnish for Utd {}
@@ -57,6 +62,10 @@ impl Furnish for Utc {
             }
         }
     }
+
+    fn numbers(&self) -> Vec<u32> {
+        self.equipment.iter().chain(&self.inventory).map(|held| held.object).collect()
+    }
 }
 
 impl Furnish for Utp {
@@ -67,6 +76,10 @@ impl Furnish for Utp {
                 hand_over(world, content, item, ObjectId::INVALID, id, true);
             }
         }
+    }
+
+    fn numbers(&self) -> Vec<u32> {
+        self.inventory.iter().map(|held| held.object).collect()
     }
 }
 
@@ -88,6 +101,10 @@ impl Furnish for Utm {
                 set_holder(world, kept, id, true, None);
             }
         }
+    }
+
+    fn numbers(&self) -> Vec<u32> {
+        self.items.iter().map(|entry| entry.object).collect()
     }
 }
 

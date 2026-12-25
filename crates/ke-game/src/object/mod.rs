@@ -170,6 +170,13 @@ impl Object {
         self
     }
 
+    /// The same object with the number that it had before. For one that isn't added yet.
+    #[must_use]
+    pub(crate) fn numbered(mut self, id: ObjectId) -> Self {
+        self.id = id;
+        self
+    }
+
     /// Its number.
     pub fn id(&self) -> ObjectId {
         self.id

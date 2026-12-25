@@ -28,6 +28,7 @@ use crate::globals::{Global, Globals};
 use crate::item::{Furnish, News};
 use crate::object::{Ghosts, Hook, Hooks, Kind, Object, ObjectType, template};
 use crate::random::Random;
+use crate::save::Numbers;
 use crate::script::Ctx;
 use crate::trigger::{self, Region};
 use crate::turn::Level;
@@ -82,6 +83,13 @@ pub struct Visits {
     pub modules: BTreeMap<ResRef, Arc<Visited>>,
     /// What the factions thought of each other when the party left the last one of these.
     factions: Option<Factions>,
+}
+
+impl Visits {
+    /// Notes what the factions think of each other, for modules that aren't kept.
+    pub(crate) fn keep_factions(&mut self, factions: Factions) {
+        self.factions = Some(factions);
+    }
 }
 
 /// A module that the party has left, as it finds it when it comes back.
@@ -179,7 +187,7 @@ pub fn open(world: &mut World, content: &Content, destination: &Destination) -> 
     let objects: &Git = content.get(ResId::new(area_name, ResType::GIT)).ok_or(OpenError::NoArea(area_name))?;
 
     leave_behind(world, content, destination.module);
-    world.destination = None;
+    (world.destination, world.campaign.is_loaded) = (None, false);
     world.clock.set_minutes_per_hour(information.minutes_per_hour);
     let visited = world.visits.modules.remove(&destination.module);
     let object = match visited {
@@ -190,8 +198,8 @@ pub fn open(world: &mut World, content: &Content, destination: &Destination) -> 
             let module = world.objects.add(module);
             // It hears of the items in the area while they are made.
             world.module.object = module;
-            make_area(world, content, area_name, header);
-            add_objects(world, content, objects);
+            make_area(world, content, area_name, header, None);
+            add_objects(world, content, objects, None);
             module
         }
     };
@@ -217,8 +225,32 @@ pub fn open(world: &mut World, content: &Content, destination: &Destination) -> 
     Ok(())
 }
 
-/// Makes the area itself.
-fn make_area(world: &mut World, content: &Content, name: ResRef, header: &Are) {
+/// The files of a module in a saved game.
+pub(crate) struct Saved {
+    pub(crate) information: Ifo,
+    pub(crate) header: Are,
+    pub(crate) objects: Git,
+}
+
+impl Saved {
+    /// Makes the module and everything in it, with the numbers that they have in the save, in a world where nothing is yet.
+    /// What goes on with them is still to come.
+    pub(crate) fn make(&self, world: &mut World, content: &Content, numbers: &mut Numbers) -> Result<(), OpenError> {
+        let area = self.information.areas.first().ok_or(OpenError::NoModule)?;
+        let mut module = Object::new(Kind::Module, content.encode(&self.information.tag));
+        module.hooks = module_hooks(&self.information.scripts);
+        let module = module.numbered(numbers.find(ObjectId::SELF));
+        world.module.object = module.id();
+        world.objects.put_back(module);
+        world.clock.set_minutes_per_hour(self.information.minutes_per_hour);
+        make_area(world, content, area.name, &self.header, Some(numbers.find(ObjectId::new(area.object))));
+        add_objects(world, content, &self.objects, Some(numbers));
+        Ok(())
+    }
+}
+
+/// Makes the area itself. In a saved game it has a number already.
+fn make_area(world: &mut World, content: &Content, name: ResRef, header: &Are, number: Option<ObjectId>) {
     let mut area = Object::new(Kind::Area, content.encode(&header.tag));
     area.hooks = template::hooks([
         (Hook::Enter, header.scripts.on_enter),
@@ -226,7 +258,13 @@ fn make_area(world: &mut World, content: &Content, name: ResRef, header: &Are) {
         (Hook::Heartbeat, header.scripts.on_heartbeat),
         (Hook::UserDefined, header.scripts.on_user_defined),
     ]);
-    let object = world.objects.add(area);
+    let object = match number {
+        Some(number) => {
+            world.objects.put_back(area.numbered(number));
+            number
+        }
+        None => world.objects.add(area),
+    };
     world.area = Area { name, object, unescapable: header.unescapable, ..Area::default() };
 }
 
@@ -268,15 +306,17 @@ fn module_hooks(scripts: &ModuleScripts) -> Hooks {
 }
 
 /// Makes everything that is in an area, in the order of the original (K1 0x0050dd80).
-fn add_objects(world: &mut World, content: &Content, area: &Git) {
-    add_all(world, content, &area.creatures, |from, place, random| {
+fn add_objects(world: &mut World, content: &Content, area: &Git, mut numbers: Option<&mut Numbers>) {
+    add_all(world, content, &mut numbers, &area.creatures, |from, place, random| {
         let mut creature = template::creature(from, content, random)?.at(place.position);
         creature.orientation = place.orientation;
         Some(creature)
     });
-    add_all(world, content, &area.items, |from, place, _| template::item(from, content).at(place.position));
+    add_all(world, content, &mut numbers, &area.items, |from, place, _| {
+        template::item(from, content).at(place.position)
+    });
     // Where a way out leads is said by the area, not by the template (K1 0x0050a350, 0x0058c5f0).
-    let doors = add_all(world, content, &area.doors, |from, place, _| {
+    let doors = add_all(world, content, &mut numbers, &area.doors, |from, place, _| {
         let mut door = template::door(from, content).at(place.position);
         door.orientation = template::bearing(place.bearing);
         if let Some(part) = door.door_mut() {
@@ -293,7 +333,7 @@ fn add_objects(world: &mut World, content: &Content, area: &Git) {
             world.area.regions.push(Region::new(id, outline));
         }
     }
-    let triggers = add_all(world, content, &area.triggers, |from, place, _| {
+    let triggers = add_all(world, content, &mut numbers, &area.triggers, |from, place, _| {
         let mut trigger = template::trigger(from, content).at(place.position);
         if let Some(passage) = trigger.trigger_mut().and_then(|trigger| trigger.passage.as_mut()) {
             *passage = Passage::read(&place.link, content);
@@ -311,15 +351,19 @@ fn add_objects(world: &mut World, content: &Content, area: &Git) {
         }
         encounter
     };
-    for (id, place) in add_all(world, content, &area.encounters, make) {
+    for (id, place) in add_all(world, content, &mut numbers, &area.encounters, make) {
         world.area.regions.push(Region::new(id, around(place.position, &place.corners)));
     }
     for entry in &area.waypoints {
-        let waypoint = world.add(template::waypoint(&entry.waypoint, content));
-        area::enter(world, waypoint, Arrival::New);
+        let waypoint = template::waypoint(&entry.waypoint, content);
+        if let Some(id) = take_in(world, waypoint, numbers.as_deref(), entry.object) {
+            area::enter(world, id, Arrival::Quiet);
+        }
     }
-    add_all(world, content, &area.sounds, |from, place, _| template::sound(from, content).at(place.position));
-    add_all(world, content, &area.placeables, |from, place, _| {
+    add_all(world, content, &mut numbers, &area.sounds, |from, place, _| {
+        template::sound(from, content).at(place.position)
+    });
+    add_all(world, content, &mut numbers, &area.placeables, |from, place, _| {
         let mut placeable = template::placeable(from, content).at(place.position);
         placeable.orientation = template::bearing(place.bearing);
         if let Some(part) = placeable.placeable_mut() {
@@ -327,7 +371,7 @@ fn add_objects(world: &mut World, content: &Content, area: &Git) {
         }
         placeable
     });
-    add_all(world, content, &area.stores, |from, place, _| {
+    add_all(world, content, &mut numbers, &area.stores, |from, place, _| {
         let mut store = template::store(from, content).at(place.position);
         store.orientation = place.orientation;
         store
@@ -339,6 +383,7 @@ fn add_objects(world: &mut World, content: &Content, area: &Git) {
 fn add_all<'a, T: Furnish, P, O: Into<Option<Object>>>(
     world: &mut World,
     content: &Content,
+    numbers: &mut Option<&mut Numbers>,
     list: &'a [Placed<T, P>],
     make: impl Fn(&T, &P, &mut Random) -> O,
 ) -> Vec<(ObjectId, &'a P)> {
@@ -349,12 +394,29 @@ fn add_all<'a, T: Furnish, P, O: Into<Option<Object>>>(
         if let Source::Template(name) = &entry.source {
             object.template = *name;
         }
-        let id = world.add(object);
+        let Some(id) = take_in(world, object, numbers.as_deref(), entry.object) else { continue };
+        let first_item = world.objects.next_number();
         from.furnish(world, content, id);
-        area::enter(world, id, Arrival::New);
+        // In a saved game everything was there before, and the area has heard of it.
+        let arrival = if let Some(numbers) = numbers.as_deref_mut() {
+            numbers.note_items(first_item, &from.numbers());
+            Arrival::Quiet
+        } else {
+            Arrival::New
+        };
+        area::enter(world, id, arrival);
         added.push((id, &entry.place));
     }
     added
+}
+
+/// Takes in an object of the area. In a saved game it has a number already. When that is taken, the file is damaged and the
+/// object is left out.
+fn take_in(world: &mut World, object: Object, numbers: Option<&Numbers>, number: u32) -> Option<ObjectId> {
+    let Some(numbers) = numbers else { return Some(world.add(object)) };
+    let id = Some(numbers.find(ObjectId::new(number))).filter(|id| id.is_valid() && !world.objects.contains(*id))?;
+    world.put_back(object.numbered(id));
+    Some(id)
 }
 
 /// The ground under a closed door: a rectangle around its mesh, turned with it (K1 0x00588940, 0x00596e40).
@@ -397,6 +459,22 @@ fn leave_behind(world: &mut World, content: &Content, next: ResRef) {
             }
         }
     }
+    let visited = pack(world);
+    let name = world.module.name;
+    if !name.is_empty() && is_kept(content, name) {
+        world.visits.modules.insert(name, Arc::new(visited));
+        world.visits.factions = Some(world.factions.clone());
+    } else {
+        // What changed between the factions there is forgotten with the module (K1 0x004c3960, 0x004c9050).
+        world.factions = world.visits.factions.clone().unwrap_or_else(|| first_factions(content));
+    }
+    for name in forgotten(content, next) {
+        world.visits.modules.remove(&name);
+    }
+}
+
+/// Takes the module and everything that belongs to it out of the world.
+pub(crate) fn pack(world: &mut World) -> Visited {
     let mut objects = Vec::new();
     let placed = world.objects.placed().to_vec();
     for kind in COMING_BACK {
@@ -411,17 +489,7 @@ fn leave_behind(world: &mut World, content: &Content, next: ResRef) {
     world.ghosts = Ghosts::default();
     let events = std::mem::take(&mut world.events);
     let area = std::mem::take(&mut world.area);
-    let name = world.module.name;
-    if !name.is_empty() && is_kept(content, name) {
-        world.visits.modules.insert(name, Arc::new(Visited { area, objects, placed, events }));
-        world.visits.factions = Some(world.factions.clone());
-    } else {
-        // What changed between the factions there is forgotten with the module (K1 0x004c3960, 0x004c9050).
-        world.factions = world.visits.factions.clone().unwrap_or_else(|| first_factions(content));
-    }
-    for name in forgotten(content, next) {
-        world.visits.modules.remove(&name);
-    }
+    Visited { area, objects, placed, events }
 }
 
 /// Whether an object goes with the party.
@@ -517,7 +585,11 @@ pub(crate) fn finish_opening(world: &mut World, content: &Content) {
         }
         if id == player {
             // Triggers around the entry hear of it before the area does (K1 0x004b3d10).
-            trigger::jump(world, id, entry);
+            if world.campaign.is_loaded {
+                trigger::settle(world, id, entry);
+            } else {
+                trigger::jump(world, id, entry);
+            }
             area::enter(world, id, Arrival::New);
         } else {
             world.objects.set_position(id, entry);

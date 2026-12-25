@@ -43,6 +43,16 @@ impl Objects {
         id
     }
 
+    /// Gives new objects numbers from this one on, unless they are higher already.
+    pub(crate) fn keep_free(&mut self, id: ObjectId) {
+        self.next = self.next.max(id.raw());
+    }
+
+    /// The number that the next object gets.
+    pub(crate) fn next_number(&self) -> ObjectId {
+        ObjectId::new(self.next)
+    }
+
     /// Takes in an object again that had been taken out. It keeps its number.
     pub(crate) fn put_back(&mut self, object: Object) {
         self.list(&object);

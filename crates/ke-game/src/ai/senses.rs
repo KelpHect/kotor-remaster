@@ -34,6 +34,11 @@ impl Senses {
         Self { sight, hearing, noticed: Vec::new() }
     }
 
+    /// Lets it know somebody from before.
+    pub(crate) fn remember(&mut self, noticed: Noticed) {
+        self.noticed.push(noticed);
+    }
+
     /// Forgets the creatures for which `gone` holds. Nobody hears that they vanished.
     pub(crate) fn forget(&mut self, gone: impl Fn(ObjectId) -> bool) {
         self.noticed.retain(|noticed| !gone(noticed.creature));

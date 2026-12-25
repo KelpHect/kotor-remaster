@@ -11,6 +11,14 @@ pub struct Locals {
 }
 
 impl Locals {
+    /// The variables with these switches, 32 in a word, and these numbers. What there is no room for is left out.
+    pub(crate) fn from_parts(switches: impl Iterator<Item = u32>, numbers: impl Iterator<Item = u8>) -> Self {
+        let mut locals = Self::default();
+        locals.switches.iter_mut().zip(switches).for_each(|(slot, word)| *slot = word);
+        locals.numbers.iter_mut().zip(numbers).for_each(|(slot, number)| *slot = number);
+        locals
+    }
+
     /// The switch as scripts read it: 0 when it is off or doesn't exist, otherwise **its bit**, not 1. Switch 5 reads as
     /// 32, so a script that compares it with `TRUE` finds it off (K1 0x0059b000).
     pub fn switch(&self, index: i32) -> i32 {
