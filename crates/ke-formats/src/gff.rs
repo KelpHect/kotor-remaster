@@ -320,8 +320,7 @@ impl Struct {
 
     /// The value of a field, whatever its type is.
     pub fn get(&self, label: &str) -> Option<&Value> {
-        let label = Label::new(label);
-        self.fields.iter().find(|field| field.label == label).map(|field| &field.value)
+        self.typed(label, Some)
     }
 
     /// The value of a field, to change it.
@@ -340,46 +339,84 @@ impl Struct {
 
     /// The text of a field, in the code page of the game's language.
     pub fn string(&self, label: &str) -> Option<&[u8]> {
-        if let Value::String(value) = self.get(label)? { Some(value) } else { None }
+        self.typed(label, |value| if let Value::String(value) = value { Some(value.as_slice()) } else { None })
     }
 
     /// The name of a resource. The original looks at the first 16 bytes only (K1 0x00405ef0).
     pub fn resref(&self, label: &str) -> Option<ResRef> {
-        if let Value::ResRef(value) = self.get(label)? {
-            ResRef::from_bytes(&value[..value.len().min(16)])
-        } else {
-            None
-        }
+        self.typed(label, |value| if let Value::ResRef(value) = value { Some(value) } else { None })
+            .and_then(|value| ResRef::from_bytes(&value[..value.len().min(16)]))
     }
 
     /// Text for the player.
     pub fn loc_string(&self, label: &str) -> Option<&LocString> {
-        if let Value::LocString(value) = self.get(label)? { Some(value) } else { None }
+        self.typed(label, |value| if let Value::LocString(value) = value { Some(value) } else { None })
     }
 
     /// Bytes without a type.
     pub fn binary(&self, label: &str) -> Option<&[u8]> {
-        if let Value::Binary(value) = self.get(label)? { Some(value) } else { None }
+        self.typed(label, |value| if let Value::Binary(value) = value { Some(value.as_slice()) } else { None })
     }
 
     /// The struct in a field.
     pub fn structure(&self, label: &str) -> Option<&Self> {
-        if let Value::Struct(value) = self.get(label)? { Some(value) } else { None }
+        self.typed(label, |value| if let Value::Struct(value) = value { Some(value) } else { None })
     }
 
     /// The elements of a list. A list that is missing has none.
     pub fn list(&self, label: &str) -> &[Self] {
-        if let Some(Value::List(value)) = self.get(label) { value } else { &[] }
+        self.typed(label, |value| if let Value::List(value) = value { Some(value.as_slice()) } else { None })
+            .unwrap_or_default()
     }
 
     /// A rotation: w, x, y, z.
     pub fn quat(&self, label: &str) -> Option<[f32; 4]> {
-        if let Value::Quat(value) = self.get(label)? { Some(*value) } else { None }
+        self.typed(label, |value| if let Value::Quat(value) = value { Some(*value) } else { None })
     }
 
     /// Three numbers.
     pub fn vec3(&self, label: &str) -> Option<Vec3> {
-        if let Value::Vec3(value) = self.get(label)? { Some(*value) } else { None }
+        self.typed(label, |value| if let Value::Vec3(value) = value { Some(*value) } else { None })
+    }
+
+    fn typed<'a, T>(&'a self, label: &str, of_type: impl FnOnce(&'a Value) -> Option<T>) -> Option<T> {
+        let label = Label::new(label);
+        let value = self.fields.iter().find(|field| field.label == label).map(|field| &field.value);
+        let typed = value.and_then(of_type);
+        #[cfg(test)]
+        asked::note(self, label, value.is_some() && typed.is_none());
+        typed
+    }
+}
+
+/// Which fields a view asks for, for the tests of the views.
+#[cfg(test)]
+pub(crate) mod asked {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    use super::{Label, Struct};
+
+    thread_local! {
+        /// For every struct and label that was asked for, whether the field has another type than it was asked for.
+        static ASKED: RefCell<Option<HashMap<(*const Struct, Label), bool>>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn note(from: &Struct, label: Label, is_other_type: bool) {
+        ASKED.with_borrow_mut(|asked| {
+            if let Some(asked) = asked {
+                // Some fields are asked for as one type and then as another.
+                let entry = asked.entry((std::ptr::from_ref(from), label)).or_insert(is_other_type);
+                *entry &= is_other_type;
+            }
+        });
+    }
+
+    /// What `read` asks for.
+    pub(crate) fn during(read: impl FnOnce()) -> HashMap<(*const Struct, Label), bool> {
+        ASKED.set(Some(HashMap::new()));
+        read();
+        ASKED.take().unwrap_or_default()
     }
 }
 
@@ -389,7 +426,7 @@ macro_rules! numbers {
             $(
                 #[doc = concat!("The number in a field of the type `", stringify!($name), "`.")]
                 pub fn $name(&self, label: &str) -> Option<$name> {
-                    if let Value::$variant(value) = self.get(label)? { Some(*value) } else { None }
+                    self.typed(label, |value| if let Value::$variant(value) = value { Some(*value) } else { None })
                 }
             )+
         }
