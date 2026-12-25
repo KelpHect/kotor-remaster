@@ -130,7 +130,7 @@ fn a_mesh_shader_draws_a_sampled_texture() {
         })
         .expect("mesh pipeline");
     let nearest = device
-        .sampler(SamplerDesc { filter: Filter::Nearest, outside: Outside::Clamp, sampling: Sampling::Value })
+        .sampler(SamplerDesc { filter: Filter::Nearest, outside: [Outside::Clamp; 2], sampling: Sampling::Value })
         .expect("sampler");
 
     // Rows of a copied texture lie 256 bytes apart and the copy starts on a multiple of 512.

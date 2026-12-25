@@ -72,8 +72,8 @@ pub enum Sampling {
 pub struct SamplerDesc {
     /// How texels are blended.
     pub filter: Filter,
-    /// What lies outside the edges.
-    pub outside: Outside,
+    /// What lies outside the edges, across and down.
+    pub outside: [Outside; 2],
     /// What sampling returns.
     pub sampling: Sampling,
 }
@@ -230,15 +230,15 @@ impl SamplerDesc {
             (Filter::Anisotropic(_), false) => D3D12_FILTER_ANISOTROPIC,
             (Filter::Anisotropic(_), true) => D3D12_FILTER_COMPARISON_ANISOTROPIC,
         };
-        let outside = match self.outside {
+        let [across, down] = self.outside.map(|outside| match outside {
             Outside::Repeat => D3D12_TEXTURE_ADDRESS_MODE_WRAP,
             Outside::Clamp => D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
-        };
+        });
         D3D12_SAMPLER_DESC {
             Filter: filter,
-            AddressU: outside,
-            AddressV: outside,
-            AddressW: outside,
+            AddressU: across,
+            AddressV: down,
+            AddressW: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
             MaxAnisotropy: if let Filter::Anisotropic(samples) = self.filter {
                 u32::from(samples.clamp(2, 16))
             } else {

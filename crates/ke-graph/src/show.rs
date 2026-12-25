@@ -73,7 +73,7 @@ impl<'f> Frame<'f> {
                 pipeline
             }
         };
-        let smooth = SamplerDesc { filter: Filter::Linear, outside: Outside::Clamp, sampling: Sampling::Value };
+        let smooth = SamplerDesc { filter: Filter::Linear, outside: [Outside::Clamp; 2], sampling: Sampling::Value };
         let smooth = device.sampler(smooth)?;
         let look = Look::from(self.format_of(texture));
         let uses = &self.graph.declared.uses;
