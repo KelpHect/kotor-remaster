@@ -17,22 +17,20 @@ Blended main(SurfaceVertex vertex)
         discard;
     }
     const float3 way = vertex.world - pass.view.eye;
-    bool is_lightmap;
-    const float3 around = light_around(vertex, part, material, is_lightmap);
-    const float3 full = light_of_model(part, material, is_lightmap);
-    float3 glow;
-    const Surface surface = surface_at(vertex, material, load_look(material.look), texel, around, is_lightmap, glow);
-    float3 color = surface.albedo * full + glow * lamp_level(around, is_lightmap);
+    const Shown shown = show(vertex, part, material, texel);
+    const Surface surface = shown.surface;
+    float3 color = shown.glow;
     if (surface.kind == KIND_HOLOGRAM) {
-        color += surface.albedo * around * (1 - full);
+        color += surface.albedo * shown.baked;
     } else {
         color += light_surface(
-            pass.light, pass.view, surface, around * (1 - full), is_lightmap, way, uint2(vertex.position.xy));
+            pass.light, pass.view, surface, shown.baked, shown.is_lightmap, way, uint2(vertex.position.xy));
     }
-    const float4 fog = surface.has_fog ? fog_at(pass.light, pass.view, way) : float4(0, 0, 0, 1);
-    // What is added to the picture leaves the fog as it is. Under a lightmap nothing is added (K1 0x00470d30).
-    const bool adds = (material.flags & MATERIAL_ADDS) != 0 && !is_lightmap && material.environment == NONE;
-    color = to_stored(color * fog.a + (adds ? 0 : fog.rgb));
+    const float fog = surface.has_fog ? fog_share(pass.light, pass.view, way) : 0;
+    // What is added to the picture leaves the fog as it is. Under a lightmap and with a bump map nothing is added (K1
+    // 0x00470d30).
+    const bool adds = (material.flags & MATERIAL_ADDS) != 0 && !shown.is_lightmap && material.bump == NONE;
+    color = lerp(to_stored(color), adds ? 0 : pass.light.fog, fog);
 
     Blended blended;
     // The rest is mixed as: colour + what is behind * (1 - alpha).

@@ -154,6 +154,9 @@ T load_row(uint table, uint row)
     return rows.Load<T>(row * sizeof(T));
 }
 
+// The row of the solid parts of rooms, which no lamp shines on: `Stock::ROOM_LIGHTS` in scene.rs.
+static const uint ROOM_LIGHTS = 0;
+
 Part load_part(uint row) { return load_row<Part>(frame.parts, row); }
 Mesh load_mesh(uint row) { return load_row<Mesh>(frame.meshes, row); }
 Material load_material(uint row) { return load_row<Material>(frame.materials, row); }

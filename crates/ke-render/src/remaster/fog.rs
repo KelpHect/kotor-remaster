@@ -5,7 +5,8 @@ use super::Stage;
 use crate::RenderError;
 use crate::shaders::remaster::FOG_CS;
 
-/// Lays the fog of the area over the solid surfaces. What is drawn later asks for its own with `fog_at`.
+/// Lays the fog of the area over the solid surfaces. What is drawn later asks for its own with
+/// `fog_share` and `through_fog`.
 #[derive(Debug)]
 pub(crate) struct FogPass(Pipeline);
 

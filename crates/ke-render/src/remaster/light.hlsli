@@ -3,6 +3,7 @@
 #ifndef KE_LIGHT_HLSLI
 #define KE_LIGHT_HLSLI
 
+#include "remaster/grid.hlsli"
 #include "remaster/lamps.hlsli"
 #include "remaster/matter.hlsli"
 #include "remaster/probes.hlsli"
@@ -18,12 +19,16 @@ struct Light {
     float fog_density;
     // The light of the sky above, without the sun.
     float3 sky;
-    // From 0 for black fog to 1 for bright fog.
-    float fog_brightness;
+    float unused;
+    // The colour of the fog as it is stored.
     float3 fog;
     LampPlaces lamps;
+    GridPlaces grid;
     ProbePlaces probes;
 };
+
+// The share of the light that the game gives a thing which it has at least, in the darkest corner.
+static const float LEAST_OF_GAME = 0.4;
 
 // How much of the sun reaches a point, from 0 to 1.
 float sun_shadow(Light light, float3 world)
@@ -31,78 +36,70 @@ float sun_shadow(Light light, float3 world)
     return 1;
 }
 
-// The light that the air adds on the way from the eye to a point, and in alpha the share that is left of the light behind
-// it. `way` goes from the eye to the point.
-//
-// The original mixes the stored colours evenly from the start of the fog to its end. Mixed as light, bright fog would cover
-// dark things too early and dark fog bright things too late, so the share follows the power of the display.
-float4 fog_at(Light light, View view, float3 way)
+// How much the fog covers at the end of a way from the eye, from 0 to 1.
+float fog_share(Light light, View view, float3 way)
 {
-    const float covered = saturate((dot(way, view.forward) - light.fog_near) * light.fog_density);
-    const float share = lerp(1 - pow(1 - covered, DISPLAY), pow(covered, DISPLAY), light.fog_brightness);
-    return float4(light.fog * share, 1 - share);
+    return saturate((dot(way, view.forward) - light.fog_near) * light.fog_density);
 }
 
-// The light that comes back from the lamps near a point.
-//
-// The lightmaps have the light of the area's own lamps in them already, with the shadows of the walls, and the probes show
-// the lamps that one can see. So those shine only on what has no lightmap. Lamps that came later, such as the blade of a
-// lightsaber, shine on everything.
-float3 light_of_lamps(Light light, View view, Matter matter, bool is_lightmap, float3 way, uint2 pixel)
-{
-    if (light.lamps.count == 0) {
-        return 0;
-    }
-    ByteAddressBuffer cells = ResourceDescriptorHeap[light.lamps.cells];
-    const uint cell = cell_at(view, pixel, dot(way, view.forward));
-    float3 color = 0;
-    for (uint word = 0; word < LAMP_WORDS; ++word) {
-        for (uint bits = cells.Load(cell + word * 4); bits != 0; bits &= bits - 1) {
-            const NearLamp lamp = load_lamp(light.lamps, word * 32 + firstbitlow(bits));
-            if (!is_lightmap || lamp.is_baked == 0) {
-                const float3 to_lamp = lamp.position - view.eye - way;
-                const float distance = max(length(to_lamp), 1e-3);
-                // A lamp isn't a point: near by it is mirrored as something with a size.
-                const float size = LAMP_SIZE * lamp.reach / distance;
-                color += give_back(matter, to_lamp / distance, lamp.light * falloff(distance / lamp.reach), size);
-            }
-        }
-    }
-    return color;
-}
+// What the eye gets of light that comes through the fog, with that of the fog itself. The original mixes stored colours
+// evenly.
+float3 through_fog(Light light, float share, float3 color) { return to_light(lerp(to_stored(color), light.fog, share)); }
 
-// The light from all around at a place: what a white matte surface gives back of it, and what one sees mirrored.
+// The light from all around at a place.
 struct Surroundings {
+    // What a white matte surface gives back of it.
     float3 even;
+    // What one sees mirrored.
     float3 mirrored;
+    // How much of the sun arrives.
+    float sun;
+    // Whether the light of the area's own lamps is in it already, as it is in the lightmaps.
+    bool has_lamps;
 };
 
-// Asks the probes near by. A lightmap knows better how much light there is at a place, so it stays, and what is mirrored gets
-// as bright or dark as it says.
+// Asks the lightmap, or the grid of light for what has none, and the probes near by for what is mirrored. The first two know
+// how much light there is at a place, so what is mirrored gets as bright or dark as they say.
+//
+// `baked` is the light of the lightmap, or the least light that the game gives a thing.
 Surroundings surroundings_of(
     Light light, View view, Matter matter, float roughness, float3 baked, bool is_lightmap, float3 way, uint2 pixel)
 {
+    const float3 at = view.eye + way;
     Surroundings result;
     result.even = baked;
-    result.mirrored = baked;
+    result.sun = 1;
+    result.has_lamps = is_lightmap;
+    if (is_lightmap) {
+        // What the lightmap has beyond the light of the sky came from the sun or a lamp.
+        const float sun = luminance(light.sun) * saturate(dot(matter.normal, light.sun_way));
+        result.sun = saturate(luminance(baked - light.sky) / max(sun, 1e-3));
+    } else if (light.grid.size.x > 0) {
+        const GridLight here = light_in_room(light.grid, at, matter.normal);
+        result.even = max(here.even, baked * LEAST_OF_GAME);
+        result.sun = here.sun;
+        result.has_lamps = true;
+    }
+    result.mirrored = result.even;
     if (light.probes.count == 0) {
         return result;
     }
     ByteAddressBuffer cells = ResourceDescriptorHeap[light.lamps.cells];
     const uint cell = cell_at(view, pixel, dot(way, view.forward)) + LAMP_WORDS * 4;
-    const float3 at = view.eye + way;
     float3 even = 0;
     float weights = 0;
     // The two that count most, for what is mirrored.
     uint2 best = 0;
     float2 best_weights = 0;
+    float known = 0;
     for (uint word = 0; word < PROBE_WORDS; ++word) {
         for (uint bits = cells.Load(cell + word * 4); bits != 0; bits &= bits - 1) {
             const uint number = word * 32 + firstbitlow(bits);
             const Probe probe = load_probe(light.probes, number);
+            const float share = share_of(probe, at);
             const float3 apart = at - probe.position;
-            const float share = saturate(1 - dot(apart, apart) / (probe.reach * probe.reach));
-            const float weight = share * share / (dot(apart, apart) + 1);
+            const float weight = share / (dot(apart, apart) + 1);
+            known = max(known, share);
             even += light_around(probe, matter.normal) * weight;
             weights += weight;
             if (weight > best_weights.x) {
@@ -124,13 +121,59 @@ Surroundings surroundings_of(
             mirrored +=
                 best_weights.y * light_from(light.probes, best.y, load_probe(light.probes, best.y), at, back, roughness);
         }
-        if (!is_lightmap) {
-            result.even = even;
+        if (!result.has_lamps) {
+            result.even = lerp(baked, even, known);
         }
-        // The light that a rough surface mirrors comes from everywhere, so it is as bright and has the same colour as the light
-        // at the place. A smooth one shows what is there, however dark the place is.
+        // What is mirrored gets as bright and has the same colour as the light at the place. Only glass and the like show what
+        // is there, however dark the place is.
         const float3 other = clamp(result.even / max(even, 1e-4), 0, 4);
-        result.mirrored = mirrored * lerp(1, other, smoothstep(0, 0.6, roughness));
+        mirrored *= lerp(1, other, smoothstep(0, 0.2, roughness));
+        // Beyond the rooms that a probe sees nobody knows what is mirrored.
+        result.mirrored = lerp(result.even, mirrored, known);
+    }
+    return result;
+}
+
+// The light that comes back from the lamps near a point.
+struct LampLight {
+    float3 color;
+    // What a surface scatters of the light of the area's own lamps.
+    float3 matte_of_baked;
+};
+
+// The light of the area's own lamps is in the lightmaps already, and the probes show the lamps that a floor mirrors. Lamps
+// that came later, such as the blade of a lightsaber, shine on everything.
+LampLight light_of_lamps(Light light, View view, Matter matter, bool is_lightmap, float3 way, uint2 pixel)
+{
+    LampLight result;
+    result.color = 0;
+    result.matte_of_baked = 0;
+    if (light.lamps.count == 0) {
+        return result;
+    }
+    ByteAddressBuffer cells = ResourceDescriptorHeap[light.lamps.cells];
+    const uint cell = cell_at(view, pixel, dot(way, view.forward));
+    Matter mirror = matter;
+    mirror.matte = 0;
+    for (uint word = 0; word < LAMP_WORDS; ++word) {
+        for (uint bits = cells.Load(cell + word * 4); bits != 0; bits &= bits - 1) {
+            const NearLamp lamp = load_lamp(light.lamps, word * 32 + firstbitlow(bits));
+            const bool is_baked = lamp.is_baked != 0;
+            if (!(is_lightmap && is_baked)) {
+                const float3 to_lamp = lamp.position - view.eye - way;
+                const float distance = max(length(to_lamp), 1e-3);
+                const float3 to = to_lamp / distance;
+                const float3 arriving = lamp.light * falloff(distance / lamp.reach);
+                const float3 scattered = arriving * saturate(dot(matter.normal, to)) * matter.matte;
+                // A lamp isn't a point: near by it is mirrored as something with a size.
+                result.color += give_back(mirror, to, arriving, LAMP_SIZE * lamp.reach / distance);
+                if (is_baked) {
+                    result.matte_of_baked += scattered;
+                } else {
+                    result.color += scattered;
+                }
+            }
+        }
     }
     return result;
 }
@@ -140,14 +183,19 @@ Surroundings surroundings_of(
 float3 light_surface(
     Light light, View view, Surface surface, float3 baked, bool is_lightmap, float3 way, uint2 pixel)
 {
-    const Matter matter = matter_of(surface, -normalize(way));
+    Matter matter = matter_of(surface, -normalize(way));
     const Surroundings around =
         surroundings_of(light, view, matter, surface.roughness, baked, is_lightmap, way, pixel);
-    float3 color = (around.even * matter.matte + around.mirrored * matter.mirrored_of_all) * surface.occlusion;
-    if (!is_lightmap) {
-        color += give_back(matter, light.sun_way, light.sun * sun_shadow(light, view.eye + way), 0);
+    const LampLight lamps = light_of_lamps(light, view, matter, is_lightmap, way, pixel);
+    // The light around a thing has that of the lamps in it, and some lamps shine only on things. What says more is right.
+    const float3 matte = around.even * matter.matte;
+    float3 color = (around.has_lamps ? max(matte, lamps.matte_of_baked) : matte + lamps.matte_of_baked) * surface.occlusion;
+    color += around.mirrored * matter.mirrored_of_all * surface.occlusion + lamps.color;
+    if (is_lightmap) {
+        // Only the mirror image of the sun is missing there.
+        matter.matte = 0;
     }
-    return color + light_of_lamps(light, view, matter, is_lightmap, way, pixel);
+    return color + give_back(matter, light.sun_way, light.sun * around.sun * sun_shadow(light, view.eye + way), 0);
 }
 
 #endif

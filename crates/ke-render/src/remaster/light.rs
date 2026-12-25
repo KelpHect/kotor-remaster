@@ -4,6 +4,7 @@ use ke_graph::Pass;
 use ke_math::Vec3;
 
 use super::AreaLight;
+use super::grid::{Grid, GridConstants};
 use super::lamps::{LampConstants, Lamps};
 use super::probes::{ProbeConstants, Probes};
 
@@ -16,9 +17,8 @@ pub(crate) struct Light<'f> {
     sun: Vec3,
     /// The light of the sky without the sun.
     sky: Vec3,
-    /// The fog, with its colour as light.
     fog: Option<Fog>,
-    fog_brightness: f32,
+    grid: Grid<'f>,
     lamps: Lamps<'f>,
     probes: Option<Probes<'f>>,
     ends: SamplerIndex,
@@ -32,9 +32,10 @@ ke_gpu::shader_data! {
         sun: Vec3,
         fog_density: f32,
         sky: Vec3,
-        fog_brightness: f32,
+        unused: f32,
         fog: Vec3,
         lamps: LampConstants,
+        grid: GridConstants,
         probes: ProbeConstants,
     }
 }
@@ -44,6 +45,7 @@ impl<'f> Light<'f> {
     pub(crate) fn new(
         area: &AreaSettings,
         light: &AreaLight,
+        grid: Grid<'f>,
         lamps: Lamps<'f>,
         probes: Option<Probes<'f>>,
         ends: SamplerIndex,
@@ -52,8 +54,8 @@ impl<'f> Light<'f> {
             sun_way: light.sun.map_or(Vec3::Z, |sun| sun.way()),
             sun: light.sun.map_or(Vec3::ZERO, |sun| sun.light),
             sky: light.sky,
-            fog: area.fog.map(|fog| Fog { color: to_light(fog.color), ..fog }),
-            fog_brightness: area.fog.map_or(0.0, |fog| (fog.color.max_element() * 1.5).min(1.0)),
+            fog: area.fog,
+            grid,
             lamps,
             probes,
             ends,
@@ -62,7 +64,7 @@ impl<'f> Light<'f> {
 
     /// What is seen where there is nothing at all: the fog, as in the original (K1 0x0045bea0).
     pub(crate) fn background(&self) -> Vec3 {
-        self.fog.map_or(Vec3::ZERO, |fog| fog.color)
+        self.fog.map_or(Vec3::ZERO, |fog| to_light(fog.color))
     }
 
     /// The way to the sun, of length 1.
@@ -98,9 +100,10 @@ impl<'f> Light<'f> {
             sun: self.sun,
             fog_density: 1.0 / (fog.far - fog.near),
             sky: self.sky,
-            fog_brightness: self.fog_brightness,
+            unused: 0.0,
             fog: fog.color,
             lamps: self.lamps.read_in(pass),
+            grid: self.grid.read_in(pass),
             probes: self.probes.as_ref().map_or_else(|| ProbeConstants::none(self.ends), |probes| probes.read_in(pass)),
         }
     }

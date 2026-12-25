@@ -4,7 +4,7 @@
 #[expect(dead_code, reason = "not every test uses everything")]
 mod common;
 
-use common::model::{Sheet, model};
+use common::model::{Lamp, Sheet, model, model_with};
 use common::{SIZE, Studio, camera, color, tga};
 use ke_formats::ResRef;
 use ke_frame::{AreaSettings, Fog, Instance, ObjectId, Place, Snapshot};
@@ -49,6 +49,185 @@ fn assert_close(actual: [u8; 3], expected: [u8; 3], most: u8, what: &str) {
     assert!(is_close, "{what}: {actual:?} isn't within {most} of {expected:?}");
 }
 
+/// A square of 12 by 12 metres around the middle of the room.
+fn wide(texture: &'static str, lightmap: &'static str) -> Sheet {
+    let floor = Sheet::floor(texture, Vec3::ZERO);
+    Sheet { lightmap, corners: floor.corners.map(|corner| corner * 6.0), ..floor }
+}
+
+/// A studio whose room is empty but for the floor and a lamp, if there is one. `things` are models for objects.
+fn studio_with(
+    test: &str,
+    (floor, lamp): (Sheet, Option<Lamp>),
+    things: &[(&str, [Vec<u8>; 2])],
+    pictures: &[(&str, Vec<u8>)],
+) -> Studio {
+    let layout = b"beginlayout\nroomcount 1\n room 10 20 0\ndonelayout\n".to_vec();
+    let mut files = vec![("area.lyt".to_owned(), layout)];
+    let room = model_with(&[floor], &[], &Vec::from_iter(lamp));
+    for (name, [mdl, mdx]) in [("room", room)].into_iter().chain(things.iter().cloned()) {
+        files.extend([(format!("{name}.mdl"), mdl), (format!("{name}.mdx"), mdx)]);
+    }
+    let mut files: Vec<(&str, Vec<u8>)> = files.iter().map(|(name, file)| (name.as_str(), file.clone())).collect();
+    files.extend(pictures.iter().cloned());
+    let mut studio = Studio::new(test, &files);
+    studio.renderer.set_look(Look::Remaster).expect("the driver takes the shaders");
+    studio
+}
+
+/// The room with an object in it.
+fn with_thing(model: &str, position: Vec3) -> Snapshot {
+    let place = Place { position, ..Place::default() };
+    let thing = Instance { object: ObjectId::new(7), model: name(model), place, ..Instance::default() };
+    Snapshot { instances: vec![thing], ..in_room() }
+}
+
+/// White light that shines five metres far.
+const LAMP: Lamp = Lamp { texture: "", position: Vec3::ZERO, color: Vec3::ONE, radius: 0.0, size: 0.0, along: 0.0 };
+
+/// From so high above a place in the room that a metre is `64 / height` pixels.
+fn above(x: f32, height: f32) -> ke_frame::Camera {
+    camera(Vec3::new(x, 20.0, height), Vec3::new(x, 20.0, 0.0))
+}
+
+#[test]
+fn things_get_the_light_of_the_room_around_them() {
+    let halves = tga(4, 4, |x, _| if x < 2 { [60, 60, 60, 255] } else { [180, 120, 60, 255] });
+    let thing = ("thing", model(&[Sheet::floor("white", Vec3::ZERO)]));
+    let pictures = [("stone.tga", plain([90, 90, 90, 255])), ("white.tga", plain([255; 4])), ("light.tga", halves)];
+    let mut studio = studio_with("remaster_grid", (wide("stone", "light"), None), &[thing], &pictures);
+    for (x, light, half) in [(6.5, [60; 3], "dark"), (13.5, [180, 120, 60], "bright")] {
+        let snapshot = with_thing("thing", Vec3::new(x, 20.0, 0.6));
+        let picture = studio.picture(&snapshot, &snapshot, 1.0, above(x, 2.0));
+        assert_close(color(&picture, MIDDLE, MIDDLE), light, 8, half);
+    }
+    studio.assert_clean();
+}
+
+#[test]
+fn a_lamp_that_comes_into_a_room_shines_as_far_as_it_reaches() {
+    let pictures = [("stone.tga", plain([150, 150, 150, 255])), ("light.tga", plain([90, 90, 90, 255]))];
+    let lamp = ("lamp", model_with(&[], &[], &[LAMP]));
+    let mut studio = studio_with("remaster_lamp", (wide("stone", "light"), None), &[lamp], &pictures);
+    let view = above(10.0, 7.0);
+    let without = studio.picture(&in_room(), &in_room(), 1.0, view);
+    let snapshot = with_thing("lamp", Vec3::new(10.0, 20.0, 1.0));
+    let with = studio.picture(&snapshot, &snapshot, 1.0, view);
+    let [before, near] = [&without, &with].map(|picture| color(picture, MIDDLE, MIDDLE)[0]);
+    assert!(near > before + 60, "{before} became {near} under the lamp");
+    // 5.5 metres to the side.
+    assert_close(color(&with, MIDDLE + 50, MIDDLE), color(&without, MIDDLE + 50, MIDDLE), 1, "beyond its reach");
+    studio.assert_clean();
+}
+
+#[test]
+fn a_lamp_of_the_room_shines_on_things_and_not_again_on_the_floor() {
+    let pictures = [
+        ("stone.tga", plain([150, 150, 150, 255])),
+        ("white.tga", plain([255; 4])),
+        ("light.tga", plain([60, 60, 60, 255])),
+    ];
+    let lamp = Lamp { position: Vec3::Z, ..LAMP };
+    let [dark, lit] = [None, Some(lamp)].map(|lamp| {
+        let thing = ("thing", model(&[Sheet::floor("white", Vec3::ZERO)]));
+        let room = (wide("stone", "light"), lamp);
+        let test = if lamp.is_some() { "remaster_lit_room" } else { "remaster_dark_room" };
+        let mut studio = studio_with(test, room, &[thing], &pictures);
+        let snapshot = with_thing("thing", Vec3::new(10.0, 20.0, 0.2));
+        let picture = studio.picture(&snapshot, &snapshot, 1.0, above(10.0, 3.0));
+        studio.assert_clean();
+        // The thing is in the middle, and beside it is the floor.
+        [color(&picture, MIDDLE, MIDDLE), color(&picture, MIDDLE + 32, MIDDLE)]
+    });
+    assert_close(lit[1], dark[1], 1, "the lightmap has the light of the lamp already");
+    assert!(lit[0][0] > dark[0][0] + 60, "{:?} became {:?} under the lamp", dark[0], lit[0]);
+}
+
+#[test]
+fn what_lets_something_through_looks_as_in_classic() {
+    let over = |texture, x| {
+        let corners = Sheet::floor(texture, Vec3::ZERO).corners.map(|corner| corner * 0.3);
+        Sheet { lightmap: "light", corners, ..Sheet::floor(texture, Vec3::new(x, 0.0, 0.2)) }
+    };
+    let lit = |texture, x| Sheet { lightmap: "", glow: Vec3::ONE, ..over(texture, x) };
+    let floor = Sheet { lightmap: "light", ..Sheet::floor("stone", Vec3::ZERO) };
+    let columns = tga(4, 4, |x, _| [30, 90, 30, if x < 2 { 0 } else { 255 }]);
+    let pictures = [
+        ("stone.tga", tga(4, 4, |_, y| if y < 2 { [40, 60, 90, 255] } else { [140, 130, 110, 255] })),
+        ("veil.tga", plain([180, 40, 40, 128])),
+        ("fence.tga", columns),
+        ("glow.tga", plain([60, 60, 40, 255])),
+        ("glow.txi", b"blending additive".to_vec()),
+        ("light.tga", plain([220; 4])),
+    ];
+    let sheets = [floor, over("veil", -0.6), over("fence", 0.0), lit("glow", 0.6)];
+    let mut studio = studio("remaster_through", &sheets, &pictures);
+    let [classic, remaster] = both_looks(&mut studio, &in_room(), above(10.0, 1.2));
+    // From this height, 0.6 m on a height of 0.2 m are 38 pixels.
+    for (x, what) in [
+        (MIDDLE - 38, "a veil"),
+        (MIDDLE - 9, "a hole in a fence"),
+        (MIDDLE + 9, "a fence"),
+        (MIDDLE + 38, "something that glows"),
+    ] {
+        for (y, floor) in [(MIDDLE - 8, "one half"), (MIDDLE + 8, "the other half")] {
+            let what = format!("{what} over {floor} of the floor");
+            assert_close(color(&remaster, x, y), color(&classic, x, y), 6, &what);
+        }
+    }
+    studio.assert_clean();
+}
+
+#[test]
+fn shiny_floors_are_as_bright_as_in_classic_in_light_and_in_the_dark() {
+    let pictures = |light: u8| {
+        [
+            ("tiles.tga", tga(4, 4, |x, _| [110, 110, 110, if x < 2 { 255 } else { 90 }])),
+            ("tiles.txi", b"envmaptexture mirror".to_vec()),
+            ("mirror.tga", plain([70, 70, 70, 255])),
+            ("light.tga", plain([light, light, light, 255])),
+        ]
+    };
+    for (light, test) in [(150, "remaster_shiny"), (8, "remaster_shiny_dark")] {
+        let floor = Sheet { lightmap: "light", ..Sheet::floor("tiles", Vec3::ZERO) };
+        let mut studio = studio(test, &[floor], &pictures(light));
+        let [classic, remaster] = both_looks(&mut studio, &in_room(), above(10.0, 2.0));
+        for (x, part) in [(MIDDLE - 16, "the matte part"), (MIDDLE + 16, "the shiny part")] {
+            let what = format!("{part} under light of {light}");
+            assert_close(color(&remaster, x, MIDDLE), color(&classic, x, MIDDLE), 6, &what);
+        }
+        studio.assert_clean();
+    }
+}
+
+#[test]
+fn lamps_give_more_light_than_white_walls() {
+    let half = |texture, x| Sheet { lightmap: "light", ..Sheet::floor(texture, Vec3::new(x, 0.0, 0.0)) };
+    let pictures = [
+        ("lxx_lamp.tga", plain([240; 4])),
+        ("lxx_brick.tga", plain([240; 4])),
+        ("light.tga", plain([140, 140, 140, 255])),
+    ];
+    let mut studio = studio("remaster_glow", &[half("lxx_lamp", -1.0), half("lxx_brick", 1.0)], &pictures);
+    let [_, remaster] = both_looks(&mut studio, &in_room(), above(10.0, 2.0));
+    let [lamp, wall] = [MIDDLE - 24, MIDDLE + 24].map(|x| color(&remaster, x, MIDDLE)[1]);
+    assert!(lamp > wall + 70, "the lamp shows {lamp} and the wall {wall}");
+    studio.assert_clean();
+}
+
+#[test]
+fn settings_change_the_next_picture() {
+    let floor = Sheet { lightmap: "light", ..Sheet::floor("stone", Vec3::ZERO) };
+    let pictures = [("stone.tga", plain([160, 120, 80, 255])), ("light.tga", plain([200; 4]))];
+    let mut studio = studio("remaster_settings", &[floor], &pictures);
+    let [_, before] = both_looks(&mut studio, &in_room(), above(10.0, 2.0));
+    studio.renderer.remaster_settings_mut().exposure = -1.0;
+    let darker = studio.picture(&in_room(), &in_room(), 1.0, above(10.0, 2.0));
+    // Half the light is a stored colour that is 2 to the power of 1 / 2.2 smaller.
+    let half = color(&before, MIDDLE, MIDDLE).map(|part| (f32::from(part) * 0.7297).round() as u8);
+    assert_close(color(&darker, MIDDLE, MIDDLE), half, 2, "one stop darker");
+}
+
 #[test]
 fn a_rough_surface_under_a_lightmap_keeps_its_colours() {
     let floor = Sheet { lightmap: "light", ..Sheet::floor("stone", Vec3::ZERO) };
@@ -83,12 +262,13 @@ fn fog_covers_dark_and_bright_things_as_in_classic() {
     for (fog, x, what) in [
         (Vec3::splat(0.8), MIDDLE - 20, "bright fog before a dark thing"),
         (Vec3::splat(0.8), MIDDLE + 20, "bright fog before a bright thing"),
+        (Vec3::splat(0.1), MIDDLE - 20, "dark fog before a dark thing"),
         (Vec3::splat(0.02), MIDDLE + 20, "dark fog before a bright thing"),
     ] {
         let mut snapshot = in_room();
         snapshot.area.fog = Some(Fog { color: fog, near: 0.0, far: 5.0 });
         let [classic, remaster] = both_looks(&mut studio, &snapshot, above);
-        assert_close(color(&remaster, x, MIDDLE), color(&classic, x, MIDDLE), 14, what);
+        assert_close(color(&remaster, x, MIDDLE), color(&classic, x, MIDDLE), 4, what);
     }
     studio.assert_clean();
 }

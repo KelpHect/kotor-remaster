@@ -15,13 +15,12 @@ Sky main(SurfaceVertex vertex)
     if (alpha <= material.alpha_limit) {
         discard;
     }
-    bool is_lightmap;
-    const float3 around = light_around(vertex, part, material, is_lightmap);
-    const float3 glow = is_lightmap ? around : saturate(part.glow + around);
+    const Shown shown = show(vertex, part, material, texel);
+    const float3 color = shown.glow + shown.surface.albedo * shown.baked;
 
     Sky sky;
     // The rest is mixed as: colour + what is behind * (1 - alpha).
-    sky.picture = float4(to_light(texel.rgb) * glow * alpha, (material.flags & MATERIAL_ADDS) != 0 ? 0 : alpha);
+    sky.picture = float4(color * alpha, (material.flags & MATERIAL_ADDS) != 0 ? 0 : alpha);
     sky.motion = float4(motion_of(pass.view, vertex.position.xy, vertex.before), 0, 1);
     return sky;
 }

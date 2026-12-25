@@ -19,18 +19,13 @@ Solid solid_pixel(SurfaceVertex vertex, bool has_holes)
     if (has_holes && alpha_of(material, texel) * part.alpha < FULL_COVER) {
         discard;
     }
-    bool is_lightmap;
-    const float3 around = light_around(vertex, part, material, is_lightmap);
-    float3 glow;
-    const Surface surface = surface_at(vertex, material, load_look(material.look), texel, around, is_lightmap, glow);
-    const float3 full = light_of_model(part, material, is_lightmap);
-
+    const Shown shown = show(vertex, part, material, texel);
     Solid solid;
-    solid.picture = float4(surface.albedo * full + glow * lamp_level(around, is_lightmap), 1);
-    solid.albedo = pack_albedo(surface);
-    solid.normal = pack_normal(surface);
-    solid.matter = pack_matter(surface);
-    solid.baked = pack_baked(around * (1 - full), is_lightmap);
+    solid.picture = float4(shown.glow, 1);
+    solid.albedo = pack_albedo(shown.surface);
+    solid.normal = pack_normal(shown.surface);
+    solid.matter = pack_matter(shown.surface);
+    solid.baked = pack_baked(shown.baked, shown.is_lightmap);
     solid.motion = motion_of(pass.view, vertex.position.xy, vertex.before);
     return solid;
 }

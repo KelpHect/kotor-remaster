@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ke_assets::{Assets, Hold, Layers, Priority};
 use ke_formats::{Game, Install};
@@ -79,8 +79,13 @@ impl Studio {
     /// The picture of a moment, once everything in it is loaded.
     pub fn picture(&mut self, before: &Snapshot, after: &Snapshot, fraction: f32, camera: Camera) -> Picture {
         let shot = Shot { before, after, fraction, camera, seconds: self.seconds };
-        let picture = self.complete(|studio| studio.frame(&shot));
-        assert!(self.renderer.is_complete());
+        let mut picture = self.complete(|studio| studio.frame(&shot));
+        // The Remaster needs some more frames until it knows the area.
+        let start = Instant::now();
+        while !self.renderer.is_complete() {
+            assert!(start.elapsed() < Duration::from_secs(60), "the renderer never has everything");
+            picture = self.frame(&shot);
+        }
         picture
     }
 

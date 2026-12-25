@@ -1,5 +1,5 @@
 use std::error::Error;
-use std::fmt;
+use std::{fmt, io};
 
 use ke_gpu::GpuError;
 use ke_graph::GraphError;
@@ -14,6 +14,8 @@ pub enum RenderError {
     Gpu(GpuError),
     /// A mistake in the passes of the frame.
     Graph(GraphError),
+    /// Windows refused to start a thread.
+    Thread(io::Error),
 }
 
 impl fmt::Display for RenderError {
@@ -21,6 +23,7 @@ impl fmt::Display for RenderError {
         match self {
             Self::Gpu(error) => error.fmt(f),
             Self::Graph(error) => error.fmt(f),
+            Self::Thread(error) => write!(f, "no thread for the Remaster: {error}"),
         }
     }
 }
@@ -30,6 +33,7 @@ impl Error for RenderError {
         match self {
             Self::Gpu(error) => error.source(),
             Self::Graph(error) => error.source(),
+            Self::Thread(error) => Some(error),
         }
     }
 }

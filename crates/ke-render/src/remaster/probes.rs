@@ -1,5 +1,3 @@
-use ke_assets::Layers;
-use ke_formats::ResRef;
 use ke_frame::Camera;
 use ke_gpu::{
     Buffer, BufferDesc, ComputeDesc, Device, Filter, Format, MemoryKind, Outside, Pipeline, SamplerDesc, SamplerIndex,
@@ -8,7 +6,7 @@ use ke_gpu::{
 use ke_graph::{BufferId, Extent, Frame, Pass, Shape, TextureId};
 use ke_math::Vec3;
 
-use super::places::{ProbePlace, find_places};
+use super::places::ProbePlace;
 use super::targets::Targets;
 use super::view::FrameView;
 use crate::RenderError;
@@ -23,7 +21,6 @@ pub(crate) struct ProbePass {
     filter: Pipeline,
     row: Pipeline,
     ends: SamplerIndex,
-    area: ResRef,
     set: Option<ProbeSet>,
 }
 
@@ -109,18 +106,13 @@ impl ProbePass {
                 outside: [Outside::Clamp; 2],
                 sampling: Sampling::Value,
             })?,
-            area: ResRef::default(),
             set: None,
         })
     }
 
-    /// Goes to an area, if it is another one, and finds places for its probes.
-    pub(super) fn enter(&mut self, area: ResRef, layers: &Layers) -> Result<(), RenderError> {
-        if self.area == area {
-            return Ok(());
-        }
-        (self.area, self.set) = (area, None);
-        let places = find_places(layers, area);
+    /// Starts anew with other places.
+    pub(super) fn set_places(&mut self, places: Vec<ProbePlace>) -> Result<(), RenderError> {
+        self.set = None;
         if places.is_empty() {
             return Ok(());
         }

@@ -1,16 +1,12 @@
 use std::collections::HashMap;
-use std::rc::Rc;
-use std::sync::Arc;
 
 use ke_assets::Layers;
-use ke_formats::model::{Mesh, MeshKind, Model};
-use ke_formats::texture::Texture;
-use ke_formats::{Lyt, ResRef, ResType};
-use ke_math::{Quat, Vec2, Vec3};
+use ke_formats::ResRef;
+use ke_math::{Vec2, Vec3};
 use ke_reflect::Reflect;
 use ke_reflect::json::{self, JsonError};
 
-use super::light::to_light;
+use super::rooms::{Rooms, Sample};
 
 /// The light over an area, as `content/light/<area>.json` holds it.
 ///
@@ -72,8 +68,11 @@ impl AreaLight {
     /// A lightmap holds light alone, whatever colour the surface has. So the way to the sun is the one that explains best why
     /// open surfaces of some directions are brighter than others, and what it doesn't explain is the light of the sky.
     pub fn find(layers: &Layers, area: ResRef) -> Self {
-        let rooms = Rooms::read(layers, area);
-        let samples = rooms.open_samples();
+        Self::find_in(&Rooms::read(layers, area))
+    }
+
+    fn find_in(rooms: &Rooms) -> Self {
+        let samples = open_samples(rooms);
         let directions = Direction::all(&samples);
         let Some(fit) = Fit::best(&directions) else {
             return Self { sun: None, sky: rounded(mean_light(&samples)) };
@@ -82,29 +81,14 @@ impl AreaLight {
         let sun = Sun { direction, height, light: rounded(fit.light) };
         Self { sun: Some(sun), sky: rounded(fit.sky) }
     }
-}
 
-/// The light of the area that the player is in.
-#[derive(Debug, Default)]
-pub(super) struct LightFile {
-    pub(super) now: AreaLight,
-    /// The area, and where its files came from.
-    area: Option<(ResRef, Arc<Layers>)>,
-}
-
-impl LightFile {
-    /// Takes the light of an area from its content file, or else finds it. Costs nothing while the area and the files are the
-    /// same as in the last frame.
-    pub(super) fn enter(&mut self, layers: &Arc<Layers>, area: ResRef) {
-        if self.area.as_ref().is_some_and(|(known, from)| *known == area && Arc::ptr_eq(from, layers)) {
-            return;
-        }
-        self.area = Some((area, layers.clone()));
+    /// Takes the light of an area from its content file, or else finds it in the rooms.
+    pub(super) fn read(layers: &Layers, area: ResRef, rooms: &Rooms) -> Self {
         let file = format!("light/{area}.json");
         let written = layers
             .text(&file)
-            .and_then(|text| AreaLight::from_text(&text).inspect_err(|error| ke_log::error!("{file}: {error}")).ok());
-        self.now = written.unwrap_or_else(|| AreaLight::find(layers, area));
+            .and_then(|text| Self::from_text(&text).inspect_err(|error| ke_log::error!("{file}: {error}")).ok());
+        written.unwrap_or_else(|| Self::find_in(rooms))
     }
 }
 
@@ -112,158 +96,34 @@ fn rounded(light: Vec3) -> Vec3 {
     Vec3::from_array(light.to_array().map(|part| (part * 1000.0).round() / 1000.0))
 }
 
-fn brightness(light: Vec3) -> f32 {
+/// How bright light looks: `luminance` in `color.hlsli`.
+pub(super) fn brightness(light: Vec3) -> f32 {
     light.dot(Vec3::new(0.2126, 0.7152, 0.0722))
 }
 
-/// A picture with all its pixels.
-struct Picture {
-    size: [u32; 2],
-    pixels: Vec<[u8; 4]>,
-}
-
-impl Picture {
-    /// The light at a place.
-    fn at(&self, place: Vec2) -> Vec3 {
-        let pixel = |share: f32, size: u32| ((share.rem_euclid(1.0) * size as f32) as u32).min(size - 1);
-        let index = pixel(place.y, self.size[1]) * self.size[0] + pixel(place.x, self.size[0]);
-        let [red, green, blue, _] = self.pixels[index as usize].map(|part| f32::from(part) / 255.0);
-        to_light(Vec3::new(red, green, blue))
+/// The light on surfaces that have nothing above them.
+fn open_samples(rooms: &Rooms) -> Vec<Sample> {
+    /// Points on a square metre.
+    const DENSE: f32 = 2.0;
+    // Without a sky nothing is open.
+    if !rooms.has_sky {
+        return Vec::new();
     }
-}
-
-/// The triangles of a mesh with their lightmap.
-struct Surface {
-    corners: Vec<[Vec3; 3]>,
-    normals: Vec<[Vec3; 3]>,
-    /// The places of the corners on the lightmap.
-    places: Vec<[Vec2; 3]>,
-    lightmap: Option<Rc<Picture>>,
-}
-
-/// The meshes of an area.
-struct Rooms {
-    surfaces: Vec<Surface>,
-    has_sky: bool,
-}
-
-impl Rooms {
-    fn read(layers: &Layers, area: ResRef) -> Self {
-        let mut lightmaps = HashMap::new();
-        let mut rooms = Self { surfaces: Vec::new(), has_sky: false };
-        let file = |name: ResRef, kind| layers.find(name.as_str(), kind)?.read().ok();
-        let layout = file(area, ResType::LYT).and_then(|file| Lyt::read(&file).ok()).unwrap_or_default();
-        for room in &layout.rooms {
-            let files = file(room.model, ResType::MDL).zip(file(room.model, ResType::MDX));
-            let Some(model) = files.and_then(|(mdl, mdx)| Model::read(&mdl, &mdx).ok()) else { continue };
-            // Fog covers everything but the sky.
-            if !model.fog {
-                rooms.has_sky = true;
-                continue;
-            }
-            let mut places: Vec<(Quat, Vec3)> = Vec::with_capacity(model.nodes.len());
-            for node in &model.nodes {
-                let (turn, position) = node.parent.map_or((Quat::IDENTITY, room.position), |parent| places[parent]);
-                places.push((turn * node.orientation, position + turn * node.position));
-            }
-            for (node, (turn, position)) in model.nodes.iter().zip(places) {
-                let Some(mesh) = node.mesh().filter(|mesh| mesh.render && !matches!(mesh.kind, MeshKind::Walkmesh(_)))
-                else {
-                    continue;
-                };
-                let lightmap = mesh.lightmap.filter(|_| !mesh.lightmap_coordinates.is_empty());
-                let lightmap = lightmap.and_then(|name| {
-                    lightmaps.entry(name).or_insert_with(|| read_picture(layers, name).map(Rc::new)).clone()
-                });
-                rooms.surfaces.push(Surface::new(mesh, (turn, position), lightmap));
-            }
-        }
-        rooms
+    let mut tops: HashMap<[i32; 2], f32> = HashMap::new();
+    for place in rooms.points(DENSE) {
+        let top = tops.entry(cell(place)).or_insert(f32::MIN);
+        *top = top.max(place.z);
     }
-
-    /// The light on surfaces that have nothing above them.
-    fn open_samples(&self) -> Vec<Sample> {
-        let mut tops: HashMap<[i32; 2], f32> = HashMap::new();
-        for corners in self.surfaces.iter().flat_map(|surface| &surface.corners) {
-            for (place, _) in points(corners) {
-                let top = tops.entry(cell(place)).or_insert(f32::MIN);
-                *top = top.max(place.z);
-            }
-        }
-        // Without a sky nothing is open.
-        let surfaces = self.surfaces.iter().filter(|_| self.has_sky);
-        let mut samples = Vec::new();
-        for (surface, lightmap) in surfaces.filter_map(|surface| Some((surface, surface.lightmap.as_ref()?))) {
-            for ((corners, normals), places) in surface.corners.iter().zip(&surface.normals).zip(&surface.places) {
-                let size = area_of(corners);
-                let found = points(corners);
-                let weight = size / found.len() as f32;
-                for (place, shares) in found {
-                    let mix = |of: &[Vec3; 3]| of[0] * shares.x + of[1] * shares.y + of[2] * shares.z;
-                    let normal = mix(normals).normalize_or_zero();
-                    let before = place + normal * 0.8 + Vec3::Z * 0.3;
-                    let is_open = tops.get(&cell(before)).is_none_or(|top| *top <= before.z + 0.4);
-                    if is_open && normal != Vec3::ZERO {
-                        let on_lightmap = places[0] * shares.x + places[1] * shares.y + places[2] * shares.z;
-                        samples.push(Sample { normal, light: lightmap.at(on_lightmap), weight });
-                    }
-                }
-            }
-        }
-        samples
-    }
-}
-
-impl Surface {
-    fn new(mesh: &Mesh, (turn, position): (Quat, Vec3), lightmap: Option<Rc<Picture>>) -> Self {
-        let corner = |index: u16| position + turn * mesh.positions[usize::from(index)];
-        let normal = |index: u16| turn * mesh.normals.get(usize::from(index)).copied().unwrap_or_default();
-        let place = |index: u16| mesh.lightmap_coordinates.get(usize::from(index)).copied().unwrap_or_default();
-        Self {
-            corners: mesh.triangles.iter().map(|triangle| triangle.map(corner)).collect(),
-            normals: mesh.triangles.iter().map(|triangle| triangle.map(normal)).collect(),
-            places: mesh.triangles.iter().map(|triangle| triangle.map(place)).collect(),
-            lightmap,
-        }
-    }
-}
-
-fn read_picture(layers: &Layers, name: ResRef) -> Option<Picture> {
-    let found = layers.find_texture(name.as_str())?;
-    let texture = Texture::read(found.kind(), &found.read().ok()?).ok()?;
-    Some(Picture { size: [texture.width, texture.height], pixels: texture.decode(0, 0) })
+    let mut samples = rooms.samples(DENSE);
+    samples.retain(|sample| {
+        let before = sample.place + sample.normal * 0.8 + Vec3::Z * 0.3;
+        tops.get(&cell(before)).is_none_or(|top| *top <= before.z + 0.4)
+    });
+    samples
 }
 
 fn cell(place: Vec3) -> [i32; 2] {
     [place.x.floor() as i32, place.y.floor() as i32]
-}
-
-fn area_of([a, b, c]: &[Vec3; 3]) -> f32 {
-    (*b - *a).cross(*c - *a).length() * 0.5
-}
-
-/// Points spread evenly over a triangle, about two for every square metre, each with its shares of the corners.
-fn points(corners: &[Vec3; 3]) -> Vec<(Vec3, Vec3)> {
-    let count = ((area_of(corners) * 2.0) as usize).clamp(1, 4000);
-    (0..count)
-        .map(|index| {
-            let along = |step: f32| (0.5 + index as f32 * step).fract();
-            let (mut b, mut c) = (along(0.754_877_7), along(0.569_840_3));
-            if b + c > 1.0 {
-                (b, c) = (1.0 - b, 1.0 - c);
-            }
-            let shares = Vec3::new(1.0 - b - c, b, c);
-            (corners[0] * shares.x + corners[1] * shares.y + corners[2] * shares.z, shares)
-        })
-        .collect()
-}
-
-/// The light on a point of a surface.
-struct Sample {
-    normal: Vec3,
-    light: Vec3,
-    /// The square metres that it stands for.
-    weight: f32,
 }
 
 fn mean_light(samples: &[Sample]) -> Vec3 {
@@ -398,7 +258,7 @@ mod tests {
                 let lit = sky * (0.5 + 0.5 * normal.z) + light * normal.dot(sun).max(0.0);
                 // Every third one lies in a shadow.
                 let light = if index % 3 == 0 { sky * (0.5 + 0.5 * normal.z) } else { lit };
-                Sample { normal, light: light.min(Vec3::ONE), weight: 1.0 }
+                Sample { place: Vec3::ZERO, normal, light: light.min(Vec3::ONE), weight: 1.0 }
             })
             .collect();
         Direction::all(&samples)
@@ -423,7 +283,7 @@ mod tests {
             .enumerate()
             .map(|(index, direction)| {
                 let light = Vec3::splat(0.2 + 0.6 * (index as f32 * 0.754_877).fract());
-                Sample { normal: direction.normal, light, weight: 10.0 }
+                Sample { place: Vec3::ZERO, normal: direction.normal, light, weight: 10.0 }
             })
             .collect();
         assert!(Fit::best(&Direction::all(&samples)).is_none());

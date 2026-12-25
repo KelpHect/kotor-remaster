@@ -28,6 +28,8 @@ void main(
         vertices[thread].lightmap_uv = vertex.lightmap_uv;
         vertices[thread].world = vertex.world;
         vertices[thread].normal = vertex.normal;
+        vertices[thread].along_v = vertex.along_v;
+        vertices[thread].against_u = vertex.against_u;
         vertices[thread].before = mul(pass.view.clip_before, float4(vertex.world_before, 1)).xyw;
         vertices[thread].part = payload.part;
     }

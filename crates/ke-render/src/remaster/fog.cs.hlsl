@@ -14,6 +14,8 @@ void main(uint2 pixel : SV_DispatchThreadID)
         return;
     }
     RWTexture2D<float4> picture = ResourceDescriptorHeap[push.picture];
-    const float4 fog = fog_at(pass.light, pass.view, way_to(pass.view, uv_of(pass.view, pixel), depths[pixel]));
-    picture[pixel] = float4(picture[pixel].rgb * fog.a + fog.rgb, 1);
+    const float share = fog_share(pass.light, pass.view, way_to(pass.view, uv_of(pass.view, pixel), depths[pixel]));
+    if (share > 0) {
+        picture[pixel] = float4(through_fog(pass.light, share, picture[pixel].rgb), 1);
+    }
 }

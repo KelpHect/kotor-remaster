@@ -21,6 +21,9 @@ struct SurfaceVertex {
     float2 lightmap_uv : LIGHTMAP_UV;
     float3 world : WORLD;
     float3 normal : NORMAL;
+    // For bump maps: along V and against U.
+    float3 along_v : ALONG_V;
+    float3 against_u : AGAINST_U;
     // Where the point was in the clip space of the last frame, without z.
     float3 before : BEFORE;
     nointerpolation uint part : PART;
@@ -36,14 +39,9 @@ float4 sample_texture(uint image, uint filter, float2 uv, float4 without)
     return texels.Sample(how, uv);
 }
 
-// The light from all around on a pixel, as a white matte surface gives it back, and whether a lightmap says it. Lamps that
-// shine on all sides of a thing belong to it.
-float3 light_around(SurfaceVertex vertex, Part part, Material material, out bool is_lightmap)
+// The least light that the game gives a thing without a lightmap, with the lamps that shine on all its sides.
+float3 least_light(SurfaceVertex vertex, Part part, Material material)
 {
-    is_lightmap = material.lightmap != NONE;
-    if (is_lightmap) {
-        return to_light(sample_texture(material.lightmap, material.lightmap_sampler, vertex.lightmap_uv, 1).rgb);
-    }
     const Lights lights = load_lights(part.lights);
     float3 stored = lights.ambient;
     for (uint i = 0; i < lights.count; ++i) {
@@ -53,75 +51,124 @@ float3 light_around(SurfaceVertex vertex, Part part, Material material, out bool
     return to_light(saturate(stored * ((part.flags & PART_PLAIN) != 0 ? 1 : material.ambient)));
 }
 
-// What a surface mirrors in the original, on average: the smallest size of the picture of its surroundings.
-float3 mean_environment(Material material, float3 normal)
+// What a surface mirrors in the original: a picture of surroundings somewhere else. `level` is the size of the picture that
+// is asked, from 0 for the largest; a high one gives what comes from that direction on average.
+float3 sample_environment(Material material, float3 way, float level)
 {
-    static const float SMALLEST = 16;
     SamplerState how = SamplerDescriptorHeap[NonUniformResourceIndex(material.environment_sampler)];
     if ((material.flags & MATERIAL_BALL) != 0) {
+        // Where the ball mirrors that way (OpenGL's sphere map).
+        const View view = pass.view;
+        const float3 seen = float3(dot(way, view.right), dot(way, view.up), 1 - dot(way, view.forward));
         Texture2D<float4> ball = ResourceDescriptorHeap[NonUniformResourceIndex(material.environment)];
-        return ball.SampleLevel(how, 0.5, SMALLEST).rgb;
+        return ball.SampleLevel(how, seen.xy / (2 * max(length(seen), 1e-3)) + 0.5, level).rgb;
     }
     TextureCubeArray<float4> cube = ResourceDescriptorHeap[NonUniformResourceIndex(material.environment)];
-    return cube.SampleLevel(how, float4(normal, 0), SMALLEST).rgb;
+    return cube.SampleLevel(how, float4(way, 0), level).rgb;
 }
 
-// The largest share of light that a surface mirrors besides what its texture shows.
-static const float MOST_ADDED = 0.7;
+// What a pixel shows before the light of the frame falls on it.
+struct Shown {
+    Surface surface;
+    // The light that it gives off by itself.
+    float3 glow;
+    // The light from all around that the lightmap says, as a white matte surface gives it back. Without a lightmap it is the
+    // least light that the game gives the thing.
+    float3 baked;
+    bool is_lightmap;
+};
 
-// Makes the parts shiny that mirror something in the original: as much as alpha is below 1. On average they stay as bright as
-// they are there. The textures were painted for that, and the pictures that they mirror are dark for the most part.
-//
-// `shown` is the mean of that picture and `baked` the light of the lightmap.
-void add_shine(inout Surface surface, Look look, float4 texel, float3 shown, float3 baked, bool is_lightmap)
+// Makes the parts shiny that mirror a picture in the original: as much as alpha is below 1. On average they stay as bright
+// as they are there, because the textures were painted for that, and most of those pictures are dark.
+void add_shine(inout Shown shown, Part part, Material material, Look look, float4 texel, float3 way)
 {
+    // The largest share of light that such a surface mirrors besides what its texture shows.
+    static const float MOST = 0.7;
+    static const float SMALLEST = 16;
+    static const float SIZES = 5;
     const float shiny = 1 - texel.a;
-    surface.roughness = lerp(look.roughness, look.shiny_roughness, shiny);
-    if (!is_lightmap) {
-        // The texture lies over the picture.
-        surface.albedo = to_light(lerp(shown, texel.rgb, texel.a));
-        surface.metalness = lerp(look.metalness, look.shiny_metalness, shiny);
+    const float3 back = reflect(normalize(way), shown.surface.normal);
+    const float3 mean = sample_environment(material, back, SMALLEST);
+    shown.surface.roughness = lerp(look.roughness, look.shiny_roughness, shiny);
+    if (!shown.is_lightmap && material.bump == NONE) {
+        // The texture lies over the picture, and both are lit.
+        shown.surface.albedo = to_light(lerp(mean, texel.rgb, texel.a));
+        shown.surface.metalness = lerp(look.metalness, look.shiny_metalness, shiny);
         return;
     }
-    // The picture is added to the texture, however dark it is there. This share of the light at the place is as bright.
-    const float3 lit = texel.rgb * to_stored(baked);
-    const float more = luminance(to_light(lit + shown * shiny)) - luminance(to_light(lit));
-    const float mirrored = min(more / max(luminance(baked), 1e-4), MOST_ADDED * shiny);
-    const float before = luminance(surface.albedo);
-    surface.albedo = saturate(surface.albedo + mirrored);
-    surface.metalness = (look.metalness * before + mirrored) / max(before + mirrored, 1e-4);
+    // The picture is added to the lit texture, however dark it is at the place. So the surface has to mirror this share of
+    // the light there. Nobody knows here how much shines on a thing that can move.
+    const float3 light = shown.is_lightmap ? shown.baked : part.lights == ROOM_LIGHTS ? 0 : to_light(0.5);
+    const float3 lit = texel.rgb * to_stored(light);
+    const float needed = luminance(to_light(lit + mean * shiny) - to_light(lit));
+    const float mirrored = min(needed / max(luminance(light), 1e-4), MOST * shiny);
+    const float before = luminance(shown.surface.albedo);
+    shown.surface.albedo = saturate(shown.surface.albedo + mirrored);
+    shown.surface.metalness = (look.metalness * before + mirrored) / max(before + mirrored, 1e-4);
+    // Where it is too dark for that, the picture has to stay.
+    const float missing = saturate(1 - mirrored * luminance(light) / max(needed, 1e-6));
+    const float3 picture = sample_environment(material, back, shown.surface.roughness * SIZES);
+    shown.glow += (to_light(lit + picture * shiny) - to_light(lit)) * missing;
 }
 
-// What a pixel of a part is made of, and the light that it gives off by itself.
-// `around` comes from `light_around`.
-Surface surface_at(
-    SurfaceVertex vertex, Material material, Look look, float4 texel, float3 around, bool is_lightmap, out float3 glow)
+// The light of lamps and screens: more where they are painted brighter.
+float3 glow_of(Look look, float3 stored, float3 light)
 {
-    // Some files have no direction for a surface; then its triangle says it.
-    const float3 normal =
-        dot(vertex.normal, vertex.normal) > 0 ? vertex.normal : cross(ddy(vertex.world), ddx(vertex.world));
-    Surface surface;
-    surface.albedo = saturate(to_light(texel.rgb));
-    surface.occlusion = 1;
-    surface.normal = normalize(normal);
-    surface.roughness = look.roughness;
-    surface.metalness = look.metalness;
-    surface.mirrored = look.mirrored;
-    surface.kind = look.kind & LOOK_KIND;
-    surface.has_fog = (load_part(vertex.part).flags & PART_NO_FOG) == 0;
-    // A lamp shines most where it is painted brightest.
-    const float3 light = surface.albedo;
     const float high = max(light.r, max(light.g, light.b));
     const float low = min(light.r, min(light.g, light.b));
-    float bright = look.glow * high * smoothstep(look.glow_from, look.glow_from + 0.15, luminance(texel.rgb));
+    float bright = look.glow * high * smoothstep(look.glow_from, look.glow_from + 0.15, luminance(stored));
     if ((look.kind & LOOK_GLOWS_IN_COLOR) != 0) {
         bright *= smoothstep(0.6, 0.85, (high - low) / max(high, 0.001));
     }
-    glow = light * bright;
-    if (material.environment != NONE) {
-        add_shine(surface, look, texel, mean_environment(material, surface.normal), around, is_lightmap);
+    return light * bright;
+}
+
+float3 normal_at(SurfaceVertex vertex, Material material)
+{
+    // Some files have no direction for a surface; then its triangle says it.
+    float3 normal = dot(vertex.normal, vertex.normal) > 0 ? vertex.normal : cross(ddy(vertex.world), ddx(vertex.world));
+    if (material.bump != NONE) {
+        const float3 bump = sample_texture(material.bump, material.bump_sampler, vertex.uv, 0).rgb * 2 - 1;
+        normal = vertex.along_v * bump.x + vertex.against_u * bump.y + normalize(normal) * bump.z;
     }
-    return surface;
+    return normalize(normal);
+}
+
+// `texel` is the pixel of the texture.
+Shown show(SurfaceVertex vertex, Part part, Material material, float4 texel)
+{
+    const Look look = load_look(material.look);
+    Shown shown;
+    shown.surface.albedo = saturate(to_light(texel.rgb));
+    shown.surface.occlusion = 1;
+    shown.surface.normal = normal_at(vertex, material);
+    shown.surface.roughness = look.roughness;
+    shown.surface.metalness = look.metalness;
+    shown.surface.mirrored = look.mirrored;
+    shown.surface.kind = look.kind & LOOK_KIND;
+    shown.surface.has_fog = (part.flags & PART_NO_FOG) == 0;
+    shown.is_lightmap = material.lightmap != NONE;
+    shown.glow = glow_of(look, texel.rgb, shown.surface.albedo);
+    if (shown.is_lightmap) {
+        const float4 light = sample_texture(material.lightmap, material.lightmap_sampler, vertex.lightmap_uv, 1);
+        shown.baked = to_light(light.rgb);
+        // The light in the lightmaps came from the lamps of the area. One that was off or dim is dark in its own lightmap.
+        shown.glow *= saturate(luminance(shown.baked) * 3 + 0.1);
+    } else {
+        // The model can replace the light by its own colour at full brightness. The original shows nothing brighter than the
+        // texture, so other light only fills up what is missing.
+        const float3 full = (material.flags & MATERIAL_DECAL) != 0 ? 1 : saturate(to_light(part.glow));
+        shown.glow += shown.surface.albedo * full;
+        shown.baked = least_light(vertex, part, material) * (1 - full);
+    }
+    if (material.environment != NONE) {
+        add_shine(shown, part, material, look, texel, vertex.world - pass.view.eye);
+    } else if (material.bump != NONE) {
+        // The alpha of a texture with a bump map says where it has no highlights.
+        const float shiny = (1 - texel.a) * any(material.specular > 0);
+        shown.surface.roughness = lerp(look.roughness, look.shiny_roughness, shiny);
+    }
+    return shown;
 }
 
 // How much a pixel hides of what is behind it. Some textures are cut out where alpha falls below 0.35 (K1 0x0047af70); this
@@ -132,17 +179,6 @@ float alpha_of(Material material, float4 texel)
         return 1;
     }
     return (material.flags & MATERIAL_SOLID) != 0 ? saturate((texel.a - 0.35) * 2.5 + 0.5) : texel.a;
-}
-
-// How much of its light a lamp gives. The light in the lightmaps came from the lamps of the area, so one that was off or dim
-// when they were made is dark in its own lightmap.
-float lamp_level(float3 around, bool is_lightmap) { return is_lightmap ? saturate(luminance(around) * 3 + 0.1) : 1; }
-
-// The share of the light on a surface that its model replaces by its own colour at full brightness. The original shows
-// nothing brighter than the texture, so the rest of the light only fills up what is missing.
-float3 light_of_model(Part part, Material material, bool is_lightmap)
-{
-    return is_lightmap ? 0 : (material.flags & MATERIAL_DECAL) != 0 ? 1 : saturate(to_light(part.glow));
 }
 
 #endif

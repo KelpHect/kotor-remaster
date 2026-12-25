@@ -28,8 +28,7 @@ float3 light_back(Light light, View view, uint sky, uint ends, float3 way, float
                 const uint number = word * 32 + firstbitlow(bits);
                 const Probe probe = load_probe(light.probes, number);
                 const float3 apart = at - probe.position;
-                const float share = saturate(1 - dot(apart, apart) / (probe.reach * probe.reach));
-                const float weight = share * share / (dot(apart, apart) + 1);
+                const float weight = share_of(probe, at) / (dot(apart, apart) + 1);
                 if (weight > 0) {
                     sum += light_from(light.probes, number, probe, at, back, saturate(sqrt(rough) * 1.6)) * weight;
                     weights += weight;

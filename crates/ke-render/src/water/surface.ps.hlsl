@@ -258,8 +258,7 @@ Pixel main(Vertex vertex)
     // Where the water ends it has no thickness, and no edge.
     const float solid = smoothstep(0, 0.025, thickness);
     color = lerp(behind[uint2(vertex.position.xy)].rgb, color, max(solid, cover * 0.6));
-    const float4 fog = fog_at(water.light, water.view, at - water.view.eye);
-    color = color * fog.a + fog.rgb;
+    color = through_fog(water.light, fog_share(water.light, water.view, at - water.view.eye), color);
 
     Pixel pixel;
     pixel.color = float4(color, 1);

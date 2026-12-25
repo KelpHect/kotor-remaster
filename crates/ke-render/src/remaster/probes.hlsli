@@ -16,7 +16,7 @@ struct ProbePlaces {
 
 struct Probe {
     float3 position;
-    // How far away things are lit by it.
+    // How far away to the sides it is good for something. Up and down there is no other one.
     float reach;
     // A box that is about as large as the room around it.
     float3 low;
@@ -34,6 +34,24 @@ Probe load_probe(ProbePlaces places, uint number)
 {
     ByteAddressBuffer rows = ResourceDescriptorHeap[places.rows];
     return rows.Load<Probe>(number * sizeof(Probe));
+}
+
+// How far beyond the walls of its room a probe still counts for something.
+static const float PROBE_EDGE = 3;
+
+// How far a point lies outside of the space that a probe is good for.
+float beyond(Probe probe, float3 at)
+{
+    const float3 low = float3(max(probe.low.xy, probe.position.xy - probe.reach), probe.low.z);
+    const float3 high = float3(min(probe.high.xy, probe.position.xy + probe.reach), probe.high.z);
+    return length(max(max(low - at, at - high), 0));
+}
+
+// How much a probe knows about a point: 1 in its room and 0 a few metres beyond.
+float share_of(Probe probe, float3 at)
+{
+    const float share = saturate(1 - beyond(probe, at) / PROBE_EDGE);
+    return share * share;
 }
 
 // The first nine spherical harmonics.

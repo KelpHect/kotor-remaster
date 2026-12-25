@@ -30,29 +30,30 @@ void main(uint3 cell : SV_DispatchThreadID)
     const float2 from = cell.xy * CELL_PIXELS / float2(view.size);
     const float2 to = min((cell.xy + 1) * CELL_PIXELS / float2(view.size), 1);
     const float near = cell.z == 0 ? 0 : slice_end(cell.z - 1);
-    const float far = cell.z == CELL_SLICES - 1 ? 1e6 : slice_end(cell.z);
+    const float far = cell.z == CELL_SLICES - 1 ? 1e5 : slice_end(cell.z);
     const float2 low = float2(dot(corner, right) + from.x * length(across), dot(corner, below) + from.y * length(down));
     const float2 high = float2(dot(corner, right) + to.x * length(across), dot(corner, below) + to.y * length(down));
     const float3 box_min = float3(min(low * near, low * far), near);
     const float3 box_max = float3(max(high * near, high * far), far);
+    const float3 middle = (box_min + box_max) / 2;
+    const float3 middle_in_world = view.eye + right * middle.x + below * middle.y + view.forward * middle.z;
+    const float radius = length(box_max - middle);
 
     uint words[LAMP_WORDS + PROBE_WORDS] = { 0, 0, 0, 0, 0, 0 };
-    ByteAddressBuffer probes = ResourceDescriptorHeap[push.probes];
-    for (uint i = 0; i < push.lamps.count + push.probe_count; ++i) {
-        const bool is_lamp = i < push.lamps.count;
-        const uint number = is_lamp ? i : i - push.lamps.count;
-        float4 ball;
-        if (is_lamp) {
-            const NearLamp lamp = load_lamp(push.lamps, number);
-            ball = float4(lamp.position, lamp.reach);
-        } else {
-            ball = probes.Load<float4>(number * sizeof(Probe));
-        }
-        const float3 way = ball.xyz - view.eye;
+    for (uint i = 0; i < push.lamps.count; ++i) {
+        const NearLamp lamp = load_lamp(push.lamps, i);
+        const float3 way = lamp.position - view.eye;
         const float3 at = float3(dot(way, right), dot(way, below), dot(way, view.forward));
         const float3 beside = at - clamp(at, box_min, box_max);
-        if (dot(beside, beside) < ball.w * ball.w) {
-            words[(is_lamp ? 0 : LAMP_WORDS) + number / 32] |= 1u << (number % 32);
+        if (dot(beside, beside) < lamp.reach * lamp.reach) {
+            words[i / 32] |= 1u << (i % 32);
+        }
+    }
+    // Only the rows are read here.
+    const ProbePlaces probes = { 0, push.probes, push.probe_count, 0 };
+    for (uint j = 0; j < push.probe_count; ++j) {
+        if (beyond(load_probe(probes, j), middle_in_world) < radius + PROBE_EDGE) {
+            words[LAMP_WORDS + j / 32] |= 1u << (j % 32);
         }
     }
     RWByteAddressBuffer cells = ResourceDescriptorHeap[push.lamps.cells];

@@ -48,7 +48,6 @@ float4 main(FallVertex vertex) : SV_Target0
     const float soft = saturate(room / 0.06 + 0.35);
 
     const float solid = saturate(white * 0.92 + cover * (edge * 0.8 + 0.06)) * soft;
-    const float3 color = lerp(mirrored, air, saturate(white * 1.3)) * solid;
-    const float4 fog = fog_at(pass.light, pass.view, way);
-    return float4(color * fog.a + fog.rgb * solid, solid);
+    const float3 color = lerp(mirrored, air, saturate(white * 1.3));
+    return float4(through_fog(pass.light, fog_share(pass.light, pass.view, way), color) * solid, solid);
 }
