@@ -112,6 +112,21 @@ impl Scenery {
         reader.add_objects(area);
         Ok(reader.scenery)
     }
+
+    /// The meshes with these names.
+    pub fn parts_of(&self, meshes: &[MeshName]) -> impl Iterator<Item = &Part> {
+        self.parts.iter().filter(|part| meshes.iter().any(|name| name.is(part.name.model, &part.name.node)))
+    }
+
+    /// The middle of the surface of these meshes, and how many square metres it has.
+    pub fn middle_and_size(&self, meshes: &[MeshName]) -> (Vec3, f32) {
+        let triangles = self.parts_of(meshes).flat_map(|part| &part.triangles);
+        let (moment, size) = triangles.fold((Vec3::ZERO, 0.0), |(moment, size), [a, b, c]| {
+            let own = (*b - *a).cross(*c - *a).length() * 0.5;
+            (moment + (*a + *b + *c) / 3.0 * own, size + own)
+        });
+        (if size > 0.0 { moment / size } else { moment }, size)
+    }
 }
 
 impl Part {

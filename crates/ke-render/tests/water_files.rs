@@ -41,8 +41,7 @@ fn every_file_can_be_read_and_names_known_liquids() {
         let path = folder().join(format!("{area}.json"));
         let text = fs::read_to_string(path).expect("it was just read").replace("\r\n", "\n");
         assert!(text == water.to_text(), "{area}: `find_water ... write=yes` gives the file its usual form");
-        let named = water.bodies.iter().map(|body| &body.liquid).chain(water.falls.iter().map(|fall| &fall.liquid));
-        for liquid in named.chain(water.below.iter().map(|below| &below.liquid)) {
+        for liquid in water.liquids() {
             assert!(liquids.find(liquid).is_some(), "{area}: there is no liquid `{liquid}`");
         }
         let mut names: Vec<&str> = water.bodies.iter().map(|body| body.name.as_str()).collect();

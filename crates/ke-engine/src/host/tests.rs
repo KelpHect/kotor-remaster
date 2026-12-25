@@ -14,6 +14,7 @@ use ke_game::save::{Export, Header};
 use ke_game::{Content, view};
 use ke_jobs::Background;
 use ke_play::Files;
+use ke_reflect::json::Json;
 
 use super::*;
 use crate::made_up::Folder;
@@ -160,6 +161,21 @@ fn a_new_game_begins_in_the_first_module_and_goes_on_in_others() {
     leave_for(&mut host, "damaged", &[]);
     assert_eq!(after(&mut host, 10), showing(&["mainmenu"], None));
     assert_eq!(module(&host), "");
+}
+
+#[test]
+fn tools_reach_the_water_of_the_open_area() {
+    let folder = Folder::new("water");
+    let install = folder.with_game(Game::K1);
+    let mut host = start(&folder, vec![install], |wanted| wanted.skips_intro = true);
+    after(&mut host, 6);
+    let water = |host: &mut Host| {
+        let answer = Host::tools().call(host, "water", &Json::parse("{}").expect("valid JSON"), soon());
+        answer.expect_err("there is none").message
+    };
+    assert_eq!(water(&mut host), "no area is open");
+    host.enter(ResRef::new("end_m01ab").expect("short"), String::new(), soon()).expect("the module is there");
+    assert!(water(&mut host).contains("end_m01ab"), "the made-up area has no layout");
 }
 
 #[test]

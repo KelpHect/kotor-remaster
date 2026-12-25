@@ -11,6 +11,7 @@ use ke_frame::ProgramCommand;
 use ke_graph::Picture;
 use ke_platform::{Event, Key};
 use ke_reflect::{CommandError, Deadline, Reflect, commands};
+use ke_render::water::WaterDesk;
 use ke_tools::{Server, Tools};
 
 use crate::exchange::{Exchange, Moments, Wishes};
@@ -36,7 +37,8 @@ const MOST_STEPS: u32 = 4;
 pub struct Host {
     pub program: Program,
     assets: AssetDesk,
-    /// The game and the module whose assets the tools were shown last.
+    water: WaterDesk,
+    /// The game and the module whose content the tools were shown last.
     shown: Option<(Arc<OpenGame>, ResRef)>,
     link: Link,
     started: Instant,
@@ -164,7 +166,17 @@ impl Host {
     fn new(program: Program, link: Link) -> Self {
         let now = Instant::now();
         let assets = AssetDesk::new(Some(program.folders().assets()));
-        Self { program, assets, shown: None, link, started: now, due: now, failure: None, is_over: false }
+        Self {
+            program,
+            assets,
+            water: WaterDesk::default(),
+            shown: None,
+            link,
+            started: now,
+            due: now,
+            failure: None,
+            is_over: false,
+        }
     }
 
     fn tools() -> Tools<Self> {
@@ -172,6 +184,7 @@ impl Host {
             .with_commands(|host: &mut Self| host)
             .with_commands(|host| &mut host.program.session)
             .with_commands(|host| &mut host.assets)
+            .with_commands(|host| &mut host.water)
             .with_target("world", |host| &mut host.program.session.world, |world| world.objects.rebuild())
     }
 
@@ -224,16 +237,19 @@ impl Host {
             },
             Err(failure) => self.failure = Some(failure),
         }
-        self.show_assets();
+        self.show_content();
         self.due += STEP;
     }
 
-    /// Lets the tools for assets look at those of the program, whenever it has opened others.
-    fn show_assets(&mut self) {
+    /// Lets the tools for content look at that of the program, whenever it has opened other content.
+    fn show_content(&mut self) {
         let Some(game) = self.program.game() else { return };
-        let module = self.program.session.world.module.name;
+        let world = &self.program.session.world;
+        let module = world.module.name;
         if self.shown.as_ref().is_none_or(|(shown, old)| !Arc::ptr_eq(shown, game) || *old != module) {
-            self.assets.show(game.assets.clone(), Some(module).filter(|module| !module.is_empty()));
+            let named = |name: ResRef| Some(name).filter(|name| !name.is_empty());
+            self.assets.show(game.assets.clone(), named(module));
+            self.water.show(game.assets.clone(), named(world.area.name));
             self.shown = Some((game.clone(), module));
         }
     }

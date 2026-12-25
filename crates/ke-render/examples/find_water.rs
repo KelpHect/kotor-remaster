@@ -14,8 +14,7 @@ use std::{env, fs};
 
 use ke_assets::Layers;
 use ke_formats::{Install, ResRef, Resources};
-use ke_math::Vec3;
-use ke_render::water::{AreaWater, Kind, MeshName, Part, Scenery, survey};
+use ke_render::water::{AreaWater, MeshName, Scenery, survey};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut arguments = env::args().skip(1);
@@ -64,44 +63,24 @@ fn list(scenery: &Scenery, water: &AreaWater, module: &str, area: ResRef) {
         let drawn = drawn(scenery, meshes);
         println!("| {area} | {module} | {name} | {kind} | {level:.2} | {size:.0} | {depth} | {drawn} |");
     };
+    let size = |meshes: &[MeshName]| scenery.middle_and_size(meshes).1;
     for body in &water.bodies {
-        let kind = match body.kind {
-            Kind::Sea => "sea",
-            Kind::Sheltered => "sheltered",
-            Kind::Pool => "pool",
-            Kind::Stream { .. } => "stream",
-            Kind::Puddle => "puddle",
-        };
-        line(&body.name, kind, body.level, size(scenery, &body.meshes), Some(body.depth), &body.meshes);
+        line(&body.name, body.kind.name(), body.level, size(&body.meshes), Some(body.depth), &body.meshes);
     }
     for fall in &water.falls {
-        let parts = parts(scenery, &fall.meshes);
-        let top = parts
-            .iter()
-            .flat_map(|part| part.triangles.iter().flatten())
-            .map(|corner| corner.z)
-            .fold(f32::MIN, f32::max);
-        line(&fall.name, "fall", top, size(scenery, &fall.meshes), None, &fall.meshes);
+        let corners = scenery.parts_of(&fall.meshes).flat_map(|part| part.triangles.iter().flatten());
+        let top = corners.map(|corner| corner.z).fold(f32::MIN, f32::max);
+        line(&fall.name, "fall", top, size(&fall.meshes), None, &fall.meshes);
     }
     if let Some(below) = &water.below {
         println!("| {area} | {module} | the whole area | under water | {:.2} | - | - | a dome and fog |", below.level);
     }
 }
 
-fn parts<'a>(scenery: &'a Scenery, meshes: &[MeshName]) -> Vec<&'a Part> {
-    scenery.parts.iter().filter(|part| meshes.iter().any(|name| name.is(part.name.model, &part.name.node))).collect()
-}
-
-/// Square metres.
-fn size(scenery: &Scenery, meshes: &[MeshName]) -> f32 {
-    let area = |[a, b, c]: &[Vec3; 3]| (*b - *a).cross(*c - *a).length() * 0.5;
-    parts(scenery, meshes).iter().flat_map(|part| &part.triangles).map(area).sum()
-}
-
 /// What the original draws in these meshes: textures, the picture they mirror, and whether their bumps move.
 fn drawn(scenery: &Scenery, meshes: &[MeshName]) -> String {
     let mut lines = BTreeSet::new();
-    for part in parts(scenery, meshes) {
+    for part in scenery.parts_of(meshes) {
         let mut line = format!("`{}`", part.texture);
         if let Some(mirror) = part.settings.bumpy_shiny.or(part.settings.environment) {
             line += &format!(" mirrors `{mirror}`");

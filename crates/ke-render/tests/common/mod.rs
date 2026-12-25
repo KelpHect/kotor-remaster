@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use ke_assets::{Assets, Hold, Layers, Priority};
+use ke_assets::{Assets, Hold, Layer, Layers, Priority};
 use ke_formats::{Game, Install};
 use ke_frame::{Camera, DrawList, Snapshot};
 use ke_gpu::{AdapterChoice, Device, DeviceDesc, Format, Texture, TextureDesc, TextureUsage, Validation};
@@ -19,8 +19,8 @@ pub mod model;
 pub struct Studio {
     pub device: Device,
     pub renderer: Renderer,
+    pub assets: Assets,
     graph: Graph,
-    assets: Assets,
     workers: Workers,
     target: Texture,
     /// The time of the next picture.
@@ -74,6 +74,20 @@ impl Studio {
             seen: 0,
             folder,
         }
+    }
+
+    /// Lays files of our own content over the game, by their places in its folder, and gives that folder.
+    pub fn add_content(&self, files: &[(&str, String)]) -> PathBuf {
+        let content = self.folder.join("content");
+        for (place, text) in files {
+            let file = content.join(place);
+            fs::create_dir_all(file.parent().expect("it is in the folder"))
+                .expect("the folder of the test is writable");
+            fs::write(file, text).expect("the folder of the test is writable");
+        }
+        let layers = (*self.assets.layers()).clone();
+        self.assets.mount(layers.with_folder(Layer::Remaster, &content).expect("the folder can be listed"));
+        content
     }
 
     /// The picture of a moment, once everything in it is loaded.

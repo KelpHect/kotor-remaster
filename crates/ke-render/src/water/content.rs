@@ -197,7 +197,27 @@ impl Body {
     pub const SAND: Vec3 = Vec3::new(0.41, 0.36, 0.29);
 }
 
+impl Kind {
+    /// What tools call it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Sea => "sea",
+            Self::Sheltered => "sheltered",
+            Self::Pool => "pool",
+            Self::Stream { .. } => "stream",
+            Self::Puddle => "puddle",
+        }
+    }
+}
+
 impl AreaWater {
+    /// The liquids that it names.
+    pub fn liquids(&self) -> impl Iterator<Item = &str> {
+        let bodies = self.bodies.iter().map(|body| &body.liquid);
+        let falls = self.falls.iter().map(|fall| &fall.liquid);
+        bodies.chain(falls).chain(self.below.iter().map(|below| &below.liquid)).map(String::as_str)
+    }
+
     /// Reads the file of an area.
     ///
     /// # Errors

@@ -9,6 +9,7 @@
 mod below;
 mod caustics;
 mod content;
+mod desk;
 mod falls;
 mod frame;
 mod grid;
@@ -33,6 +34,8 @@ use ke_frame::AreaSettings;
 use ke_gpu::Device;
 use ke_graph::{Frame, TextureId};
 use ke_math::{Vec3, Vec4};
+use ke_reflect::Reflect;
+use ke_reflect::json;
 
 use crate::remaster::{Behind, FrameView, Light, Stage, Targets, to_light};
 use crate::rows::Row;
@@ -52,6 +55,7 @@ use wet::WetGround;
 
 pub(crate) use below::Depths;
 pub use content::{AreaWater, Below, Body, Fall, Kind, Liquid, Liquids, MeshName, Shore, Swell, Wind};
+pub use desk::WaterDesk;
 pub(crate) use frame::{WaterAround, WaterFrame};
 pub use ground::{Cell, Ground};
 pub use scenery::{GroundFace, Part, Place, Scenery, SceneryError};
@@ -69,9 +73,7 @@ pub(crate) struct Water {
     surfaces: Surfaces,
     falls: Falls,
     below: BelowPass,
-    liquids: Liquids,
-    /// The area, and where its files came from.
-    area: Option<(ResRef, Arc<Layers>)>,
+    source: Option<Source>,
     bodies: Vec<CardBody>,
     sheets: Vec<CardFall>,
     /// The sea that the whole area lies under, and what it consists of.
@@ -81,6 +83,28 @@ pub(crate) struct Water {
     touches: Touches,
     /// The clock in the last frame.
     seconds: Option<f64>,
+}
+
+/// What the water of an area was made of.
+#[derive(Debug)]
+struct Source {
+    area: ResRef,
+    layers: Arc<Layers>,
+    /// The texts of our own files: that of the liquids and that of the area.
+    texts: [Option<String>; 2],
+}
+
+/// The file with all liquids, by its place in our content.
+const LIQUIDS: &str = "water/liquids.json";
+
+/// The file of an area.
+fn file_of(area: ResRef) -> String {
+    format!("water/{area}.json")
+}
+
+/// What a file of ours says, unless it is missing or damaged.
+fn read<T: Reflect>(place: &str, text: Option<&String>) -> Option<T> {
+    json::from_document(text?).inspect_err(|error| ke_log::error!("{place}: {error}")).ok()
 }
 
 impl Water {
@@ -96,8 +120,7 @@ impl Water {
             falls: Falls::new(device)?,
             below: BelowPass::new(device)?,
             device: device.clone(),
-            liquids: Liquids::shipped(),
-            area: None,
+            source: None,
             bodies: Vec::new(),
             sheets: Vec::new(),
             ocean: None,
@@ -108,12 +131,21 @@ impl Water {
     }
 
     /// Takes the water of an area from its content file, or else finds it in the files of the game. Costs nothing while the
-    /// area and the files are the same as in the last frame.
+    /// area and its files are the same as in the last frame. The models of the area are read when somebody enters it.
     pub(crate) fn enter(&mut self, layers: &Arc<Layers>, area: ResRef) -> Result<(), RenderError> {
-        if self.area.as_ref().is_some_and(|(known, from)| *known == area && Arc::ptr_eq(from, layers)) {
+        if self.source.as_ref().is_some_and(|source| source.area == area && Arc::ptr_eq(&source.layers, layers)) {
             return Ok(());
         }
-        self.area = Some((area, layers.clone()));
+        let file = file_of(area);
+        let texts = [LIQUIDS, &file].map(|place| layers.text(place));
+        // Most of what changes in the layers has nothing to do with water.
+        if let Some(source) = self.source.as_mut().filter(|source| source.area == area && source.texts == texts) {
+            source.layers = layers.clone();
+            return Ok(());
+        }
+        let liquids = read(LIQUIDS, texts[0].as_ref()).unwrap_or_else(Liquids::shipped);
+        let refined = read(&file, texts[1].as_ref());
+        self.source = Some(Source { area, layers: layers.clone(), texts });
         self.bodies.clear();
         self.sheets.clear();
         self.ocean = None;
@@ -128,11 +160,7 @@ impl Water {
                 return Ok(());
             }
         };
-        let file = format!("water/{area}.json");
-        let refined = layers
-            .text(&file)
-            .and_then(|text| AreaWater::from_text(&text).inspect_err(|error| ke_log::error!("{file}: {error}")).ok());
-        let water = refined.unwrap_or_else(|| survey(&scenery));
+        let water: AreaWater = refined.unwrap_or_else(|| survey(&scenery));
 
         let sea = water.bodies.iter().find(|body| body.kind == Kind::Sea);
         let spectrum = Spectrum {
@@ -142,7 +170,7 @@ impl Water {
         };
         self.waves.set(&self.store, spectrum, sea.is_some() || water.below.is_some())?;
         let liquid = |of: &str, name: &str| {
-            self.liquids.find(name).copied().unwrap_or_else(|| {
+            liquids.find(name).copied().unwrap_or_else(|| {
                 ke_log::error!("{area}, {of}: there is no liquid `{name}`");
                 Liquid::default()
             })

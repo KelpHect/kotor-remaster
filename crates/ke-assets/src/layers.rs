@@ -165,7 +165,12 @@ impl Layers {
     /// The text of a file of ours that is of no type the games know, by its place in the folder, such as
     /// `water/m26ac.json`.
     pub fn text(&self, place: &str) -> Option<String> {
-        self.folders.iter().find_map(|folder| fs::read_to_string(folder.path.join(place)).ok())
+        fs::read_to_string(self.file(place)?).ok()
+    }
+
+    /// That file on the disk.
+    pub fn file(&self, place: &str) -> Option<PathBuf> {
+        self.folders.iter().map(|folder| folder.path.join(place)).find(|file| file.is_file())
     }
 
     /// The names of all files of a type, in alphabetical order.
