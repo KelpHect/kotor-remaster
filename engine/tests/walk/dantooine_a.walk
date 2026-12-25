@@ -11,8 +11,9 @@ goto 86,40,5 timeout=200
 talk dan13_vandar timeout=100
 dialogue first timeout=300
 idle 3
-autodialogue off
+# Zhar speaks to the player by himself before he gets there.
 goto 86,40,5 timeout=200
+autodialogue off
 talk dan13_zhar timeout=100
 dialogue hint dan13_zhar:49=5,dan13_zhar:53=2,dan13_zhar:54=1,dan13_zhar:55=5,dan13_zhar:56=3 timeout=300
 idle 3

@@ -99,7 +99,7 @@ impl Using {
             asked: None,
             asks: 0,
             done: None,
-            approach: Approach::default(),
+            approach: Approach::new(0.3),
             leaving: None,
         }
     }

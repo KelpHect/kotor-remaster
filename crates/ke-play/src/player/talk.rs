@@ -156,7 +156,7 @@ impl Calling {
         let distance = |object: &Object| (object.position() - sight.place()).truncate().length();
         let nearest = creatures.min_by(|a, b| distance(a).total_cmp(&distance(b)));
         let who = nearest.ok_or_else(|| format!("nobody with the tag {tag} is here and lives"))?.id();
-        Ok(Self { who, attacks, timeout, asked: None, done: None, approach: Approach::default() })
+        Ok(Self { who, attacks, timeout, asked: None, done: None, approach: Approach::new(1.5) })
     }
 }
 
@@ -174,24 +174,9 @@ impl Work for Calling {
             let why = hindrance(sight).unwrap_or_else(|| "it takes too long".to_owned());
             return Progress::Failed(why);
         }
-        if self.asked.is_some() && world.dialogue.is_active() {
-            return Progress::Going;
-        }
-        if hindrance(sight).is_some() {
-            (self.asked, self.done) = (None, None);
-            return Progress::Going;
-        }
         let is_enemy = fight::is_enemy(sight, who);
-        if is_enemy && !self.attacks {
-            return Progress::Failed("it is an enemy".to_owned());
-        }
-        let action = if is_enemy { PlayerAction::Attack } else { PlayerAction::Talk };
-        let Some(asked) = self.asked.filter(|asked| !is_enemy || elapsed - asked < AGAIN) else {
-            self.asked = Some(elapsed);
-            hands.give(Command::Act { action, target: self.who });
-            return Progress::Going;
-        };
-        if !is_enemy {
+        if self.asked.is_some() && !is_enemy {
+            // The leader runs up to the other one before they talk.
             match self.approach.go_on(self.who, sight, hands, elapsed) {
                 Help::Nothing => {}
                 Help::Steers => return Progress::Going,
@@ -201,6 +186,22 @@ impl Work for Calling {
                 }
             }
         }
+        if self.asked.is_some() && world.dialogue.is_active() {
+            return Progress::Going;
+        }
+        if hindrance(sight).is_some() {
+            (self.asked, self.done) = (None, None);
+            return Progress::Going;
+        }
+        if is_enemy && !self.attacks {
+            return Progress::Failed("it is an enemy".to_owned());
+        }
+        let action = if is_enemy { PlayerAction::Attack } else { PlayerAction::Talk };
+        let Some(asked) = self.asked.filter(|asked| !is_enemy || elapsed - asked < AGAIN) else {
+            self.asked = Some(elapsed);
+            hands.give(Command::Act { action, target: self.who });
+            return Progress::Going;
+        };
         let is_busy = world.objects.get(sight.leader()).is_some_and(|leader| !leader.tasks.is_empty());
         if is_enemy || is_busy || elapsed - asked < 0.1 {
             self.done = None;

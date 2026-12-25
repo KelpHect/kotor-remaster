@@ -10,6 +10,7 @@ use ke_game::movement::{self, Obstacle};
 use ke_game::object::{Object, ObjectType};
 use ke_math::Vec3;
 
+use super::powers;
 use super::remedy::Healing;
 use super::using::Using;
 use super::walk::hindrance;
@@ -119,6 +120,8 @@ pub(super) struct Fighting {
     /// When the player last ordered an attack.
     last_order: f32,
     healing: Option<Healing>,
+    /// How many Force points the leader had before he used the last of the powers.
+    cast: Option<i32>,
     view: View,
     /// The door between the leader and an enemy that the leader opens now, and how many there were.
     door: Option<Using>,
@@ -155,6 +158,7 @@ impl Fighting {
             calm: None,
             last_order: -10.0,
             healing,
+            cast: None,
             view: View::default(),
             door: None,
             doors: 0,
@@ -162,6 +166,20 @@ impl Fighting {
     }
 
     /// How it went. Whoever is no enemy any more or is gone has given up, and counts like the fallen.
+    /// The next of the powers that the line names and the leader knows. One that costs him nothing doesn't work here, or he
+    /// has too few points left for it, so it isn't tried again.
+    fn next_power(&mut self, sight: Sight<'_>) -> Option<u16> {
+        let points = powers::points(sight);
+        if self.cast.take().is_some_and(|before| points >= before) {
+            self.how.powers.pop();
+        }
+        self.how.powers.retain(|name| powers::known(sight, name).is_some());
+        let power = powers::known(sight, self.how.powers.first()?)?;
+        self.how.powers.rotate_left(1);
+        self.cast = Some(points);
+        Some(power)
+    }
+
     fn result(&self, sight: Sight<'_>, is_over: bool) -> Progress {
         let is_left = |id: &&ObjectId| sight.world.objects.get(**id).is_some_and(|enemy| is_enemy(sight, enemy));
         let (fell, left) = (self.fallen.len(), self.met.iter().filter(is_left).count());
@@ -298,7 +316,10 @@ impl Work for Fighting {
             self.last_order = elapsed;
             match door_before(sight, nearest).filter(|_| self.doors < DOORS) {
                 Some(door) => (self.door, self.doors) = (Some(Using::door(door, sight)), self.doors + 1),
-                None => hands.give(Command::Act { action: PlayerAction::Attack, target: nearest.id() }),
+                None => {
+                    let power = self.next_power(sight).map(PlayerAction::Power);
+                    hands.give(Command::Act { action: power.unwrap_or(PlayerAction::Attack), target: nearest.id() });
+                }
             }
         }
         Progress::Going

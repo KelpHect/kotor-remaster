@@ -236,8 +236,10 @@ impl Walk {
 
 /// Helps the leader to something that he was told to use and doesn't get to by himself: the player takes the controls and
 /// walks him there.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Approach {
+    /// How many metres farther away than others the leader may stand to do it.
+    slack: f32,
     /// Where the leader stands, and since when, in seconds.
     rests: Option<(Vec3, f32)>,
     walk: Option<Box<Walk>>,
@@ -255,11 +257,21 @@ pub(super) enum Help {
 }
 
 impl Approach {
+    pub(super) fn new(slack: f32) -> Self {
+        Self { slack, rests: None, walk: None, tries: 0 }
+    }
+
     pub(super) fn go_on(&mut self, thing: ObjectId, sight: Sight<'_>, hands: &mut Hands, elapsed: f32) -> Help {
         /// How long the leader may stand still, in seconds, and how often the player helps.
         const PATIENCE: f32 = 1.5;
         const TRIES: u32 = 3;
         if let Some(walk) = &mut self.walk {
+            if sight.world.dialogue.is_active() {
+                // The leader still wants to talk. Whoever steers him for a moment makes him give that up.
+                let facing = sight.world.objects.get(sight.leader()).map_or(Vec3::X, |leader| leader.orientation);
+                (hands.input.heading, hands.input.movement) = (facing.truncate().to_angle(), Vec2::Y);
+                return Help::Steers;
+            }
             if walk.go_on(sight, hands, elapsed) == Stride::Going {
                 return Help::Steers;
             }
@@ -274,7 +286,7 @@ impl Approach {
         let Some(Reach { place: goal, range }) = Reach::of(sight.world, sight.content, sight.leader(), thing) else {
             return Help::Nothing;
         };
-        if elapsed - since < PATIENCE || flat(goal, place).length() <= range + 0.3 || self.tries == TRIES {
+        if elapsed - since < PATIENCE || flat(goal, place).length() <= range + self.slack || self.tries == TRIES {
             return Help::Nothing;
         }
         self.tries += 1;
@@ -483,6 +495,10 @@ fn inside(object: &Object, sight: Sight<'_>) -> Vec3 {
 
 impl Work for Goto {
     fn go_on(&mut self, sight: Sight<'_>, hands: &mut Hands, elapsed: f32) -> Progress {
+        if sight.world.module.object != self.module && self.walk.is_none() {
+            // The leader hasn't gone a step: a scene that was still running has brought him here.
+            self.module = sight.world.module.object;
+        }
         if sight.world.module.object != self.module {
             let into = sight.world.module.name;
             return if self.through {

@@ -8,6 +8,7 @@ mod eyes;
 mod fight;
 mod habits;
 mod look;
+mod powers;
 mod remedy;
 mod ride;
 mod talk;
@@ -334,6 +335,10 @@ impl Player {
             Step::CloseLoot => return things::close(sight, hands),
             Step::Race { highest_gear, timeout } => Box::new(ride::Race::new(*highest_gear, *timeout)),
             Step::Turret { timeout } => Box::new(ride::Turret::new(*timeout)),
+            Step::Cast { power, target } => match powers::Casting::new(power, target.as_deref(), sight) {
+                Ok(work) => Box::new(work),
+                Err(problem) => return Progress::Failed(problem),
+            },
             Step::Heal { below } => Box::new(remedy::Healing::new(*below)),
             Step::Equip { item } => Box::new(things::Dressing::new(item.as_deref(), sight)),
             _ => return Progress::Failed("this engine can't do that yet".to_owned()),
