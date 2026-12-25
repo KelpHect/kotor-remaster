@@ -1,7 +1,8 @@
 use std::fmt;
 use std::ops::{Mul, MulAssign, Neg};
 
-use crate::{Mat3, Vec3, acos, atan2, sin_cos};
+use crate::real::{acos, atan2, sin, sin_cos};
+use crate::{Mat3, Vec3};
 
 /// A rotation. Only quaternions of length 1 are rotations; keep them so with [`normalize`](Self::normalize).
 #[derive(Clone, Copy, PartialEq)]
@@ -114,7 +115,6 @@ impl Quat {
             return self.lerp(end, t);
         }
         let (angle, t) = (acos(cosine.into()), f64::from(t));
-        let sin = |angle| sin_cos(angle).0;
         let share = |t: f64| (sin(t * angle) / sin(angle)) as f32;
         self.scale(share(1.0 - t)).plus(end.scale(share(t)))
     }

@@ -1,5 +1,6 @@
 use ke_formats::model::{Keys, Track};
-use ke_math::{Quat, Vec3, acos, sin_cos};
+use ke_math::real::{acos, sin};
+use ke_math::{Quat, Vec3};
 
 /// Something a track gives for every moment.
 pub(crate) trait Value: Copy {
@@ -72,7 +73,7 @@ impl Value for Quat {
             (1.0 - share, share)
         } else {
             let (angle, share) = (acos(cosine.into()), f64::from(share));
-            let part = |share: f64| (sin_cos(share * angle).0 / sin_cos(angle).0) as f32;
+            let part = |share: f64| (sin(share * angle) / sin(angle)) as f32;
             (part(1.0 - share), part(share))
         };
         let mix = |from: f32, to: f32| from * a + to * b;

@@ -7,7 +7,6 @@
 #![forbid(unsafe_code)]
 
 mod affine;
-mod angle;
 mod mat3;
 mod mat4;
 mod quat;
@@ -15,7 +14,6 @@ pub mod real;
 mod vector;
 
 pub use affine::Affine3;
-pub use angle::{acos, atan2, sin_cos};
 pub use mat3::Mat3;
 pub use mat4::Mat4;
 pub use quat::Quat;

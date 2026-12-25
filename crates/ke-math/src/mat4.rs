@@ -1,6 +1,7 @@
 use std::ops::Mul;
 
-use crate::{Affine3, Mat3, Vec3, Vec4, sin_cos};
+use crate::real::tan;
+use crate::{Affine3, Mat3, Vec3, Vec4};
 
 /// Four columns: any change of space, projections included.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -57,8 +58,7 @@ impl Mat4 {
     }
 
     fn perspective(fov_y: f32, aspect: f32, depth_scale: f32, depth_offset: f32) -> Self {
-        let (sin, cos) = sin_cos(f64::from(fov_y) * 0.5);
-        let height = (cos / sin) as f32;
+        let height = 1.0 / tan(f64::from(fov_y) * 0.5) as f32;
         Self::from_cols(
             Vec4::new(height / aspect, 0.0, 0.0, 0.0),
             Vec4::new(0.0, height, 0.0, 0.0),

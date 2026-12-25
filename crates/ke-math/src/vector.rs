@@ -2,7 +2,7 @@ use std::fmt;
 use std::iter::Sum;
 use std::ops::{Add, AddAssign, Div, DivAssign, Index, IndexMut, Mul, MulAssign, Neg, Sub, SubAssign};
 
-use crate::{acos, atan2, sin_cos};
+use crate::real::{acos, atan2, sin_cos};
 
 macro_rules! vector {
     ($(#[$doc:meta])* $name:ident, $length:literal: $($field:ident $index:literal $axis:ident $neg_axis:ident),+) => {
