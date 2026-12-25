@@ -1,7 +1,7 @@
 use ke_formats::ResRef;
 use ke_reflect::Reflect;
 
-use crate::ObjectId;
+use crate::{ObjectId, PartyCommand};
 
 /// Something a screen, the console, a tool or a test route wants the game to do.
 ///
@@ -38,4 +38,6 @@ pub enum Command {
     },
     /// Make fights easier or harder: the row in `difficultyopt.2da`, which the player sets in the options.
     SetDifficulty(u8),
+    /// Do something with the party.
+    Party(PartyCommand),
 }

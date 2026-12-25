@@ -1,4 +1,6 @@
-use crate::ObjectId;
+use std::sync::Arc;
+
+use crate::{MapView, MenuView, ObjectId};
 
 /// The values the screens show, copied by the game after a step.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -7,6 +9,10 @@ pub struct InterfaceView {
     pub party: Vec<MemberView>,
     /// Texts that scripts printed in this step, for the console.
     pub printed: Vec<String>,
+    /// The map of the area.
+    pub map: Option<MapView>,
+    /// What the pages of the menu show. As long as nothing in it changes, it can be the same from step to step.
+    pub menu: Arc<MenuView>,
 }
 
 /// One member of the party.

@@ -36,7 +36,7 @@ pub fn view(world: &World, output: &Output) -> InterfaceView {
         hit_points: member.hit_points,
         max_hit_points: member.max_hit_points,
     });
-    InterfaceView { party: party.collect(), printed: output.printed.clone() }
+    InterfaceView { party: party.collect(), printed: output.printed.clone(), ..InterfaceView::default() }
 }
 
 /// The light and fog of an area. It has two sets of them, and is either by day or by night (K1 0x00508c50).
