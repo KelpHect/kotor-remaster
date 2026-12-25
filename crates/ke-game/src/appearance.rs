@@ -66,6 +66,8 @@ pub(crate) struct Look {
     pub environment: Option<ResRef>,
     /// How many metres one round of its clip for walking covers, and one for running.
     pub strides: [f32; 2],
+    /// How far its head turns to each side and up and down after somebody, in radians, if it does that.
+    pub arcs: Option<[f32; 2]>,
     /// Whether it doesn't show that it is wounded.
     pub hides_wounds: bool,
 }
@@ -148,6 +150,8 @@ impl Looks {
         let strides = ["driveanimwalk", "driveanimrun"].map(|name| table.column(name));
         // K2 has a column each for the two machines it was made for.
         let run_in_k2 = table.column("driveanimrun_pc");
+        let follows = table.column("headtrack");
+        let arcs = ["head_arc_h", "head_arc_v"].map(|column| table.column(column));
         let hides_wounds = table.column("disableinjuredanim");
         let look = |row: usize| {
             let name = |column| table.text(row, column).and_then(ResRef::new);
@@ -166,6 +170,11 @@ impl Looks {
                 heads: heads.map(|column| table.int(row, column)),
                 environment: name(environment).filter(|name| !name.as_str().eq_ignore_ascii_case("default")),
                 strides: [walk.unwrap_or(0.0), run.or_else(|| table.float(row, run_in_k2)).unwrap_or(0.0)],
+                // K1 0x0060e250, 0x0060e2a0.
+                arcs: table.int(row, follows).filter(|flag| *flag != 0).map(|_| {
+                    let [sideways, upwards] = arcs.map(|column| table.float(row, column));
+                    [sideways.unwrap_or(40.0).to_radians(), upwards.unwrap_or(30.0).to_radians()]
+                }),
                 hides_wounds: table.int(row, hides_wounds).is_some_and(|value| value != 0),
             }
         };
@@ -326,9 +335,13 @@ pub(crate) fn placeable_model(placeable: &Placeable, content: &Content) -> Optio
 pub(crate) fn stance(creature: &Creature, content: &Content) -> Stance {
     /// Who has it fights with bare hands in the way of the Echani (K2 0x0076d590).
     const ECHANI_STRIKE: FeatId = FeatId(207);
-    let kind = content.looks().creature(creature.appearance).map(|look| look.kind).unwrap_or_default();
+    /// Somebody whose run covers less than this share of the stride of its clip only walks fast (K1 0x006975d0).
+    const RUNNING: f32 = 0.37;
+    let look = content.looks().creature(creature.appearance);
+    let run = content.bodies().speed(creature.movement.speed).run(creature.movement.factor);
     Stance {
-        person: kind.is_person(),
+        person: look.is_some_and(|look| look.kind.is_person()),
+        slow: look.is_some_and(|look| run < look.strides[1] * RUNNING),
         echani: creature.sheet.feats.contains(&ECHANI_STRIKE),
         ..creature.manner.stance(content)
     }

@@ -4,6 +4,7 @@ use ke_reflect::Reflect;
 
 use super::Animation;
 use super::body::{Body, Kind};
+use super::clips::Traits;
 use super::plays::{Play, Plays};
 use crate::clock::Time;
 
@@ -238,17 +239,16 @@ impl State {
     /// Lets the model play the clip for an animation. A loop starts as far into its clip as the one before had come, so that
     /// feet stay in step.
     fn play(&mut self, animation: Animation, speed: f32, now: Moment, body: &Body<'_>, mode: Mode) {
-        let Some((name, clip)) = body.clip(animation) else { return };
-        let speed = if speed == 0.0 { 1.0 } else { speed };
+        let Some((name, clip)) = body.clip(self.gait(animation)) else { return };
+        // How fast the feet go follows from the ground.
+        let is_walk = matches!(body.traits(animation), Traits { walking: true, .. } | Traits { running: true, .. });
+        let speed = if speed == 0.0 || is_walk { 1.0 } else { speed };
         let overlay = body.is_on_top(animation);
         let from = match mode {
             _ if overlay => 0.0,
             Mode::Once if body.is_backwards(animation) => clip.length,
             Mode::Once => 0.0,
-            Mode::Loop if animation == self.now => 0.0,
-            Mode::Loop => {
-                body.clip(self.now).map_or(0.0, |(before, _)| self.plays.phase(before, now.step)) * clip.length
-            }
+            Mode::Loop => self.plays.phase(now.step) * clip.length,
         };
         self.plays.start(Play {
             clip: name,
@@ -268,6 +268,50 @@ impl State {
             cut: None,
             length: clip.length,
         });
+    }
+
+    /// What is shown for an animation. Whoever begins to run walks at first (K1 0x00611f50).
+    fn gait(&self, animation: Animation) -> Animation {
+        if animation == Animation::RUN && self.speed < 0.5 { Animation::WALK } else { animation }
+    }
+
+    /// Lets the feet keep up with the ground, which went by at so many metres per second. One round of the clip covers a
+    /// stride: that of a walk or that of a run (K1 0x00611f50, 0x00615960).
+    pub(super) fn keep_pace(&mut self, ground: f32, strides: [f32; 2], now: Moment, body: &Body<'_>) {
+        let animation = self.gait(self.now);
+        let traits = body.traits(animation);
+        if !traits.walking && !traits.running {
+            return;
+        }
+        let Some((name, clip)) = body.clip(animation) else { return };
+        let is_slow = matches!(body.kind, Kind::Creature(stance) if stance.slow);
+        let stride = strides[usize::from(traits.running && !is_slow)];
+        let speed = if stride > 0.0 { ground * clip.length / stride } else { 0.0 };
+        let last = self.plays.base(now.step).filter(|last| last.clip == name);
+        // Rounding changes the ground a little in every step. Nobody sees that.
+        if last.is_none_or(|last| (last.speed.abs() - speed).abs() > speed * 0.01) {
+            let speed = if body.is_backwards(animation) { -speed } else { speed };
+            self.plays.start(Play {
+                clip: name,
+                since: now.step,
+                from: self.plays.phase(now.step) * clip.length,
+                speed,
+                looping: true,
+                overlay: false,
+                blend: clip.transition,
+                weight: 0.0,
+                fade: None,
+                cut: None,
+                length: clip.length,
+            });
+        }
+    }
+
+    /// Ends what is done once before its time (K1 0x0063cad0).
+    pub(super) fn break_off(&mut self, now: Moment, body: &Body<'_>) {
+        self.until = Time::default();
+        self.queue.clear();
+        self.turn_to(self.base, now, body);
     }
 
     /// Ends what plays on top: words and gestures bit by bit, all else at once (K1 0x0069e420).

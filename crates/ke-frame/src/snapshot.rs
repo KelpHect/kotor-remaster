@@ -131,8 +131,32 @@ pub struct Instance {
     pub motions: Vec<Motion>,
     /// A model whose clips are searched before its own. Cutscenes bring the clips of their actors this way.
     pub clips_of: Option<ResRef>,
+    /// The line it speaks.
+    pub speech: Option<Speech>,
+    /// Whom its head follows.
+    pub look: Option<Look>,
     /// What hangs on it: weapons in hands, masks, a head.
     pub attachments: Vec<Attachment>,
+}
+
+/// A line that somebody speaks. The mouth moves with it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Speech {
+    /// The file with the shapes of the mouth.
+    pub lip: ResRef,
+    /// The step in which the voice starts.
+    pub since: u64,
+}
+
+/// Somebody that a head follows, on top of all clips. The head turns at the node `hturn_g`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    /// The one it follows. The head looks at the node `camerahook` of that one's model, or at its place when it has none.
+    pub at: ObjectId,
+    /// How far the head turns to each side, in radians.
+    pub sideways: f32,
+    /// How far it turns up and down, in radians.
+    pub upwards: f32,
 }
 
 /// A clip that plays on a model. From this alone everybody can work out which moment of the clip shows at any time.
@@ -198,6 +222,8 @@ impl Default for Instance {
             shell: None,
             motions: Vec::new(),
             clips_of: None,
+            speech: None,
+            look: None,
             attachments: Vec::new(),
         }
     }

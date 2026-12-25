@@ -9,7 +9,8 @@ use ke_formats::area::Are;
 use ke_formats::gff::Gender;
 use ke_formats::{Lyt, ResId, ResRef, ResType, Rgb};
 use ke_frame::{
-    AreaSettings, Attachment, FigureView, Fog, Instance, InterfaceView, MemberMark, MemberView, MenuView, Motion, ObjectId,
+    AreaSettings, Attachment, FigureView, Fog, Instance, InterfaceView, Look, MemberMark, MemberView, MenuView, Motion,
+    ObjectId,
     PersonView, Place, Room, Snapshot, Words,
 };
 use ke_math::real::atan2;
@@ -31,8 +32,10 @@ pub fn snapshot(world: &World, content: &Content) -> Snapshot {
     let all = placed.map(|object| (object, 1.0)).chain(ghosts);
     let area = area(world.area.name, content);
     let surroundings = Some(area.surroundings).filter(|name| !name.is_empty());
-    let instances =
-        all.filter_map(|(object, opacity)| Some(Instance { opacity, ..instance(object, content, surroundings)? }));
+    let instances = all.filter_map(|(object, opacity)| {
+        let look = look(object, world, content);
+        Some(Instance { opacity, look, ..instance(object, content, surroundings)? })
+    });
     Snapshot {
         step: world.clock.step(),
         area,
@@ -40,6 +43,7 @@ pub fn snapshot(world: &World, content: &Content) -> Snapshot {
         instances: instances.collect(),
         focus: world.objects.get(world.party.leader()).map_or(world.module.entry, Object::position),
         effects: world.effects.pictures().cloned().collect(),
+        room: world.area.scenery.seen_from(),
         ..Snapshot::default()
     }
 }
@@ -157,7 +161,8 @@ fn instance(object: &Object, content: &Content, surroundings: Option<ResRef>) ->
     let place = if object.animation.now().is_out_of_place() {
         Place::default()
     } else {
-        Place { position: object.position(), turn: turn(object.orientation) }
+        let facing = object.creature().and_then(|creature| creature.manner.stand.facing());
+        Place { position: object.position(), turn: turn(facing.unwrap_or(object.orientation)) }
     };
     Some(Instance {
         object: object.id(),
@@ -169,6 +174,15 @@ fn instance(object: &Object, content: &Content, surroundings: Option<ResRef>) ->
         attachments,
         ..Instance::default()
     })
+}
+
+/// Whom the head of a creature follows, as long as that one is near enough (K1 0x006146e0).
+fn look(object: &Object, world: &World, content: &Content) -> Option<Look> {
+    let creature = object.creature()?;
+    let (at, reach) = creature.manner.stand.follows()?;
+    let [sideways, upwards] = content.looks().creature(creature.appearance)?.arcs?;
+    let is_near = world.objects.get(at)?.position().distance(object.position()) <= reach;
+    is_near.then_some(Look { at, sideways, upwards })
 }
 
 /// The turn of a model that looks this way. Models are made to look along +Y.

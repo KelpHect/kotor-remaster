@@ -145,10 +145,14 @@ impl Plays {
         }
     }
 
-    /// How far a clip has come that plays, from 0 to 1.
-    pub fn phase(&self, clip: ResRef, now: u64) -> f32 {
-        let play = self.find(clip, now).map(|place| &self.0[place]);
-        play.map_or(0.0, |play| if play.length > 0.0 { play.time(now) / play.length } else { 0.0 })
+    /// What moves the whole body.
+    pub fn base(&self, now: u64) -> Option<&Play> {
+        self.0.iter().rfind(|play| !play.overlay && play.is_running(now))
+    }
+
+    /// How far the clip has come that moves the whole body, from 0 to 1.
+    pub fn phase(&self, now: u64) -> f32 {
+        self.base(now).map_or(0.0, |play| if play.length > 0.0 { play.time(now) / play.length } else { 0.0 })
     }
 
     fn find(&self, clip: ResRef, now: u64) -> Option<usize> {

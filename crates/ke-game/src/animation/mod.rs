@@ -10,12 +10,14 @@
 //! | a creature to stand ready for a fight, or at ease | [`set_ready`] |
 //! | a creature to lie, sleep or sway instead of standing about | [`set_ambient`] |
 //! | somebody to act in a conversation | [`act`], [`stop_acting`], [`is_acting`] |
+//! | a head to follow somebody | [`look_at`] |
 //! | the length of a clip, or when something happens in it | [`millis`], [`millis_to`] |
 //!
 //! Doors and placeables need none of the first: they are looked at in every step, and their clips follow their state.
 
 mod body;
 mod clips;
+mod gait;
 pub(crate) mod handlers;
 pub(crate) mod hands;
 mod manner;
@@ -39,11 +41,11 @@ pub(crate) use handlers::{Task, work};
 pub(crate) use number::Stance;
 
 use body::Body;
-use hands::{Hands, Scene, Switching};
+use hands::{Scene, Switching};
 use state::Moment;
 
 use crate::content::Content;
-use crate::object::Object;
+use crate::object::{Creature, Object};
 use crate::random::Random;
 use crate::script::Ctx;
 use crate::world::World;
@@ -86,8 +88,22 @@ fn is_wounded(object: &Object, content: &Content) -> bool {
 /// Lets a creature stand ready for a fight, with its weapons out, or at ease again.
 pub fn set_ready(world: &mut World, content: &Content, id: ObjectId, is_ready: bool) {
     let creature = world.objects.get_mut(id).and_then(Object::creature_mut);
-    if creature.is_some_and(|creature| std::mem::replace(&mut creature.manner.is_ready, is_ready) != is_ready) {
+    let Some(creature) = creature else { return };
+    if is_ready {
+        // Nobody looks at others in a fight.
+        creature.manner.stand.follows = None;
+    }
+    if std::mem::replace(&mut creature.manner.is_ready, is_ready) != is_ready {
         set(world, content, id, Animation::PAUSE, 1.0);
+    }
+}
+
+/// Lets the head of a creature follow somebody for as long as that one is no more than so many metres away, or nobody any
+/// more. Not every head can do that, and nobody does it in a fight (K1 0x006146e0).
+pub fn look_at(world: &mut World, id: ObjectId, target: Option<ObjectId>, reach: f32) {
+    let creature = world.objects.get_mut(id).and_then(Object::creature_mut);
+    if let Some(creature) = creature.filter(|creature| !creature.manner.is_ready) {
+        creature.manner.stand.follows = target.map(|target| (target, reach));
     }
 }
 
@@ -137,7 +153,7 @@ pub fn millis_to(content: &Content, object: &Object, animation: Animation, event
 pub(crate) fn begin_anew(object: &mut Object) {
     object.animation.begin_anew();
     if let Some(creature) = object.creature_mut() {
-        creature.manner.hands = Hands::default();
+        (creature.manner.hands, creature.manner.stand) = Default::default();
     }
 }
 
@@ -159,10 +175,17 @@ pub(crate) fn advance(ctx: &mut Ctx<'_>) {
     for id in ctx.world.objects.placed().to_vec() {
         let is_down = is_down(ctx.world, id);
         hold(ctx, id, is_down, now);
-        let World { objects, random, .. } = &mut *ctx.world;
-        if let Some(object) = objects.get_mut(id) {
-            go_on(object, is_down, now, ctx.content, &mut random.motions);
+        let World { objects, random, party, .. } = &mut *ctx.world;
+        let Some(object) = objects.get_mut(id) else { continue };
+        if !is_down {
+            // The player's hand turns the leader, so its picture isn't behind.
+            let is_steered = party.leader() == id && object.tasks.is_empty();
+            turn(object, is_steered, now, ctx.content);
         }
+        go_on(object, is_down, now, ctx.content, &mut random.motions);
+    }
+    if let Some(leader) = ctx.world.objects.get(ctx.world.party.leader()) {
+        ctx.world.area.scenery.see_from(leader.position(), ctx.world.area.name, ctx.content);
     }
     let World { ghosts, random, .. } = &mut *ctx.world;
     ghosts.objects_mut().for_each(|object| go_on(object, true, now, ctx.content, &mut random.motions));
@@ -191,6 +214,24 @@ fn hold(ctx: &mut Ctx<'_>, id: ObjectId, is_down: bool, now: Moment) {
     }
 }
 
+/// Turns the picture of a creature to where the creature looks. Whoever is stunned or the like stays as it is.
+fn turn(object: &mut Object, is_steered: bool, now: Moment, content: &Content) {
+    let towards = object.orientation.truncate().extend(0.0).normalize_or_zero();
+    let Some(creature) = object.creature().filter(|creature| creature.manner.ambient == Ambient::None) else { return };
+    if creature.manner.stand.facing() == Some(towards) {
+        return;
+    }
+    let Some(body) = Body::of(object, content) else { return };
+    let traits = body.traits(object.animation.now());
+    let goes = traits.walking || traits.running;
+    let mut state = std::mem::take(&mut object.animation);
+    if let Some(creature) = object.creature_mut() {
+        let stand = &mut creature.manner.stand;
+        if is_steered && goes { stand.turn_at_once(towards) } else { stand.turn(towards, &mut state, now, &body) }
+    }
+    object.animation = state;
+}
+
 fn go_on(object: &mut Object, is_down: bool, now: Moment, content: &Content, random: &mut Random) {
     let shown = match object.creature() {
         Some(creature) if !object.animation.is_there() => {
@@ -199,7 +240,11 @@ fn go_on(object: &mut Object, is_down: bool, now: Moment, content: &Content, ran
         _ => things::shown(object),
     };
     let shown = shown.filter(|shown| *shown != object.animation.wanted());
-    let is_due = object.creature().is_some_and(|creature| creature.manner.is_due(&object.animation, now.time));
+    let place = object.position();
+    let has_something_to_do = |creature: &Creature| {
+        creature.manner.is_due(&object.animation, now.time) || creature.manner.stand.is_behind(place)
+    };
+    let is_due = object.creature().is_some_and(has_something_to_do);
     if shown.is_none() && !is_due && !object.animation.is_busy(now) {
         return;
     }
@@ -212,6 +257,10 @@ fn go_on(object: &mut Object, is_down: bool, now: Moment, content: &Content, ran
     let hides_items = body.traits(state.now()).hides_items;
     if let Some(creature) = object.creature_mut() {
         creature.manner.hands.is_hidden = hides_items;
+        let strides = content.looks().creature(creature.appearance).map(|look| look.strides).unwrap_or_default();
+        if let Some(ground) = creature.manner.stand.covered(place) {
+            state.keep_pace(ground, strides, now, &body);
+        }
     }
     if !is_down {
         let is_wounded = is_wounded(object, content);

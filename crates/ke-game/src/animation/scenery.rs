@@ -1,4 +1,5 @@
 use ke_formats::{Lyt, ResId, ResRef, ResType};
+use ke_math::Vec3;
 use ke_reflect::Reflect;
 use ke_script::{Action, Text};
 
@@ -13,11 +14,27 @@ pub struct Scenery {
     since: u64,
     /// The loops that scripts have begun, each with the model of its room.
     begun: Vec<(ResRef, Play)>,
+    /// The room from which the player sees the area.
+    seen_from: ResRef,
 }
 
 impl Scenery {
     pub(crate) fn new(since: u64) -> Self {
-        Self { since, begun: Vec::new() }
+        Self { since, ..Self::default() }
+    }
+
+    /// The model of the room from which the player sees the area: that in which the leader of the party stands. Where no
+    /// room is, it stays the last one (K1 0x005ee860).
+    pub fn seen_from(&self) -> ResRef {
+        self.seen_from
+    }
+
+    pub(super) fn see_from(&mut self, place: Vec3, area: ResRef, content: &Content) {
+        let floor = content.ground().and_then(|ground| ground.floor(place.truncate()));
+        let layout = content.get::<Lyt>(ResId::new(area, ResType::LYT));
+        if let Some(room) = floor.zip(layout).and_then(|(floor, layout)| layout.rooms.get(floor.room)) {
+            self.seen_from = room.model;
+        }
     }
 
     /// The loops of a room, by its model. It doesn't have to have all of these clips.

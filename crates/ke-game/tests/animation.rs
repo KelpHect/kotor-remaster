@@ -5,19 +5,20 @@ mod common;
 use common::{Code, Play, resref};
 use ke_formats::model::{Clip, ClipList, Event};
 use ke_formats::{Game, ResId, ResType, TwoDa};
-use ke_frame::{Motion, ObjectId, Place};
+use ke_frame::{Look, Motion, ObjectId, Place};
 use ke_game::animation::{self, Ambient, Animation};
 use ke_game::combat::kill;
 use ke_game::event::{Event as Happening, What};
 use ke_game::object::{Creature, Kind};
 use ke_game::placeable::Pose;
+use ke_game::trigger::{jump, walk};
 use ke_game::{World, snapshot, step};
 use ke_math::Vec3;
 use ke_script::Action;
 
 /// The clips that the tests need: row, name, and s(tationary), p(ause), w(alking), r(unning), l(ooping), o(nce), t(op),
 /// h(ides items), d(ialogue).
-const ROWS: [(usize, &str, &str); 44] = [
+const ROWS: [(usize, &str, &str); 46] = [
     (0, "walk", "w"),
     (1, "walkinj", "w"),
     (2, "run", "r"),
@@ -61,6 +62,8 @@ const ROWS: [(usize, &str, &str); 44] = [
     (336, "closing1", "so"),
     (355, "fblock", "sot"),
     (357, "pause2", "spo"),
+    (367, "turnleft", "so"),
+    (368, "turnright", "so"),
     (381, "getupdead", "so"),
 ];
 
@@ -82,8 +85,11 @@ fn world(game: Game) -> Play {
         text += &format!("{row} {name}{}\n", cells.collect::<String>());
     }
     table(&mut play, "animations", &text);
-    let looks = "modeltype race modela normalhead driveanimwalk driveanimrun disableinjuredanim destroyobjectdelay";
-    let rows = "0 F p_man **** **** 1.6 5.4 0 0.5\n1 S c_beast **** **** 2 6 1 0.5\n";
+    let looks = "modeltype race modela normalhead driveanimwalk driveanimrun disableinjuredanim destroyobjectdelay \
+                 moverate perspace creperspace height driveaccl drivemaxspeed headtrack head_arc_h head_arc_v";
+    let rows = "0 F p_man **** **** 1.6 5.4 0 0.5 FAST 0.35 0.4 1.6 50 5.4 1 30 15\n\
+                1 S c_beast **** **** 2 6 1 0.5 SLOW 0.35 0.4 1.6 50 5.4 0 30 15\n";
+    table(&mut play, "creaturespeed", "2DA V2.0\n\n2daname walkrate runrate\n0 FAST 1.6 5.4\n1 SLOW 1 1.5\n");
     table(&mut play, "appearance", &format!("2DA V2.0\n\n{looks}\n{rows}"));
     table(&mut play, "genericdoors", "2DA V2.0\n\nmodelname\n0 door_a\n");
     table(&mut play, "placeables", "2DA V2.0\n\nmodelname hostile\n0 plc_box 0\n");
@@ -117,6 +123,8 @@ fn world(game: Game) -> Play {
         ("pausesh", 1.0),
         ("pausebrd", 1.0),
         ("pause2", 1.0),
+        ("turnleft", 0.5),
+        ("turnright", 0.5),
         ("pausepsn", 2.0),
         ("kneel", 1.5),
         ("meditate", 2.0),
@@ -433,4 +441,103 @@ fn what_bodies_do_goes_on_after_loading() {
     }
     assert_eq!(play.world, other);
     assert_eq!(play.clips(man), ["meditate"]);
+}
+
+/// The only clip that moves the whole body, with its speed.
+fn pace(play: &Play, id: ObjectId) -> (String, f32) {
+    let now = play.world.clock.step();
+    let motions = play.motions(id);
+    let motion = motions.iter().rfind(|motion| !motion.overlay && motion.cut.is_none_or(|step| step > now));
+    let motion = motion.expect("it moves");
+    (motion.clip.to_string(), (motion.speed * 100.0).round() / 100.0)
+}
+
+/// K1 0x00611f50: a round of the clip for walking covers 1.6 metres and takes a second, one for running covers 5.4 metres in
+/// half a second.
+#[test]
+fn feet_keep_up_with_the_ground() {
+    let mut play = world(Game::K1);
+    let man = play.man();
+    play.step();
+    let go = |play: &mut Play, animation, share, metres_per_second: f32| {
+        for _ in 0..3 {
+            animation::set(&mut play.world, &play.content, man, animation, share);
+            let place = play.object(man).position() + Vec3::X * metres_per_second / 60.0;
+            walk(&mut play.world, man, place);
+            play.step();
+        }
+        pace(play, man)
+    };
+    assert_eq!(go(&mut play, Animation::WALK, 1.0, 1.6), ("walk".into(), 1.0));
+    assert_eq!(go(&mut play, Animation::WALK, 1.0, 0.8), ("walk".into(), 0.5));
+    assert_eq!(go(&mut play, Animation::RUN, 0.3, 1.6), ("walk".into(), 1.0), "a run begins as a walk");
+    assert_eq!(go(&mut play, Animation::RUN, 0.6, 3.24), ("run".into(), 0.3));
+    assert_eq!(go(&mut play, Animation::RUN, 1.0, 5.4), ("run".into(), 0.5));
+    assert_eq!(go(&mut play, Animation::WALK_BACK, 1.0, 1.6), ("walk".into(), -1.0));
+    // A jump is no walk.
+    jump(&mut play.world, man, Vec3::X * 90.0);
+    play.step();
+    assert_eq!(pace(&play, man), ("walk".into(), -1.0));
+    // Somebody so slow has no run that fits.
+    play.object(man).creature_mut().expect("a creature").movement.speed = 1;
+    assert_eq!(go(&mut play, Animation::RUN, 1.0, 1.6), ("walk".into(), 1.0));
+}
+
+/// K1 0x00611850: 126 to 229 degrees in a second, and a step to the side for more than 15.
+#[test]
+fn the_picture_turns_bit_by_bit() {
+    let mut play = world(Game::K1);
+    let man = play.man();
+    play.object(man).orientation = Vec3::X;
+    play.step();
+    let facing = |play: &Play| {
+        let picture = snapshot(&play.world, &play.content);
+        picture.instances[0].place.turn * Vec3::Y
+    };
+    assert!(facing(&play).distance(Vec3::X) < 1e-5, "it is there as it stands");
+    play.object(man).orientation = Vec3::NEG_X;
+    let mut steps = 0;
+    let mut angles = vec![0.0];
+    while facing(&play).distance(Vec3::NEG_X) > 1e-5 {
+        play.step();
+        steps += 1;
+        angles.push(facing(&play).dot(Vec3::X).clamp(-1.0, 1.0).acos().to_degrees());
+    }
+    assert!((angles[1] - 3.82).abs() < 0.01, "as fast as it can at first: {angles:?}");
+    assert!((50..=60).contains(&steps), "{steps}");
+    assert!(angles.is_sorted(), "{angles:?}");
+    let clips: Vec<_> = play.motions(man).iter().map(|motion| motion.clip.to_string()).collect();
+    assert!(clips.contains(&"turnleft".to_owned()), "{clips:?}");
+
+    // Somebody who can't move doesn't turn.
+    animation::set_ambient(&mut play.world, &play.content, man, Ambient::Paralyzed);
+    play.object(man).orientation = Vec3::X;
+    play.steps(60);
+    assert!(facing(&play).distance(Vec3::NEG_X) < 1e-5);
+}
+
+#[test]
+fn a_head_follows_who_is_near_until_the_fight() {
+    let mut play = world(Game::K1);
+    let (man, other) = (play.man(), play.creature("other", 9.0));
+    let look = |play: &Play| {
+        let picture = snapshot(&play.world, &play.content);
+        picture.instances.iter().find(|instance| instance.object == man).expect("it is there").look
+    };
+    animation::look_at(&mut play.world, man, Some(other), 10.0);
+    play.step();
+    let expected = Look { at: other, sideways: 30_f32.to_radians(), upwards: 15_f32.to_radians() };
+    assert_eq!(look(&play), Some(expected));
+    jump(&mut play.world, other, Vec3::X * 18.0);
+    assert_eq!(look(&play), None, "too far away");
+    jump(&mut play.world, other, Vec3::X * 16.0);
+    assert_eq!(look(&play), Some(expected));
+    animation::set_ready(&mut play.world, &play.content, man, true);
+    assert_eq!(look(&play), None);
+    animation::look_at(&mut play.world, man, Some(other), 10.0);
+    assert_eq!(look(&play), None);
+    play.object(man).creature_mut().expect("a creature").appearance = 1;
+    animation::set_ready(&mut play.world, &play.content, man, false);
+    animation::look_at(&mut play.world, man, Some(other), 10.0);
+    assert_eq!(look(&play), None, "a beast doesn't do that");
 }
