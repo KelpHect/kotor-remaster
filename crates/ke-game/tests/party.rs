@@ -271,7 +271,7 @@ fn nobody_hides_any_more_when_the_party_goes_on_together() {
     assert_eq!(ask(&mut play, Action::GetSoloMode, &[]), 1);
     let hide = |play: &mut Play, id: ObjectId| {
         let creature = play.world.objects.get_mut(id).and_then(Object::creature_mut).expect("a creature");
-        creature.membership.hidden = true;
+        creature.manner.sneaks = true;
     };
     hide(&mut play, friends[0]);
     tell(&mut play, Action::SetSoloMode, &[1]);

@@ -34,6 +34,7 @@ use ke_rules::{FeatId, PowerId};
 
 pub use alert::{Alert, hates, stand_down};
 pub(crate) use alert::{alarm, announce};
+pub(crate) use attack::range;
 pub use attack::{Assault, Scripted, begin_deed, order_attack, use_feat};
 pub use blow::{Blow, Outcome, Swing};
 pub use harm::{Cause, Harm, Hurt, Recovery, blame, damage, heal, is_down, is_out, kill, resurrect};

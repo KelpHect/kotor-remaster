@@ -22,7 +22,7 @@ use crate::item;
 use crate::map;
 use crate::object::{Creature, Object, by_rules};
 use crate::output::Output;
-use crate::party;
+use crate::party::{self, stealth};
 use crate::trigger;
 use crate::world::World;
 use crate::{combat, effect};
@@ -79,6 +79,7 @@ pub fn view(world: &World, content: &Content, output: &Output) -> InterfaceView 
         playing: PlayingView {
             fight: combat::fight(world, content),
             way_out: trigger::way_out(world, content),
+            is_hiding: stealth::leader(world, content),
             ..PlayingView::default()
         },
         ..InterfaceView::default()

@@ -6,7 +6,7 @@ use ke_formats::objects::{
     CreatureScripts, DoorScripts, EncounterScripts, PlaceableScripts, TriggerScripts, Utc, Utd, Ute, Uti, Utm, Utp,
     Uts, Utt, Utw,
 };
-use ke_formats::{ResRef, TwoDa};
+use ke_formats::{Game, ResRef, TwoDa};
 use ke_frame::ObjectId;
 use ke_rules::{Alignment, Equipment, Sheet};
 
@@ -53,6 +53,7 @@ pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Op
     let points = points(from, &sheet, content);
     let mut routine = Routine::new(random);
     routine.senses = senses(from, content);
+    routine.senses.roll(random);
     let part = Creature {
         appearance: from.appearance.into(),
         own_appearance: from.state.own_appearance.map(i32::from),
@@ -164,7 +165,11 @@ fn senses(from: &Utc, content: &Content) -> Senses {
             .and_then(|table| table.int(from.appearance.into(), table.column("PERCEPTIONDIST"))),
         row => Some(row.into()),
     };
-    row.and_then(|row| Senses::in_row(content, usize::try_from(row).ok()?)).unwrap_or_default()
+    let mut senses = row.and_then(|row| Senses::in_row(content, usize::try_from(row).ok()?)).unwrap_or_default();
+    if content.game() == Game::K2 {
+        senses.blind_spot = from.k2.blind_spot;
+    }
+    senses
 }
 
 /// An item.

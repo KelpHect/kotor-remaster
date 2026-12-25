@@ -595,6 +595,11 @@ impl Animation {
         })
     }
 
+    /// Whether it takes the body somewhere else (K1 0x004cae60).
+    pub(crate) fn is_walk(self) -> bool {
+        matches!(self.0, 10002..=10004 | 10078 | 10079 | 10084..=10087 | 10093 | 10094 | 10133)
+    }
+
     /// The clip of a cutscene that a number stands for, such as `cut012w` (K1 0x0069e620).
     pub(crate) fn of_cutscene(self) -> Option<(u16, &'static str)> {
         Some(match self.0 {

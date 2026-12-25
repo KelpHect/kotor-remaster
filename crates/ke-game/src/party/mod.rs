@@ -82,8 +82,6 @@ pub struct Party {
 pub struct Membership {
     /// How it fights without orders: a number from its template or from `SetNPCAIStyle`. The scripts know what it means.
     pub style: u16,
-    /// Whether it hides from others.
-    pub hidden: bool,
     /// How much of its experience it hasn't gained with the party. That doesn't count when it catches up on what it missed.
     pub brought_experience: u32,
     /// Whether it is the character that the player made. In K2 this stays true while a companion is played in its place.

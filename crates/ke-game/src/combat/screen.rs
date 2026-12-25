@@ -2,7 +2,7 @@
 
 use ke_formats::ResRef;
 use ke_frame::{ActionView, FightNews, FightView, ObjectId, PlayerAction, Words};
-use ke_rules::{FeatId, Slot};
+use ke_rules::FeatId;
 
 use super::{DeedKind, Order, State, attack, hates, is_helpless, state};
 use crate::content::Content;
@@ -73,7 +73,7 @@ pub fn offers(world: &World, content: &Content, target: ObjectId) -> [Vec<Action
     if world.area.restricted || !is_creature || !hates(world, target, id) {
         return Default::default();
     }
-    let is_shooting = attack::holds(world, content, leader, Slot::RightWeapon).is_some_and(|weapon| weapon.is_ranged);
+    let is_shooting = attack::is_shooting(world, content, leader);
     let lines = if is_shooting {
         [FeatId::POWER_BLAST, FeatId::RAPID_SHOT, FeatId::SNIPER_SHOT]
     } else {

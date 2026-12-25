@@ -95,7 +95,7 @@ pub use sheet::{ClassLevels, Growth, LevelDice, SaveBonuses, Sheet, SkillRanks};
 pub use skill::{Skill, SkillRule};
 pub use slot::Slot;
 pub use special_strike::{SpecialStrike, SpecialStrikeKind};
-pub use stealth::{Attention, Hiding, SenseRolls, Watching, muffled_by_wall};
+pub use stealth::{Hiding, SenseRolls, Watching, muffled_by_wall};
 pub use table::TableError;
 pub use talent::Talent;
 pub use template::SheetError;

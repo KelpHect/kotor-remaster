@@ -17,7 +17,7 @@ pub struct Manner {
     pub ambient: Ambient,
     /// Whether it stands ready for a fight, with its weapons out.
     pub(super) is_ready: bool,
-    /// Whether it sneaks.
+    /// Whether it sneaks and hides from others.
     pub sneaks: bool,
     /// What it holds.
     pub(crate) hands: Hands,

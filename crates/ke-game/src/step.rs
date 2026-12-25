@@ -90,6 +90,7 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
         Command::Act { action, target } => act(ctx, *action, *target),
         Command::TakeBackAction => combat::take_back(ctx.world),
         Command::Disengage => combat::disengage(ctx),
+        Command::SetHiding(hides) => party::stealth::order(ctx, *hides),
         Command::Flourish => animation::flourish(ctx, ctx.world.party.leader()),
         // These wait for the families that can do them.
         Command::NewCharacter
@@ -97,7 +98,6 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
         | Command::Creation(_)
         | Command::SetTarget(_)
         | Command::NextTarget { .. }
-        | Command::SetHiding(_)
         | Command::ShowPage(_)
         | Command::EndLesson(_) => ke_log::debug!("nobody obeys {command:?} yet"),
     }

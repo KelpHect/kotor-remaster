@@ -2,12 +2,15 @@
 
 pub(crate) mod handlers;
 mod senses;
+pub(crate) mod unseen;
 
 use ke_formats::Game;
 use ke_frame::ObjectId;
 use ke_reflect::Reflect;
 
+pub(crate) use senses::reach;
 pub use senses::{Noticed, Senses};
+pub use unseen::Reward;
 
 use crate::clock::Time;
 use crate::combat;
@@ -96,6 +99,7 @@ pub(crate) fn take_turn(ctx: &mut Ctx<'_>, id: ObjectId) {
     item::restore(ctx, id);
     task::work(ctx, id);
     combat::calm_down(ctx, id, elapsed);
+    unseen::pass_time(ctx.world, id, elapsed.max(0) as u64);
 }
 
 /// Brings a new creature to life before the first event reaches it.

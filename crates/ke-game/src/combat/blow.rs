@@ -9,14 +9,16 @@ use ke_rules::{
 };
 use ke_script::Effect;
 
-use super::attack::{Assault, fighter, is_shooting};
-use super::clips::{self, Move, Reaction};
+use super::attack::{Assault, body, fighter, held, is_shooting};
+use super::clips::{self, Fighter, Move, Reaction};
 use super::harm::rise;
 use super::mark::{self, Mark};
 use super::round::ATTACK;
 use super::voice::{self, Call};
 use super::{Cause, Hurt, News, is_helpless, kill, state, state_mut};
+use crate::ai::unseen;
 use crate::animation::{self, Animation};
+use crate::dialogue;
 use crate::effect::{self, Kind};
 use crate::event::{Event, Signal, What};
 use crate::object::{Object, by_rules};
@@ -133,6 +135,8 @@ struct Bout<'a> {
 /// Rolls an attack at its start, and lets both show it. Whoever attacks no longer hides (K1 0x005bba80).
 pub(super) fn resolve(ctx: &mut Ctx<'_>, id: ObjectId, assault: &Assault, is_duel: bool) {
     stealth::end(ctx.world, id);
+    dialogue::drop_out(ctx, id);
+    unseen::attack(ctx.world, id, assault.target);
     let mut random = ctx.world.random.combat.clone();
     let rolled = Bout::new(ctx, id, *assault, is_duel).and_then(|bout| bout.roll(&mut random));
     ctx.world.random.combat = random;
@@ -179,7 +183,7 @@ fn react(ctx: &mut Ctx<'_>, id: ObjectId, target: ObjectId, clip: Option<i32>, r
         return;
     }
     let Some(them) = ctx.world.objects.get(target) else { return };
-    let theirs = fighter(ctx, them);
+    let theirs = fighter(ctx.world, ctx.content, them);
     let Some(state) = state_mut(&mut ctx.world.objects, target).filter(|state| state.round.has_room(id, ATTACK)) else {
         return;
     };
@@ -234,7 +238,7 @@ impl<'a> Bout<'a> {
         let me = ctx.world.objects.get(id)?;
         let them = ctx.world.objects.get(assault.target)?;
         // Only somebody who holds something can do more than strike.
-        let has_weapon = super::attack::held(ctx, me, Slot::RightWeapon).is_some();
+        let has_weapon = held(ctx.world, ctx.content, me, Slot::RightWeapon).is_some();
         let assault = Assault { feat: assault.feat.filter(|_| has_weapon), ..assault };
         let combat_move = assault.feat.and_then(|feat| ctx.content.rules()?.combat_move(feat));
         Some(Self { ctx, me, them, assault, combat_move, is_duel })
@@ -243,7 +247,7 @@ impl<'a> Bout<'a> {
     fn roll(&self, random: &mut Random) -> Option<Rolled> {
         let Ctx { world, content, .. } = self.ctx;
         let target = self.them.id();
-        let is_shot = is_shooting(self.ctx, self.me);
+        let is_shot = is_shooting(world, content, self.me);
         let mut roll = |me: &Creature<'_>, them: Option<&Creature<'_>>| {
             let protection = them.map(Creature::protection).unwrap_or_default();
             let mut throw = Throw { random: &mut *random, protection, blows: VecDeque::new(), marks: Vec::new() };
@@ -272,7 +276,7 @@ impl<'a> Bout<'a> {
 
     /// The blows of an attack by hand. The clip is chosen anew for each, and the last choice is played (K1 0x005bb890).
     fn blows(&self, me: &Creature<'_>, them: Option<&Creature<'_>>, throw: &mut Throw<'_>) -> (Option<i32>, i32) {
-        let (mine, theirs) = (fighter(self.ctx, self.me), fighter(self.ctx, self.them));
+        let (mine, theirs) = (self.fighter(self.me), self.fighter(self.them));
         let is_creature = self.them.creature().is_some();
         let moves = Move {
             feat: self.assault.feat,
@@ -300,7 +304,7 @@ impl<'a> Bout<'a> {
     /// The bolts of an attack from afar. A clip fires more of them than the attacker has attacks; chance decides which of
     /// them count (K1 0x005bb590).
     fn shots(&self, me: &Creature<'_>, them: Option<&Creature<'_>>, throw: &mut Throw<'_>) -> Option<i32> {
-        let mine = fighter(self.ctx, self.me);
+        let mine = self.fighter(self.me);
         let clip = self.assault.script.map(|script| script.clip).or_else(|| clips::shot_row(mine, self.assault.feat));
         let shots = clips::shots(self.ctx, self.me, clip);
         let main = me.main_hand_attacks(self.combat_move.as_ref());
@@ -475,6 +479,10 @@ impl<'a> Bout<'a> {
         (!save.result.is_safe()).then_some(mark)
     }
 
+    fn fighter(&self, object: &Object) -> Fighter {
+        fighter(self.ctx.world, self.ctx.content, object)
+    }
+
     fn distance(&self) -> f32 {
         self.me.position().distance(self.them.position())
     }
@@ -536,7 +544,7 @@ impl<'a> Bout<'a> {
         const CHEST: Vec3 = Vec3::new(0.0, 0.0, 1.5);
         const FAR: f32 = 1000.0;
         let (from, to) = (self.me.position(), self.them.position());
-        let radius = super::attack::body(self.ctx, self.them).radius;
+        let radius = body(self.ctx.content, self.them).radius;
         let beside = if self.them.creature().is_some() { radius * PART } else { THING };
         let side = if random.draw() % 2 == 0 { 1.0 } else { -1.0 };
         let across = (from - to).normalize_or_zero().cross(Vec3::Z) * side * beside;

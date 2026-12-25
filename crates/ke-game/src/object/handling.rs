@@ -16,6 +16,7 @@ use crate::event::{Event, Signal, What};
 use crate::item;
 use crate::messages::{Outcome, Test, tell, tell_test};
 use crate::movement::{self, Gait, Walk};
+use crate::party::stealth;
 use crate::placeable::Pose;
 use crate::script::{Ctx, Table};
 use crate::task;
@@ -158,6 +159,7 @@ fn action_use_skill(ctx: &mut Ctx<'_>, skill: i32, target: ObjectId, _: i32, too
         Some(Skill::Security) => {
             order(ctx, caller, Deed::Unlock { tool: tool.is_valid().then_some((tool, 0)) }, target);
         }
+        Some(Skill::Stealth) => stealth::toggle(ctx, caller),
         skill => ke_log::debug!("nobody uses {skill:?} yet"),
     }
 }

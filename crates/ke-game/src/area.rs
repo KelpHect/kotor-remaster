@@ -6,6 +6,7 @@ use ke_math::Vec3;
 use ke_reflect::Reflect;
 use ke_script::{Action, Text};
 
+use crate::ai::Reward;
 use crate::ambience::{Daytime, Sky};
 use crate::animation::{self, Scenery};
 use crate::cinema::{self, Fade};
@@ -94,6 +95,8 @@ pub struct Area {
     pub sky: Sky,
     /// What the party has seen of it.
     pub explored: Explored,
+    /// What the party gets for staying unseen in it.
+    pub reward: Reward,
 }
 
 /// How an object comes into the area.

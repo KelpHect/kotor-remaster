@@ -4,6 +4,7 @@ use ke_rules::FeatId;
 
 use super::harm::{NEUTRAL, side};
 use super::{Order, State, Targets, attack, blame, close_round, is_out, note_deed, state, state_mut, voice};
+use crate::ai;
 use crate::ambience;
 use crate::animation;
 use crate::faction::{self, ENEMY, reputation};
@@ -95,7 +96,7 @@ pub(crate) fn announce(ctx: &mut Ctx<'_>, id: ObjectId, other: ObjectId) {
     let (from, faction, in_party) = (object.position(), side(world, object), world.party.contains(id));
     let friends = world.objects.of_type(ObjectType::Creature).filter(|friend| side(world, friend) == faction);
     let near = friends.filter(|friend| {
-        let reach = if in_party { PARTY_CALL } else { sight(ctx, friend) };
+        let reach = if in_party { PARTY_CALL } else { ai::reach(ctx.world, ctx.content, friend).0 };
         friend.position().distance_squared(from) <= reach * reach
     });
     let friends: Vec<ObjectId> = near.map(Object::id).filter(|friend| hates(world, other, *friend)).collect();
@@ -108,16 +109,6 @@ pub(crate) fn announce(ctx: &mut Ctx<'_>, id: ObjectId, other: ObjectId) {
 /// Whether `id` takes `other` for an enemy.
 pub fn hates(world: &World, id: ObjectId, other: ObjectId) -> bool {
     reputation(&world.objects, &world.party, &world.factions, other, id) <= ENEMY
-}
-
-/// How far a creature looks for enemies: farther while it fights (K1 0x004efc70).
-fn sight(ctx: &Ctx<'_>, object: &Object) -> f32 {
-    /// The row of `ranges.2da` for a creature in a fight.
-    const IN_FIGHT: usize = 18;
-    let Some(creature) = object.creature() else { return 0.0 };
-    let far = ctx.content.table("ranges").and_then(|table| table.float(IN_FIGHT, table.column("PrimaryRange")));
-    let looks_far = creature.combat.is_alert() && ctx.world.party.leader() != object.id();
-    far.filter(|_| looks_far).unwrap_or(creature.routine.senses.sight)
 }
 
 /// The music of a fight plays as long as the member that the player controls is excited and sees an enemy near by (K1
@@ -156,7 +147,7 @@ pub(super) fn nearest(ctx: &Ctx<'_>, observer: ObjectId, id: ObjectId, reach: f3
     let world = &*ctx.world;
     let me = world.objects.get(id)?;
     let senses = &world.objects.get(observer)?.creature()?.routine.senses;
-    let space = |object: &Object| attack::body(ctx, object).space;
+    let space = |object: &Object| attack::body(ctx.content, object).space;
     let mut best: Option<(f32, ObjectId)> = None;
     for other in world.objects.placed().iter().copied().filter(|other| *other != id && *other != observer) {
         let Some(object) = world.objects.get(other).filter(|object| object.creature().is_some()) else { continue };

@@ -16,7 +16,7 @@ use ke_math::Vec3;
 use ke_reflect::Reflect;
 use ke_script::Text;
 
-use crate::ai::{self, Routine};
+use crate::ai::{self, Reward, Routine};
 use crate::ambience::{self, Daytime};
 use crate::animation::Scenery;
 use crate::area::{self, Area, Arrival, Destination, Module};
@@ -301,7 +301,8 @@ fn make_area(
         None => world.objects.add(area),
     };
     let (music, background) = ambience::tracks(&objects.properties);
-    world.area = Area { name, object, unescapable: header.unescapable, music, background, ..Area::default() };
+    let (unescapable, reward) = (header.unescapable, Reward::read(header, &objects.properties));
+    world.area = Area { name, object, unescapable, music, background, reward, ..Area::default() };
     world.area.explored = Explored::new(world, content, objects.explored.as_ref());
 }
 

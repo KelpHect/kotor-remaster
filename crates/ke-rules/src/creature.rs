@@ -607,11 +607,14 @@ impl<'a> Creature<'a> {
 
     /// Whether it can use a skill at all. Some need a rank. K1 0x005af880, K2 0x006b7a00.
     pub fn can_use_skill(&self, skill: Skill) -> bool {
-        let powers = [PowerId::FORCE_CAMOUFLAGE, PowerId::IMPROVED_FORCE_CAMOUFLAGE, PowerId::MASTER_FORCE_CAMOUFLAGE];
-        let hides = skill == Skill::Stealth
-            && (self.has_feat(FeatId::PERSONAL_CLOAKING_SHIELD)
-                || powers.into_iter().any(|power| self.sheet.knows(power)));
+        let hides = skill == Skill::Stealth && self.hides_by_itself();
         self.rules.skill(skill).untrained || self.sheet.skills.get(skill) > 0 || hides
+    }
+
+    /// K2: whether it needs no stealth unit to hide. K2 0x0077fe50.
+    pub fn hides_by_itself(&self) -> bool {
+        let powers = [PowerId::FORCE_CAMOUFLAGE, PowerId::IMPROVED_FORCE_CAMOUFLAGE, PowerId::MASTER_FORCE_CAMOUFLAGE];
+        self.has_feat(FeatId::PERSONAL_CLOAKING_SHIELD) || powers.into_iter().any(|power| self.sheet.knows(power))
     }
 
     /// What others have to reach to resist its Force powers, and `power` if it is one. K1 0x004ef6e0, K2 0x0058a1c0.

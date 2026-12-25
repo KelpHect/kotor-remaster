@@ -47,15 +47,19 @@ fn a_creature_notices_the_player_at_once_and_hears_before_it_sees() {
     assert_eq!(play.world.objects.get(id).map(|object| object.last.perceived), Some(player));
     assert_eq!(play.step(), [], "nothing changes any more");
 
-    // Out of earshot, then out of sight. What is lost in one sense comes alone.
+    // As long as it sees the player it doesn't ask whether it hears him, too.
     play.world.objects.set_position(player, Vec3::new(8.0, 0.0, 0.0));
-    play.step();
-    assert_eq!(play.output.printed, INAUDIBLE);
+    assert_eq!(play.step(), []);
     play.world.objects.set_position(player, Vec3::new(11.0, 0.0, 0.0));
     play.step();
-    assert_eq!(play.output.printed, VANISHED);
+    assert_eq!(play.output.printed, [INAUDIBLE, VANISHED].concat());
     let noticed = play.world.objects.get(id).and_then(|object| object.creature()?.routine.senses.of(player));
     assert_eq!(noticed, None);
+    for x in [8.0, 3.0] {
+        play.world.objects.set_position(player, Vec3::new(x, 0.0, 0.0));
+        play.step();
+        assert_eq!(play.output.printed, if x == 8.0 { &SEEN[..] } else { &[] }, "{x} metres away");
+    }
 }
 
 #[test]

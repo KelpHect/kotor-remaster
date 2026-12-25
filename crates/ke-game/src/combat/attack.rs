@@ -172,8 +172,8 @@ pub(super) fn attack(ctx: &mut Ctx<'_>, id: ObjectId, assault: &Assault) -> Prog
         return Progress::Over;
     };
     let (from, to) = (me.position(), goal(ctx, me, them));
-    let reach = reach(ctx, me, them);
-    let is_shot = is_shooting(ctx, me);
+    let reach = reach(ctx.world, ctx.content, me, them);
+    let is_shot = is_shooting(ctx.world, ctx.content, me);
     let is_clear = has_clear_view(ctx, me, to, target);
     let is_stuck = state(&ctx.world.objects, id).is_some_and(|state| state.blocked_at == Some(from));
     if !is_clear && is_stuck && ctx.world.party.leader() == id {
@@ -221,12 +221,12 @@ pub(super) fn follow(ctx: &mut Ctx<'_>, id: ObjectId, target: ObjectId) -> Progr
     let (Some(me), Some(them)) = (ctx.world.objects.get(id), ctx.world.objects.get(target)) else {
         return Progress::Over;
     };
-    let (to, reach) = (goal(ctx, me, them), reach(ctx, me, them));
+    let (to, reach) = (goal(ctx, me, them), reach(ctx.world, ctx.content, me, them));
     let is_near = (to - me.position()).truncate().length() <= reach.most + 0.1;
     if is_out(ctx.world, id) || is_near && has_clear_view(ctx, me, to, target) {
         return Progress::Over;
     }
-    let walk = walk(target, to, &reach, is_shooting(ctx, me));
+    let walk = walk(target, to, &reach, is_shooting(ctx.world, ctx.content, me));
     let pause = if ctx.world.party.leader() == id { 100 } else { 300 };
     let Some(object) = ctx.world.objects.get_mut(id) else { return Progress::Over };
     for task in [Task::Combat(Order::Reach(target)), Task::Walk(walk), Task::Wait(pause)] {
@@ -455,11 +455,16 @@ const CLEAVE: f32 = 2.0;
 fn attention(ctx: &Ctx<'_>, id: ObjectId) -> f32 {
     const SHOT: f32 = 20.0;
     let Some(me) = ctx.world.objects.get(id) else { return 0.0 };
-    if is_shooting(ctx, me) { SHOT } else { reach(ctx, me, me).most }
+    if is_shooting(ctx.world, ctx.content, me) { SHOT } else { reach(ctx.world, ctx.content, me, me).most }
+}
+
+/// How far a creature can be from another to attack it (K1 0x004fb0f0).
+pub(crate) fn range(world: &World, content: &Content, me: &Object, them: &Object) -> f32 {
+    reach(world, content, me, them).most
 }
 
 /// How near a creature has to come to its target (K1 0x004f1310, 0x004fb0f0).
-fn reach(ctx: &Ctx<'_>, me: &Object, them: &Object) -> Reach {
+fn reach(world: &World, content: &Content, me: &Object, them: &Object) -> Reach {
     /// How far a blow reaches beyond the bodies.
     const BLOW: f32 = 1.6;
     /// The same in a duel, where the clips of both fit together.
@@ -470,15 +475,15 @@ fn reach(ctx: &Ctx<'_>, me: &Object, them: &Object) -> Reach {
     const SLACK: f32 = 0.5;
     /// The range of a weapon that shoots and has none in its table.
     const SHOT: f32 = 30.0;
-    let (mine, theirs) = (body(ctx, me), body(ctx, them));
+    let (mine, theirs) = (body(content, me), body(content, them));
     let best = if them.creature().is_none() {
         mine.radius + THING
-    } else if fighter(ctx, me).fences && fighter(ctx, them).fences {
+    } else if fighter(world, content, me).fences && fighter(world, content, them).fences {
         mine.space + theirs.space + DUEL
     } else {
         BLOW + mine.reach + theirs.reach
     };
-    let most = match held(ctx, me, Slot::RightWeapon).filter(|weapon| weapon.is_ranged) {
+    let most = match held(world, content, me, Slot::RightWeapon).filter(|weapon| weapon.is_ranged) {
         Some(weapon) if weapon.max_attack_range != 0.0 => weapon.max_attack_range,
         Some(_) => SHOT,
         None => best + SLACK,
@@ -503,31 +508,27 @@ fn goal(ctx: &Ctx<'_>, me: &Object, them: &Object) -> Vec3 {
 }
 
 /// The size of a creature. Things have that of the first appearance.
-pub(super) fn body(ctx: &Ctx<'_>, object: &Object) -> Body {
+pub(super) fn body(content: &Content, object: &Object) -> Body {
     let appearance = object.creature().map_or(0, |creature| creature.appearance);
-    ctx.content.bodies().body(appearance)
+    content.bodies().body(appearance)
 }
 
 /// The kind of the weapon that a creature holds.
-pub(super) fn held<'a>(ctx: &'a Ctx<'_>, object: &Object, slot: Slot) -> Option<&'a BaseItem> {
-    holds(ctx.world, ctx.content, object, slot)
-}
-
-pub(super) fn holds<'a>(world: &World, content: &'a Content, object: &Object, slot: Slot) -> Option<&'a BaseItem> {
+pub(super) fn held<'a>(world: &World, content: &'a Content, object: &Object, slot: Slot) -> Option<&'a BaseItem> {
     let weapon = object.creature()?.goods.worn.get(slot)?;
     content.rules()?.base_item(world.objects.get(weapon)?.item()?.base)
 }
 
-pub(super) fn is_shooting(ctx: &Ctx<'_>, object: &Object) -> bool {
-    held(ctx, object, Slot::RightWeapon).is_some_and(|weapon| weapon.is_ranged)
+pub(super) fn is_shooting(world: &World, content: &Content, object: &Object) -> bool {
+    held(world, content, object, Slot::RightWeapon).is_some_and(|weapon| weapon.is_ranged)
 }
 
 /// What decides the clips of a creature in a fight.
-pub(super) fn fighter(ctx: &Ctx<'_>, object: &Object) -> Fighter {
-    let wield = |slot| held(ctx, object, slot).and_then(|weapon| weapon.wield);
+pub(super) fn fighter(world: &World, content: &Content, object: &Object) -> Fighter {
+    let wield = |slot| held(world, content, object, slot).and_then(|weapon| weapon.wield);
     // Models of the kinds S and L have the few clips of beasts (K1 0x005b47c0).
     let kind = || {
-        let table = ctx.content.table("appearance")?;
+        let table = content.table("appearance")?;
         table.text(usize::try_from(object.creature()?.appearance).ok()?, table.column("modeltype"))
     };
     let is_beast = kind().and_then(|kind| kind.chars().next()).is_some_and(|kind| "SLsl".contains(kind));

@@ -12,6 +12,7 @@ use crate::combat;
 use crate::content::Content;
 use crate::effect;
 use crate::object::{Object, by_rules, by_rules_wearing};
+use crate::party::stealth;
 use crate::script::Ctx;
 use crate::world::World;
 
@@ -329,6 +330,10 @@ pub(super) fn undress(world: &mut World, content: &Content, who: ObjectId, id: O
     });
     if slot == Slot::Body {
         change_body(world, content, who, None);
+    }
+    if item(world, id).and_then(|item| base(content, item)).is_some_and(|base| base.item_type == stealth::STEALTH_UNIT)
+    {
+        stealth::end(world, who);
     }
 }
 

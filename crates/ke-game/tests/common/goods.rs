@@ -27,6 +27,7 @@ pub const CARD: i32 = 13;
 pub const DECK: i32 = 14;
 pub const CHEMICALS: i32 = 15;
 pub const COMPONENTS: i32 = 16;
+pub const VEIL: i32 = 19;
 
 pub fn fields(fields: &[(&str, Value)]) -> Struct {
     let mut structure = Struct::new(u32::MAX);

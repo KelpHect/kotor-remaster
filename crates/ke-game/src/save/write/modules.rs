@@ -88,6 +88,13 @@ impl Scene<'_> {
         let mut properties = Draft::new(game, &[layout::AREA_PROPERTIES], Base::Template(&known));
         properties.int("RestrictMode", world.area.restricted);
         properties.int("Unescapable", world.area.unescapable);
+        let reward = world.area.reward;
+        properties.int("StealthXPEnabled", reward.is_open);
+        for (label, amount) in
+            [("StealthXPMax", reward.most), ("StealthXPCurrent", reward.left), ("StealthXPLoss", reward.loss)]
+        {
+            properties.int(label, amount);
+        }
         draft.structure("AreaProperties", properties.finish(100));
         let cameras = match draft.get("CameraList") {
             Some(Value::List(cameras)) => cameras

@@ -48,6 +48,11 @@ pub(crate) struct Profile {
     /// and not that of the class, intelligence counts without effects, and every power of the level is chosen. K1
     /// 0x005b27e0, K2 0x006bedf0.
     pub levels_all_alike: bool,
+    /// What standing in somebody's back takes from being seen. K1 0x004f1fd0, K2 0x00578850.
+    pub unseen_behind: i32,
+    /// What every three metres after the first six do to being seen. K2 has the sign wrong, so there distance helps the
+    /// eyes. K1 0x004f1fd0, K2 0x00578850.
+    pub sight_by_distance: i32,
     /// Whether a companion whom the player meets receives experience at once. K1 0x00564300, K2 0x005f9ff0.
     pub joining_is_rewarded: bool,
     /// What being as light as possible raises for a consular. K1 0x004dee90, K2 0x005a9730.
@@ -130,6 +135,8 @@ static K1: Profile = Profile {
     costs_have_extras: false,
     halves_skill_points: true,
     levels_all_alike: false,
+    unseen_behind: 5,
+    sight_by_distance: -1,
     joining_is_rewarded: false,
     light_consular_gains: Ability::Charisma,
     dark_sentinel_gains: None,
@@ -192,6 +199,8 @@ static K2: Profile = Profile {
     costs_have_extras: true,
     halves_skill_points: false,
     levels_all_alike: true,
+    unseen_behind: 10,
+    sight_by_distance: 1,
     joining_is_rewarded: true,
     light_consular_gains: Ability::Wisdom,
     dark_sentinel_gains: Some(Ability::Dexterity),
