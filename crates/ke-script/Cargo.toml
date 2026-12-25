@@ -12,5 +12,9 @@ ke-frame.workspace = true
 ke-math.workspace = true
 ke-reflect.workspace = true
 
+[[bench]]
+name = "machine"
+harness = false
+
 [lints]
 workspace = true
