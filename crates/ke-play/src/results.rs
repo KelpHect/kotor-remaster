@@ -170,6 +170,7 @@ impl Results {
                 TroubleKind::NoHandler => format!("nobody has written `{what}`"),
                 TroubleKind::NoFile => format!("no file for `{what}`"),
                 TroubleKind::Fault => cell(what),
+                TroubleKind::OfTheGame => format!("in the original, too: {}", cell(what)),
             };
             writeln!(page, "| {what} | {} | {count} | {} |", places.len(), first(&places))?;
         }

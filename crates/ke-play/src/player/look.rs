@@ -42,7 +42,7 @@ pub(super) fn check(
             verdict(is == *wanted, format!("it is {is}"))
         }
         Expectation::ScriptFailures(wanted) => {
-            let count = troubles.count();
+            let count = troubles.failures();
             verdict(wanted.holds(count as f32), format!("{count} failures"))
         }
         Expectation::Alive(which) => {
