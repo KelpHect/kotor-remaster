@@ -71,10 +71,10 @@ fn the_leader_runs_up_to_whom_the_player_lets_it_talk_with() {
     let mut scene = scene(Game::K1);
     scene.play.world.objects.set_position(scene.guard, Vec3::X * 30.0);
     let steps = until_words(&mut scene);
-    // It runs half of what is left each time, until it is at most ten metres away.
+    // The walk leads to the place in the middle, but follows whom it is about, up to a metre before he can be reached.
     let x = x(&scene, scene.player);
-    assert!((20.0..=24.0).contains(&x), "{x}");
-    assert!((300..500).contains(&steps), "at four metres a second: {steps}");
+    assert!((26.0..=29.0).contains(&x), "{x}");
+    assert!((390..500).contains(&steps), "at four metres a second: {steps}");
 }
 
 #[test]

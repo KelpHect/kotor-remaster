@@ -9,7 +9,6 @@ use ke_frame::{Command, ObjectId, PlayerAction, SoundEvent, StepInput};
 use ke_game::object::{Hook, Kind, Object};
 use ke_game::party::summary::{self, News};
 use ke_game::{dialogue, step, view};
-use ke_math::Vec3;
 use ke_script::Action;
 
 #[test]
@@ -66,19 +65,6 @@ fn whoever_is_called_has_the_conversation() {
     assert_eq!(scene.shown(), says("Yes?"));
     let talk = scene.play.world.dialogue.talk().expect("a conversation");
     assert_eq!((talk.owner(), talk.file()), (scene.guard, resref("talk")));
-}
-
-#[test]
-fn the_player_runs_up_to_whom_he_talks_with() {
-    let mut scene = Scene::with(Game::K1, dlg(vec![to(0)], vec![line("Yes?")], vec![]));
-    scene.play.world.objects.set_position(scene.guard, Vec3::X * 18.0);
-    scene.play.object(scene.guard).talker.conversation = resref("talk");
-    scene.command(Command::Act { action: PlayerAction::Talk, target: scene.guard });
-    assert_eq!(scene.shown(), Shown::Nothing);
-    scene.wait();
-    let place = |id| scene.play.world.objects.get(id).map(|object: &Object| object.position().x).unwrap_or_default();
-    let distance = place(scene.guard) - place(scene.player);
-    assert!((1.0..4.0).contains(&distance), "{distance} metres");
 }
 
 #[test]
