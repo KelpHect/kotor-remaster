@@ -1,4 +1,4 @@
-//! Compiles HLSL from build scripts.
+//! Compiles HLSL: from build scripts, and again while a development build runs.
 //!
 //! A shader is a file named `<name>.<stage>.hlsl` with an entry point called `main`, where the stage is `as`, `ms`,
 //! `ps` or `cs`. [`compile_folder`] turns each into DXIL in `OUT_DIR` and writes `OUT_DIR/shaders.rs`, which holds one
@@ -9,12 +9,26 @@
 //! code that uses them, although cargo then runs the build script after every change to that code.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::{env, fs, thread};
+
+/// Everything it takes to compile a shader again while the program runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ShaderSource {
+    /// The file. Its name says the stage, as in `sky_view.cs.hlsl`.
+    pub file: &'static str,
+    /// Folders in which `#include` looks, besides the one of the file.
+    pub includes: &'static [&'static str],
+    /// The compiler, `dxc.exe`.
+    pub compiler: &'static str,
+}
 
 /// Shader model of every shader. 6.6 is what the required hardware guarantees.
 const MODEL: &str = "6_6";
@@ -24,6 +38,9 @@ const FLAGS: &[&str] = &["-HV", "2021", "-enable-16bit-types", "-O3", "-Qstrip_d
 
 /// Version folder names inside the SDK cache, pinned by `cargo xtask sdk`.
 const DXC: &str = "microsoft.direct3d.dxc/build/native/bin/x64/dxc.exe";
+
+/// Keeps Windows from opening a console for the compiler, which would lie over the game.
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// A shader file and what it compiles to.
 struct Source {
@@ -98,8 +115,10 @@ pub fn compile_folder(folder: &Path, includes: &[&Path], shader_type: &str) {
     failures.sort();
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 
+    // The paths of this machine have no place in a program that others get.
+    let remembers = env::var("PROFILE").is_ok_and(|profile| profile == "debug");
     let mut module = String::new();
-    tree.write_module(shader_type, "", &mut module);
+    tree.write_module(shader_type, "", remembers.then_some(&compiler), &mut module);
     fs::write(out.join("shaders.rs"), module).expect("OUT_DIR is writable");
 }
 
@@ -114,6 +133,29 @@ pub fn compile_root_signature(file: &Path, macro_name: &str) {
     let target = out.join(file.with_extension("rootsig").file_name().expect("the file has a name"));
     if let Err(message) = Compiler::new(&[], &[]).run(file, "rootsig_1_1", macro_name, &target) {
         panic!("\n{message}");
+    }
+}
+
+impl ShaderSource {
+    /// Compiles the file as it is now, and returns the DXIL.
+    ///
+    /// # Errors
+    ///
+    /// Returns the compiler's messages.
+    pub fn compile(&self) -> Result<Vec<u8>, String> {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let file = Path::new(self.file);
+        let stage = file.file_stem().and_then(|name| Path::new(name).extension()).and_then(OsStr::to_str);
+        let profile = format!("{}_{MODEL}", stage.ok_or_else(|| format!("{}: the name has no stage", self.file))?);
+        let number = COUNT.fetch_add(1, Ordering::Relaxed);
+        let target = env::temp_dir().join(format!("ke-shader-{}-{number}.dxil", std::process::id()));
+        let includes: Vec<&Path> = self.includes.iter().map(Path::new).collect();
+        let compiler = Compiler { program: self.compiler.into(), includes: &includes, surroundings: 0 };
+        compiler.run(file, &profile, "main", &target)?;
+        let dxil = fs::read(&target).map_err(|error| format!("{}: {error}", target.display()));
+        // If this fails, a small file stays in the folder for such things.
+        let _ = fs::remove_file(&target);
+        dxil
     }
 }
 
@@ -159,9 +201,11 @@ impl Folder {
         }
     }
 
-    fn write_module(&self, shader_type: &str, place: &str, module: &mut String) {
+    /// With a compiler, every shader remembers how to compile it again.
+    fn write_module(&self, shader_type: &str, place: &str, compiler: Option<&Compiler<'_>>, module: &mut String) {
         for source in &self.sources {
-            let Source { name, stage, rust_stage, .. } = source;
+            let Source { name, stage, rust_stage, path } = source;
+            let origin = compiler.map_or_else(|| "None".into(), |compiler| compiler.origin(path, shader_type));
             let constant = format!("{name}_{stage}").to_uppercase();
             write!(
                 module,
@@ -169,7 +213,8 @@ impl Folder {
                  #[allow(dead_code, reason = \"a program doesn't use every shader of the folder\")]\n\
                  pub static {constant}: {shader_type} = {shader_type} {{\n    \
                  name: \"{place}{name}.{stage}\",\n    stage: {shader_type}Stage::{rust_stage},\n    \
-                 dxil: include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{place}{}\")),\n}};\n",
+                 dxil: include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{place}{}\")),\n    \
+                 source: {origin},\n}};\n",
                 source.compiled_name()
             )
             .expect("writing to a string");
@@ -177,7 +222,7 @@ impl Folder {
         for (name, folder) in &self.folders {
             let place = format!("{place}{name}/");
             writeln!(module, "/// The shaders in `{place}`.\npub mod {name} {{").expect("writing to a string");
-            folder.write_module(shader_type, &place, module);
+            folder.write_module(shader_type, &place, compiler, module);
             module.push_str("}\n");
         }
     }
@@ -238,9 +283,17 @@ impl<'a> Compiler<'a> {
         fs::write(&note, made_from).map_err(|error| format!("{}: {error}", note.display()))
     }
 
+    /// The Rust code of a shader's `source`.
+    fn origin(&self, file: &Path, shader_type: &str) -> String {
+        let full = |path: &Path| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let includes: Vec<PathBuf> = self.includes.iter().map(|include| full(include)).collect();
+        let (file, compiler) = (full(file), &self.program);
+        format!("Some({shader_type}Source {{ file: {file:?}, includes: &{includes:?}, compiler: {compiler:?} }})")
+    }
+
     fn run(&self, file: &Path, profile: &str, entry: &str, target: &Path) -> Result<(), String> {
         let mut command = Command::new(&self.program);
-        command.args(["-nologo", "-WX", "-T", profile]);
+        command.creation_flags(CREATE_NO_WINDOW).args(["-nologo", "-WX", "-T", profile]);
         if !profile.starts_with("rootsig") {
             command.args(FLAGS);
         }

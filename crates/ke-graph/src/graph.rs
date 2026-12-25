@@ -12,6 +12,7 @@ use crate::frame::{PassWork, Source};
 use crate::plan::{Conditions, OlderUse, Planner};
 use crate::pool::{Bound, Object, Pool, TransientDesc};
 use crate::record::{Recording, record};
+use crate::reload::Reload;
 use crate::{Frame, FrameSize, GraphError, Name, Shape};
 
 /// Draws frames: takes the passes of each one, works out in what order and with which barriers they run, and sends them to
@@ -46,6 +47,8 @@ pub struct Graph {
     times: Vec<PassTime>,
     overhead: Overhead,
     resources: Vec<ResourceInfo>,
+    /// Watches the files of the shaders, if somebody wants that.
+    pub(crate) reload: Option<Reload>,
     /// Fills with nonsense what passes write anew, if a test wants that.
     pub(crate) scramble: Option<Pipeline>,
     /// The pipelines that show a texture, by the format of the target.
@@ -146,6 +149,7 @@ impl Graph {
             times: Vec::new(),
             overhead: Overhead::default(),
             resources: Vec::new(),
+            reload: None,
             scramble: None,
             show_pipelines: Vec::new(),
         })
@@ -170,6 +174,9 @@ impl Graph {
         let other = |queue: QueueKind| if queue == QueueKind::Direct { QueueKind::Compute } else { QueueKind::Direct };
         let seen = &self.seen;
         self.older_memory.retain(|older| older.value > seen[other(older.queue) as usize][older.queue as usize]);
+        if let Some(reload) = &mut self.reload {
+            reload.step(&self.device);
+        }
         self.declared.clear();
         self.sources.clear();
         self.requests.clear();

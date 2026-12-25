@@ -244,7 +244,7 @@ impl CommandList {
     /// Selects the shaders and fixed state of the draws or dispatches that follow.
     pub fn set_pipeline(&mut self, pipeline: &Pipeline) {
         // SAFETY: the pipeline is kept alive by the device's trash until the GPU has passed this list.
-        unsafe { self.raw.SetPipelineState(pipeline.raw()) };
+        unsafe { self.raw.SetPipelineState(&pipeline.state().raw) };
     }
 
     /// Sets the constants of `kind`'s next draws or dispatches, at most [`PUSH_BYTES`].

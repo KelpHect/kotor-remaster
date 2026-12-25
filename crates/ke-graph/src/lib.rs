@@ -4,6 +4,10 @@
 //! textures that live for one frame lies, all barriers, what runs beside the drawing on the compute queue, and how the
 //! command lists are divided among the worker threads. It also times every pass, and can hand any resource to the CPU.
 //!
+//! For whoever works on a pass: [`Graph::watch_shaders`] draws with a changed shader as soon as its file is saved,
+//! [`Frame::show`] puts any texture on the screen, and [`Graph::scramble_leftovers`] finds passes that read what they
+//! should have written first.
+//!
 //! ```no_run
 //! # use ke_gpu::{Device, Format, Pipeline, SwapChain, Pacing};
 //! # use ke_graph::{Contents, Extent, Graph, GraphError};
@@ -55,6 +59,7 @@ mod pass;
 mod plan;
 mod pool;
 mod record;
+mod reload;
 mod scramble;
 mod show;
 mod size;

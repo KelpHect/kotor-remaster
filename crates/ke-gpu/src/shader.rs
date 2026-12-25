@@ -1,3 +1,5 @@
+use ke_hlsl::ShaderSource;
+
 /// Which stage a shader runs in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ShaderStage {
@@ -20,4 +22,6 @@ pub struct Shader {
     pub stage: ShaderStage,
     /// Signed DXIL.
     pub dxil: &'static [u8],
+    /// Its file, in a development build. See [`Device::watch_list`](crate::Device::watch_list).
+    pub source: Option<ShaderSource>,
 }

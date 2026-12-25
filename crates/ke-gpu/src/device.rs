@@ -16,6 +16,7 @@ use crate::error::Context;
 use crate::memory::{Allocation, Memory};
 use crate::pipeline_cache::{self, PipelineCache};
 use crate::queue::{Queue, QueueKind, SyncPoint};
+use crate::reload::Watched;
 use crate::{CommandList, GpuError, Result};
 
 /// Version of the Direct3D runtime that ships beside the program.
@@ -114,6 +115,7 @@ pub(crate) struct Shared {
     pub(crate) memory: Memory,
     pub(crate) lists: ListPool,
     pub(crate) pipelines: Option<PipelineCache>,
+    pub(crate) watched: Mutex<Watched>,
     queues: [Queue; 3],
     caps: Caps,
     trash: Mutex<Trash>,
@@ -183,6 +185,7 @@ impl Device {
             memory: Memory::new(adapter, caps.unified_memory, desc.video_budget),
             lists: ListPool::default(),
             pipelines,
+            watched: Mutex::default(),
             raw,
             dxgi,
             root_signature,
