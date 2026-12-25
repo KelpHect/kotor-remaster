@@ -397,6 +397,8 @@ pub(super) struct Goto {
     fought: f32,
     /// Until when the leader doesn't look back.
     peace_until: f32,
+    /// Where the leader was when something else held the player up.
+    held: Option<Vec3>,
     /// Where the goal was at the beginning. Somebody who falls on the way soon vanishes.
     known: Option<Vec3>,
     /// The module object at the beginning. Another one means that the leader went through a door.
@@ -429,6 +431,7 @@ impl Goto {
             turned: 0.0,
             fought: 0.0,
             peace_until: 0.0,
+            held: None,
             known,
             module,
         }
@@ -518,7 +521,14 @@ impl Work for Goto {
             if let Some(walk) = &mut self.walk {
                 walk.halt();
             }
+            self.held.get_or_insert(sight.place());
             return Progress::Going;
+        }
+        if let Some((from, walk)) = self.held.take().zip(self.walk.as_ref())
+            && flat(from, sight.place()).length() > 5.0
+            && flat(from, walk.target).length() < 3.0
+        {
+            return Progress::Done("a scene took him away from there".to_owned());
         }
         let walk = match &mut self.walk {
             Some(walk) => walk,

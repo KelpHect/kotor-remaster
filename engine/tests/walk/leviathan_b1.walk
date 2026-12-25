@@ -11,7 +11,8 @@ goto 45,55 timeout=100
 fight optional heal=50 timeout=200
 note at-45-55
 use computerpanel timeout=100
-dialogue first timeout=100
+# Slice it, open all security doors, log out. Its last command, to overload the terminal, kills everybody within ten metres.
+dialogue index 0 1 0 2 2 timeout=100
 list kinds=door,creature range=20
 goto 60,55 timeout=200
 fight optional heal=50 timeout=200

@@ -2,7 +2,9 @@
 expect module lev_m40ab
 expect global LEV_SAULDEAD = 1
 expect global LEV_MALAK_SPAWN = 0
-idle 1
+# The elevator only leaves for the hangar when both companions are within 15 metres (k_plev_chkprox).
+goto 9.5,54.7 stop=1 timeout=30
+idle 5
 use plev_elevctrl timeout=60
 expect dialogue plev_elev_dlg
 dialogue hint plev_elev_dlg:0=2 timeout=60
