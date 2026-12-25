@@ -6,6 +6,7 @@ use ke_formats::{Game, Install, ReadError, ResRef, TalkTable};
 use ke_frame::StepInput;
 use ke_game::area::Destination;
 use ke_game::module::OpenError;
+use ke_game::save::LoadError;
 use ke_game::{Content, Output, World, module, step};
 
 /// Where the content of modules comes from: an install, or a test that makes it up.
@@ -109,6 +110,8 @@ pub enum PlayError {
         /// Why.
         cause: OpenError,
     },
+    /// A saved game can't be loaded.
+    Save(LoadError),
 }
 
 impl fmt::Display for PlayError {
@@ -116,6 +119,7 @@ impl fmt::Display for PlayError {
         match self {
             Self::Files(error) => error.fmt(f),
             Self::Module { module, cause } => write!(f, "{module}: {cause}"),
+            Self::Save(error) => error.fmt(f),
         }
     }
 }
@@ -125,6 +129,7 @@ impl std::error::Error for PlayError {
         match self {
             Self::Files(error) => Some(error),
             Self::Module { cause, .. } => Some(cause),
+            Self::Save(error) => Some(error),
         }
     }
 }
@@ -132,5 +137,11 @@ impl std::error::Error for PlayError {
 impl From<ReadError> for PlayError {
     fn from(error: ReadError) -> Self {
         Self::Files(error)
+    }
+}
+
+impl From<LoadError> for PlayError {
+    fn from(error: LoadError) -> Self {
+        Self::Save(error)
     }
 }

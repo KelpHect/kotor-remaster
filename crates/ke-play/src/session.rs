@@ -149,7 +149,7 @@ impl Session {
         seed: u32,
     ) -> Result<State, CommandError> {
         let files = Files::open(folder).map_err(refused)?;
-        self.begin(files, &Start::Campaign(module), seed)?;
+        self.begin(files, &Start::Campaign(module), Path::new(""), seed)?;
         Ok(self.state(0, &Troubles::default()))
     }
 
@@ -176,6 +176,7 @@ impl Session {
 
     /// Follows a route file: walks, talks and fights like a person, line by line, up to the first that fails.
     /// `engine/tests/walk/STEPS.md` describes the lines.
+    #[expect(clippy::too_many_arguments, reason = "whoever calls it by name leaves most of them out")]
     fn play(
         &mut self,
         /// The route file. Without one the last route goes on, when the time of the call before was over too early.
@@ -184,9 +185,13 @@ impl Session {
         /// The folder of the installed game, to begin anew. Without it the route goes on in the open game.
         #[reflect(default)]
         folder: Option<String>,
-        /// The module in which a new campaign begins. Without one it is what `crates/ke-play/routes.json` says for the route.
+        /// Where to begin: a module, or the folder of a save of the original. Without it it is what
+        /// `crates/ke-play/routes.json` says for the route.
         #[reflect(default)]
-        from: Option<ResRef>,
+        from: Option<String>,
+        /// The folder with the saves that `routes.json` names.
+        #[reflect(default)]
+        saves: String,
         /// The same seed gives the same campaign.
         #[reflect(default = 1)]
         seed: u32,
@@ -200,8 +205,8 @@ impl Session {
             let route = Route::read(&text).map_err(|error| format!("{file}, {error}"))?;
             if let Some(folder) = folder {
                 let files = Files::open(folder).map_err(refused)?;
-                let start = from.map_or_else(|| start_of(file, files.game()), |module| Ok(Start::Campaign(module)))?;
-                self.begin(files, &start, seed)?;
+                let start = from.map_or_else(|| start_of(file, files.game()), |from| Ok(start_from(from)))?;
+                self.begin(files, &start, Path::new(&saves), seed)?;
             }
             self.player = Some(Player::new(route));
         }
@@ -327,6 +332,7 @@ impl Session {
 
     /// Plays every route, visits every module, compares with recordings of the original, and writes a page that says how
     /// far the games can be played.
+    #[expect(clippy::too_many_arguments, reason = "whoever calls it by name leaves most of them out")]
     fn check(
         &self,
         /// The page to write, a file in Markdown.
@@ -340,6 +346,9 @@ impl Session {
         /// The folder of the route files.
         #[reflect(default = String::from("engine/tests/walk"))]
         routes: String,
+        /// The folder with the saves that `routes.json` names.
+        #[reflect(default)]
+        saves: String,
         /// The folder with recordings of the first game. Those in the folders in it count, too.
         #[reflect(default = String::from("engine/tests/fixtures/retail_traces"))]
         recordings: String,
@@ -354,7 +363,7 @@ impl Session {
             let all = Routes::of_the_repository();
             let starts: Vec<&RouteStart> = all.iter().filter(|route| route.game == game).collect();
             let played = together::for_each(&files, &starts, |files, start| {
-                play_route(files, start, &Path::new(&routes).join(format!("{}.walk", start.route)))
+                play_route(files, start, &Path::new(&routes).join(format!("{}.walk", start.route)), Path::new(&saves))
             });
             for (start, played) in starts.iter().zip(played) {
                 match played {
@@ -392,6 +401,11 @@ impl Session {
     }
 }
 
+/// A name of a module, or anything else as the folder of a save.
+fn start_from(text: String) -> Start {
+    ResRef::new(&text).filter(|_| !Path::new(&text).is_dir()).map_or(Start::Save(text), Start::Campaign)
+}
+
 /// Where a route of the repository begins.
 fn start_of(file: &str, game: Game) -> Result<Start, CommandError> {
     let name = Path::new(file).file_stem().unwrap_or_default().to_string_lossy();
@@ -420,10 +434,10 @@ fn files_in(folder: &Path, extension: &str) -> io::Result<Vec<PathBuf>> {
 }
 
 /// Plays a route from its start to its end.
-fn play_route(files: &mut Files, start: &RouteStart, file: &Path) -> Result<Player, String> {
+fn play_route(files: &mut Files, start: &RouteStart, file: &Path, saves: &Path) -> Result<Player, String> {
     let text = fs::read_to_string(file).map_err(|error| error.to_string())?;
     let mut player = Player::new(Route::read(&text).map_err(|error| error.to_string())?);
-    let mut world = start.start.world(files, 1).map_err(|error| error.to_string())?;
+    let mut world = start.start.world(files, saves, 1).map_err(|error| error.to_string())?;
     let mut output = Output::default();
     loop {
         let content = files.module(world.module.name).map_err(|error| error.to_string())?;
@@ -453,8 +467,8 @@ impl Default for Session {
 
 impl Session {
     /// Takes the place of the game that was played before.
-    fn begin(&mut self, mut files: Files, start: &Start, seed: u32) -> Result<(), CommandError> {
-        let world = start.world(&mut files, seed).map_err(refused)?;
+    fn begin(&mut self, mut files: Files, start: &Start, saves: &Path, seed: u32) -> Result<(), CommandError> {
+        let world = start.world(&mut files, saves, seed).map_err(refused)?;
         *self = Self { files: Some(files), world, ..Self::default() };
         Ok(())
     }

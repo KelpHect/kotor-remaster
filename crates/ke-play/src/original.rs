@@ -8,6 +8,7 @@
 //! So each recorded run is compared with the run of the same script in our engine that is most like it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use ke_formats::{Game, ResRef, ResType};
 use ke_frame::StepInput;
@@ -189,7 +190,7 @@ impl OriginalRecording {
     fn play(&self, library: &mut impl Library, game: Game) -> Result<Ours, PlayError> {
         // The original spreads the first turns over many frames, so ours gets a little more time.
         let steps = ((self.seconds + 2.0) * Clock::STEPS_PER_SECOND as f32) as u32;
-        let mut world = Start::Campaign(self.module).world(library, 1)?;
+        let mut world = Start::Campaign(self.module).world(library, Path::new(""), 1)?;
         let mut ours = Ours { scripts: OurScript::all(library.module(self.module)?) };
         let mut output = Output::recording();
         let mut run = Run::default();

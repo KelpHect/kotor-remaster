@@ -1,8 +1,11 @@
+use std::path::Path;
+
 use ke_formats::{Game, ResRef};
 use ke_game::World;
 use ke_game::area::Destination;
 use ke_game::module;
 use ke_game::object::{Creature, Kind, Object};
+use ke_game::save::OriginalSave;
 use ke_reflect::{Reflect, json};
 
 use crate::files::{Library, PlayError, open_module};
@@ -29,6 +32,8 @@ pub struct RouteStart {
 pub enum Start {
     /// A new campaign, which begins in this module.
     Campaign(ResRef),
+    /// A save of the original: its folder, below the one that holds all saves.
+    Save(String),
 }
 
 impl Routes {
@@ -49,13 +54,17 @@ impl Routes {
 }
 
 impl Start {
-    /// Makes the world. The same seed gives the same campaign.
+    /// Makes the world. The same seed gives the same campaign. `saves` is the folder that holds the saves.
     ///
     /// # Errors
     ///
-    /// Fails when the module can't be opened.
-    pub fn world(&self, library: &mut impl Library, seed: u32) -> Result<World, PlayError> {
+    /// Fails when the module can't be opened, or when the save is missing or damaged.
+    pub fn world(&self, library: &mut impl Library, saves: &Path, seed: u32) -> Result<World, PlayError> {
         match self {
+            Self::Save(folder) => {
+                let save = OriginalSave::read(&saves.join(folder))?;
+                Ok(save.world(library.module(save.module())?)?)
+            }
             Self::Campaign(name) => {
                 let mut world = World::new(seed);
                 module::begin(&mut world, library.module(*name)?);

@@ -1,5 +1,6 @@
 use std::any::Any;
 use std::panic::{self, AssertUnwindSafe};
+use std::path::Path;
 use std::time::Instant;
 
 use ke_formats::ResRef;
@@ -110,7 +111,7 @@ impl Visit {
         reload: Reload,
     ) -> Result<Vec<f32>, PlayError> {
         let started = Instant::now();
-        let mut world = Start::Campaign(self.module).world(files, 1)?;
+        let mut world = Start::Campaign(self.module).world(files, Path::new(""), 1)?;
         self.loading = milliseconds(started);
         let (mut output, mut troubles) = (Output::default(), Troubles::default());
         let mut times = Vec::with_capacity(steps as usize);
