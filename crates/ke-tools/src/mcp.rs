@@ -384,8 +384,11 @@ impl<W: Write> Server<W> {
         message.object();
         message.name("jsonrpc");
         message.text("2.0");
-        message.name("id");
-        message.raw(id.unwrap_or("null"));
+        // Left out when the request couldn't be read.
+        if let Some(id) = id {
+            message.name("id");
+            message.raw(id);
+        }
         message.name("error");
         message.object();
         message.name("code");

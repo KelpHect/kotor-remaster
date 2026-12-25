@@ -15,6 +15,27 @@ The first command fetches the DirectX packages. The second runs every test that 
 ones for every push. The third adds the tests that read the games. They need `KOTOR_INSTALL` and `KOTOR2_INSTALL` set to the
 two install folders, which are only read.
 
+## Look into the engine
+
+`ke` gives commands to the engine and prints the answers as JSON. By itself it starts an engine without a window for each
+call. One that stays keeps an open game between calls:
+
+```bat
+cargo build -p ke-engine -p ke-tools
+target\debug\ke describe
+start /b target\debug\ke-engine --serve --tools
+target\debug\ke --running open C:\Games\swkotor end_m01aa
+target\debug\ke --running advance 300
+target\debug\ke --running parts world objects.all
+target\debug\ke --running change world objects.all[30].hit_points 7
+target\debug\ke --running undo
+target\debug\ke --running quit
+```
+
+`ke describe NAME` describes a command, a target or a type with units and allowed values. `ke mcp` serves the same commands
+to an agent. A new command is a function with a documentation comment in the `#[commands]` block of its part of the
+engine; `ke_reflect::Commands` has an example.
+
 ## Rules
 
 - A crate depends only on crates below it in the table of ADR 0004.

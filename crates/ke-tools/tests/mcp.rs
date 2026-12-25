@@ -151,7 +151,8 @@ fn failures_reach_the_agent() {
         at(&message, &["result", "content", "0", "text"]).as_text().expect("a text").to_owned()
     };
     client.send("{");
-    assert_eq!(error(&client.receive()).0, "-32700");
+    let unread = client.receive();
+    assert_eq!((error(&unread).0.as_str(), parse(&unread).get("id")), ("-32700", None));
     client.send(r#"{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}"#);
     assert_eq!(error(&client.receive()).0, "-32602", "the request names no revision");
     client.send(&request(2, "tools/list", "").replace("2026-07-28", "1900-01-01"));
