@@ -208,6 +208,9 @@ pub struct ItemView {
     pub count: u32,
     /// How many charges are left.
     pub charges: u8,
+    /// How often each power of the item can be used now, and at most, in the order of its properties that have one. 0 at
+    /// most means that it never runs out (K1 0x0055a510, 0x00555a60).
+    pub uses: Vec<[u16; 2]>,
     /// What it does, in the order of its template. What waits for an upgrade is left out.
     pub properties: Vec<PropertyView>,
     /// Whether the player hasn't seen it in the inventory yet.
@@ -320,7 +323,8 @@ pub struct MapView {
     /// Whether each cell has been seen. There is one more in each row and column than `cells` says, because they lie on the
     /// corners of the grid.
     pub seen: Vec<bool>,
-    /// The notes that the party has found.
+    /// The notes that the party has found, in the order of the original's list, which begins with the last one of the area
+    /// (K1 0x00692c70).
     pub notes: Vec<MapNoteView>,
     /// Where the members of the party are, the leader first. None for those that are outside of it.
     pub members: Vec<Option<[i32; 2]>>,

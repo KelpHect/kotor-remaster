@@ -178,7 +178,7 @@ pub fn map() -> MapView {
         picture: Some("lbl_mapm13aa".into()),
         cells,
         seen: (0..columns * (cells[1] + 1)).map(|cell| cell % columns < 24).collect(),
-        notes: [(0x300, [60, 60], "A door"), (0x301, [150, 128], "A shop"), (0x302, [200, 210], "The way out")]
+        notes: [(0x302, [200, 210], "The way out"), (0x301, [150, 128], "A shop"), (0x300, [60, 60], "A door")]
             .map(|(object, place, text)| MapNoteView { object: ObjectId::new(object), place, text: own(text) })
             .to_vec(),
         members: vec![Some([120, 100]), Some([130, 112]), Some([104, 110])],

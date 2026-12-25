@@ -622,7 +622,7 @@ impl Ui<'_> {
     }
 
     /// One of the games' tables.
-    pub fn table(&mut self, name: &'static str) -> Option<Arc<TwoDa>> {
+    pub fn table(&mut self, name: &str) -> Option<Arc<TwoDa>> {
         self.library.table(name)
     }
 

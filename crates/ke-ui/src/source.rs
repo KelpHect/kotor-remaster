@@ -27,7 +27,7 @@ pub(crate) struct Library {
     images: HashMap<Box<str>, Option<Image>>,
     fonts: HashMap<Box<str>, Option<Arc<Font>>>,
     texts: HashMap<u32, Arc<str>>,
-    tables: HashMap<&'static str, Arc<TwoDa>>,
+    tables: HashMap<Box<str>, Arc<TwoDa>>,
 }
 
 impl Library {
@@ -35,13 +35,13 @@ impl Library {
         Self { source, images: HashMap::new(), fonts: HashMap::new(), texts: HashMap::new(), tables: HashMap::new() }
     }
 
-    pub(crate) fn table(&mut self, name: &'static str) -> Option<Arc<TwoDa>> {
+    pub(crate) fn table(&mut self, name: &str) -> Option<Arc<TwoDa>> {
         if !self.tables.contains_key(name) {
             let Some(table) = self.source.table(name) else {
                 ke_log::error!("the interface has no table {name}");
                 return None;
             };
-            self.tables.insert(name, table.into());
+            self.tables.insert(name.into(), table.into());
         }
         self.tables.get(name).cloned()
     }

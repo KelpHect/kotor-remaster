@@ -76,8 +76,7 @@ impl Map {
         let Some(picture) = &map.picture else { return ui.draw("lbl_mapm28aa", whole) };
         ui.draw(picture, whole);
         cover(map, |place| ui.draw("blackdot", on_map(place)));
-        // The original keeps the notes in a list that begins with the last one.
-        for note in map.notes.iter().rev() {
+        for note in &map.notes {
             let is_read = Some(note.object) == self.note;
             let is_lit = is_read || Some(note.object) == self.hovered;
             let spot = on_map(around(note.place, if is_read { READ_NOTE } else { NOTE }));
@@ -96,7 +95,8 @@ impl Map {
     /// Goes through the notes with the pointer, the buttons beside their text and the keys that point up and down.
     fn choose_note(&mut self, ui: &mut Ui, map: &MapView) {
         let count = map.notes.len();
-        let read = map.notes.iter().position(|note| Some(note.object) == self.note).unwrap_or(0);
+        // The last one of the list is read first.
+        let read = map.notes.iter().position(|note| Some(note.object) == self.note).unwrap_or(count.saturating_sub(1));
         self.note = map.notes.get(read).map(|note| note.object);
         let hovered = ui.pointer_on(MAP).and_then(|[x, y]| {
             let point = Vec2::new(x as f32, y as f32);
@@ -108,7 +108,7 @@ impl Map {
             };
             Some(read)
                 .filter(|read| *read < count && is_at(*read, READ_NOTE))
-                .or_else(|| (0..count).rev().find(|number| *number != read && is_at(*number, NOTE)))
+                .or_else(|| (0..count).find(|number| *number != read && is_at(*number, NOTE)))
         });
         let hovered = hovered.map(|number| map.notes[number].object);
         if hovered.is_some() && hovered != self.hovered {
@@ -119,7 +119,7 @@ impl Map {
             ui.play(Sound::CLICK);
             self.note = hovered;
         }
-        for (button, key, step) in [("BTN_UP", keys::UP, 1), ("BTN_DOWN", keys::DOWN, count.saturating_sub(1))] {
+        for (button, key, step) in [("BTN_UP", keys::UP, count.saturating_sub(1)), ("BTN_DOWN", keys::DOWN, 1)] {
             let next = map.notes.get((read + step) % count.max(1));
             let name = note_text(ui, next);
             ui.name(button, name);

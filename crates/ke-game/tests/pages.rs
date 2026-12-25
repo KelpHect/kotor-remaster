@@ -68,6 +68,18 @@ fn medicine_is_for_the_wounded() {
 }
 
 #[test]
+fn an_item_says_how_often_it_can_be_used() {
+    let mut play = Play::with_rules(Game::K1);
+    let powers = [1, 4, 5, 6, 9, 13].map(|cost| property(10, 1, 3, cost)).to_vec();
+    let charges = [("Charges", Value::U8(10)), ("MaxCharges", Value::U8(12)), ("PropertiesList", Value::List(powers))];
+    play.uti("device", MEDPAC, &charges);
+    let hero = play.hero();
+    play.give(hero, "device", 1);
+    // Once, for 3 charges, for 2, for 1, twice a day, and always.
+    assert_eq!(pack(&play)[0].uses, [[0, 0], [3, 4], [5, 12], [10, 12], [2, 2], [0, 0]]);
+}
+
+#[test]
 fn a_place_shows_what_fits_and_who_can_wear_it() {
     let mut play = Play::with_rules(Game::K1);
     for (template, base) in [("sword", SWORD), ("pistol", PISTOL), ("staff", STAFF), ("armor", ARMOR)] {

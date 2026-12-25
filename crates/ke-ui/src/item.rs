@@ -1,11 +1,15 @@
 //! Items as rows of a list, and the text about them.
 
-use ke_frame::ItemView;
+mod facts;
+
+use ke_frame::{ItemView, PropertyView};
 
 use crate::{ItemState, Row, RowLook, Ui};
 
 /// "Equipped".
 const WORN: u32 = 32346;
+/// What stands where a description is missing.
+const NO_DESCRIPTION: u32 = 32172;
 
 /// A row for an item: its picture, its name and how many there are.
 pub fn row(ui: &mut Ui, item: &ItemView, state: ItemState) -> Row {
@@ -19,7 +23,20 @@ pub(crate) fn worn_row(ui: &mut Ui, item: &ItemView, state: ItemState) -> Row {
     Row { text: format!("{} ({})", row.text, ui.string(WORN)), ..row }
 }
 
-/// What is told about an item.
+/// What is told about an item: what it takes and does, and then its description (K1 0x0055f340).
 pub fn text(ui: &mut Ui, item: &ItemView) -> String {
-    ui.words(&item.description).to_string()
+    let description = ui.words(&item.description);
+    let description = if description.is_empty() { ui.string(NO_DESCRIPTION) } else { description };
+    facts(ui, item) + &description
+}
+
+/// What it takes to use an item, what it does and how good it is. A line is empty behind each part, and one more in any
+/// case, as in the original.
+pub fn facts(ui: &mut Ui, item: &ItemView) -> String {
+    facts::facts(ui, item)
+}
+
+/// What an upgrade adds to an item: a title and a line for each property.
+pub fn properties(ui: &mut Ui, properties: &[PropertyView]) -> String {
+    facts::properties(ui, properties)
 }

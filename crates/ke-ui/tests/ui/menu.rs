@@ -4,13 +4,16 @@ use std::sync::Arc;
 
 use ke_formats::ResRef;
 use ke_frame::{
-    ChoiceOfParty, Command, DrawItem, ItemCommand, MenuView, ObjectId, PartyCommand, ProgramCommand, QuestOrder,
+    ChoiceOfParty, Command, DrawItem, ItemCommand, ItemView, MenuView, ObjectId, PartyCommand, ProgramCommand,
+    PropertyView, QuestOrder, Words,
 };
 use ke_math::Vec2;
 use ke_ui::menu::{Abilities, Character, Equipment, Inventory, Journal, Map, Messages, Options, PartySelection};
-use ke_ui::{Input, Screen, Sound};
+use ke_ui::{Input, Look, Screen, Sound, Ui, item};
 
-use crate::party::{self, BELT, DROID, FRIEND, HERO, NOTE, OTHER_ROBE, ROBE, SHORT_SWORD, STAFF, SWORD, SYRINGE};
+use crate::party::{
+    self, BELT, DROID, FRIEND, HERO, NOTE, OTHER_ROBE, PLATE, ROBE, SHORT_SWORD, STAFF, SWORD, SYRINGE,
+};
 use crate::player::Player;
 use crate::scenery::Scenery;
 use crate::shipped::Shipped;
@@ -611,4 +614,105 @@ fn the_options_of_a_running_game_lead_on() {
     player.press("BTN_QUIT");
     player.press("BTN_OK");
     assert_eq!(player.commands(), [ProgramCommand::ToMainMenu]);
+}
+
+fn property(property: u16, subtype: u16, cost: u16) -> PropertyView {
+    PropertyView { property, subtype, cost, ..PropertyView::default() }
+}
+
+/// What the inventory says about an item. The words in braces are places in the table of all texts.
+fn description(item: ItemView) -> (String, impl FnMut(&str) -> String) {
+    let mut player = open_with(Inventory::default(), MenuView { items: vec![item], people: vec![], ..party::menu() });
+    let text = player.text("LB_DESCRIPTION");
+    let expand = move |text: &str| {
+        let parts = text.split('{').map(|part| match part.split_once('}') {
+            Some((number, rest)) => player.string(number.parse().expect("a number")) + rest,
+            None => part.to_owned(),
+        });
+        parts.collect::<String>()
+    };
+    (text, expand)
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn a_weapon_says_what_it_takes_and_does() {
+    let properties = vec![
+        // Better by 2, 1 more damage of its own kind, 1d6 from fire, and dangerous twice as often.
+        property(5, 0, 2),
+        property(11, 2, 1),
+        property(11, 8, 7),
+        property(28, 0, 0),
+        property(32, 1, 0),
+        property(40, 5, 1),
+        property(27, 1, 1),
+        property(33, 0, 2),
+        property(36, 3, 4),
+        // The better of two of a kind counts.
+        property(0, 0, 1),
+        property(0, 0, 2),
+        property(55, 0, 3),
+        property(10, 1, 5),
+    ];
+    let sword = ItemView { properties, uses: vec![[5, 12]], ..party::item(STAFF, "Sword", "iw_lngswrd_001", 2) };
+    let story = match &sword.description {
+        Words::Own(story) => story.clone(),
+        Words::Number(_) => unreachable!("the party's things have words of their own"),
+    };
+    let (text, mut expand) = description(sword);
+    let expected = expand(concat!(
+        "{38536}:\nWeapon Proficiency -  Melee Weapons\n\n",
+        "{31385}: {38552}, 4-15\n\n",
+        "{672}: +1-6 {736}\n\n",
+        "{38571}:\n19-20,x2\n\n",
+        "{38583}: {886} 25% {38574}, 6 {47878}, {49135} 10\n\n",
+        "{38566}: +2\n+1 {1395} {31374}\n\n",
+        "{41899}: 5/12\n\n",
+        "{41935}: {951} +1, {740} -2\n\n",
+        "{41936}: {326} +4\n\n",
+        "{719}: {774}\n\n",
+        "Blaster Bolt Deflection: +3\n\n",
+    ));
+    assert_eq!(text, expected + &story);
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn armor_says_how_good_it_is() {
+    let armor = ItemView {
+        description: Words::default(),
+        properties: vec![property(1, 0, 3), property(24, 2, 0), property(24, 3, 0)],
+        ..party::item(PLATE, "Plate", "ia_class9_001", 43)
+    };
+    let (text, mut expand) = description(armor);
+    let expected = expand("{38536}:\nArmor Proficiency -  Heavy\n\n\n{38593}: 12\n\n{42144}: +0\n\n{686}: ");
+    assert!(text.starts_with(&expected), "{text}");
+    assert!(text.ends_with(&expand("\n\n{32172}")), "it has no description");
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn an_upgrade_says_what_it_adds() {
+    let mut player = open(Adding);
+    let expected = [
+        format!("{}:", player.string(1545)),
+        format!("{} +2, {} +2", player.string(375), player.string(31385)),
+        format!("{}: {}, {}", player.string(672), player.string(38552), player.string(761)),
+        String::new(),
+    ];
+    assert_eq!(player.text("LB_DESCRIPTION"), expected.join("\n"));
+}
+
+/// Shows what two properties add to an item.
+struct Adding;
+
+impl Screen for Adding {
+    fn look(&self) -> Look {
+        Look { layout: "inventory", stops_game: true, ..Look::default() }
+    }
+
+    fn update(&mut self, ui: &mut Ui) {
+        let text = item::properties(ui, &[property(11, 1, 1), property(5, 0, 2)]);
+        ui.description("LB_DESCRIPTION", text);
+    }
 }

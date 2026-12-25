@@ -9,7 +9,7 @@ use ke_rules::{Creature, Equipment, Hand, Race, Slot, Wearer, Wield};
 
 use super::inventory::{carried, item};
 use super::screen::Screen;
-use super::{base, store, usage, wear};
+use super::{Item, Property, base, store, usage, wear};
 use crate::content::Content;
 use crate::object::{by_rules, by_rules_wearing};
 use crate::world::World;
@@ -67,6 +67,7 @@ pub(crate) fn view(world: &World, content: &Content, id: ObjectId) -> Option<Ite
         base: part.base.0,
         count: part.count.max(0) as u32,
         charges: part.charges,
+        uses: part.active().filter(|property| property.what.name == Property::POWER).map(|it| uses(part, it)).collect(),
         properties: properties.collect(),
         is_new: part.is_new,
         is_plot: object.plot,
@@ -74,6 +75,23 @@ pub(crate) fn view(world: &World, content: &Content, id: ObjectId) -> Option<Ite
         is_usable,
         refusal: usage::refusal(world, content, leader, id, is_usable),
     })
+}
+
+/// How often a power of an item can be used now, and at most. 0 at most means that it never runs out (K1 0x00555a60,
+/// 0x0055a510).
+fn uses(item: &Item, property: &Property) -> [u16; 2] {
+    let (now, full) = (u16::from(item.charges), u16::from(item.max_charges));
+    let [left, most] = match property.what.cost_value {
+        // These take 5, 4 and 3 charges each time.
+        cost @ 2..=4 => [now / (7 - cost), full / (7 - cost)],
+        // This takes 2, but the original says how often it could be used if it took 1.
+        5 => [now / 2, full],
+        6 => [now, full],
+        cost @ 8..=12 => [property.left_today.unwrap_or(0).into(), cost - 7],
+        14..=18 => [1, 1],
+        _ => [0, 0],
+    };
+    [if property.ready { left } else { 0 }, most]
 }
 
 /// What somebody wears, by the places of the page for equipment, and what else could go there (K1 0x006b9470, 0x006b8eb0).
