@@ -4,12 +4,13 @@ Use the [campaign plan](plan.md) for acceptance criteria. Record the starting ch
 
 ## Rust engine
 
-The engine is being rewritten in Rust on Direct3D 12, for the graphics card only and without ray tracing. [ADR 0004](docs/adr/0004-rust-engine-direct3d12.md) has the decisions, the crate layout, and the proof each stage needs. There are two tracks, renderer (F, R) and game (G). In each, a stage starts when the one before it is proven.
+The engine is being rewritten in Rust on Direct3D 12, for the graphics card only and without ray tracing. [ADR 0004](docs/adr/0004-rust-engine-direct3d12.md) has the decisions, the crate layout, and the proof each stage needs; [ADR 0005](docs/adr/0005-game-architecture.md) has the game side: how the world is stored, threads, and the interface. There are two tracks, renderer (F, R) and game (G). In each, a stage starts when the one before it is proven.
 
 To start: `cargo xtask sdk` fetches the DirectX packages, `cargo test --workspace` runs what exists. C or C++ only where Rust has no equal: DirectStorage, AMD's FSR SDK, FFmpeg's Bink decoder.
 
 **Foundation**
 
+- [ ] First of all, automatic checks on GitHub for every push: format, lints, build and every Rust test that needs no game files. Graphics tests use the software adapter there.
 - [ ] F1, device layer (`crates/ke-gpu`). Written and tested: device, queues, memory, bindless heaps, uploads, HLSL build, pipeline cache on disk, swap chain. Left: open a window on the graphics card, clear and present; Agility SDK files beside the program; GPU upload heap checked on the card.
   - when the card fails or a driver resets: a clear message and a log with the driver's reason and the last work it did (DRED), never a black screen. The error is already detected
 - [ ] F2: job system, render graph with resource aliasing and enhanced barriers, command lists recorded on many threads, async compute.
@@ -20,6 +21,7 @@ To start: `cargo xtask sdk` fetches the DirectX packages, `cargo test --workspac
   - drawing size separate from display size in every pass, for dynamic resolution and FSR
 - [ ] F3: GPU scene, meshlets and mesh shaders, GPU skinning, interface drawing, Classic frame. Needs the file formats of G1. Then the OpenGL renderer and the Linux builds go.
   - game logic in fixed steps of 1/60 s, the step the C++ tests use; the renderer blends the last two snapshots, so play is the same at any frame rate
+  - window, game, render and audio threads as in ADR 0005, with `ke-frame` for the data they exchange
   - record and replay: a session's inputs and random seeds in a file, played back to the same result step by step
   - one converted-asset format for textures, meshes and animations, built from the player's install and mods. Changing a mod converts only what it touches
 - [ ] F4: GPU-driven rendering with two-phase hierarchical occlusion culling, variable rate shading, DirectStorage asset cache, sampler feedback streaming, pipeline precompilation at first start.
@@ -47,11 +49,13 @@ To start: `cargo xtask sdk` fetches the DirectX packages, `cargo test --workspac
 
 **Game**
 
-- [ ] G1: file formats and resource search order of both games.
-- [ ] G2: script virtual machine and action tables.
+- [ ] G1: file formats and resource search order of both games. Every reader is also fed damaged and cut-off files, so that a broken mod can't crash the game.
+- [ ] G2: script virtual machine and action tables, separate from the game world.
 - [ ] G3: rules, character sheets, items.
-- [ ] G4: areas, objects, pathfinding, actions, dialogue, combat, party, saves.
-- [ ] G5: front end, interface screens, heads-up display, minigames, movies, audio. Controller support, key rebinding, keyboard-only navigation, interface scaling for 4K and ultrawide, HRTF and environment reverb belong here.
+- [ ] G4: areas, objects, pathfinding, actions, dialogue, combat, party, saves. All state in one `World`, objects by id.
+  - developer console: go to any area, set a quest state, give an item, change the party
+  - object inspector: click anything to see its state, action queue, effects and variables
+- [ ] G5: the interface crate `ke-ui` with the front end, all screens and the heads-up display, minigames, movies, audio. Controller support, key rebinding, keyboard-only navigation, interface scaling for 4K and ultrawide, HRTF and environment reverb belong here.
 - [ ] G6: both campaigns from start to finish, with all quests and minigames.
 
 The gameplay items below are fixed in the C++ engine as they are found, because it is what the port is tested against. Use Hydralysis on the user's own executables for questions the recon notes don't answer.

@@ -35,11 +35,13 @@ One Cargo workspace at the repository root. An arrow of dependency points only d
 | Crate | Owns |
 |---|---|
 | `ke-engine` | the program: window, input, frame loop, command line, settings |
+| `ke-ui` | the screens of both games: layout, focus, scaling; view in, commands and drawing list out |
 | `ke-render` | GPU scene, streaming, culling, materials, lights, passes, Classic and Remaster frames, interface drawing |
 | `ke-game` | the simulation: areas, objects, pathfinding, dialogue, combat, party, quests, minigames, saves |
 | `ke-rules` | 2DA-driven d20 rules, separate for K1 and K2 |
 | `ke-script` | NCS virtual machine and the action tables of both games |
 | `ke-audio` | mixer, streaming, spatial audio |
+| `ke-frame` | the plain data that threads exchange: input, commands, snapshot, interface view, sound events |
 | `ke-formats` | the games' file formats and the resource search order; reads untrusted bytes, contains no `unsafe` |
 | `ke-graph` | render graph: passes, resource lifetimes, barriers, queue scheduling, parallel recording |
 | `ke-gpu` | device, queues, timelines, memory, descriptor heaps, uploads, readback, pipelines, shaders, swap chain |
@@ -50,7 +52,8 @@ signed DXIL.
 
 The game hands the renderer an immutable **frame snapshot** (camera, instances, bone palettes, lights, emitters, area
 settings). The renderer never reads or writes simulation state. K1 and K2 differ in data and in explicit profile types,
-never in `if` statements spread through shared code.
+never in `if` statements spread through shared code. [ADR 0005](0005-game-architecture.md) has the world, the threads and
+the interface.
 
 The simulation advances in **fixed steps of 1/60 s**, the step the C++ engine's tests use, whatever the frame rate. The
 renderer blends the last two snapshots. The result depends only on the starting state, the inputs and the random seeds,

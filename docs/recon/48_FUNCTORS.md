@@ -34,4 +34,5 @@ In NWScript object id 0 is `OBJECT_SELF` and `0x7F000000` is `OBJECT_INVALID`. `
 the closure with `target` as self.
 
 The corpus runners keep `OBJECT_SELF` resolution and `ActionWait` continuations off (`ActionWait` blocks the script),
-so that their results match the Python oracle. Pending timers and closures are not written to a save.
+so that their results match the Python oracle. The game itself writes pending
+timers and closures to its saves (`engine/src/game/WorldPersistence.cpp`).
