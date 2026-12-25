@@ -32,8 +32,8 @@ mod skill;
 mod slot;
 mod table;
 mod template;
-#[cfg(test)]
-mod testing;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 
 pub use ability::{Abilities, Ability, modifier};
 pub use alignment::{Alignment, AlignmentGroup};
@@ -58,7 +58,7 @@ pub use effect::{
 };
 pub use feat::Feat;
 pub use ids::{BaseItemId, ClassId, FeatId, PowerId, Race};
-pub use item::{Equipment, Grip, Item, ItemProperty, WearError, item_price};
+pub use item::{Equipment, Grip, Item, ItemProperty, Person, WearError, item_price};
 pub use level_up::LevelUp;
 pub use power::{ForceCosts, Power, PowerKind, Side};
 pub use property::{OnHit, OnHitKind, Property, RawProperty, Uses};

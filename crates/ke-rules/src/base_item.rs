@@ -1,9 +1,23 @@
+use ke_formats::ResRef;
+
 use crate::table::{Column, Table, TableError, feats_in};
 use crate::{DamageTypes, DefencePart, FeatId};
 
 /// A row of `baseitems.2da`: a kind of item.
 #[derive(Clone, Debug)]
 pub struct BaseItem {
+    /// The number of its name in the table of all texts.
+    pub name: u32,
+    /// How the names of its models and icons begin.
+    pub resource: String,
+    /// Whether these names also have a letter for men or women.
+    pub has_genders: bool,
+    /// Whether it is a body of its own when it is worn, and not a model that hangs on one.
+    pub is_body: bool,
+    /// Which body that is, from 1: a letter of `appearance.2da`.
+    pub body: u8,
+    /// Its place among the others in the lists of a shop.
+    pub store_order: u8,
     /// The places where it can be worn, as a set of bits.
     pub slots: u32,
     /// How it is held, if it is a weapon.
@@ -68,6 +82,22 @@ pub enum Wearer {
 }
 
 impl BaseItem {
+    /// The icon with this number. K1 0x005b3050: both games always ask for the one of a man.
+    pub fn icon(&self, variation: u8) -> Option<ResRef> {
+        let gender = if self.has_genders { "m_" } else { "" };
+        ResRef::new(&format!("i{}_{gender}{variation:03}", self.resource))
+    }
+
+    /// The model with this number. K1 0x005b30e0.
+    pub fn model(&self, variation: u8, is_female: bool) -> Option<ResRef> {
+        let gender = match (self.has_genders, is_female) {
+            (false, _) => "",
+            (true, false) => "m_",
+            (true, true) => "f_",
+        };
+        ResRef::new(&format!("{}_{gender}{variation:03}", self.resource))
+    }
+
     /// Whether it leaves no hand free. K1 0x005b3150.
     pub fn needs_both_hands(&self) -> bool {
         matches!(self.wield, Some(Wield::TwoHanded | Wield::Rifle | Wield::Heavy))
@@ -86,6 +116,11 @@ impl BaseItem {
 
 /// K1 0x005b31d0.
 pub(crate) fn read_base_items(table: &Table) -> Result<Vec<BaseItem>, TableError> {
+    let name = table.column("name")?;
+    let resource = table.column("itemclass")?;
+    let genders = table.column("genderspecific")?;
+    let body = table.column("bodyvar")?;
+    let store_order = table.column("storepanelsort")?;
     let slots = table.column("equipableslots")?;
     let wield = table.column("weaponwield")?;
     let weapon_type = table.column("weapontype")?;
@@ -119,9 +154,19 @@ pub(crate) fn read_base_items(table: &Table) -> Result<Vec<BaseItem>, TableError
         // Row 0 of the feats is empty, and the original takes 0 for no feat.
         let feat = |column: Column| Ok(column.row_number(row)?.filter(|feat| *feat != 0).map(FeatId));
         let defence: u8 = defence.number(row)?;
+        let is_body = model.int(row) == 1;
         // Only armor that is a body part of the model limits dexterity. The platings of droids are none. K1 0x00553cc0.
-        let limits_dexterity = model.int(row) == 1 && defence > 0;
+        let limits_dexterity = is_body && defence > 0;
         Ok(BaseItem {
+            name: name.number(row)?,
+            resource: resource.text(row).unwrap_or_default().to_ascii_lowercase(),
+            has_genders: genders.flag(row),
+            is_body,
+            body: match body.text(row).unwrap_or_default().as_bytes() {
+                [letter] if letter.is_ascii_alphabetic() => letter.to_ascii_uppercase() - b'A' + 1,
+                _ => 1,
+            },
+            store_order: store_order.number(row)?,
             slots: slots.number(row)?,
             wield: match wield.int(row) {
                 0 => None,
@@ -168,4 +213,32 @@ pub(crate) fn read_base_items(table: &Table) -> Result<Vec<BaseItem>, TableError
         })
     };
     (0..table.rows()).map(read).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::testing::rules;
+    use crate::{BaseItem, BaseItemId, Rules};
+
+    fn base(rules: &Rules, row: u16) -> &BaseItem {
+        rules.base_item(BaseItemId(row)).expect("a kind of item")
+    }
+
+    #[test]
+    fn icons_and_models_are_numbered() {
+        let rules = rules();
+        let (sword, gloves) = (base(&rules, 0), base(&rules, 6));
+        let text = |name: Option<ke_formats::ResRef>| name.map(|name| name.to_string());
+        assert_eq!(text(sword.icon(3)).as_deref(), Some("iw_sword_003"));
+        assert_eq!(text(sword.model(12, true)).as_deref(), Some("w_sword_012"));
+        assert_eq!(text(gloves.icon(1)).as_deref(), Some("ii_glove_m_001"), "always the one of a man");
+        assert_eq!(text(gloves.model(1, true)).as_deref(), Some("i_glove_f_001"));
+    }
+
+    #[test]
+    fn armor_names_its_body_by_a_letter() {
+        let rules = rules();
+        let look = |row| (base(&rules, row).is_body, base(&rules, row).body);
+        assert_eq!([look(1), look(3), look(2)], [(true, 4), (true, 9), (false, 1)]);
+    }
 }

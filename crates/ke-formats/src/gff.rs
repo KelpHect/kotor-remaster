@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::{fmt, mem, slice};
 
 use ke_math::Vec3;
+use ke_reflect::Reflect;
 
 use crate::{Language, Reader, ResRef, Result};
 
@@ -94,7 +95,7 @@ pub enum Gender {
 }
 
 /// Text for the player: a place in the table of all texts, and texts of its own in one or more languages.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Reflect)]
 pub struct LocString {
     /// The place in the table.
     pub strref: Option<u32>,

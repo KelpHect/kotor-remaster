@@ -133,14 +133,9 @@ pub(crate) fn feats_in(columns: &[Column], row: usize) -> Result<Vec<FeatId>, Ta
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
-
-    /// A table from rows of words; `****` is an empty cell. The first line has the columns.
-    pub fn table(text: &str) -> TwoDa {
-        let text = text.trim_start_matches('\n');
-        TwoDa::read(format!("2DA V2.0\n\n{text}").as_bytes()).expect("a table written by the test")
-    }
+    use crate::testing::table;
 
     fn named(text: &str) -> Table {
         Source::new(|_: &str| Some(table(text))).table("TEST").expect("the table is there")

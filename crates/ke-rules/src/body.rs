@@ -154,7 +154,7 @@ impl Default for Body {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::table::tests::table;
+    use crate::testing::table;
 
     fn bodies() -> Bodies {
         let find = |name: &str| {

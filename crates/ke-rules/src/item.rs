@@ -1,7 +1,7 @@
 use crate::property::Property;
 use crate::{
-    BaseItem, BaseItemId, Change, Creature, DamageTypes, Effect, EffectKind, FeatId, Immunity, ItemKey, Pool, PowerId,
-    Race, Rules, Slot, Source, Versus, WeaponPlace, Wearer, Wield,
+    Ability, BaseItem, BaseItemId, Change, Creature, DamageTypes, Effect, EffectKind, FeatId, Immunity, ItemKey, Pool,
+    PowerId, Race, Rules, Slot, Source, Versus, WeaponPlace, Wearer, Wield,
 };
 
 /// An item as far as the rules go.
@@ -32,6 +32,22 @@ impl Item {
     /// Whether a property that `matches` is at work.
     pub fn has(&self, matches: impl FnMut(&Property) -> bool) -> bool {
         self.active().any(matches)
+    }
+
+    /// Whether it is meant for somebody. K2 asks after [`Creature::can_wear`]; K1 has no such items.
+    ///
+    /// # Errors
+    ///
+    /// Says what is wrong with him. K2 0x005d3b60 and 0x005d3c90.
+    pub fn is_for(&self, person: Person) -> Result<(), WearError> {
+        // Someone of the third gender, which is both, passes for a man and for a woman.
+        let is_other = |gender| gender != person.gender && (gender > 1 || person.gender != 2);
+        if self.has(|property| matches!(property, Property::LimitGender(gender) if is_other(*gender))) {
+            return Err(WearError::WrongGender);
+        }
+        let is_limited = self.has(|property| matches!(property, Property::LimitPerson(_)));
+        let is_named = self.has(|property| matches!(property, Property::LimitPerson(row) if Some(*row) == person.row));
+        if is_limited && !is_named { Err(WearError::WrongPerson) } else { Ok(()) }
     }
 }
 
@@ -80,6 +96,21 @@ pub enum WearError {
     WrongRace,
     /// This feat is missing, which the item itself needs.
     LimitedToFeat(FeatId),
+    /// The item is for men or for women.
+    WrongGender,
+    /// The item is for somebody else.
+    WrongPerson,
+    /// The score of this ability is too low for the item.
+    NeedsAbility(Ability),
+}
+
+/// Who somebody is, for the items of K2 that are made for one person or gender.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Person {
+    /// The row of `gender.2da`.
+    pub gender: u8,
+    /// The row of `iprp_pc.2da` that names him. 0 is the player's own character.
+    pub row: Option<u16>,
 }
 
 /// What happens to the weapons that are held when another one is taken in hand. K1 0x00510cd0.
@@ -274,10 +305,19 @@ impl Creature<'_> {
                 }
             }
         }
+        for property in item.active() {
+            if let Property::LimitAbility { ability, score } = *property {
+                // K2 looks at the constitution where the item asks for intelligence (0x005d3ee0).
+                let asked = if ability == Ability::Intelligence { Ability::Constitution } else { ability };
+                if i32::from(self.sheet.abilities[asked]) < score {
+                    return Err(WearError::NeedsAbility(ability));
+                }
+            }
+        }
         if base.slots & slot.mask() == 0 { Err(WearError::WrongPlace) } else { Ok(()) }
     }
 
-    /// K1 0x005182f0.
+    /// K1 0x005182f0, K2 0x005d3650.
     fn check_race(&self, item: &Item, base: &BaseItem) -> Result<(), WearError> {
         let race = self.sheet.race;
         // An item with this power is for droids and humans, whatever its kind says.
@@ -288,8 +328,12 @@ impl Creature<'_> {
             Wearer::Droids => race == Race::DROID,
         };
         let denied = base.denied_subraces.checked_shr(self.sheet.subrace.into()).is_some_and(|bits| bits & 1 != 0);
-        let limited = item.has(|property| matches!(property, Property::LimitRace(_)));
-        let named = item.has(|property| *property == Property::LimitRace(race));
+        let limited = item.has(|property| matches!(property, Property::LimitRace(_) | Property::LimitSubrace(_)));
+        let named = item.has(|property| match *property {
+            Property::LimitRace(named) => named == race,
+            Property::LimitSubrace(named) => race != Race::DROID && named == self.sheet.subrace,
+            _ => false,
+        });
         if (right_kind || for_all) && !denied && (!limited || named) { Ok(()) } else { Err(WearError::WrongRace) }
     }
 }
@@ -441,6 +485,36 @@ mod tests {
         assert_eq!(armor(ARMOR, &wookiee), Err(WearError::WrongRace), "denied to the subrace with bit 1");
         let shared = item(1, PLATING, &[Property::Power { power: PowerId(129), uses: crate::Uses::Unlimited }]);
         assert_eq!(check(&human, &shared, Slot::Body), Ok(()));
+    }
+
+    #[test]
+    fn the_second_game_also_asks_for_a_subrace_and_a_score() {
+        let man = with_feats(&[FeatId(1)]);
+        let wear =
+            |properties: &[Property], wearer: &Sheet| check(wearer, &item(1, SWORD, properties), Slot::RightWeapon);
+        let for_wookiees = [Property::LimitSubrace(1)];
+        let wookiee = Sheet { subrace: 1, ..man.clone() };
+        assert_eq!([wear(&for_wookiees, &man), wear(&for_wookiees, &wookiee)], [Err(WearError::WrongRace), Ok(())]);
+        let either = [Property::LimitSubrace(1), Property::LimitRace(Race::HUMAN)];
+        assert_eq!(wear(&either, &man), Ok(()), "one of the names is enough");
+
+        let for_the = |ability| [Property::LimitAbility { ability, score: 14 }];
+        let mut tough = man;
+        tough.abilities[Ability::Constitution] = 14;
+        assert_eq!(wear(&for_the(Ability::Wisdom), &tough), Err(WearError::NeedsAbility(Ability::Wisdom)));
+        assert_eq!(wear(&for_the(Ability::Constitution), &tough), Ok(()));
+        assert_eq!(wear(&for_the(Ability::Intelligence), &tough), Ok(()), "the wrong score is looked at");
+    }
+
+    #[test]
+    fn some_items_are_for_one_gender_or_person() {
+        let is_for = |properties: &[Property], gender, row| item(1, SWORD, properties).is_for(Person { gender, row });
+        let for_women = [Property::LimitGender(1)];
+        let answers = [0, 1, 2].map(|gender| is_for(&for_women, gender, None));
+        assert_eq!(answers, [Err(WearError::WrongGender), Ok(()), Ok(())], "the third gender is both");
+        let for_two = [Property::LimitPerson(0), Property::LimitPerson(4)];
+        let answers = [None, Some(0), Some(4), Some(5)].map(|row| is_for(&for_two, 0, row));
+        assert_eq!(answers, [Err(WearError::WrongPerson), Ok(()), Ok(()), Err(WearError::WrongPerson)]);
     }
 
     #[test]

@@ -4,17 +4,20 @@ use crate::{
     Skill, Versus,
 };
 use ke_formats::TwoDa;
+use ke_reflect::Reflect;
 
 /// A property of an item in the numbers of its template.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 pub struct RawProperty {
     /// A row of `itempropdef.2da`.
     pub name: u16,
+    /// What it is about: an ability, a skill, a power and so on, depending on the property.
     pub subtype: u16,
     /// A row of `iprp_costtable.2da`.
     pub cost_table: u8,
     /// A row of that table, or for some properties the number itself.
     pub cost_value: u16,
+    /// A second number, which few properties have.
     pub param1_value: u8,
 }
 
@@ -137,6 +140,17 @@ pub enum Property {
     LimitRace(Race),
     /// Only someone with the feat can wear it.
     LimitFeat(FeatId),
+    /// K2: only this gender can wear it, by the row of `gender.2da`.
+    LimitGender(u8),
+    /// K2: only the subraces and races named by such properties can wear it.
+    LimitSubrace(u8),
+    /// K2: only those named by such properties can wear it, by the row of `iprp_pc.2da`. Row 0 is the player.
+    LimitPerson(u16),
+    /// K2: only someone whose ability has this score can wear it.
+    LimitAbility {
+        ability: Ability,
+        score: i32,
+    },
 }
 
 /// How often the power of an item can be used.
@@ -340,6 +354,10 @@ impl PropertyTables {
             56 => Property::BoltDeflectionPenalty(raw_amount),
             57 => Property::LimitFeat(FeatId(subtype)),
             59 => Property::Disguise(subtype),
+            60 => Property::LimitGender(subtype.try_into().ok()?),
+            61 => Property::LimitSubrace(subtype.try_into().ok()?),
+            62 => Property::LimitPerson(subtype),
+            69 => Property::LimitAbility { ability: ability()?, score: amount(26) },
             _ => return None,
         })
     }
@@ -417,6 +435,14 @@ mod tests {
         assert_eq!(property(36, 2, 1, 6), Some(Property::Skill { skill: Skill::Stealth, amount: 6 }));
         assert_eq!(property(35, 0, 2, 9), Some(Property::Regeneration(9)), "table 2 has no row 9");
         assert_eq!(property(55, 0, 1, 4), Some(Property::BoltDeflection(4)));
+    }
+
+    #[test]
+    fn the_second_game_has_limits_of_its_own() {
+        let ability = Ability::Wisdom;
+        assert_eq!(property(69, 4, 26, 1), Some(Property::LimitAbility { ability, score: 14 }));
+        assert_eq!(property(60, 1, 0, 0), Some(Property::LimitGender(1)));
+        assert_eq!(property(62, 0, 0, 0), Some(Property::LimitPerson(0)));
     }
 
     #[test]

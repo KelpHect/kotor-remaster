@@ -309,7 +309,7 @@ mod tests {
         let load = |name: &'static str, from: &'static str, to: &'static str| {
             Rules::load(Game::K1, move |table| {
                 let text = table_text(table)?;
-                Some(crate::table::tests::table(&if table == name { text.replace(from, to) } else { text.into() }))
+                Some(crate::testing::table(&if table == name { text.replace(from, to) } else { text.into() }))
             })
             .map(drop)
             .map_err(|error| error.to_string())

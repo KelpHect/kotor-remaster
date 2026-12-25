@@ -1,4 +1,6 @@
 //! A small set of made-up tables, so that the rules can be tested without the games.
+//!
+//! Other crates get them with the feature `testing`.
 
 use crate::{
     Abilities, Alignment, BaseItemId, ClassId, ClassLevels, Creature, Effect, Equipment, Growth, Item, ItemKey,
@@ -56,7 +58,13 @@ pub fn dice(shown: impl IntoIterator<Item = u16>) -> impl FnMut() -> u16 {
 
 /// The table with this name.
 pub fn tables(name: &str) -> Option<TwoDa> {
-    table_text(name).map(crate::table::tests::table)
+    table_text(name).map(table)
+}
+
+/// A table from rows of words; `****` is an empty cell. The first line has the columns.
+pub fn table(text: &str) -> TwoDa {
+    let text = text.trim_start_matches('\n');
+    TwoDa::read(format!("2DA V2.0\n\n{text}").as_bytes()).expect("a table written by the test")
 }
 
 /// The text of the table with this name: the columns, then a label and the cells of each row. `****` is an empty cell.
@@ -110,16 +118,26 @@ label name spelldesc iconresref forcepoints goodevil usertype prerequisites mast
         }
         "baseitems" => {
             "
-label equipableslots weaponwield weapontype rangedweapon damageflags weaponsize numdice dietoroll critthreat crithitmult maxattackrange stacking modeltype baseac dexbonus ac_enchant itemtype reqfeat0 reqfeat1 reqfeat2 reqfeat3 reqfeat4 focfeat specfeat droidorhuman denysubrace chargesstarting
-0 Sword   0x00030 2    1    **** 4    3    1    8    2    2    **** 1  0 0 -1 0 2  1    **** **** **** **** 2    3    1 0x0 0
-1 Armor   0x00002 **** **** **** **** **** **** **** **** **** **** 1  1 5 3  0 32 1    **** **** **** **** **** **** 1 0x2 0
-2 Plating 0x00002 **** **** **** **** **** **** **** **** **** **** 1  0 4 3  0 15 **** **** **** **** **** **** **** 2 0x0 0
-3 Robe    0x00002 **** **** **** **** **** **** **** **** **** **** 1  1 0 8  0 38 **** **** **** **** **** **** **** 1 0x2 0
-4 Pistol  0x00030 4    4    1    4096 2    1    6    1    2    28   1  0 0 -1 0 3  1    **** **** **** **** 2    3    0 0x0 0
-5 Staff   0x00010 3    1    **** 1    4    2    6    1    2    **** 1  0 0 -1 0 0  1    **** **** **** **** 2    3    1 0x0 0
-6 Gloves  0x00008 **** **** **** **** **** **** **** **** **** **** 1  0 0 -1 0 19 **** **** **** **** **** **** **** 1 0x0 0
-7 Medpac  ****    **** **** **** **** **** **** **** **** **** **** 99 0 0 -1 0 45 **** **** **** **** **** **** **** 1 0x0 0
-8 Saber   0x00030 2    3    **** 4    2    2    8    1    2    **** 1  0 0 -1 0 1  1    **** **** **** **** **** **** 1 0x0 0"
+label equipableslots weaponwield weapontype rangedweapon damageflags weaponsize numdice dietoroll critthreat crithitmult maxattackrange stacking modeltype baseac dexbonus ac_enchant itemtype reqfeat0 reqfeat1 reqfeat2 reqfeat3 reqfeat4 focfeat specfeat droidorhuman denysubrace chargesstarting name itemclass genderspecific bodyvar storepanelsort
+0 Sword    0x00030 2    1    **** 4    3    1    8    2    2    **** 1     0 0 -1 0 2  1    **** **** **** **** 2    3    1 0x0 0 700 w_Sword  0 **** 20
+1 Armor    0x00002 **** **** **** **** **** **** **** **** **** **** 1     1 5 3  0 32 1    **** **** **** **** **** **** 1 0x2 0 701 a_Armor  0 D    10
+2 Plating  0x00002 **** **** **** **** **** **** **** **** **** **** 1     0 4 3  0 15 **** **** **** **** **** **** **** 2 0x0 0 702 I_Plate  0 **** 90
+3 Robe     0x00002 **** **** **** **** **** **** **** **** **** **** 1     1 0 8  0 38 **** **** **** **** **** **** **** 1 0x2 0 703 a_Robe   0 I    5
+4 Pistol   0x00030 4    4    1    4096 2    1    6    1    2    28   1     0 0 -1 0 3  1    **** **** **** **** 2    3    0 0x0 0 704 w_Pistol 0 **** 40
+5 Staff    0x00010 3    1    **** 1    4    2    6    1    2    **** 1     0 0 -1 0 0  1    **** **** **** **** 2    3    1 0x0 0 705 w_Staff  0 **** 20
+6 Gloves   0x00008 **** **** **** **** **** **** **** **** **** **** 1     0 0 -1 0 19 **** **** **** **** **** **** **** 1 0x0 0 706 I_Glove  1 **** 60
+7 Medpac   ****    **** **** **** **** **** **** **** **** **** **** 99    0 0 -1 0 45 **** **** **** **** **** **** **** 1 0x0 0 707 I_Med    0 **** 1
+8 Saber    0x00030 2    3    **** 4    2    2    8    1    2    **** 1     0 0 -1 0 1  1    **** **** **** **** **** **** 1 0x0 0 708 w_Saber  0 **** 30
+9 Blade    0x00030 2    1    **** 4    3    1    8    2    2    **** 99    0 0 -1 0 2  **** **** **** **** **** **** **** 0 0x0 0 709 w_Blade  0 **** 25
+10 Credits ****    **** **** **** **** **** **** **** **** **** **** 15000 0 0 -1 0 23 **** **** **** **** **** **** **** 0 0x0 0 710 I_Cash   0 **** ****
+11 Grenade ****    **** **** **** **** **** **** **** **** **** **** 99    0 0 -1 0 6  **** **** **** **** **** **** **** 0 0x0 0 711 w_Bang   0 **** 50
+12 Shield  0x00180 **** **** **** **** **** **** **** **** **** **** 99    0 0 -1 0 20 **** **** **** **** **** **** **** 0 0x0 0 712 I_Shield 0 **** 65
+13 Card    ****    **** **** **** **** **** **** **** **** **** **** 99    0 0 -1 0 42 **** **** **** **** **** **** **** 0 0x0 0 713 I_Card   0 **** 95
+14 Deck    ****    **** **** **** **** **** **** **** **** **** **** 99    0 0 -1 0 43 **** **** **** **** **** **** **** 0 0x0 0 714 I_Deck   0 **** 95
+15 Potions ****    **** **** **** **** **** **** **** **** **** **** 15000 0 0 -1 0 50 **** **** **** **** **** **** **** 0 0x0 0 715 I_Potion 0 **** ****
+16 Scrap   ****    **** **** **** **** **** **** **** **** **** **** 15000 0 0 -1 0 51 **** **** **** **** **** **** **** 0 0x0 0 716 I_Scrap  0 **** ****
+17 Claw    0x1C030 **** 3    **** 4    2    1    4    1    2    **** 1     0 0 -1 0 **** **** **** **** **** **** **** **** 0 0x0 0 717 w_Claw   0 **** ****
+18 Notes   ****    **** **** **** **** **** **** **** **** **** **** 99    0 0 -1 0 24 **** **** **** **** **** **** **** 0 0x0 0 718 I_Notes  0 **** 80"
         }
         "forceadjust" => {
             "goodcost evilcost\n0 1.75 0.5\n1 1.5 0.7\n2 1.5 0.8\n3 1.25 0.85\n4 1.25 0.9\n5 1 1\n6 0.9 1.25\n7 0.85 1.25\n8 0.8 1.5\n9 0.7 1.5\n10 0.5 1.75"
@@ -139,7 +157,7 @@ label stradjust dexadjust intadjust chaadjust wisadjust conadjust
             "
 name\n0 ****\n1 t_bonus\n2 t_melee\n3 ****\n4 iprp_damagecost\n5 t_immune\n6 t_soak\n7 t_resist\n8 ****
 9 ****\n10 ****\n11 t_force\n12 ****\n13 ****\n14 ****\n15 ****\n16 ****\n17 ****\n18 ****\n19 iprp_monstcost
-20 t_minus\n21 t_minus10\n22 t_weak\n23 ****\n24 t_gone\n25 t_onhit"
+20 t_minus\n21 t_minus10\n22 t_weak\n23 ****\n24 t_gone\n25 t_onhit\n26 t_score"
         }
         "t_bonus" | "t_melee" => "value\n0 0\n1 1\n2 2\n3 3\n4 4\n5 5\n6 6",
         "t_minus" | "t_minus10" => "value\n0 0\n1 -1\n2 -2\n3 -3",
@@ -147,6 +165,7 @@ name\n0 ****\n1 t_bonus\n2 t_melee\n3 ****\n4 iprp_damagecost\n5 t_immune\n6 t_s
         "t_soak" | "t_resist" => "amount\n0 ****\n1 5\n2 10",
         "t_force" => "value\n0 10\n1 12",
         "t_onhit" => "value\n0 10\n1 14",
+        "t_score" => "value\n0 12\n1 14",
         "iprp_damagecost" => {
             "
 numdice die rank\n0 **** **** ****\n1 **** **** 1\n2 **** **** 2\n3 **** **** 4\n4 **** **** 6\n5 **** **** 8\n6 1 4 3

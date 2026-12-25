@@ -1,20 +1,35 @@
+use ke_reflect::Reflect;
+
 use crate::WeaponPlace;
 
 /// The places where a creature wears items. The numbers are the bits that templates and tables use.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
 pub enum Slot {
+    /// Helmets, masks and the sensors of droids.
     Head = 0,
+    /// Armor, robes, clothes and platings.
     Body = 1,
+    /// Gloves, and the first tool of a droid.
     Hands = 3,
+    /// The weapon in the right hand, or in both.
     RightWeapon = 4,
+    /// The weapon in the left hand.
     LeftWeapon = 5,
+    /// The left forearm.
     LeftArm = 7,
+    /// The right forearm.
     RightArm = 8,
+    /// An implant, or the second tool of a droid.
     Implant = 9,
+    /// The belt, or the shield of a droid.
     Belt = 10,
+    /// The left claw of a creature.
     CreatureLeft = 14,
+    /// The right claw of a creature.
     CreatureRight = 15,
+    /// The bite of a creature.
     CreatureBite = 16,
+    /// The hide of a creature.
     CreatureHide = 17,
     /// The right hand of the second set of weapons, which only K2 has.
     RightWeapon2 = 18,
@@ -41,6 +56,11 @@ impl Slot {
         Self::RightWeapon2,
         Self::LeftWeapon2,
     ];
+
+    /// The place with this number, which scripts use.
+    pub fn from_number(number: i32) -> Option<Self> {
+        Self::ALL.into_iter().find(|slot| *slot as i32 == number)
+    }
 
     /// The place whose bit is `mask`.
     pub fn from_mask(mask: u32) -> Option<Self> {

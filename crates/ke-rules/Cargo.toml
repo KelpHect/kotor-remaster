@@ -10,5 +10,9 @@ publish.workspace = true
 ke-formats.workspace = true
 ke-reflect.workspace = true
 
+[features]
+# Made-up tables for the tests of other crates.
+testing = []
+
 [lints]
 workspace = true
