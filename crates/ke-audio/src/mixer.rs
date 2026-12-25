@@ -1,0 +1,612 @@
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use crate::echo::{Echo, Echoes};
+use crate::ring::Ring;
+
+/// Frames per second of what is mixed.
+pub const RATE: u32 = 48_000;
+
+/// How many sounds can be mixed at once: the 40 of the original, a movie, and some that are just dying away.
+pub(crate) const VOICES: usize = 64;
+
+/// The fastest playing speed, in frames per second.
+pub(crate) const TOP_RATE: u32 = 4 * RATE;
+
+/// Frames in which a voice changes to a new level, so that no step is heard: 10 ms.
+const RAMP: u32 = RATE / 100;
+
+/// Decoded frames that wait for the mixer in each voice: more than 300 ms of any file of the games.
+const FEED: usize = 1 << 14;
+
+/// Frames that are mixed in one go, and the most frames of a sound that they can need.
+const BLOCK: usize = 256;
+const BLOCK_SOURCE: usize = BLOCK * (TOP_RATE / RATE) as usize + 2;
+
+/// How loud a voice is heard.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Level {
+    /// In the left and right ear, where 1 is as recorded.
+    pub ears: [f32; 2],
+    /// In the echo of the room.
+    pub room: f32,
+}
+
+/// What the mixer is asked to do before its next block.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Command {
+    /// Plays what is in the feed of a voice, at this many frames per second.
+    Start(u8, u32, Level),
+    Level(u8, Level),
+    Rate(u8, u32),
+    /// Lets a voice stand still, or go on from the same place.
+    Pause(u8),
+    Resume(u8),
+    /// Ends a voice.
+    Stop(u8),
+    /// The room whose echo is heard.
+    Room(u8, Echoes),
+}
+
+impl Command {
+    const WORDS: usize = 3;
+
+    fn pack(self) -> [u64; Self::WORDS] {
+        let (kind, voice, rate, level) = match self {
+            Self::Start(voice, rate, level) => (0, voice, rate, level),
+            Self::Level(voice, level) => (1, voice, 0, level),
+            Self::Rate(voice, rate) => (2, voice, rate, Level::default()),
+            Self::Pause(voice) => (3, voice, 0, Level::default()),
+            Self::Resume(voice) => (4, voice, 0, Level::default()),
+            Self::Stop(voice) => (5, voice, 0, Level::default()),
+            Self::Room(room, Echoes::Original) => (6, room, 0, Level::default()),
+            Self::Room(room, Echoes::Rich) => (7, room, 0, Level::default()),
+        };
+        [kind | u64::from(voice) << 8 | u64::from(rate) << 32, pack(level.ears), level.room.to_bits().into()]
+    }
+
+    fn unpack([head, ears, room]: [u64; Self::WORDS]) -> Self {
+        let (voice, rate) = ((head >> 8) as u8, (head >> 32) as u32);
+        let level = Level { ears: unpack(ears), room: f32::from_bits(room as u32) };
+        match head & 255 {
+            0 => Self::Start(voice, rate, level),
+            1 => Self::Level(voice, level),
+            2 => Self::Rate(voice, rate),
+            3 => Self::Pause(voice),
+            4 => Self::Resume(voice),
+            6 => Self::Room(voice, Echoes::Original),
+            7 => Self::Room(voice, Echoes::Rich),
+            _ => Self::Stop(voice),
+        }
+    }
+}
+
+fn pack([left, right]: [f32; 2]) -> u64 {
+    u64::from(left.to_bits()) | u64::from(right.to_bits()) << 32
+}
+
+fn unpack(word: u64) -> [f32; 2] {
+    [f32::from_bits(word as u32), f32::from_bits((word >> 32) as u32)]
+}
+
+/// The decoded frames of a voice that wait to be mixed.
+#[derive(Debug)]
+struct Feed {
+    frames: Ring,
+    /// Nothing comes after what is in it.
+    is_complete: AtomicBool,
+    /// Set when the desk takes the voice, and cleared by the mixer when the voice is silent.
+    is_taken: AtomicBool,
+}
+
+/// What the two sides have in common.
+#[derive(Debug)]
+struct Shared {
+    commands: Ring,
+    feeds: [Feed; VOICES],
+    /// How many frames were ever mixed.
+    mixed: AtomicU64,
+    /// How often a voice had to wait for its feed.
+    starved: AtomicU64,
+}
+
+/// A mixer, and the desk that tells it what to play.
+pub(crate) fn mixer() -> (Desk, Mixer) {
+    let shared = Arc::new(Shared {
+        commands: Ring::new(1 << 12),
+        feeds: std::array::from_fn(|_| Feed {
+            frames: Ring::new(FEED),
+            is_complete: AtomicBool::new(false),
+            is_taken: AtomicBool::new(false),
+        }),
+        mixed: AtomicU64::new(0),
+        starved: AtomicU64::new(0),
+    });
+    let desk = Desk { shared: shared.clone(), unsent: VecDeque::new() };
+    let voices = Box::new([const { Voice::SILENT }; VOICES]);
+    (desk, Mixer { shared, voices, source: Box::new([[0.0; 2]; BLOCK_SOURCE]), echo: Echo::new() })
+}
+
+/// The side of the mixer that decides what plays. It never waits for the other side.
+#[derive(Debug)]
+pub(crate) struct Desk {
+    shared: Arc<Shared>,
+    /// Commands for which there was no room yet.
+    unsent: VecDeque<Command>,
+}
+
+impl Desk {
+    /// Takes a silent voice, whose feed can be filled then.
+    pub fn take_voice(&mut self) -> Option<u8> {
+        let voice = self.shared.feeds.iter().position(|feed| !feed.is_taken.load(Ordering::Acquire))?;
+        let feed = &self.shared.feeds[voice];
+        feed.is_taken.store(true, Ordering::Relaxed);
+        feed.is_complete.store(false, Ordering::Relaxed);
+        Some(voice as u8)
+    }
+
+    /// Whether the voice is still taken. It isn't any more when its sound is over.
+    pub fn is_taken(&self, voice: u8) -> bool {
+        self.feed(voice).is_taken.load(Ordering::Acquire)
+    }
+
+    /// For how many more frames there is room in the feed of a voice.
+    pub fn room(&self, voice: u8) -> usize {
+        self.feed(voice).frames.room()
+    }
+
+    /// Adds frames to the feed of a voice.
+    pub fn feed_frames(&mut self, voice: u8, frames: &[[f32; 2]]) {
+        self.feed(voice).frames.write(frames.iter().copied().map(pack));
+    }
+
+    /// Says that nothing comes after what the feed of a voice holds.
+    pub fn complete(&mut self, voice: u8) {
+        self.feed(voice).is_complete.store(true, Ordering::Release);
+    }
+
+    /// Plays what is in the feed of a voice.
+    pub fn start(&mut self, voice: u8, rate: u32, level: Level) {
+        self.send(Command::Start(voice, rate.clamp(1, TOP_RATE), level));
+    }
+
+    /// Changes how loud a voice is.
+    pub fn set_level(&mut self, voice: u8, level: Level) {
+        self.send(Command::Level(voice, level));
+    }
+
+    /// Changes how fast a voice plays, in frames of its sound per second.
+    pub fn set_rate(&mut self, voice: u8, rate: u32) {
+        self.send(Command::Rate(voice, rate.clamp(1, TOP_RATE)));
+    }
+
+    /// Lets a voice stand still.
+    pub fn pause(&mut self, voice: u8) {
+        self.send(Command::Pause(voice));
+    }
+
+    /// Lets a voice go on from where it stood still.
+    pub fn resume(&mut self, voice: u8) {
+        self.send(Command::Resume(voice));
+    }
+
+    /// Ends a voice.
+    pub fn stop(&mut self, voice: u8) {
+        self.send(Command::Stop(voice));
+    }
+
+    /// Goes to a room, which is a row of `soundeax.2da` from 1 to 22, or 0 for one without an echo.
+    pub fn enter_room(&mut self, room: u8, echoes: Echoes) {
+        self.send(Command::Room(room, echoes));
+    }
+
+    /// How many frames were ever mixed.
+    pub fn mixed(&self) -> u64 {
+        self.shared.mixed.load(Ordering::Relaxed)
+    }
+
+    /// How often a voice had to wait because its feed was empty.
+    pub fn starved(&self) -> u64 {
+        self.shared.starved.load(Ordering::Relaxed)
+    }
+
+    /// Sends the commands for which there was no room before.
+    pub fn flush(&mut self) {
+        while let Some(command) = self.unsent.front()
+            && self.shared.commands.room() >= Command::WORDS
+        {
+            self.shared.commands.write(command.pack());
+            self.unsent.pop_front();
+        }
+    }
+
+    fn send(&mut self, command: Command) {
+        self.unsent.push_back(command);
+        self.flush();
+    }
+
+    fn feed(&self, voice: u8) -> &Feed {
+        &self.shared.feeds[usize::from(voice)]
+    }
+}
+
+/// Turns the sounds of all voices into one.
+///
+/// It runs on the thread of the sound device: it takes no lock, allocates nothing and reads no file. The same commands
+/// and frames always give the same result, however the time is divided into blocks.
+#[derive(Debug)]
+pub struct Mixer {
+    shared: Arc<Shared>,
+    voices: Box<[Voice; VOICES]>,
+    /// Frames of the voice that is being mixed.
+    source: Box<[[f32; 2]; BLOCK_SOURCE]>,
+    echo: Echo,
+}
+
+impl Mixer {
+    /// Fills `out` with the next frames, left and right, at [`RATE`].
+    pub fn mix(&mut self, out: &mut [[f32; 2]]) {
+        while self.shared.commands.len() >= Command::WORDS {
+            let command = Command::unpack(std::array::from_fn(|word| self.shared.commands.get(word)));
+            self.shared.commands.skip(Command::WORDS);
+            self.obey(command);
+        }
+        for block in out.chunks_mut(BLOCK) {
+            block.fill([0.0; 2]);
+            let mut in_room = [0.0; BLOCK];
+            let in_room = &mut in_room[..block.len()];
+            for (voice, feed) in self.voices.iter_mut().zip(&self.shared.feeds) {
+                if voice.state == State::Silent {
+                    continue;
+                }
+                if !voice.mix(feed, &mut self.source, block, in_room) {
+                    self.shared.starved.fetch_add(1, Ordering::Relaxed);
+                }
+                if voice.state == State::Silent {
+                    feed.frames.skip(feed.frames.len());
+                    feed.is_taken.store(false, Ordering::Release);
+                }
+            }
+            self.echo.mix(in_room, block);
+            for sample in block.as_flattened_mut() {
+                *sample = sample.clamp(-1.0, 1.0);
+            }
+        }
+        self.shared.mixed.fetch_add(out.len() as u64, Ordering::Relaxed);
+    }
+
+    fn obey(&mut self, command: Command) {
+        match command {
+            Command::Start(voice, rate, level) => {
+                self.voices[usize::from(voice)] =
+                    Voice { rate, from: level, level, state: State::Playing, ..Voice::SILENT };
+            }
+            Command::Level(voice, level) => self.voices[usize::from(voice)].change(|voice| voice.level = level),
+            Command::Rate(voice, rate) => self.voices[usize::from(voice)].rate = rate,
+            Command::Pause(voice) => self.voices[usize::from(voice)].turn(State::Pausing),
+            Command::Resume(voice) => self.voices[usize::from(voice)].turn(State::Playing),
+            Command::Stop(voice) => self.voices[usize::from(voice)].turn(State::Stopping),
+            Command::Room(room, echoes) => self.echo.enter(room, echoes),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum State {
+    /// The voice is free.
+    Silent,
+    Playing,
+    /// It gets silent and then stands still.
+    Pausing,
+    /// It gets silent and is free then.
+    Stopping,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Voice {
+    state: State,
+    /// Frames of the sound per second.
+    rate: u32,
+    /// How far it is on the way to the next frame of the sound, in parts of [`RATE`].
+    phase: u32,
+    /// How loud it was when the level last changed, and how many frames ago that was.
+    from: Level,
+    since: u32,
+    level: Level,
+}
+
+impl Voice {
+    const SILENT: Self = Self {
+        state: State::Silent,
+        rate: RATE,
+        phase: 0,
+        from: Level { ears: [0.0; 2], room: 0.0 },
+        since: RAMP,
+        level: Level { ears: [0.0; 2], room: 0.0 },
+    };
+
+    fn turn(&mut self, state: State) {
+        if self.state != State::Silent && self.state != State::Stopping {
+            self.change(|voice| voice.state = state);
+        }
+    }
+
+    /// Changes what decides the level, and begins a ramp from the present one.
+    fn change(&mut self, change: impl FnOnce(&mut Self)) {
+        let now = self.heard(0);
+        change(self);
+        self.from = now;
+        self.since = 0;
+    }
+
+    /// The level after this many more frames.
+    fn heard(&self, frames: u32) -> Level {
+        let target = if self.state == State::Playing { self.level } else { Level::default() };
+        let share = (self.since + frames).min(RAMP) as f32 / RAMP as f32;
+        let blend = |from: f32, to: f32| from + (to - from) * share;
+        Level {
+            ears: std::array::from_fn(|ear| blend(self.from.ears[ear], target.ears[ear])),
+            room: blend(self.from.room, target.room),
+        }
+    }
+
+    /// Adds the next frames to a block and to what the room hears. Returns whether the feed had enough for it.
+    fn mix(
+        &mut self,
+        feed: &Feed,
+        source: &mut [[f32; 2]; BLOCK_SOURCE],
+        out: &mut [[f32; 2]],
+        in_room: &mut [f32],
+    ) -> bool {
+        // What fades out plays until it is silent.
+        let wanted = if self.state == State::Playing { out.len() } else { out.len().min((RAMP - self.since) as usize) };
+
+        // Read in this order, so that what is complete is also all there.
+        let is_complete = feed.is_complete.load(Ordering::Acquire);
+        let count = feed.frames.len().min(BLOCK_SOURCE);
+        for (index, frame) in source[..count].iter_mut().enumerate() {
+            *frame = unpack(feed.frames.get(index));
+        }
+        // Each frame is heard on its way to the next one, and the last one of all stays as it is.
+        let last = count.saturating_sub(1);
+        let usable = if is_complete { count } else { last };
+        let end = (usable as u64 * u64::from(RATE)).saturating_sub(self.phase.into()).div_ceil(self.rate.into());
+        let frames = wanted.min(end as usize);
+
+        for (index, (out, in_room)) in out[..frames].iter_mut().zip(in_room).enumerate() {
+            let place = self.phase + self.rate * index as u32;
+            let (whole, part) = ((place / RATE) as usize, (place % RATE) as f32 / RATE as f32);
+            let level = self.heard(index as u32);
+            let (this, next) = (source[whole], source[(whole + 1).min(last)]);
+            let frame: [f32; 2] = std::array::from_fn(|ear| this[ear] + (next[ear] - this[ear]) * part);
+            *out = std::array::from_fn(|ear| out[ear] + frame[ear] * level.ears[ear]);
+            *in_room += (frame[0] + frame[1]) / 2.0 * level.room;
+        }
+        let place = self.phase + self.rate * frames as u32;
+        self.phase = place % RATE;
+        self.since = (self.since + frames as u32).min(RAMP);
+        feed.frames.skip(((place / RATE) as usize).min(count));
+
+        let is_enough = frames == wanted;
+        let is_over = match self.state {
+            State::Stopping => !is_enough || self.since == RAMP,
+            _ => !is_enough && is_complete,
+        };
+        if is_over {
+            self.state = State::Silent;
+        }
+        is_enough || is_over
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FULL: Level = Level { ears: [1.0; 2], room: 0.0 };
+
+    /// A voice with this sound in its feed that begins with the next block.
+    fn play(desk: &mut Desk, rate: u32, level: Level, sound: &[f32]) -> u8 {
+        let voice = desk.take_voice().expect("a free voice");
+        desk.feed_frames(voice, &sound.iter().map(|sample| [*sample; 2]).collect::<Vec<_>>());
+        desk.complete(voice);
+        desk.start(voice, rate, level);
+        voice
+    }
+
+    fn mix(mixer: &mut Mixer, frames: usize) -> Vec<[f32; 2]> {
+        let mut out = vec![[f32::NAN; 2]; frames];
+        mixer.mix(&mut out);
+        out
+    }
+
+    fn left(frames: &[[f32; 2]]) -> Vec<f32> {
+        frames.iter().map(|[left, _]| *left).collect()
+    }
+
+    /// A wave that never repeats, so that every mistake in time shows.
+    fn noise(frames: usize) -> Vec<f32> {
+        let mut state = 7_u32;
+        let mut next = || {
+            state = state.wrapping_mul(0x0019_660d).wrapping_add(0x3c6e_f35f);
+            (state >> 16) as f32 / 131_072.0 - 0.25
+        };
+        (0..frames).map(|_| next()).collect()
+    }
+
+    #[test]
+    fn plays_a_sound_once_and_frees_its_voice() {
+        let (mut desk, mut mixer) = mixer();
+        let sound = noise(1000);
+        let voice = play(&mut desk, RATE, Level { ears: [1.0, 0.5], room: 0.0 }, &sound);
+        let out = mix(&mut mixer, 1000);
+        assert_eq!(left(&out), sound);
+        assert!(out.iter().all(|[left, right]| *right == left * 0.5));
+        assert_eq!(mix(&mut mixer, 10), [[0.0; 2]; 10]);
+        assert!(!desk.is_taken(voice));
+        assert_eq!((desk.mixed(), desk.starved()), (1010, 0));
+    }
+
+    #[test]
+    fn slower_files_are_blended_between_their_frames() {
+        let (mut desk, mut mixer) = mixer();
+        play(&mut desk, RATE / 4, FULL, &[0.0, 0.4, -0.4]);
+        let expected = [0.0, 0.1, 0.2, 0.3, 0.4, 0.2, 0.0, -0.2, -0.4, -0.4, -0.4, -0.4, 0.0, 0.0];
+        for (sample, expected) in left(&mix(&mut mixer, 14)).into_iter().zip(expected) {
+            assert!((sample - expected).abs() < 1e-6, "{sample} instead of {expected}");
+        }
+    }
+
+    #[test]
+    fn length_and_pitch_are_exact_at_every_rate() {
+        for rate in [8000, 11025, 22050, 32000, 44100, 48000, 57330, TOP_RATE] {
+            let (mut desk, mut mixer) = mixer();
+            let sound = noise(5000);
+            play(&mut desk, rate, FULL, &sound);
+            let length = (5000 * u64::from(RATE)).div_ceil(rate.into()) as usize;
+            let out = left(&mix(&mut mixer, length + 1000));
+            for (time, sample) in out[..length].iter().enumerate() {
+                let place = time as f64 * f64::from(rate) / f64::from(RATE);
+                let (this, next) = (place as usize, (place as usize + 1).min(4999));
+                let expected = f64::from(sound[this]) + f64::from(sound[next] - sound[this]) * place.fract();
+                assert!((f64::from(*sample) - expected).abs() < 1e-5, "frame {time} at {rate}");
+            }
+            assert!(out[length..].iter().all(|sample| *sample == 0.0), "it is over at {rate}");
+        }
+    }
+
+    #[test]
+    fn levels_change_in_a_straight_line_of_ten_milliseconds() {
+        let (mut desk, mut mixer) = mixer();
+        let voice = play(&mut desk, RATE, FULL, &[0.5; 4000]);
+        assert_eq!(left(&mix(&mut mixer, 10)), [0.5; 10], "a sound begins with its full level");
+        desk.set_level(voice, Level::default());
+        let out = left(&mix(&mut mixer, 600));
+        for (time, sample) in out.iter().enumerate() {
+            let expected = 0.5 * (1.0 - time.min(480) as f32 / 480.0);
+            assert!((sample - expected).abs() < 1e-6, "{time}");
+        }
+        // A new level in the middle of a change begins where the old one was.
+        desk.set_level(voice, FULL);
+        mix(&mut mixer, 240);
+        desk.set_level(voice, Level::default());
+        assert!((left(&mix(&mut mixer, 1))[0] - 0.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_paused_voice_goes_on_from_the_same_place() {
+        let (mut desk, mut mixer) = mixer();
+        let sound = noise(6000);
+        let voice = play(&mut desk, RATE, FULL, &sound);
+        mix(&mut mixer, 1000);
+        desk.pause(voice);
+        let out = left(&mix(&mut mixer, 2000));
+        assert!(out[480..].iter().all(|sample| *sample == 0.0));
+        desk.resume(voice);
+        let out = left(&mix(&mut mixer, 1000));
+        assert_eq!(out[480..], sound[1000 + 480 + 480..1000 + 480 + 1000]);
+    }
+
+    #[test]
+    fn a_stopped_voice_fades_and_is_free() {
+        let (mut desk, mut mixer) = mixer();
+        let voice = play(&mut desk, RATE, FULL, &[0.5; 4000]);
+        mix(&mut mixer, 100);
+        desk.stop(voice);
+        let out = left(&mix(&mut mixer, 480));
+        assert!(out.windows(2).all(|pair| pair[1] < pair[0]) && out[479] > 0.0);
+        assert!(!desk.is_taken(voice));
+        assert_eq!(desk.take_voice(), Some(voice));
+        desk.feed_frames(voice, &[[0.25; 2]]);
+        desk.complete(voice);
+        desk.start(voice, RATE, FULL);
+        assert_eq!(left(&mix(&mut mixer, 2)), [0.25, 0.0], "nothing of the old sound is left");
+    }
+
+    #[test]
+    fn a_voice_waits_for_its_feed_and_loses_nothing() {
+        let (mut desk, mut mixer) = mixer();
+        let sound = noise(3000);
+        let frames: Vec<[f32; 2]> = sound.iter().map(|sample| [*sample; 2]).collect();
+        let voice = desk.take_voice().expect("a free voice");
+        desk.feed_frames(voice, &frames[..700]);
+        desk.start(voice, RATE, FULL);
+        let mut out = left(&mix(&mut mixer, 1000));
+        // The last frame is kept, because the one after it isn't known yet.
+        assert!(out[699..].iter().all(|sample| *sample == 0.0));
+        assert!(desk.starved() > 0);
+        out.truncate(699);
+        desk.feed_frames(voice, &frames[700..]);
+        desk.complete(voice);
+        out.extend(left(&mix(&mut mixer, 2301)));
+        assert_eq!(out, sound);
+
+        let voice = desk.take_voice().expect("a free voice");
+        desk.feed_frames(voice, &frames[..10]);
+        desk.start(voice, RATE, FULL);
+        mix(&mut mixer, 100);
+        desk.stop(voice);
+        mix(&mut mixer, 1);
+        assert!(!desk.is_taken(voice), "a voice that gets no more frames ends all the same");
+    }
+
+    #[test]
+    fn blocks_of_any_size_give_the_same() {
+        let render = |sizes: &[usize]| {
+            let (mut desk, mut mixer) = mixer();
+            let first = play(&mut desk, 22050, Level { ears: [0.5, 0.25], room: 0.0 }, &noise(9000));
+            let second = play(&mut desk, 44100, Level { ears: [0.1, 0.7], room: 0.0 }, &noise(7000));
+            let mut out = Vec::new();
+            for round in 0..4 {
+                let part: usize = 3000;
+                let mut sizes = sizes.iter().copied().cycle();
+                let mut left = part;
+                while left > 0 {
+                    let size = sizes.next().unwrap_or(1).min(left);
+                    out.extend(mix(&mut mixer, size));
+                    left -= size;
+                }
+                match round {
+                    0 => desk.set_level(first, Level { ears: [0.0, 1.0], room: 0.0 }),
+                    1 => desk.pause(second),
+                    _ => desk.resume(second),
+                }
+                desk.set_rate(first, 30_000 + round);
+            }
+            out
+        };
+        let whole = render(&[3000]);
+        for sizes in [&[1_usize][..], &[480], &[7, 256, 257, 1000]] {
+            assert_eq!(render(sizes), whole, "blocks of {sizes:?}");
+        }
+    }
+
+    #[test]
+    fn sounds_add_up_and_stay_in_range() {
+        let (mut desk, mut mixer) = mixer();
+        for _ in 0..VOICES {
+            play(&mut desk, RATE, Level { ears: [0.25, 1.0 / 256.0], room: 0.0 }, &[0.5; 4]);
+        }
+        assert_eq!(desk.take_voice(), None);
+        assert_eq!(mix(&mut mixer, 5), [[1.0, 0.125], [1.0, 0.125], [1.0, 0.125], [1.0, 0.125], [0.0, 0.0]]);
+        mix(&mut mixer, 1);
+        assert!(desk.take_voice().is_some());
+    }
+
+    #[test]
+    fn commands_wait_when_the_mixer_stands_still() {
+        let (mut desk, mut mixer) = mixer();
+        let voice = play(&mut desk, RATE, FULL, &[0.5; 9000]);
+        for step in 0..5000 {
+            desk.set_level(voice, Level { ears: [step as f32 / 5000.0; 2], room: 0.0 });
+        }
+        desk.set_level(voice, Level { ears: [0.0, 1.0], room: 0.0 });
+        assert!(!desk.unsent.is_empty());
+        while !desk.unsent.is_empty() {
+            mix(&mut mixer, 10);
+            desk.flush();
+        }
+        assert_eq!(mix(&mut mixer, 600)[599], [0.0, 0.5]);
+    }
+}

@@ -6,8 +6,30 @@
 
 mod adpcm;
 mod decoder;
+mod director;
+#[cfg(test)]
+mod director_tests;
+mod echo;
+mod emitters;
 mod file;
+mod groups;
+mod library;
+mod mixer;
 mod mp3;
+mod place;
+mod playing;
+mod random;
+mod ring;
+mod score;
+mod sound;
+mod stage;
+mod tables;
 
 pub use decoder::Decoder;
+pub use echo::Echoes;
 pub use file::{Channels, SoundInfo};
+pub use groups::Volumes;
+pub use library::{Library, SoundFile, Walls};
+pub use mixer::{Mixer, RATE};
+pub use sound::{Setting, Sound, Studio};
+pub use tables::Tables;

@@ -1,0 +1,153 @@
+//! How the original places sounds between the ears. Listener and sounds are in the space of the game: metres, Z up.
+
+use ke_frame::{Listener, Reach};
+use ke_math::Vec3;
+
+use crate::mixer::Level;
+
+/// What is heard of a short sound of full level, as "Miles Fast 2D Positional Audio" does it (`msssoft.m3d` 0x22401060).
+///
+/// `hidden` is how much of it walls keep away, from 0 to 1.
+pub(crate) fn sample(listener: &Listener, place: Vec3, reach: Reach, hidden: f32) -> Level {
+    let away = place - listener.place;
+    let distance = away.length();
+    if distance > reach.far {
+        return Level::default();
+    }
+    let near = reach.near.max(1e-4);
+    let mut volume = if distance > near + 1e-4 { near / distance } else { 1.0 };
+    let direction = away.normalize_or_zero();
+    // 0 is right, 1 is left.
+    let side = listener.forward.cross(listener.up).dot(direction).clamp(-1.0, 1.0).acos() / std::f32::consts::PI;
+    if listener.forward.dot(direction) < 0.0 {
+        volume *= 0.75;
+    }
+    let ears = [side * volume, (1.0 - side) * volume];
+    // Walls don't keep away what the room echoes.
+    Level { ears: ears.map(|ear| ear * (1.0 - hidden)), room: loudness(ears) }
+}
+
+/// What is heard of a streamed sound of full level, as the games do it themselves (K1 0x005dc560, K2 0x0070e2e0).
+pub(crate) fn stream(listener: &Listener, place: Vec3, reach: Reach, hidden: f32) -> Level {
+    // The games take these for sounds without a place.
+    if place == Vec3::ZERO || reach.far <= 0.0 || reach.near >= reach.far {
+        return Level { ears: [1.0; 2], room: 0.0 };
+    }
+    let away = place - listener.place;
+    let distance = away.length();
+    let mut volume = if distance > reach.near { (reach.far - distance) / (reach.far - reach.near) } else { 1.0 };
+    let (direction, forward) = (away.normalize_or_zero(), listener.forward.normalize_or_zero());
+    let ahead = direction.x * forward.x + direction.y * forward.y;
+    let is_right = match (forward.y > 0.0, away.y > 0.0, away.y >= 0.0) {
+        (true, true, _) => forward.x < direction.x,
+        (true, false, _) => forward.x > -direction.x,
+        (false, _, true) => forward.x < -direction.x,
+        (false, _, false) => forward.x > direction.x,
+    };
+    let half = ahead.abs() / 2.0;
+    let pan = if is_right { 1.0 - half } else { half }.clamp(0.05, 0.95);
+    if ahead < 0.0 {
+        volume *= 1.0 + ahead / 8.0;
+    }
+    let volume = (volume * (1.0 - hidden)).clamp(0.0, 1.0);
+    // Miles makes both ears this loud for a place between them (`Mss32.dll` 0x2112a940).
+    Level { ears: [volume * (1.0 - pan).powf(0.3), volume * pan.powf(0.3)], room: volume }
+}
+
+/// The volume from which the law above gives these two ears (`Mss32.dll` 0x2112a800).
+fn loudness(ears: [f32; 2]) -> f32 {
+    ears.map(|ear| ear.powf(1.0 / 0.3)).into_iter().sum::<f32>().powf(0.3)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REACH: Reach = Reach { near: 5.0, far: 20.0 };
+
+    /// Looks north.
+    fn listener() -> Listener {
+        Listener { place: Vec3::new(10.0, 10.0, 1.0), forward: Vec3::new(0.0, 1.0, 0.0), up: Vec3::new(0.0, 0.0, 1.0) }
+    }
+
+    fn at(x: f32, y: f32) -> Vec3 {
+        listener().place + Vec3::new(x, y, 0.0)
+    }
+
+    fn close(level: Level, ears: [f32; 2]) {
+        for (ear, expected) in level.ears.into_iter().zip(ears) {
+            assert!((ear - expected).abs() < 1e-5, "{level:?} instead of {ears:?}");
+        }
+    }
+
+    #[test]
+    fn short_sounds_are_shared_between_the_ears_by_their_angle() {
+        let heard = |x, y| sample(&listener(), at(x, y), REACH, 0.0);
+        close(heard(0.0, 3.0), [0.5, 0.5]);
+        close(heard(3.0, 0.0), [0.0, 1.0]);
+        close(heard(-3.0, 0.0), [1.0, 0.0]);
+        close(heard(3.0, 3.0), [0.25, 0.75]);
+        close(heard(0.0, -3.0), [0.375, 0.375]);
+        close(heard(0.0, 0.0), [0.5, 0.5]);
+    }
+
+    #[test]
+    fn short_sounds_lose_half_with_each_doubling_of_the_distance() {
+        let heard = |y| sample(&listener(), at(0.0, y), REACH, 0.0);
+        close(heard(5.0), [0.5, 0.5]);
+        close(heard(10.0), [0.25, 0.25]);
+        close(heard(20.0), [0.125, 0.125]);
+        assert_eq!(heard(20.01), Level::default());
+    }
+
+    #[test]
+    fn walls_keep_away_the_sound_but_not_its_echo() {
+        let open = sample(&listener(), at(3.0, 0.0), REACH, 0.0);
+        let hidden = sample(&listener(), at(3.0, 0.0), REACH, 0.4);
+        close(hidden, [0.0, 0.6]);
+        assert!((hidden.room - 1.0).abs() < 1e-5 && hidden.room == open.room);
+        let ahead = sample(&listener(), at(0.0, 3.0), REACH, 0.0);
+        assert!((ahead.room - 0.5 / 0.5_f32.powf(0.3)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn streams_fade_in_a_straight_line_and_never_leave_an_ear() {
+        let heard = |x, y, hidden| stream(&listener(), at(x, y), REACH, hidden);
+        let ears = |pan: f32| [(1.0 - pan).powf(0.3), pan.powf(0.3)];
+        close(heard(3.0, 0.0, 0.0), ears(0.95));
+        close(heard(-3.0, 0.0, 0.0), ears(0.05));
+        // Straight ahead and straight behind there is no side: both ears are the same.
+        close(heard(0.0, 3.0, 0.0), ears(0.5));
+        close(heard(0.0, -3.0, 0.0), ears(0.5).map(|ear| ear * 0.875));
+        let half = std::f32::consts::FRAC_1_SQRT_2 / 2.0;
+        close(heard(2.0, 2.0, 0.0), ears(1.0 - half));
+        close(heard(-2.0, 2.0, 0.0), ears(half));
+        close(heard(2.0, -2.0, 0.0), ears(1.0 - half).map(|ear| ear * (1.0 - half / 4.0)));
+        close(heard(12.5, 0.0, 0.0), ears(0.95).map(|ear| ear / 2.0));
+        close(heard(3.0, 0.0, 0.25), ears(0.95).map(|ear| ear * 0.75));
+        assert_eq!(heard(25.0, 0.0, 0.0).ears, [0.0; 2]);
+        assert!((heard(0.0, 12.5, 0.0).room - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_side_of_a_stream_is_right_wherever_the_listener_looks() {
+        for turn in 0..16 {
+            let angle = turn as f32 * std::f32::consts::TAU / 16.0 + 0.1;
+            let forward = Vec3::new(angle.cos(), angle.sin(), 0.0);
+            let right = forward.cross(Vec3::new(0.0, 0.0, 1.0));
+            let listener = Listener { forward, ..listener() };
+            for ahead in [-1.0, 1.0] {
+                let level = stream(&listener, listener.place + (right + forward * ahead) * 2.0, REACH, 0.0);
+                assert!(level.ears[1] > level.ears[0], "turned by {angle}");
+                let level = stream(&listener, listener.place + (forward * ahead - right) * 2.0, REACH, 0.0);
+                assert!(level.ears[0] > level.ears[1], "turned by {angle}");
+            }
+        }
+    }
+
+    #[test]
+    fn streams_without_a_real_place_are_heard_in_full() {
+        assert_eq!(stream(&listener(), Vec3::ZERO, REACH, 0.0).ears, [1.0; 2]);
+        assert_eq!(stream(&listener(), at(3.0, 0.0), Reach { near: 5.0, far: 5.0 }, 0.0).ears, [1.0; 2]);
+    }
+}

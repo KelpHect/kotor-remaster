@@ -26,8 +26,8 @@ pub use settings::{
 };
 pub use snapshot::{AreaSettings, Attachment, Camera, Emitter, Fog, Instance, Light, Motion, Place, Snapshot};
 pub use sound::{
-    AmbienceChange, AreaAmbience, AreaMusic, AreaSound, Footstep, Listener, Maker, MusicChange, Reach, Role, RoomSound,
-    Sound, SoundChange, SoundEvent, SoundGroup, SoundId, SoundMode, SoundObject, SoundObjectChange, SoundTimes,
-    TimeOfDay, TimedSound, Voice,
+    AmbienceChange, AreaAmbience, AreaMusic, AreaSound, Bark, Footstep, Listener, Maker, MusicChange, Reach, Role,
+    RoomSound, Sound, SoundChange, SoundEvent, SoundGroup, SoundId, SoundMode, SoundObject, SoundObjectChange,
+    SoundTimes, TimeOfDay, Voice,
 };
 pub use view::{InterfaceView, MemberView};

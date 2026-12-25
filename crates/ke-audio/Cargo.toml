@@ -8,6 +8,9 @@ publish.workspace = true
 
 [dependencies]
 ke-formats.workspace = true
+ke-frame.workspace = true
+ke-log.workspace = true
+ke-math.workspace = true
 
 [lints]
 workspace = true

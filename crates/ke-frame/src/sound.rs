@@ -3,19 +3,10 @@ use ke_math::Vec3;
 
 use crate::ObjectId;
 
-/// Something asked of the sound, with the step of the game it happened in.
+/// What the game, the interface and movies ask of the sound.
 ///
 /// Nothing comes back. How long a sound lasts is known from its file, so that the game does the same on a machine without
 /// a sound device.
-#[derive(Clone, Debug, PartialEq)]
-pub struct TimedSound {
-    /// The step, counted from the start of the game.
-    pub step: u64,
-    /// What happened.
-    pub event: SoundEvent,
-}
-
-/// What the game, the interface and movies ask of the sound.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SoundEvent {
     /// Plays a sound once.
@@ -33,7 +24,7 @@ pub enum SoundEvent {
     /// A recorded line of a conversation, which cuts off the one before. `None` ends it.
     Line(Option<ResRef>),
     /// A recorded line that is heard where its speaker stands, with a text above the head. `None` ends it.
-    Bark(ObjectId, Option<(ResRef, Vec3)>),
+    Bark(ObjectId, Option<Bark>),
     /// A sound of the interface: a row of `guisounds.2da`.
     Interface(u8),
     /// An area is entered or a save is loaded. Everything of the area before ends.
@@ -161,7 +152,7 @@ pub enum SoundChange {
     Place(Vec3),
     /// From 0 to 127.
     Volume(u8),
-    /// Its speed and pitch, where 1 is as recorded. It starts from its beginning again.
+    /// Its speed and pitch, where 1 is as recorded. Only values from 0.5 to 2 count.
     Rate(f32),
 }
 
@@ -193,6 +184,15 @@ pub struct Voice {
     pub entry: u8,
     /// What it is to the player.
     pub maker: Maker,
+}
+
+/// A line that is heard where its speaker stands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bark {
+    /// The file.
+    pub name: ResRef,
+    /// Where the speaker stands.
+    pub place: Vec3,
 }
 
 /// A creature that makes a sound, as far as the sound needs to know it.
@@ -290,7 +290,8 @@ pub struct SoundObject {
     pub interval_ms: u32,
     /// By how much each pause may be longer or shorter, in milliseconds.
     pub interval_variation_ms: u32,
-    /// By how much of its pitch each playing may differ.
+    /// By how much of its pitch each playing may differ. It has no effect while `fixed_variance` is from 0.5 to 2, and that is
+    /// 1 unless a script changes it (K1 0x005c8f30, 0x005db980).
     pub pitch_variation: f32,
     /// Its speed and pitch, where 1 is as recorded.
     pub fixed_variance: f32,
@@ -318,10 +319,9 @@ pub enum SoundTimes {
 pub enum SoundObjectChange {
     /// Starts it, unless a sound of it is heard already.
     Play,
-    /// Ends it at once.
+    /// Ends it at once. The original does the same for `SoundObjectFadeAndStop`: it begins to fade the sound and ends it one
+    /// frame later (K1 0x0066bbd0, K2 0x00801090).
     Stop,
-    /// Ends it after it has faded for this many milliseconds.
-    Fade(u32),
     /// How loud it is, from 0 to 127.
     Volume(u8),
     /// It is somewhere else now.

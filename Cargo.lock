@@ -19,6 +19,9 @@ name = "ke-audio"
 version = "0.1.0"
 dependencies = [
  "ke-formats",
+ "ke-frame",
+ "ke-log",
+ "ke-math",
 ]
 
 [[package]]
