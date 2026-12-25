@@ -40,6 +40,8 @@ pub struct ClassFeat {
     pub feat: FeatId,
     pub offer: FeatOffer,
     pub rank: Rank,
+    /// K2: whether the player's own character starts with it, although others of the class don't.
+    pub is_for_new_player: bool,
 }
 
 /// How a class comes by a feat.
@@ -108,11 +110,6 @@ impl Class {
     /// What the class makes of `feat`, or `None` when it can't have it.
     pub fn feat(&self, feat: FeatId) -> Option<ClassFeat> {
         self.feats.binary_search_by_key(&feat, |entry| entry.feat).ok().map(|index| self.feats[index])
-    }
-
-    /// The feats that come by themselves at `level`. K1 0x005be310.
-    pub fn granted_feats(&self, level: u8) -> impl Iterator<Item = FeatId> {
-        self.feats.iter().filter(move |entry| entry.offer == FeatOffer::Granted(level)).map(|entry| entry.feat)
     }
 
     /// What the class makes of `skill`.
@@ -241,6 +238,7 @@ fn class_feats(table: &Table, class: &str, is_feat: impl Fn(usize) -> bool) -> R
     let list = table.column(&format!("{class}_list"))?;
     let granted = table.column(&format!("{class}_granted"))?;
     let place = table.column(&format!("{class}_recom"))?;
+    let for_new_player = table.column(&format!("{class}_pc_granted")).ok();
     let mut feats = Vec::new();
     for row in (0..table.rows()).filter(|row| is_feat(*row)) {
         let offer = match list.int(row) {
@@ -255,7 +253,8 @@ fn class_feats(table: &Table, class: &str, is_feat: impl Fn(usize) -> bool) -> R
             0 => Rank::Unranked,
             place => Rank::At(place),
         };
-        feats.push(ClassFeat { feat: FeatId(row as u16), offer, rank });
+        let is_for_new_player = for_new_player.as_ref().is_some_and(|column| column.int(row) == 1);
+        feats.push(ClassFeat { feat: FeatId(row as u16), offer, rank, is_for_new_player });
     }
     Ok(feats)
 }

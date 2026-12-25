@@ -14,6 +14,7 @@ mod bonus;
 mod chain;
 mod class;
 mod combat;
+mod companion;
 mod creation;
 mod creature;
 mod damage;
@@ -55,6 +56,7 @@ pub use class::{Class, ClassFeat, ClassSkill, FeatGain, FeatOffer, Rank};
 pub use combat::{
     Attack, AttackResult, AttackRoll, Certainty, CombatMove, Deflection, Hand, Hit, SaveResult, SaveRoll, SneakView,
 };
+pub use companion::Companion;
 pub use creation::AbilityPurchase;
 pub use creature::{AttackBonus, Creature, Defence, Sight};
 pub use damage::{Damage, Protection, Wear, Weighting, take_damage};
@@ -66,12 +68,13 @@ pub use effect::{
     WeaponPlace, is_immune,
 };
 pub use encounter::{Candidate, Crowd, EncounterRules, choose_any};
+pub use experience::mentored_experience;
 pub use feat::Feat;
 pub use form::Form;
 pub use ids::{BaseItemId, ClassId, FeatId, PowerId, Race};
 pub use item::{Equipment, Grip, Item, ItemProperty, Person, WearError, item_price};
 pub use level_up::LevelUp;
-pub use power::{ForceCosts, Power, PowerKind, Side};
+pub use power::{Power, PowerKind, Side};
 pub use property::{OnHit, OnHitKind, Property, RawProperty, Uses};
 pub use recovery::Respite;
 pub use rules::Rules;

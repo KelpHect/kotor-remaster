@@ -45,6 +45,20 @@ fn share(amount: u32, percent: u32) -> u32 {
     (u64::from(amount) * u64::from(percent)).div_ceil(100) as u32
 }
 
+/// `amount` with what a companion adds who has the feat Mentor and is at `level`. The first one with the feat counts. K2
+/// 0x005fe0c0.
+///
+/// The original stores 5 and 7 percent as a little more than that and rounds up, so that 100 become 106 and 108.
+pub fn mentored_experience(amount: u32, level: u8) -> u32 {
+    let share = match level {
+        0 => 0.0,
+        1..=6 => 0.03_f32,
+        7..=12 => 0.05,
+        13.. => 0.07,
+    };
+    amount + (f64::from(share) * f64::from(amount)).ceil() as u32
+}
+
 impl Rules {
     /// The experience that the party gets when it kills a creature with this challenge rating. It depends on the level that
     /// the `experience` of the player allows, not on the levels that were taken. K1 0x004f19e0 and 0x004fb1e0.
@@ -82,7 +96,14 @@ impl Rules {
 
 #[cfg(test)]
 mod tests {
+    use super::mentored_experience;
     use crate::testing::rules;
+
+    #[test]
+    fn a_mentor_teaches_more_with_every_few_levels() {
+        assert_eq!([0, 1, 6, 7, 12, 13].map(|level| mentored_experience(100, level)), [100, 103, 103, 106, 106, 108]);
+        assert_eq!([mentored_experience(0, 13), mentored_experience(10, 1)], [0, 11], "always at least one more");
+    }
 
     #[test]
     fn a_kill_is_worth_less_to_a_higher_level() {

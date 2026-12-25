@@ -1,8 +1,8 @@
 use crate::class::Class;
 use crate::sheet::LevelDice;
 use crate::{
-    Ability, ClassId, Creature, Feat, FeatGain, FeatId, FeatOffer, Growth, Power, PowerId, PowerKind, Race, Rules,
-    Sheet, Skill, modifier,
+    Ability, ClassId, ClassLevels, Companion, Creature, Feat, FeatGain, FeatId, FeatOffer, Form, Growth, Power,
+    PowerId, PowerKind, Race, Rules, Sheet, Skill, modifier,
 };
 
 impl Rules {
@@ -36,18 +36,117 @@ impl Rules {
         power.kind == PowerKind::Force && power.min_level(class).is_some_and(|needed| needed <= level)
     }
 
-    /// Whether the skill is recommended to someone. Those who follow the player leave some out. K1 0x006491a0.
-    fn suits(&self, sheet: &Sheet, skill: Skill) -> bool {
+    /// Whether the skill is recommended to someone. Those who follow the player leave some out. K1 0x006491a0, K2
+    /// 0x00848870, where one droid may sneak.
+    fn suits(&self, sheet: &Sheet, who: Option<Companion>, skill: Skill) -> bool {
         let rule = self.skill(skill);
-        sheet.is_player() || rule.companions && (sheet.race != Race::DROID || rule.droids)
+        let sneaks = who == Some(Companion::G0t0) && skill == Skill::Stealth;
+        sheet.is_player() || rule.companions && (sheet.race != Race::DROID || rule.droids || sneaks)
+    }
+
+    /// The skill points of a level. The first level gives four times as many. K1 0x00648a00, K2 0x00846200.
+    fn skill_point_gain(&self, class: &Class, intelligence: i32, is_first: bool) -> u16 {
+        let base = i32::from(class.skill_points);
+        let points = match (is_first, self.profile.halves_skill_points) {
+            (true, true) => 4 * (base / 2 + intelligence).max(1),
+            (false, true) => ((base + intelligence) / 2).max(1),
+            (true, false) => 4 * (base + intelligence).max(1),
+            (false, false) => (base + intelligence).max(1),
+        };
+        points as u16
+    }
+
+    /// The feats that come by themselves with the level that `sheet` has just reached. K1 0x005be310, K2 0x006bedf0 and
+    /// 0x008470a0.
+    fn granted_feats(&self, sheet: &Sheet, who: Option<Companion>) -> Vec<FeatId> {
+        let Some(entry) = sheet.current_class() else { return vec![] };
+        let Some(class) = self.class(entry.class) else { return vec![] };
+        let is_new = sheet.is_player() && sheet.level() == 1;
+        let unarmed = FeatId::UNARMED_SPECIALIST_1.0..FeatId::UNARMED_SPECIALIST_1.0 + 8;
+        let comes = |feat: FeatId, rule: &Feat| {
+            let of_class = class.feat(feat);
+            match of_class.map(|of_class| of_class.offer) {
+                // A Jedi learns these with all levels as a Jedi, of both classes.
+                Some(FeatOffer::Granted(level)) if unarmed.contains(&feat.0) => {
+                    class.uses_force && level == self.jedi_level(sheet)
+                }
+                Some(FeatOffer::Granted(level)) => {
+                    level == entry.level && !who.is_some_and(|who| rule.is_barred_to(who))
+                }
+                _ => {
+                    is_new && of_class.is_some_and(|of_class| of_class.is_for_new_player)
+                        || who.is_some_and(|who| rule.comes_to(who, sheet.level()))
+                        || is_new && feat == FeatId::WAR_VETERAN
+                }
+            }
+        };
+        self.feats().filter(|(feat, rule)| comes(*feat, rule)).map(|(feat, _)| feat).collect()
+    }
+
+    /// The powers that K2 gives with the level that `sheet` has just reached: forms to whoever has been a Jedi for long, and
+    /// one line of powers to each of most later classes. K2 0x006bedf0 and 0x00847a70.
+    fn granted_powers(&self, sheet: &Sheet) -> Vec<PowerId> {
+        let level = sheet.current_class().map_or(0, |entry| entry.level);
+        let form = |forms: [Form; 4]| {
+            let place = usize::from(self.jedi_level(sheet)).checked_sub(11)?;
+            forms.get(place).map(|form| PowerId(*form as u16))
+        };
+        let line = |first: u16, levels: &[u8]| {
+            levels.iter().position(|of_power| *of_power == level).map(|place| PowerId(first + place as u16))
+        };
+        let of_class = |entry: &ClassLevels| match entry.class {
+            ClassId::JEDI_GUARDIAN => form([Form::ShiiCho, Form::Makashi, Form::Soresu, Form::ForceFocus]),
+            ClassId::JEDI_CONSULAR => form([Form::ShiiCho, Form::ForceFocus, Form::Makashi, Form::Soresu]),
+            ClassId::JEDI_SENTINEL => form([Form::ShiiCho, Form::Soresu, Form::ForceFocus, Form::Makashi]),
+            ClassId::JEDI_MASTER => line(PowerId::INSPIRE_FOLLOWERS_1.0, &[1, 5, 9, 13, 17]),
+            ClassId::WATCHMAN | ClassId::ASSASSIN => line(PowerId::FORCE_CAMOUFLAGE.0, &[1, 7, 13]),
+            ClassId::MARAUDER => line(PowerId::FURY.0, &[1, 5, 9]),
+            ClassId::SITH_LORD => line(PowerId::CRUSH_OPPOSITION_1.0, &[1, 5, 9, 13, 17]),
+            _ => None,
+        };
+        let powers = sheet.classes.iter().filter_map(of_class);
+        powers.filter(|power| self.power(*power).is_some()).collect()
+    }
+
+    /// The levels in all classes that use the Force.
+    fn jedi_level(&self, sheet: &Sheet) -> u8 {
+        let uses_force = |entry: &&ClassLevels| self.class(entry.class).is_some_and(|class| class.uses_force);
+        sheet.classes.iter().filter(uses_force).map(|entry| entry.level).sum()
+    }
+
+    /// Adds a class, whose first level is the next one that the character gains. Returns the experience that the original
+    /// gives along with it, so that this level can be taken at once. K1 0x0052ddc0, K2 0x0066c7a0.
+    ///
+    /// There is room for two classes. A third one takes the place of the second, whose levels are lost.
+    pub fn add_class(&self, sheet: &mut Sheet, class: ClassId) -> u32 {
+        let needed = if self.profile.levels_all_alike {
+            self.experience_after(sheet.level())
+        } else {
+            // K1 looks for the next step that the experience hasn't reached, whatever the level is.
+            (0..self.max_level())
+                .map(|level| self.experience_after(level))
+                .find(|step| *step > sheet.experience)
+                .unwrap_or(0)
+        };
+        sheet.classes.truncate(1);
+        sheet.classes.push(ClassLevels { class, level: 0, drained: 0, powers: vec![] });
+        needed.saturating_sub(sheet.experience)
     }
 }
 
-/// The skill points of a level. The first level gives four times as many. K1 0x00648a00.
-fn skill_point_gain(class: &Class, intelligence: i32, is_first: bool) -> u16 {
-    let base = i32::from(class.skill_points);
-    let points = if is_first { 4 * (base / 2 + intelligence).max(1) } else { ((base + intelligence) / 2).max(1) };
-    points as u16
+/// The feat of K2 that makes `skill` a class skill. K2 0x006bc470.
+fn class_skill_feat(skill: Skill) -> Option<FeatId> {
+    let place = match skill {
+        Skill::Awareness => 0,
+        Skill::ComputerUse => 1,
+        Skill::Demolitions => 2,
+        Skill::Repair => 3,
+        Skill::Security => 4,
+        Skill::Stealth => 5,
+        Skill::TreatInjury => 6,
+        Skill::Persuade => return None,
+    };
+    Some(FeatId(FeatId::CLASS_SKILL_AWARENESS.0 + place))
 }
 
 /// Whether a level that gives `gain` has room for all of these feats. K1 0x0064a4c0.
@@ -64,6 +163,12 @@ fn has_room(class: &Class, gain: FeatGain, feats: impl IntoIterator<Item = FeatI
     normal <= gain.normal && bonus <= gain.bonus && normal + bonus + either <= gain.normal + gain.bonus
 }
 
+/// Whether a player can choose `feat` for somebody at all.
+fn can_have(feat: FeatId, rule: &Feat, who: Option<Companion>) -> bool {
+    ![FeatId::COMPLEX_UNARMED_ANIMATIONS, FeatId::MINE_IMMUNITY].contains(&feat)
+        && !who.is_some_and(|who| rule.is_barred_to(who))
+}
+
 /// The next level of a character while a player makes the choices. The first level of a new character is one, too.
 ///
 /// The original asks for the ability first, because skill points and feats depend on it. So another ability takes all later
@@ -72,6 +177,7 @@ fn has_room(class: &Class, gain: FeatGain, feats: impl IntoIterator<Item = FeatI
 pub struct LevelUp<'a> {
     rules: &'a Rules,
     class: &'a Class,
+    who: Option<Companion>,
     /// The character at the new level with everything that comes by itself.
     start: Sheet,
     /// The same with the choices.
@@ -81,18 +187,18 @@ pub struct LevelUp<'a> {
 }
 
 impl<'a> LevelUp<'a> {
-    /// The next level in the last class of `sheet`. `None` when there is none. This doesn't ask for experience; see
-    /// [`Rules::can_level_up`].
-    pub fn new(rules: &'a Rules, sheet: &Sheet) -> Option<Self> {
+    /// The next level in the last class of `sheet`. `None` when there is none. `who` is one of the companions of K2 with
+    /// rules of their own. This doesn't ask for experience; see [`Rules::can_level_up`].
+    pub fn new(rules: &'a Rules, sheet: &Sheet, who: Option<Companion>) -> Option<Self> {
         let mut start = sheet.clone();
         let entry = start.classes.last_mut().filter(|_| sheet.level() < rules.max_level())?;
         let class = rules.class(entry.class)?;
         entry.level += 1;
-        let class_level = entry.level;
         start.growth.add(LevelDice { hit_die: class.hit_die, force_die: class.force_die });
-        class.granted_feats(class_level).for_each(|feat| start.learn(feat));
+        rules.granted_feats(&start, who).into_iter().for_each(|feat| start.learn(feat));
+        rules.granted_powers(&start).into_iter().for_each(|power| start.learn_power(power));
         let sheet = start.clone();
-        let mut this = Self { rules, class, start, sheet, feats: vec![], powers: vec![] };
+        let mut this = Self { rules, class, who, start, sheet, feats: vec![], powers: vec![] };
         this.choose_ability(None);
         Some(this)
     }
@@ -130,13 +236,15 @@ impl<'a> LevelUp<'a> {
         }
         // The original takes the score without items and effects here, unlike for those who level up by themselves.
         let intelligence = modifier(self.sheet.abilities[Ability::Intelligence].into());
-        self.sheet.skill_points += skill_point_gain(self.class, intelligence, self.start.level() == 1);
+        self.sheet.skill_points += self.rules.skill_point_gain(self.class, intelligence, self.start.level() == 1);
     }
 
-    /// The points that a rank in `skill` costs: 1 for a class skill of any class the character has, otherwise 2.
+    /// The points that a rank in `skill` costs: 1 for a class skill of any class the character has, otherwise 2. K2 has
+    /// feats that make a skill one, too.
     pub fn skill_cost(&self, skill: Skill) -> u16 {
         let mut classes = self.sheet.classes.iter().filter_map(|entry| self.rules.class(entry.class));
-        if classes.any(|class| class.skill(skill).class_skill) { 1 } else { 2 }
+        let by_feat = class_skill_feat(skill).is_some_and(|feat| self.sheet.feats.contains(&feat));
+        if by_feat || classes.any(|class| class.skill(skill).class_skill) { 1 } else { 2 }
     }
 
     /// The highest rank in `skill` at this level. K1 0x00648d50.
@@ -172,7 +280,7 @@ impl<'a> LevelUp<'a> {
             while self.lower_skill(skill) {}
         }
         for skill in (1..=Skill::ALL.len() as u16).filter_map(|place| self.class.recommended_skill(place)) {
-            if self.rules.suits(&self.sheet, skill) {
+            if self.rules.suits(&self.sheet, self.who, skill) {
                 while self.raise_skill(skill) {}
             }
         }
@@ -188,15 +296,17 @@ impl<'a> LevelUp<'a> {
         &self.feats
     }
 
-    /// Whether `feat` can be chosen next to those that were chosen already. K1 0x0064a4c0.
+    /// Whether `feat` can be chosen next to those that were chosen already. K1 0x0064a4c0, K2 0x008480b0.
     pub fn can_choose_feat(&self, feat: FeatId) -> bool {
         let feats = self.feats.iter().copied().chain([feat]);
+        let fits = |rule: &Feat| {
+            rule.min_level <= self.sheet.level()
+                && self.rules.is_ready_for(&self.sheet, rule)
+                && can_have(feat, rule, self.who)
+        };
         !self.sheet.feats.contains(&feat)
             && has_room(self.class, self.feat_gain(), feats)
-            && self
-                .rules
-                .feat(feat)
-                .is_some_and(|rule| rule.min_level <= self.sheet.level() && self.rules.is_ready_for(&self.sheet, rule))
+            && self.rules.feat(feat).is_some_and(fits)
     }
 
     /// Chooses `feat`. Returns whether that was possible.
@@ -240,11 +350,11 @@ impl<'a> LevelUp<'a> {
         &self.powers
     }
 
-    /// Whether `power` can be chosen next to those that were chosen already. K1 0x00649b50.
+    /// Whether `power` can be chosen next to those that were chosen already. K1 0x00649b50, K2 0x00848660.
     pub fn can_choose_power(&self, power: PowerId) -> bool {
         let Some(entry) = self.sheet.current_class() else { return false };
         self.powers.len() < self.power_gain().into()
-            && !entry.powers.contains(&power)
+            && !self.sheet.knows(power)
             && self.rules.power(power).is_some_and(|rule| {
                 Rules::is_open_to(rule, entry.class, self.sheet.level())
                     && rule.prerequisites.iter().all(|needed| self.sheet.knows(*needed))
@@ -292,14 +402,15 @@ impl<'a> LevelUp<'a> {
 }
 
 impl Creature<'_> {
-    /// Its sheet with all levels that its experience allows, chosen by the game. It has `force_points` now. K1 0x005b27e0.
+    /// Its sheet with all levels that its experience allows, chosen by the game. It has `force_points` now. `who` is one of
+    /// the companions of K2 with rules of their own. K1 0x005b27e0, K2 0x006bedf0.
     ///
-    /// The original takes the level in the class where the player's own choice counts the character level: for the highest
-    /// ranks, for the ability point and for the recommended feats.
-    pub fn level_up_by_itself(&self, mut force_points: i32) -> Sheet {
+    /// K1 takes the level in the class where the player's own choice counts the character level: for the highest ranks, for
+    /// the ability point and for the recommended feats.
+    pub fn level_up_by_itself(&self, mut force_points: i32, who: Option<Companion>) -> Sheet {
         let mut sheet = self.sheet.clone();
         while self.rules.can_level_up(&sheet) {
-            let Some(next) = Creature { sheet: &sheet, ..*self }.next_level(force_points) else { break };
+            let Some(next) = Creature { sheet: &sheet, ..*self }.next_level(force_points, who) else { break };
             let force_before = Creature { sheet: &sheet, ..*self }.max_force_points();
             force_points += Creature { sheet: &next, ..*self }.max_force_points() - force_before;
             sheet = next;
@@ -307,31 +418,43 @@ impl Creature<'_> {
         sheet
     }
 
-    fn next_level(&self, force_points: i32) -> Option<Sheet> {
+    fn next_level(&self, force_points: i32, who: Option<Companion>) -> Option<Sheet> {
         let (rules, before) = (self.rules, self.sheet);
         let entry = before.current_class()?;
         let class = rules.class(entry.class)?;
-        let level = entry.level + 1;
+        let alike = rules.profile.levels_all_alike;
+        // Everything that asks for the levels sees those before this one, only what comes by itself doesn't.
+        let mut reached = before.clone();
+        reached.classes.last_mut()?.level += 1;
+        let class_level = entry.level + 1;
+        let level = if alike { reached.level() } else { class_level };
         let mut after = before.clone();
-        class.granted_feats(level).for_each(|feat| after.learn(feat));
 
-        after.skill_points += skill_point_gain(class, self.modifier(Ability::Intelligence), level == 1);
+        let intelligence = if alike {
+            modifier(before.abilities[Ability::Intelligence].into())
+        } else {
+            self.modifier(Ability::Intelligence)
+        };
+        after.skill_points += rules.skill_point_gain(class, intelligence, level == 1);
         for skill in (1..=Skill::ALL.len() as u16).filter_map(|place| class.recommended_skill(place)) {
-            let cost = if class.skill(skill).class_skill { 1 } else { 2 };
+            let by_feat = class_skill_feat(skill).is_some_and(|feat| self.has_feat(feat));
+            let cost = if by_feat || class.skill(skill).class_skill { 1 } else { 2 };
             let rank = after.skills.get(skill);
             let missing = i32::from((level + 3) / cost) - i32::from(rank);
-            if missing > 0 && rules.suits(before, skill) {
+            if missing > 0 && rules.suits(before, who, skill) {
                 let ranks = missing.min(i32::from(after.skill_points) / i32::from(cost));
                 after.skills.set(skill, rank + ranks as i8);
                 after.skill_points -= ranks as u16 * u16::from(cost);
             }
         }
 
+        rules.granted_feats(&reached, who).into_iter().for_each(|feat| after.learn(feat));
         let mut chosen = Vec::new();
         for feat in (1..=rules.feat_count()).filter_map(|place| class.recommended_feat(place)) {
-            let fits = |rule: &Feat| rule.min_level <= level && rules.is_ready_for(&after, rule);
+            let fits =
+                |rule: &Feat| rule.min_level <= level && rules.is_ready_for(&after, rule) && can_have(feat, rule, who);
             if !after.feats.contains(&feat)
-                && has_room(class, class.feat_gain(level), chosen.iter().copied().chain([feat]))
+                && has_room(class, class.feat_gain(class_level), chosen.iter().copied().chain([feat]))
                 && rules.feat(feat).is_some_and(fits)
             {
                 chosen.push(feat);
@@ -339,31 +462,42 @@ impl Creature<'_> {
             }
         }
 
-        // The original means to choose two powers at the second level of a class, but it counts each of them twice and
-        // stops after one. It asks for the character level before this one, and for the Force points to use the powers
-        // that are needed for the new one.
-        let power = (1..=rules.power_count()).find_map(|place| {
-            let power = rules.recommended_power(before.alignment.group(), place)?;
-            let rule = rules.power(power)?;
-            let can_use = |needed: &PowerId| {
-                let cost = rules.power(*needed).map(|rule| rule.cost_for(before.alignment, rules.force_costs()));
-                before.knows(*needed) && cost.is_some_and(|cost| cost <= force_points)
-            };
-            let can = Rules::is_open_to(rule, entry.class, before.level())
-                && !entry.powers.contains(&power)
-                && rule.prerequisites.iter().all(can_use);
-            can.then_some(power)
-        });
-        if let Some(power) = power.filter(|_| class.uses_force) {
-            after.learn_power(power);
+        if class.uses_force {
+            rules.granted_powers(&reached).into_iter().for_each(|power| after.learn_power(power));
+            // K1 means to choose two powers at the second level of a class, but it counts each of them twice and stops after
+            // one. It chooses one also where the class gives none, and asks for the character level before this one.
+            let (gain, power_level) =
+                if alike { (class.power_gain(class_level), reached.level()) } else { (1, before.level()) };
+            self.choose_powers(&mut after, gain, power_level, force_points);
         }
 
         if level.is_multiple_of(4) {
             after.abilities[class.primary_ability] += 1;
         }
         after.growth.add(LevelDice { hit_die: class.hit_die, force_die: class.force_die });
-        after.classes.last_mut()?.level = level;
+        after.classes.last_mut()?.level = class_level;
         Some(after)
+    }
+
+    /// Lets the game choose `count` powers. It asks for the Force points to use the powers that are needed for a new one,
+    /// unless they have just been chosen.
+    fn choose_powers(&self, after: &mut Sheet, count: u8, level: u8, force_points: i32) {
+        let (rules, before) = (self.rules, self.sheet);
+        let Some(class) = before.current_class().map(|entry| entry.class) else { return };
+        let mut left = count;
+        for power in
+            (1..=rules.power_count()).filter_map(|place| rules.recommended_power(before.alignment.group(), place))
+        {
+            let can_use = |needed: &PowerId| {
+                let affordable = || rules.power(*needed).is_some_and(|rule| self.power_cost(rule) <= force_points);
+                after.knows(*needed) && (!before.knows(*needed) || affordable())
+            };
+            let can = |rule: &Power| Rules::is_open_to(rule, class, level) && rule.prerequisites.iter().all(can_use);
+            if left > 0 && !after.knows(power) && rules.power(power).is_some_and(can) {
+                after.learn_power(power);
+                left -= 1;
+            }
+        }
     }
 }
 
@@ -383,7 +517,7 @@ impl Growth {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{creature, rules, sheet};
+    use crate::testing::{creature, k2_rules, rules, sheet};
     use crate::{Abilities, Alignment, Effect, EffectKind, Equipment, SkillRanks, Source};
 
     const FIGHTER: u8 = 0;
@@ -414,16 +548,25 @@ mod tests {
 
     /// The sheet after all levels that the experience allows, chosen by the game.
     fn grown(sheet: &Sheet, effects: &[Effect], force_points: i32) -> Sheet {
-        creature(&rules(), sheet, &Equipment::default(), effects).level_up_by_itself(force_points)
+        creature(&rules(), sheet, &Equipment::default(), effects).level_up_by_itself(force_points, None)
+    }
+
+    /// One more level by the rules of K2, chosen by the game.
+    fn grown_in_k2(sheet: &Sheet, who: Option<Companion>) -> Sheet {
+        let (rules, equipment) = (k2_rules(), Equipment::default());
+        let sheet = Sheet { experience: rules.experience_after(sheet.level()), ..sheet.clone() };
+        let after = creature(&rules, &sheet, &equipment, &[]).level_up_by_itself(0, who);
+        assert_eq!(after.level(), sheet.level() + 1);
+        after
     }
 
     #[test]
     fn a_level_brings_dice_and_the_feats_of_the_class() {
         let rules = rules();
-        let first = LevelUp::new(&rules, &new_character(FIGHTER, 10)).expect("a first level").finish();
+        let first = LevelUp::new(&rules, &new_character(FIGHTER, 10), None).expect("a first level").finish();
         assert_eq!((first.level(), &first.feats), (1, &vec![WEAPONS]));
         assert_eq!(first.growth, Growth::Levels(vec![LevelDice { hit_die: 10, force_die: 0 }]));
-        let second = LevelUp::new(&rules, &companion(FIGHTER, 1)).expect("a second level").finish();
+        let second = LevelUp::new(&rules, &companion(FIGHTER, 1), None).expect("a second level").finish();
         assert_eq!((second.level(), second.feats), (2, vec![]), "the feat came with the first level");
         assert_eq!(second.growth, Growth::Total { hit_points: 30, force_points: 5 });
     }
@@ -431,8 +574,8 @@ mod tests {
     #[test]
     fn nobody_gets_beyond_the_last_level() {
         let rules = rules();
-        assert!(LevelUp::new(&rules, &sheet(FIGHTER, 7)).is_some());
-        assert!(LevelUp::new(&rules, &sheet(FIGHTER, 8)).is_none());
+        assert!(LevelUp::new(&rules, &sheet(FIGHTER, 7), None).is_some());
+        assert!(LevelUp::new(&rules, &sheet(FIGHTER, 8), None).is_none());
         let with = |level, experience| rules.can_level_up(&Sheet { experience, ..sheet(FIGHTER, level) });
         assert_eq!([with(1, 999), with(1, 1000), with(2, 1000), with(8, u32::MAX)], [false, true, false, false]);
     }
@@ -440,7 +583,7 @@ mod tests {
     #[test]
     fn skill_points_start_from_half_of_the_class_and_the_intelligence() {
         let rules = rules();
-        let points = |sheet: &Sheet| LevelUp::new(&rules, sheet).expect("a level").sheet().skill_points;
+        let points = |sheet: &Sheet| LevelUp::new(&rules, sheet, None).expect("a level").sheet().skill_points;
         let first = |class, intelligence| points(&new_character(class, intelligence));
         assert_eq!([first(FIGHTER, 10), first(FIGHTER, 14), first(ROGUE, 10)], [4, 12, 16]);
         assert_eq!([first(FIGHTER, 6), first(ROGUE, 9)], [4, 12], "at least 1, four times");
@@ -454,7 +597,7 @@ mod tests {
     #[test]
     fn a_rank_costs_double_and_goes_half_as_high_outside_the_class() {
         let rules = rules();
-        let mut level = LevelUp::new(&rules, &new_character(FIGHTER, 20)).expect("a level");
+        let mut level = LevelUp::new(&rules, &new_character(FIGHTER, 20), None).expect("a level");
         assert_eq!(level.sheet().skill_points, 24);
         while level.raise_skill(Skill::Awareness) {}
         while level.raise_skill(Skill::Security) {}
@@ -463,7 +606,7 @@ mod tests {
         assert!(level.lower_skill(Skill::Security));
         assert_eq!((ranks(&level), level.sheet().skill_points), ([4, 1], 18));
         assert!(level.lower_skill(Skill::Security) && !level.lower_skill(Skill::Security));
-        let mut poor = LevelUp::new(&rules, &sheet(FIGHTER, 1)).expect("a level");
+        let mut poor = LevelUp::new(&rules, &sheet(FIGHTER, 1), None).expect("a level");
         assert_eq!(poor.sheet().skill_points, 1);
         assert!(!poor.raise_skill(Skill::Security), "one point is too little");
     }
@@ -473,7 +616,7 @@ mod tests {
         let rules = rules();
         let mut both = sheet(MYSTIC, 1);
         both.classes.extend(sheet(FIGHTER, 1).classes);
-        let level = LevelUp::new(&rules, &both).expect("a level");
+        let level = LevelUp::new(&rules, &both, None).expect("a level");
         assert_eq!(
             [Skill::Persuade, Skill::Demolitions, Skill::Security].map(|skill| level.skill_cost(skill)),
             [1, 1, 2]
@@ -484,7 +627,7 @@ mod tests {
     fn ranks_of_earlier_levels_stay() {
         let rules = rules();
         let ranks = SkillRanks::new([0, 0, 0, 2, 0, 0, 0, 0]);
-        let mut level = LevelUp::new(&rules, &Sheet { skills: ranks, ..sheet(FIGHTER, 1) }).expect("a level");
+        let mut level = LevelUp::new(&rules, &Sheet { skills: ranks, ..sheet(FIGHTER, 1) }, None).expect("a level");
         assert!(!level.lower_skill(Skill::Awareness));
         level.raise_skill(Skill::Awareness);
         level.recommend_skills();
@@ -494,7 +637,8 @@ mod tests {
     #[test]
     fn every_fourth_level_raises_an_ability_that_counts_at_once() {
         let rules = rules();
-        let mut fourth = LevelUp::new(&rules, &with(sheet(ROGUE, 3), Ability::Intelligence, 11)).expect("a level");
+        let mut fourth =
+            LevelUp::new(&rules, &with(sheet(ROGUE, 3), Ability::Intelligence, 11), None).expect("a level");
         assert!(fourth.has_ability_point());
         assert_eq!(fourth.sheet().skill_points, 4);
         fourth.raise_skill(Skill::Awareness);
@@ -504,7 +648,7 @@ mod tests {
         assert_eq!(sheet.skills.get(Skill::Awareness), 0, "the later steps start again");
         fourth.choose_ability(Some(Ability::Strength));
         assert_eq!([Ability::Intelligence, Ability::Strength].map(|it| fourth.sheet().abilities[it]), [11, 11]);
-        let mut third = LevelUp::new(&rules, &companion(ROGUE, 2)).expect("a level");
+        let mut third = LevelUp::new(&rules, &companion(ROGUE, 2), None).expect("a level");
         third.choose_ability(Some(Ability::Strength));
         assert_eq!(third.sheet().abilities[Ability::Strength], 10);
     }
@@ -512,7 +656,7 @@ mod tests {
     #[test]
     fn a_feat_asks_for_others_a_level_and_scores() {
         let rules = rules();
-        let next = |from: &Sheet| LevelUp::new(&rules, from).expect("a level");
+        let next = |from: &Sheet| LevelUp::new(&rules, from, None).expect("a level");
         let mut start = with(sheet(FIGHTER, 1), Ability::Dexterity, 13);
         assert!(!next(&start).can_choose_feat(FOCUS), "it needs the first feat");
         start.feats = vec![WEAPONS];
@@ -538,7 +682,8 @@ mod tests {
         assert!(has_room(class, gain(1, 1), [FOCUS, MASTER]) && !has_room(class, gain(1, 0), [FOCUS, MASTER]));
         assert!(!has_room(class, gain(5, 5), [WEAPONS]), "it only comes by itself");
         assert!(!has_room(class, gain(5, 5), [FeatId(4)]), "the class doesn't have it");
-        let mut level = LevelUp::new(&rules, &Sheet { feats: vec![WEAPONS], ..sheet(FIGHTER, 1) }).expect("a level");
+        let mut level =
+            LevelUp::new(&rules, &Sheet { feats: vec![WEAPONS], ..sheet(FIGHTER, 1) }, None).expect("a level");
         level.recommend_feats();
         assert_eq!((level.feats(), &level.sheet().feats), (&[FOCUS][..], &vec![WEAPONS, FOCUS]));
         level.drop_feat(FOCUS);
@@ -548,7 +693,7 @@ mod tests {
     #[test]
     fn powers_are_learned_in_the_class_that_gains_the_level() {
         let rules = rules();
-        let mut level = LevelUp::new(&rules, &new_character(MYSTIC, 10)).expect("a level");
+        let mut level = LevelUp::new(&rules, &new_character(MYSTIC, 10), None).expect("a level");
         assert_eq!(level.power_gain(), 2);
         assert!(!level.can_choose_power(CURE), "it needs the sixth level");
         assert!(!level.can_choose_power(PowerId(4)), "an ability of creatures");
@@ -558,9 +703,10 @@ mod tests {
         level.choose_power(PUSH);
         let sheet = level.finish();
         assert!(
-            LevelUp::new(&rules, &sheet).is_some_and(|next| next.power_gain() == 1 && !next.can_choose_power(PUSH))
+            LevelUp::new(&rules, &sheet, None)
+                .is_some_and(|next| next.power_gain() == 1 && !next.can_choose_power(PUSH))
         );
-        let fighter = LevelUp::new(&rules, &new_character(FIGHTER, 10)).expect("a level");
+        let fighter = LevelUp::new(&rules, &new_character(FIGHTER, 10), None).expect("a level");
         assert!(!fighter.can_choose_power(HEAL));
     }
 
@@ -587,7 +733,7 @@ mod tests {
         let recommended = |alignment| {
             let mut start = Sheet { alignment: Alignment::new(alignment), ..sheet(MYSTIC, 1) };
             start.classes[0].powers = vec![HEAL];
-            let mut level = LevelUp::new(&rules, &start).expect("a level");
+            let mut level = LevelUp::new(&rules, &start, None).expect("a level");
             level.recommend_powers();
             level.powers().to_vec()
         };
@@ -644,5 +790,189 @@ mod tests {
         let mut early = companion(MYSTIC, 5);
         early.classes[0].powers = vec![HEAL, PUSH];
         assert!(!learned(&early, 100), "the level before the new one counts");
+    }
+
+    /// The next level by the rules of K2, before any choice.
+    fn next_in_k2<T>(sheet: &Sheet, who: Option<Companion>, look: impl FnOnce(&mut LevelUp) -> T) -> T {
+        look(&mut LevelUp::new(&k2_rules(), sheet, who).expect("a level"))
+    }
+
+    /// Classes with their levels.
+    fn classes(of: &[(ClassId, u8)]) -> Sheet {
+        let mut sheet = Sheet { growth: Growth::Total { hit_points: 20, force_points: 5 }, ..sheet(FIGHTER, 1) };
+        sheet.classes.clear();
+        let entry =
+            |(class, level): &(ClassId, u8)| ClassLevels { class: *class, level: *level, drained: 0, powers: vec![] };
+        sheet.classes.extend(of.iter().map(entry));
+        sheet
+    }
+
+    #[test]
+    fn all_skill_points_of_a_class_count_in_k2() {
+        let points = |sheet: &Sheet| next_in_k2(sheet, None, |level| level.sheet().skill_points);
+        assert_eq!(
+            [(FIGHTER, 10), (FIGHTER, 6), (ROGUE, 14)].map(|(class, score)| points(&new_character(class, score))),
+            [8, 4, 40]
+        );
+        let second = |class, intelligence| points(&with(sheet(class, 1), Ability::Intelligence, intelligence));
+        assert_eq!([second(ROGUE, 10), second(FIGHTER, 6)], [8, 1]);
+    }
+
+    #[test]
+    fn feats_of_k2_make_a_skill_a_class_skill() {
+        let cost = |feats: &[u16], class, skill| {
+            let sheet = Sheet { feats: feats.iter().copied().map(FeatId).collect(), ..sheet(class, 1) };
+            next_in_k2(&sheet, None, |level| level.skill_cost(skill))
+        };
+        assert_eq!(cost(&[183, 185, 186, 187, 188, 189], FIGHTER, Skill::ComputerUse), 2);
+        for (feat, skill) in
+            [(184, Skill::ComputerUse), (186, Skill::Repair), (187, Skill::Security), (188, Skill::Stealth)]
+        {
+            assert_eq!([cost(&[], FIGHTER, skill), cost(&[feat], FIGHTER, skill)], [2, 1], "{skill:?}");
+        }
+        assert_eq!([cost(&[], MYSTIC, Skill::Demolitions), cost(&[185], MYSTIC, Skill::Demolitions)], [2, 1]);
+        let others = [Skill::Awareness, Skill::TreatInjury, Skill::Persuade].map(class_skill_feat);
+        assert_eq!(others, [Some(FeatId(183)), Some(FeatId(189)), None]);
+    }
+
+    #[test]
+    fn the_player_of_k2_starts_with_more_than_others() {
+        let feats = |sheet: &Sheet| next_in_k2(sheet, None, |level| level.sheet().feats.clone());
+        let mystic = new_character(MYSTIC, 10);
+        assert_eq!(feats(&mystic), [FeatId(1), FeatId(5), FeatId::WAR_VETERAN]);
+        assert_eq!(feats(&new_character(FIGHTER, 10)), [FeatId(1), FeatId::WAR_VETERAN]);
+        let friend = Sheet { growth: Growth::Total { hit_points: 0, force_points: 0 }, ..mystic };
+        assert_eq!(feats(&friend), [FeatId(1)]);
+        assert_eq!(feats(&sheet(MYSTIC, 1)), [FeatId(4)], "the second level is like any other");
+    }
+
+    #[test]
+    fn some_companions_of_k2_learn_feats_by_themselves() {
+        let unarmed = FeatId::UNARMED_SPECIALIST_1;
+        let feats = |sheet: &Sheet, who| next_in_k2(sheet, who, |level| level.sheet().feats.clone());
+        let fourth = classes(&[(ClassId(ROGUE), 1), (ClassId(FIGHTER), 3)]);
+        assert_eq!(feats(&fourth, Some(Companion::Hanharr)), [MASTER], "at the character's fifth level");
+        assert_eq!([feats(&fourth, None), feats(&fourth, Some(Companion::Atton))], [vec![], vec![]]);
+        assert_eq!(feats(&sheet(FIGHTER, 1), Some(Companion::Handmaiden)), [unarmed]);
+        assert_eq!(
+            feats(&sheet(MYSTIC, 1), Some(Companion::Handmaiden)),
+            [FeatId(4)],
+            "her class has it at another level"
+        );
+        assert_eq!(
+            feats(&classes(&[(ClassId(FIGHTER), 0)]), Some(Companion::Kreia)),
+            [],
+            "she can't have the first feat"
+        );
+        assert_eq!(Companion::from_tag("HK47"), Some(Companion::Hk47));
+        assert_eq!(Companion::from_tag("mira"), None);
+    }
+
+    #[test]
+    fn a_jedi_of_two_classes_fights_unarmed_by_the_levels_of_both() {
+        let learns = |of: &[(ClassId, u8)]| {
+            next_in_k2(&classes(of), None, |level| level.sheet().feats.contains(&FeatId::UNARMED_SPECIALIST_1))
+        };
+        let (guardian, master, fighter) = (ClassId::JEDI_GUARDIAN, ClassId::JEDI_MASTER, ClassId(FIGHTER));
+        assert_eq!([learns(&[(guardian, 2)]), learns(&[(guardian, 1), (master, 1)])], [true, true]);
+        assert_eq!([learns(&[(guardian, 1)]), learns(&[(fighter, 1), (guardian, 1)])], [false, false]);
+    }
+
+    #[test]
+    fn some_feats_of_k2_cannot_be_chosen() {
+        let mut fighter = sheet(MYSTIC, 2);
+        fighter.feats = vec![WEAPONS];
+        let can = |who, feat| next_in_k2(&fighter, who, |level| level.can_choose_feat(feat));
+        assert_eq!(
+            [None, Some(Companion::BaoDur), Some(Companion::Kreia)].map(|who| can(who, FOCUS)),
+            [true, false, true]
+        );
+        assert!(can(None, FeatId(5)));
+        assert_eq!([207, 238].map(|feat| can(None, FeatId(feat))), [false, false]);
+    }
+
+    #[test]
+    fn whoever_is_a_jedi_for_long_learns_the_forms() {
+        let powers = |of: &[(ClassId, u8)]| {
+            next_in_k2(&classes(of), None, |level| level.sheet().current_class().expect("a class").powers.clone())
+        };
+        let forms = |class| [10, 11, 12, 13].map(|level| powers(&[(class, level)])[0].0);
+        assert_eq!(forms(ClassId::JEDI_GUARDIAN), [258, 259, 260, 265]);
+        assert_eq!(forms(ClassId::JEDI_CONSULAR), [258, 265, 259, 260]);
+        assert_eq!(forms(ClassId::JEDI_SENTINEL), [258, 260, 265, 259]);
+        assert_eq!([powers(&[(ClassId::JEDI_GUARDIAN, 9)]), powers(&[(ClassId::JEDI_GUARDIAN, 14)])], [vec![], vec![]]);
+        let master = [(ClassId::JEDI_CONSULAR, 11), (ClassId::JEDI_MASTER, 0)];
+        assert_eq!(powers(&master), [PowerId(265), PowerId(167)], "the twelfth level as a Jedi, the first as a master");
+    }
+
+    #[test]
+    fn most_later_classes_of_k2_have_a_line_of_powers() {
+        let power = |class, level: u8| {
+            let of_class = |level: &mut LevelUp| level.sheet().current_class().expect("a class").powers.clone();
+            next_in_k2(&classes(&[(class, level - 1)]), None, of_class).first().map(|power| power.0)
+        };
+        assert_eq!(
+            [1, 2, 5, 9, 13, 17].map(|level| power(ClassId::JEDI_MASTER, level)),
+            [Some(167), None, Some(168), Some(169), Some(170), Some(171)]
+        );
+        assert_eq!([1, 7, 13].map(|level| power(ClassId::WATCHMAN, level)), [Some(156), Some(157), Some(158)]);
+        assert_eq!([1, 7, 13].map(|level| power(ClassId::ASSASSIN, level)), [Some(156), Some(157), Some(158)]);
+        assert_eq!([1, 5, 9, 13].map(|level| power(ClassId::MARAUDER, level)), [Some(164), Some(165), Some(166), None]);
+        assert_eq!(
+            [1, 5, 9, 13, 17].map(|level| power(ClassId::SITH_LORD, level)),
+            [144, 145, 146, 147, 148].map(Some)
+        );
+        assert_eq!(power(ClassId::WEAPON_MASTER, 1), None);
+    }
+
+    #[test]
+    fn companions_of_k2_grow_by_the_levels_of_the_character() {
+        let friend = classes(&[(ClassId(ROGUE), 1), (ClassId(FIGHTER), 2)]);
+        let after = grown_in_k2(&with(friend, Ability::Intelligence, 18), None);
+        assert_eq!(after.abilities[Ability::Strength], 11, "the fourth level of the character");
+        assert_eq!((after.skills.get(Skill::TreatInjury), after.skill_points), (6, 0), "2 and 4 points, up to rank 7");
+        let kind = EffectKind::Ability { change: crate::Change::Increase, ability: Ability::Intelligence, amount: 20 };
+        let clever = [Effect { kind, source: Source::default() }];
+        let (rules, equipment) = (k2_rules(), Equipment::default());
+        let start = Sheet { experience: 1000, ..sheet(FIGHTER, 1) };
+        let after = creature(&rules, &start, &equipment, &clever).level_up_by_itself(0, None);
+        assert_eq!(after.skills.get(Skill::TreatInjury), 2, "what one wears doesn't teach");
+    }
+
+    #[test]
+    fn a_companion_of_k2_takes_all_powers_of_a_level() {
+        let friend = classes(&[(ClassId(FIGHTER), 5), (ClassId(MYSTIC), 0)]);
+        assert_eq!(grown_in_k2(&friend, None).classes[1].powers.len(), 2);
+        let mut dark = Sheet { alignment: Alignment::new(20), ..friend };
+        dark.classes[1].powers = vec![HEAL, FEAR];
+        let powers = grown_in_k2(&dark, None).classes[1].powers.clone();
+        assert_eq!(powers, [HEAL, FEAR, PUSH, PowerId(6)], "one power leads to the next");
+        dark.classes[1].powers = vec![HEAL, FEAR, PUSH];
+        assert!(!grown_in_k2(&dark, None).classes[1].powers.contains(&PowerId(6)), "there are no Force points for it");
+        let mut learned = classes(&[(ClassId::JEDI_GUARDIAN, 1), (ClassId::JEDI_MASTER, 0)]);
+        learned.classes[0].powers = vec![HEAL, PUSH, FEAR];
+        assert_eq!(grown_in_k2(&learned, None).classes[1].powers, [PowerId(167)], "it knows all others already");
+    }
+
+    #[test]
+    fn one_droid_of_k2_sneaks() {
+        let droid = Sheet { race: Race::DROID, ..with(classes(&[(ClassId(FIGHTER), 1)]), Ability::Intelligence, 60) };
+        let stealth = |who| grown_in_k2(&droid, who).skills.get(Skill::Stealth);
+        assert_eq!([stealth(Some(Companion::G0t0)), stealth(Some(Companion::Hk47)), stealth(None)], [2, 0, 0]);
+    }
+
+    #[test]
+    fn a_new_class_comes_with_the_experience_for_its_first_level() {
+        let start = Sheet { experience: 1500, ..sheet(FIGHTER, 1) };
+        let add = |rules: &Rules, sheet: &Sheet| {
+            let mut sheet = sheet.clone();
+            let experience = rules.add_class(&mut sheet, ClassId(MYSTIC));
+            (experience, sheet.classes.iter().map(|entry| (entry.class.0, entry.level)).collect::<Vec<_>>())
+        };
+        assert_eq!(add(&rules(), &start), (1500, vec![(FIGHTER, 1), (MYSTIC, 0)]), "3000 is the next step");
+        assert_eq!(add(&k2_rules(), &start).0, 0, "the experience is there already");
+        assert_eq!(add(&k2_rules(), &Sheet { experience: 300, ..start.clone() }).0, 700);
+        let both = Sheet { classes: classes(&[(ClassId(ROGUE), 2), (ClassId(FIGHTER), 3)]).classes, ..start };
+        assert_eq!(add(&rules(), &both).1, [(ROGUE, 2), (MYSTIC, 0)]);
     }
 }

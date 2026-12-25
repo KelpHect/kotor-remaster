@@ -40,6 +40,14 @@ pub(crate) struct Profile {
     pub deflection_can_fall: bool,
     /// The most attacks that effects add to a round. K1 0x004d2a10, K2 0x005922c0.
     pub most_extra_attacks: i32,
+    /// Whether charisma, the room and two forms change what powers cost, and none is free. K2 0x006c4120.
+    pub costs_have_extras: bool,
+    /// Whether half of a class's skill points count, or all. K1 0x00648a00, K2 0x00846200.
+    pub halves_skill_points: bool,
+    /// Whether the levels that the game takes for companions follow the rules of the player's: the character level counts
+    /// and not that of the class, intelligence counts without effects, and every power of the level is chosen. K1
+    /// 0x005b27e0, K2 0x006bedf0.
+    pub levels_all_alike: bool,
 }
 
 /// The limits of effects on each kind of number.
@@ -107,6 +115,9 @@ static K1: Profile = Profile {
     deflects_only_blasters: false,
     deflection_can_fall: false,
     most_extra_attacks: i32::MAX,
+    costs_have_extras: false,
+    halves_skill_points: true,
+    levels_all_alike: false,
 };
 
 static K2: Profile = Profile {
@@ -155,6 +166,9 @@ static K2: Profile = Profile {
     deflects_only_blasters: true,
     deflection_can_fall: true,
     most_extra_attacks: 2,
+    costs_have_extras: true,
+    halves_skill_points: false,
+    levels_all_alike: true,
 };
 
 /// Less exact, and more damage.

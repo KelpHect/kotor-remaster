@@ -91,7 +91,10 @@ pub fn by_rules_wearing<T>(
     ask: impl FnOnce(&ke_rules::Creature<'_>) -> T,
 ) -> Option<T> {
     let (rules, sheet) = (content.rules()?, &world.objects.get(id)?.creature()?.sheet);
-    Some(ask(&ke_rules::Creature::new(rules, sheet, equipment, &wear::effects(rules, equipment))))
+    let effects = wear::effects(rules, equipment);
+    let mut creature = ke_rules::Creature::new(rules, sheet, equipment, &effects);
+    creature.is_in_party = world.party.contains(id);
+    Some(ask(&creature))
 }
 
 pub(crate) fn register(table: &mut Table) {
@@ -148,19 +151,12 @@ fn get_level_by_class(ctx: &mut Ctx<'_>, class: i32, id: ObjectId) -> i32 {
     found.map_or(0, |entry| entry.level.into())
 }
 
-/// Whether the creature knows the power and has the Force points for it now (K1 0x00539440, 0x005a6e70). Alignment
-/// changes the cost for members of the party only.
+/// Whether the creature knows the power and has the Force points for it now (K1 0x00539440, 0x005a6e70).
 fn get_has_spell(ctx: &mut Ctx<'_>, power: i32, id: ObjectId) -> bool {
     let (Some(creature), Some(rules)) = (of(ctx, id), ctx.content.rules()) else { return false };
     let Some(power) = u16::try_from(power).ok().map(PowerId).filter(|power| creature.sheet.knows(*power)) else {
         return false;
     };
-    let cost = rules.power(power).map(|power| {
-        if ctx.world.party.contains(id) {
-            power.cost_for(creature.sheet.alignment, rules.force_costs())
-        } else {
-            power.cost.into()
-        }
-    });
-    cost.is_some_and(|cost| cost <= creature.force_points)
+    let cost = |power| by_rules(ctx.world, ctx.content, id, |it| it.power_cost(power));
+    rules.power(power).and_then(cost).is_some_and(|cost| cost <= creature.force_points)
 }

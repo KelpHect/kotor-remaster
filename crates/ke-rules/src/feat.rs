@@ -1,5 +1,5 @@
 use crate::table::{Table, TableError, feats_in};
-use crate::{Abilities, Ability, FeatId, Skill};
+use crate::{Abilities, Ability, Companion, FeatId};
 use ke_formats::ResRef;
 
 /// A row of `feat.2da`.
@@ -19,10 +19,22 @@ pub struct Feat {
     pub prerequisites: Vec<FeatId>,
     /// Feats of which one is needed, if there are any.
     pub alternatives: Vec<FeatId>,
-    /// A skill that the character must be able to use.
-    pub skill: Option<Skill>,
     /// The next better feat of the same line.
     pub successor: Option<FeatId>,
+    /// What K2 says about each of its companions: the character level at which he learns it by himself, 0 for none, or 255.
+    companions: [u8; Companion::ALL.len()],
+}
+
+impl Feat {
+    /// Whether `companion` learns it by himself at the character level `level`, from 1. K2 0x006bedf0.
+    pub fn comes_to(&self, companion: Companion, level: u8) -> bool {
+        self.companions[companion as usize] == level
+    }
+
+    /// Whether `companion` can't have it. K2 0x006be150 asks only for two of them.
+    pub fn is_barred_to(&self, companion: Companion) -> bool {
+        matches!(companion, Companion::BaoDur | Companion::Kreia) && self.companions[companion as usize] == 255
+    }
 }
 
 /// Reads all rows. A row without a name is no feat. K1 0x005515e0.
@@ -44,8 +56,8 @@ pub(crate) fn read_feats(table: &Table) -> Result<Vec<Option<Feat>>, TableError>
         table.column("orreqfeat3")?,
         table.column("orreqfeat4")?,
     ];
-    let skill = table.column("reqskill")?;
     let successor = table.column("successor")?;
+    let companions = Companion::ALL.map(|companion| table.column(companion.tag()).ok());
     let read = |row| {
         if name.find(row).is_none() {
             return Ok(None);
@@ -64,14 +76,16 @@ pub(crate) fn read_feats(table: &Table) -> Result<Vec<Option<Feat>>, TableError>
             min_abilities,
             prerequisites: feats_in(&prerequisites, row)?,
             alternatives: feats_in(&alternatives, row)?,
-            skill: match skill.find(row).filter(|number| *number >= 0) {
-                Some(number) => Some(
-                    Skill::from_number(number)
-                        .ok_or_else(|| skill.error(row, format!("there is no skill {number}")))?,
-                ),
-                None => None,
-            },
             successor: successor.row_number(row)?.map(FeatId),
+            companions: {
+                let mut levels = [0; Companion::ALL.len()];
+                for (level, column) in levels.iter_mut().zip(&companions) {
+                    if let Some(column) = column {
+                        *level = column.number(row)?;
+                    }
+                }
+                levels
+            },
         }))
     };
     (0..table.rows()).map(read).collect()

@@ -97,11 +97,12 @@ mod tests {
     #[test]
     fn a_new_level_shows_what_the_class_has_to_offer() {
         let rules = rules();
-        let chains = |class, level| numbers(LevelUp::new(&rules, &sheet(class, level)).expect("a level").feat_chains());
+        let chains =
+            |class, level| numbers(LevelUp::new(&rules, &sheet(class, level), None).expect("a level").feat_chains());
         assert!(chains(0, 2).is_empty(), "the first feat came with a level that this character never had");
         let mut fighter = sheet(0, 1);
         fighter.feats = vec![FeatId(1), FeatId(4)];
-        let level = LevelUp::new(&rules, &fighter).expect("a level");
+        let level = LevelUp::new(&rules, &fighter, None).expect("a level");
         assert_eq!(numbers(level.feat_chains()), [[1, 2, 3]], "the class can't have the other one");
         assert_eq!(chains(3, 1), [[4]], "it came with this level");
     }

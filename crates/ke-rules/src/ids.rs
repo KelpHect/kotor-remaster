@@ -75,18 +75,23 @@ impl FeatId {
     pub const DEFLECT: Self = Self(168);
     pub const INNER_STRENGTH_1: Self = Self(169);
     pub const INCREASE_MELEE_DAMAGE_1: Self = Self(172);
+    /// The first of seven, one for each skill but persuasion, in an order of their own.
+    pub const CLASS_SKILL_AWARENESS: Self = Self(183);
     pub const DUAL_STRIKE_1: Self = Self(190);
     pub const FINESSE_LIGHTSABERS: Self = Self(193);
     pub const FINESSE_MELEE_WEAPONS: Self = Self(194);
     pub const REGENERATE_HIT_POINTS: Self = Self(196);
     pub const SURVIVAL: Self = Self(199);
     pub const PERSONAL_CLOAKING_SHIELD: Self = Self(201);
+    pub const MENTOR: Self = Self(202);
     pub const WAR_VETERAN: Self = Self(206);
+    pub const COMPLEX_UNARMED_ANIMATIONS: Self = Self(207);
     pub const ECHANI_STRIKE_1: Self = Self(209);
     /// The first of eight.
     pub const UNARMED_SPECIALIST_1: Self = Self(212);
     pub const WOOKIEE_TOUGHNESS_2: Self = Self(224);
     pub const WOOKIEE_TOUGHNESS_3: Self = Self(225);
+    pub const MINE_IMMUNITY: Self = Self(238);
     /// The first of five.
     pub const PRECISE_SHOT_1: Self = Self(240);
 }
@@ -107,6 +112,7 @@ pub struct PowerId(pub u16);
 
 /// Only K2 has these.
 impl PowerId {
+    pub const CRUSH_OPPOSITION_1: Self = Self(144);
     pub const CRUSH_OPPOSITION_3: Self = Self(146);
     pub const CRUSH_OPPOSITION_6: Self = Self(149);
     pub const FORCE_CAMOUFLAGE: Self = Self(156);
@@ -116,6 +122,8 @@ impl PowerId {
     pub const MASTER_FORCE_SCREAM: Self = Self(161);
     pub const FORCE_REPULSION: Self = Self(162);
     pub const FORCE_REDIRECTION: Self = Self(163);
+    pub const FURY: Self = Self(164);
+    pub const INSPIRE_FOLLOWERS_1: Self = Self(167);
     pub const INSPIRE_FOLLOWERS_3: Self = Self(169);
     pub const INSPIRE_FOLLOWERS_6: Self = Self(172);
     pub const BATTLE_PRECOGNITION: Self = Self(179);

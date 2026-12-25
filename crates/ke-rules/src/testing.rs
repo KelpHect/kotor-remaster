@@ -69,21 +69,67 @@ pub fn tables(name: &str) -> Option<TwoDa> {
 
 /// The table with this name as K2 has it.
 pub fn k2_tables(name: &str) -> Option<TwoDa> {
-    match name {
-        "regeneration" => Some(table(
-            "label value\ntimeperhp x 4\noutofcombathpbase x 1\nincombathpbase x 0\nconmodbonus x 0.5\nskillrankbonus x 9
-fpregentime x 40\noutofcombatfpbase x 1\nincombatfpbase x 0.25\nwismodbonus x 0",
-        )),
-        "autobalance" => Some(table(
-            "vpmult tohitmult armormult damagemult savemult crmod levelmult\n0 0 0 0 0 0 0 0
-1 0.5 0.9 0.6 0.12 0.85 -3 0.75",
-        )),
+    k2_table_text(name).map(|text| table(&text)).or_else(|| tables(name))
+}
+
+/// The tables that are different in K2. Its classes from 4 to 16 are like class 3.
+fn k2_table_text(name: &str) -> Option<String> {
+    let base = || table_text(name).unwrap_or_default();
+    Some(match name {
+        "regeneration" => "label value\ntimeperhp x 4\noutofcombathpbase x 1\nincombathpbase x 0\nconmodbonus x 0.5
+skillrankbonus x 9\nfpregentime x 40\noutofcombatfpbase x 1\nincombatfpbase x 0.25\nwismodbonus x 0"
+            .to_owned(),
+        "autobalance" => "vpmult tohitmult armormult damagemult savemult crmod levelmult\n0 0 0 0 0 0 0 0
+1 0.5 0.9 0.6 0.12 0.85 -3 0.75"
+            .to_owned(),
         "npc" => {
             let rows = (0..12).map(|row| format!("\n{row} Friend 80")).collect::<String>();
-            Some(table(&format!("tag percentxp{rows}\n12 Remote 0\n13 All 100\n14 Each 0")))
+            format!("tag percentxp{rows}\n12 Remote 0\n13 All 100\n14 Each 0")
         }
-        _ => tables(name),
-    }
+        "classes" => {
+            let like = base().lines().last().unwrap_or_default().trim_start_matches('3');
+            (4..=16).fold(base().to_owned(), |text, row| format!("{text}\n{row}{like}"))
+        }
+        // Row 6 needs row 3, and the rows after it are only there to be given away.
+        "spells" => {
+            let gale =
+                "\n6 Gale 506 606 ip_gal 20 - 1 3 **** 0 0 0 0 sp_gal 500 1000 0 0x0000 0x0000 **** 6 **** 5 **** 0";
+            let known = format!("{}{gale}", base().trim_start());
+            let mut rows = known.lines();
+            let columns = rows.next().unwrap_or_default();
+            let known = rows.map(|row| format!("\n{row} 0 0 0 0 0 0")).collect::<String>();
+            let empty = " ****".repeat(columns.split_whitespace().count() + 6);
+            let others = (7..=268).map(|row| format!("\n{row}{empty}")).collect::<String>();
+            format!("{columns} weapmstr jedimaster watchman marauder sithlord assassin{known}{others}")
+        }
+        // Feat 5 comes to the player's own mystic. Kreia can't have feat 1, nor Bao-Dur feat 2. Hanharr learns feat 3 by
+        // himself, and two others feat 212.
+        "feat" => {
+            let mut rows = base().trim_start().lines();
+            let columns = rows.next().unwrap_or_default();
+            let companions = ["0 0 0 0 0 0 0", "0 0 0 0 0 0 255", "0 255 0 0 0 0 0", "0 0 5 0 0 0 0", "0 0 0 0 0 0 0"];
+            let known = rows.zip(companions).map(|(row, others)| format!("\n{row} -1 {others}")).collect::<String>();
+            let empty = " ****".repeat(columns.split_whitespace().count() + 8);
+            let feat = |row: u16, mystic: &str, others: &str| {
+                format!("\n{row} Feat 1 2 ip{} 4 -1 **** {mystic} {others}", " ****".repeat(14))
+            };
+            let others = (5..=238).map(|row| match row {
+                5 => feat(row, "0 -1 **** 1", "0 0 0 0 0 0 0"),
+                206 => feat(row, "4 -1 **** -1", "0 0 0 0 0 0 0"),
+                207 | 238 => feat(row, "0 -1 **** -1", "0 0 0 0 0 0 0"),
+                212 => feat(row, "3 3 **** -1", "2 2 0 0 0 0 0"),
+                _ => format!("\n{row}{empty}"),
+            });
+            let companions = "mys_pc_granted handmaiden baodur hanharr hk47 g0t0 atton kreia";
+            format!("{columns} {companions}{known}{}", others.collect::<String>())
+        }
+        // Every level takes 1000 more, up to level 30.
+        "exptable" => {
+            let rows = (0..30).map(|row| format!("\n{row} {} {}", row + 1, row * 1000)).collect::<String>();
+            format!("level xp{rows}\n30 31 0xFFFFFFFF")
+        }
+        _ => return None,
+    })
 }
 
 /// A table from rows of words; `****` is an empty cell. The first line has the columns.
@@ -109,12 +155,12 @@ label   hitdie attackbonustable featstable savingthrowtable skillstable skillpoi
         "sav_mys" => "level fortsave refsave willsave\n0 1 0 0 2\n1 2 0 0 3\n2 3 1 1 3",
         "feat" => {
             "
-label name description icon mincharlevel minattackbonus minstr mindex minint minwis prereqfeat1 prereqfeat2 orreqfeat0 orreqfeat1 orreqfeat2 orreqfeat3 orreqfeat4 reqskill successor fig_list fig_granted fig_recom mys_list mys_granted mys_recom
-0 ****     **** **** ****   **** **** **** **** **** **** **** **** **** **** **** **** **** **** **** ****   **** **** **** ****
-1 Weapons  101  201  ip_wpn **** **** **** **** **** **** **** **** **** **** **** **** **** **** 2      3 1  **** 3 1  ****
-2 Focus    102  202  ip_foc **** 1    **** **** **** **** 1    **** **** **** **** **** **** **** -1     1 -1 **** 1 -1 1
-3 Master   103  203  ip_mas 4    **** **** 13   **** **** 1    2    4    **** **** **** **** 0    ****   1 -1 1    0 -1 ****
-4 Force    104  204  ip_frc **** **** **** **** **** **** **** **** **** **** **** **** **** **** ****   4 -1 **** 3 2  ****"
+label name description icon mincharlevel minattackbonus minstr mindex minint minwis prereqfeat1 prereqfeat2 orreqfeat0 orreqfeat1 orreqfeat2 orreqfeat3 orreqfeat4 successor fig_list fig_granted fig_recom mys_list mys_granted mys_recom
+0 ****     **** **** ****   **** **** **** **** **** **** **** **** **** **** **** **** **** **** ****   **** **** **** ****
+1 Weapons  101  201  ip_wpn **** **** **** **** **** **** **** **** **** **** **** **** **** 2      3 1  **** 3 1  ****
+2 Focus    102  202  ip_foc **** 1    **** **** **** **** 1    **** **** **** **** **** **** -1     1 -1 **** 1 -1 1
+3 Master   103  203  ip_mas 4    **** **** 13   **** **** 1    2    4    **** **** **** ****    ****   1 -1 1    0 -1 ****
+4 Force    104  204  ip_frc **** **** **** **** **** **** **** **** **** **** **** **** **** ****   4 -1 **** 3 2  ****"
         }
         "skills" => {
             "

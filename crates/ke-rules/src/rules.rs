@@ -26,7 +26,7 @@ pub struct Rules {
     properties: PropertyTables,
     /// What each race adds to the scores.
     race_adjustments: Vec<Abilities<i32>>,
-    force_costs: ForceCosts,
+    pub(crate) force_costs: ForceCosts,
     /// The experience for the level after each one, from level 0.
     experience: Vec<u32>,
     pub(crate) rewards: Rewards,
@@ -151,11 +151,6 @@ impl Rules {
         self.race_adjustments.get(usize::from(race.0)).map_or(0, |scores| scores[ability])
     }
 
-    /// How alignment changes the cost of Force powers.
-    pub fn force_costs(&self) -> &ForceCosts {
-        &self.force_costs
-    }
-
     /// The power recommended at `place`, from 1, to someone whose alignment is in `group`.
     pub fn recommended_power(&self, group: AlignmentGroup, place: u16) -> Option<PowerId> {
         recommended_power(&self.powers, group, place)
@@ -212,7 +207,7 @@ mod tests {
     use super::*;
     use crate::class::{FeatGain, FeatOffer};
     use crate::testing::{rules, table_text};
-    use crate::{Ability, Alignment, DamageTypes, DefencePart, Save, Side, Wield};
+    use crate::{Ability, DamageTypes, DefencePart, Save, Wield};
 
     #[test]
     fn a_class_gathers_what_all_tables_say_about_it() {
@@ -235,8 +230,7 @@ mod tests {
     fn a_class_has_its_own_list_of_feats() {
         let rules = rules();
         let fighter = rules.class(ClassId(0)).expect("class 0");
-        assert_eq!(fighter.granted_feats(1).collect::<Vec<_>>(), [FeatId(1)]);
-        assert_eq!(fighter.granted_feats(2).count(), 0);
+        assert_eq!(fighter.feat(FeatId(1)).map(|feat| feat.offer), Some(FeatOffer::Granted(1)));
         assert_eq!(fighter.feat(FeatId(2)).map(|feat| feat.offer), Some(FeatOffer::NormalOrBonus));
         assert_eq!(fighter.feat(FeatId(4)), None, "not for this class");
         assert!(rules.feat(FeatId(0)).is_none() && fighter.feat(FeatId(0)).is_none(), "a row without a name");
@@ -267,20 +261,8 @@ mod tests {
         let feat = rules.feat(FeatId(3)).expect("feat 3");
         assert_eq!((feat.min_level, feat.prerequisites.as_slice()), (4, [FeatId(1), FeatId(2)].as_slice()));
         assert_eq!(feat.min_abilities[Ability::Dexterity], 13);
-        assert_eq!((feat.alternatives.as_slice(), feat.skill), ([FeatId(4)].as_slice(), Some(Skill::ComputerUse)));
+        assert_eq!(feat.alternatives, [FeatId(4)]);
         assert_eq!(rules.feat(FeatId(1)).and_then(|feat| feat.successor), Some(FeatId(2)));
-    }
-
-    #[test]
-    fn alignment_makes_powers_cheap_or_dear() {
-        let rules = rules();
-        let light = rules.power(PowerId(1)).expect("power 1");
-        assert_eq!((light.side, light.cost), (Some(Side::Light), 10));
-        let cost = |alignment| light.cost_for(Alignment::new(alignment), rules.force_costs());
-        assert_eq!([cost(0), cost(50), cost(100)], [17, 10, 5]);
-        assert_eq!(cost(60), 8, "nine tenths of 10 come out below 9");
-        let plain = rules.power(PowerId(3)).expect("power 3");
-        assert_eq!(plain.cost_for(Alignment::new(0), rules.force_costs()), 15);
     }
 
     #[test]

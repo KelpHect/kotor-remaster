@@ -1,7 +1,7 @@
 use crate::chain::{ChainPlace, Purpose};
 use crate::class::{Rank, recommended};
 use crate::table::{Column, Table, TableError};
-use crate::{Alignment, AlignmentGroup, ClassId, PowerId};
+use crate::{Ability, AlignmentGroup, ClassId, Creature, Form, PowerId};
 use ke_formats::ResRef;
 
 /// A row of `spells.2da`: a Force power, or another ability that works like one.
@@ -64,32 +64,60 @@ impl Power {
     pub fn min_level(&self, class: ClassId) -> Option<u8> {
         self.min_levels.get(usize::from(class.0)).copied().flatten()
     }
+}
 
-    /// What it costs someone in the party, whose alignment makes one side cheap and the other dear. Everyone else pays
-    /// `cost`. K1 0x0059b8a0.
+impl Creature<'_> {
+    /// What `power` costs it now. The alignment makes one side cheap and the other dear, but only for the party. K1
+    /// 0x0059b8a0, K2 0x006c4120.
     ///
     /// The factor is a 32-bit number that the original multiplies with more digits and then cuts off. So nine tenths of 10
     /// are 8, because 0.9 is stored a little too small.
-    pub fn cost_for(&self, alignment: Alignment, factors: &ForceCosts) -> i32 {
-        let row = (alignment.value() / 10) as usize;
-        let factor = match self.side {
-            Some(Side::Light) => factors.light.get(row),
-            Some(Side::Dark) => factors.dark.get(row),
+    pub fn power_cost(&self, power: &Power) -> i32 {
+        let mut factor = if self.is_in_party { self.alignment_factor(power) } else { 1.0 };
+        let has_extras = self.rules.profile.costs_have_extras;
+        if has_extras && factor > 1.0 {
+            // Charisma takes a part of what makes a power dear.
+            let charisma = f64::from(self.modifier(Ability::Charisma).max(0));
+            factor = ((f64::from(factor) - charisma * f64::from(0.05_f32)) as f32).max(1.0);
+        }
+        let cost = (f64::from(power.cost) * f64::from(factor)) as i32;
+        if !has_extras || power.cost == 0 {
+            return cost;
+        }
+        let room = match self.sheet.alignment.value() / 10 {
+            ..=4 => self.room_force / 20,
+            5 => 0,
+            6.. => -self.room_force / 20,
+        };
+        let cost = (cost + room).max(1);
+        // The two forms that make powers stronger.
+        if matches!(self.active_form(), Some(Form::ForcePotency | Form::ForceMastery)) {
+            return (f64::from(cost) * f64::from(1.2_f32)) as i32;
+        }
+        cost
+    }
+
+    fn alignment_factor(&self, power: &Power) -> f32 {
+        let costs = &self.rules.force_costs;
+        let row = (self.sheet.alignment.value() / 10) as usize;
+        let factor = match power.side {
+            Some(Side::Light) => costs.light.get(row),
+            Some(Side::Dark) => costs.dark.get(row),
             None => None,
         };
-        (f64::from(self.cost) * f64::from(*factor.unwrap_or(&1.0))) as i32
+        factor.copied().unwrap_or(1.0)
     }
 }
 
 /// How alignment changes the cost of powers, by tens of alignment. From `forceadjust.2da`.
 #[derive(Clone, Debug, Default)]
-pub struct ForceCosts {
+pub(crate) struct ForceCosts {
     light: Vec<f32>,
     dark: Vec<f32>,
 }
 
 impl ForceCosts {
-    pub(crate) fn read(table: &Table) -> Result<Self, TableError> {
+    pub fn read(table: &Table) -> Result<Self, TableError> {
         let read = |name| {
             let column = table.column(name)?;
             Ok((0..table.rows()).map(|row| column.float(row)).collect())
@@ -186,4 +214,52 @@ pub(crate) fn read_powers(table: &Table, class_levels: &[Option<&str>]) -> Resul
         })
     };
     (0..table.rows()).map(read).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{creature, k2_rules, rules, sheet};
+    use crate::{Alignment, Equipment, Rules, Sheet};
+
+    /// What a power costs a member of the party with this charisma.
+    fn cost(rules: &Rules, power: u16, alignment: i32, charisma: u8, change: impl FnOnce(&mut Creature)) -> i32 {
+        let mut sheet = Sheet { alignment: Alignment::new(alignment), ..sheet(3, 1) };
+        sheet.abilities[Ability::Charisma] = charisma;
+        let equipment = Equipment::default();
+        let mut creature = Creature { is_in_party: true, ..creature(rules, &sheet, &equipment, &[]) };
+        change(&mut creature);
+        creature.power_cost(rules.power(PowerId(power)).expect("a made-up power"))
+    }
+
+    const HEAL: u16 = 1;
+    const PUSH: u16 = 3;
+
+    #[test]
+    fn alignment_makes_powers_cheap_or_dear_for_the_party() {
+        let rules = rules();
+        let heal = |alignment| cost(&rules, HEAL, alignment, 10, |_| {});
+        assert_eq!([heal(0), heal(50), heal(100)], [17, 10, 5]);
+        assert_eq!(heal(60), 8, "nine tenths of 10 come out below 9");
+        assert_eq!(cost(&rules, PUSH, 0, 10, |_| {}), 15, "a power of no side");
+        assert_eq!(cost(&rules, HEAL, 0, 10, |jedi| jedi.is_in_party = false), 10);
+    }
+
+    #[test]
+    fn in_k2_charisma_makes_the_other_side_less_dear() {
+        let heal = |alignment, charisma| cost(&k2_rules(), HEAL, alignment, charisma, |_| {});
+        assert_eq!([cost(&rules(), HEAL, 0, 18, |_| {}), heal(0, 18)], [17, 15], "4 times 5 percent less");
+        assert_eq!([heal(0, 44), heal(0, 4)], [10, 17], "but never cheap");
+        assert_eq!(heal(100, 18), 5);
+    }
+
+    #[test]
+    fn in_k2_the_room_and_some_forms_change_the_cost() {
+        let rules = k2_rules();
+        let push = |alignment, room_force| cost(&rules, PUSH, alignment, 10, |jedi| jedi.room_force = room_force);
+        assert_eq!([push(80, 50), push(50, 50), push(40, 50)], [13, 15, 17], "2 for 50, for better or worse");
+        assert_eq!([push(80, -50), push(80, 1000)], [17, 1]);
+        let in_form = |form| cost(&rules, PUSH, 50, 10, |jedi| jedi.form = Some(form));
+        assert_eq!([in_form(Form::ForcePotency), in_form(Form::ForceFocus)], [18, 15]);
+    }
 }

@@ -20,6 +20,8 @@ pub struct Creature<'a> {
     /// Whether it can't defend itself, because it is stunned, paralysed, asleep or dying.
     pub is_helpless: bool,
     pub is_blind: bool,
+    /// Whether it belongs to the party, for which powers cost more or less by alignment.
+    pub is_in_party: bool,
     /// The hit points it has now. Without a number it counts as unhurt. Only K2's feat Survival asks for them.
     pub hit_points: Option<i32>,
     /// K2: the form it has taken on.
@@ -126,6 +128,7 @@ impl<'a> Creature<'a> {
             size: 3,
             is_helpless: false,
             is_blind: false,
+            is_in_party: false,
             hit_points: None,
             form: None,
             is_in_total_defence: false,

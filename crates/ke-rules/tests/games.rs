@@ -4,8 +4,9 @@ use ke_formats::gff::Gff;
 use ke_formats::objects::{Utc, Uti};
 use ke_formats::{CodePage, Install, ResId, ResRef, ResType, TwoDa};
 use ke_rules::{
-    Ability, AbilityPurchase, Alignment, BaseItemId, Bodies, ClassId, Creature, Equipment, FeatId, FeatOffer, ItemKey,
-    LevelUp, PowerKind, Rules, Save, Sheet, Skill, Slot, SpeedFactor, Strike, Wield, modifier,
+    Abilities, Ability, AbilityPurchase, Alignment, BaseItemId, Bodies, ClassId, Companion, Creature, Equipment,
+    FeatId, FeatOffer, Growth, ItemKey, LevelUp, PowerId, PowerKind, Rules, Save, Sheet, Skill, Slot, SpeedFactor,
+    Strike, Wield, modifier,
 };
 
 fn open(variable: &str) -> Install {
@@ -166,7 +167,8 @@ fn k1_classes_grow_as_they_do_in_the_original() {
     assert_eq!(soldier.defence_bonus(20), 0);
     assert_eq!([soldier.hit_die, class(ClassId::JEDI_CONSULAR).force_die], [10, 8]);
     assert_eq!([1, 5, 6].map(|level| class(ClassId::JEDI_CONSULAR).power_gain(level)), [2, 2, 1]);
-    assert!(soldier.granted_feats(1).any(|feat| feat == FeatId::POWER_ATTACK), "a soldier knows it from the start");
+    let power_attack = soldier.feat(FeatId::POWER_ATTACK).map(|feat| feat.offer);
+    assert_eq!(power_attack, Some(FeatOffer::Granted(1)), "a soldier knows it from the start");
     assert_eq!(soldier.recommended_skill(1), Some(Skill::TreatInjury));
 }
 
@@ -177,7 +179,7 @@ fn first_level(rules: &Rules, class: ClassId) -> LevelUp<'_> {
     if class <= ClassId::SCOUNDREL {
         assert_eq!(abilities.points(), 0, "the scores recommended to {class:?} cost all points");
     }
-    LevelUp::new(rules, &Sheet::new(class, abilities.scores())).expect("a first level")
+    LevelUp::new(rules, &Sheet::new(class, abilities.scores()), None).expect("a first level")
 }
 
 /// What `look` sees in someone who wears nothing.
@@ -275,6 +277,62 @@ fn the_companions_of_k1_know_their_powers_in_order() {
     assert_eq!(jedi, 3);
 }
 
+/// The player of K2 is a Jedi from the start. He has the feats that others of his class don't get, and 25 hit points more.
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn k2_new_characters_have_been_to_war() {
+    let rules = k2();
+    for class in [ClassId::JEDI_GUARDIAN, ClassId::JEDI_CONSULAR, ClassId::JEDI_SENTINEL] {
+        let mut level = first_level(&rules, class);
+        let sheet = level.sheet().clone();
+        level.recommend_feats();
+        level.recommend_powers();
+        assert_eq!(level.feats().len(), usize::from(level.feat_gain().normal), "the feats of {class:?}");
+        assert_eq!(level.powers().len(), usize::from(level.power_gain()), "the powers of {class:?}");
+        for feat in [FeatId::WAR_VETERAN, FeatId::FLURRY, FeatId::RAPID_SHOT, FeatId::JEDI_DEFENSE] {
+            assert!(sheet.feats.contains(&feat), "{class:?} has {feat:?}");
+        }
+        let rule = rules.class(class).expect("a class of the game");
+        let score = |ability| modifier(sheet.abilities[ability].into());
+        let points = bare(&rules, &sheet, |it| (it.max_hit_points(), it.max_force_points()));
+        let hit_points = i32::from(rule.hit_die) + score(Ability::Constitution) + 25;
+        assert_eq!(points, (hit_points, i32::from(rule.force_die) + score(Ability::Wisdom)), "{class:?}");
+    }
+}
+
+/// Every companion of K2 with a column of his own reaches the last level, and learns what the column says.
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn k2_companions_learn_their_own_feats() {
+    let rules = k2();
+    let grown = |class, who| {
+        let experience = rules.experience_after(29);
+        let sheet = Sheet {
+            experience,
+            growth: Growth::Total { hit_points: 0, force_points: 0 },
+            ..Sheet::new(class, Abilities::new([14; 6]))
+        };
+        bare(&rules, &sheet, |it| it.level_up_by_itself(0, who))
+    };
+    let handmaiden = grown(ClassId::SOLDIER, Some(Companion::Handmaiden));
+    assert_eq!(handmaiden.level(), 30);
+    let has = |sheet: &Sheet, feats: std::ops::RangeInclusive<u16>| {
+        feats.into_iter().all(|feat| sheet.feats.contains(&FeatId(feat)))
+    };
+    assert!(has(&handmaiden, 209..=219), "the strikes of her people and all ranks of fighting unarmed");
+    let bao_dur = grown(ClassId(9), Some(Companion::BaoDur));
+    assert!(has(&bao_dur, 212..=219) && has(&bao_dur, 221..=223) && !has(&bao_dur, 4..=4), "but no heavy armor");
+    assert!(has(&grown(ClassId::SCOUT, Some(Companion::Hanharr)), 224..=225));
+    let consular = grown(ClassId::JEDI_CONSULAR, Some(Companion::Kreia));
+    assert!(!has(&consular, 3..=3) && !has(&consular, 5..=5));
+    let powers = &consular.classes[0].powers;
+    assert!([258, 259, 260, 265].map(PowerId).iter().all(|form| powers.contains(form)));
+    let learned = (1..=30)
+        .map(|level| usize::from(rules.class(ClassId::JEDI_CONSULAR).map_or(0, |it| it.power_gain(level))))
+        .sum::<usize>();
+    assert_eq!(powers.len(), learned + 4, "every power of every level, and the four forms");
+}
+
 /// The rows of the screens for skills: a scout with 8 in intelligence, whose awareness is a class skill and whose
 /// persuasion isn't.
 #[test]
@@ -282,7 +340,7 @@ fn the_companions_of_k1_know_their_powers_in_order() {
 fn k1_skills_cost_what_the_screens_of_the_original_say() {
     let rules = k1();
     let mut level =
-        LevelUp::new(&rules, &Sheet::new(ClassId::SCOUT, AbilityPurchase::default().scores())).expect("a level");
+        LevelUp::new(&rules, &Sheet::new(ClassId::SCOUT, AbilityPurchase::default().scores()), None).expect("a level");
     assert_eq!(level.sheet().skill_points, 8, "four times 6 / 2 - 1");
     assert_eq!([level.skill_cost(Skill::Awareness), level.skill_cost(Skill::Persuade)], [1, 2]);
     while level.raise_skill(Skill::Awareness) {}
@@ -299,7 +357,10 @@ fn k1_skills_cost_what_the_screens_of_the_original_say() {
 fn k1_powers_cost_what_the_original_asks() {
     let rules = k1();
     for (power, info) in rules.powers().filter(|(_, power)| power.kind == PowerKind::Force) {
-        let cost = |alignment| info.cost_for(Alignment::new(alignment), rules.force_costs());
+        let cost = |alignment| {
+            let sheet = Sheet { alignment: Alignment::new(alignment), ..Sheet::default() };
+            bare(&rules, &sheet, |it| Creature { is_in_party: true, ..it }.power_cost(info))
+        };
         assert_eq!(cost(50), i32::from(info.cost), "{power:?} costs the neutral what the table says");
         let extremes = (cost(0), cost(100));
         match info.side {
