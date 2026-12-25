@@ -66,29 +66,36 @@ float3 mean_environment(Material material, float3 normal)
     return cube.SampleLevel(how, float4(normal, 0), SMALLEST).rgb;
 }
 
+// The largest share of light that a surface mirrors besides what its texture shows.
+static const float MOST_ADDED = 0.7;
+
 // Makes the parts shiny that mirror something in the original: as much as alpha is below 1. On average they stay as bright as
 // they are there. The textures were painted for that, and the pictures that they mirror are dark for the most part.
-void add_shine(inout Surface surface, Look look, float4 texel, float3 around, bool is_lightmap)
+//
+// `shown` is the mean of that picture and `baked` the light of the lightmap.
+void add_shine(inout Surface surface, Look look, float4 texel, float3 shown, float3 baked, bool is_lightmap)
 {
     const float shiny = 1 - texel.a;
     surface.roughness = lerp(look.roughness, look.shiny_roughness, shiny);
     if (!is_lightmap) {
         // The texture lies over the picture.
-        surface.albedo = to_light(lerp(around, texel.rgb, texel.a));
+        surface.albedo = to_light(lerp(shown, texel.rgb, texel.a));
         surface.metalness = lerp(look.metalness, look.shiny_metalness, shiny);
         return;
     }
-    // The picture is added to the texture, however dark it is there. So much of a room that is half lit is as bright.
-    static const float HALF = 0.5;
-    const float3 more = to_light(texel.rgb * HALF + around * shiny) - to_light(texel.rgb * HALF);
-    const float mirrored = min(luminance(more) / to_light(HALF).r, 0.5);
+    // The picture is added to the texture, however dark it is there. This share of the light at the place is as bright.
+    const float3 lit = texel.rgb * to_stored(baked);
+    const float more = luminance(to_light(lit + shown * shiny)) - luminance(to_light(lit));
+    const float mirrored = min(more / max(luminance(baked), 1e-4), MOST_ADDED * shiny);
     const float before = luminance(surface.albedo);
     surface.albedo = saturate(surface.albedo + mirrored);
     surface.metalness = (look.metalness * before + mirrored) / max(before + mirrored, 1e-4);
 }
 
 // What a pixel of a part is made of, and the light that it gives off by itself.
-Surface surface_at(SurfaceVertex vertex, Material material, Look look, float4 texel, out float3 glow)
+// `around` comes from `light_around`.
+Surface surface_at(
+    SurfaceVertex vertex, Material material, Look look, float4 texel, float3 around, bool is_lightmap, out float3 glow)
 {
     // Some files have no direction for a surface; then its triangle says it.
     const float3 normal =
@@ -112,8 +119,7 @@ Surface surface_at(SurfaceVertex vertex, Material material, Look look, float4 te
     }
     glow = light * bright;
     if (material.environment != NONE) {
-        const float3 around = mean_environment(material, surface.normal);
-        add_shine(surface, look, texel, around, material.lightmap != NONE);
+        add_shine(surface, look, texel, mean_environment(material, surface.normal), around, is_lightmap);
     }
     return surface;
 }
@@ -126,14 +132,6 @@ float alpha_of(Material material, float4 texel)
         return 1;
     }
     return (material.flags & MATERIAL_SOLID) != 0 ? saturate((texel.a - 0.35) * 2.5 + 0.5) : texel.a;
-}
-
-// The alpha of the games was painted for mixing colours as they are stored. This much gives nearly the same with light, where
-// what is bright counts for more: exactly for black before anything, and for white before black.
-float cover_of(float alpha, float3 stored)
-{
-    const float2 ends = pow(saturate(float2(1 - alpha, alpha)), 2.2);
-    return lerp(1 - ends.x, ends.y, saturate(luminance(stored)));
 }
 
 // How much of its light a lamp gives. The light in the lightmaps came from the lamps of the area, so one that was off or dim

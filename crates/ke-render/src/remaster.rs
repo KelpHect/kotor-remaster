@@ -5,6 +5,7 @@
 //!
 //! - Everything is light: linear, in 16-bit floats. 1 is what a white wall shows in Classic in full light, and lamps are
 //!   brighter. Only the last stage turns light into what a display shows.
+//! - While things are mixed with the picture, it holds colours as the games store them ([`Mixing`]).
 //! - Stages up to the anti-aliasing have the size of the drawing, those after it the size of the display.
 //! - A picture can be made for any [`FrameView`], not only for the player's.
 
@@ -15,6 +16,7 @@ mod fog;
 mod lamps;
 mod light;
 mod lighting;
+mod mixing;
 mod pieces;
 mod places;
 mod probes;
@@ -37,6 +39,7 @@ use fog::FogPass;
 use lamps::LampPass;
 use light::{Light, LightConstants};
 use lighting::Lighting;
+use mixing::Mixing;
 use pieces::Pieces;
 use probes::{ProbePass, Probes};
 use sky::Sky;
@@ -63,6 +66,7 @@ pub(crate) struct Remaster {
     lighting: Lighting,
     sky: Sky,
     fog: FogPass,
+    mixing: Mixing,
     blended: Blended,
     bloom: Bloom,
     tone: Tone,
@@ -109,6 +113,7 @@ impl Remaster {
             lighting: Lighting::new(device)?,
             sky: Sky::new(device)?,
             fog: FogPass::new(device)?,
+            mixing: Mixing::new(device)?,
             blended: Blended::new(device)?,
             bloom: Bloom::new(device)?,
             tone: Tone::new(device, output)?,
@@ -148,10 +153,15 @@ impl Remaster {
         self.add_solid_things(frame, &stage, &pieces)?;
         self.fog.add(frame, &stage);
         // The place of water.
-        self.blended.add(frame, &stage, &pieces.blended)?;
-        // The place of particles, blades, and the view from below water.
-        // The place of anti-aliasing and upscaling. What follows has the size of the display.
         let picture = stage.targets.picture;
+        if !pieces.blended.is_empty() {
+            // In between, the picture holds colours as the games store them, for everything that is mixed with it.
+            self.mixing.start(frame, picture);
+            self.blended.add(frame, &stage, &pieces.blended)?;
+            // The place of particles, blades and flares.
+            self.mixing.end(frame, picture);
+        }
+        // The place of the view from below water, and of anti-aliasing and upscaling. What follows has the size of the display.
         let bloom = self.bloom.add(frame, picture, settings.exposure.exp2());
         self.tone.add(frame, picture, bloom, settings, output);
         Ok(())

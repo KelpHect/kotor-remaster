@@ -19,10 +19,10 @@ Solid solid_pixel(SurfaceVertex vertex, bool has_holes)
     if (has_holes && alpha_of(material, texel) * part.alpha < FULL_COVER) {
         discard;
     }
-    float3 glow;
-    const Surface surface = surface_at(vertex, material, load_look(material.look), texel, glow);
     bool is_lightmap;
     const float3 around = light_around(vertex, part, material, is_lightmap);
+    float3 glow;
+    const Surface surface = surface_at(vertex, material, load_look(material.look), texel, around, is_lightmap, glow);
     const float3 full = light_of_model(part, material, is_lightmap);
 
     Solid solid;

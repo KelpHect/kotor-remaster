@@ -11,10 +11,10 @@ struct Frame {
     uint materials;
     uint lights;
     float seconds;
+    uint looks;
     // The vertices that don't stay with their node: `MovedVertex` in vertex.hlsli, of this frame and the last one.
     uint moved;
     uint moved_before;
-    uint looks;
 };
 ConstantBuffer<Frame> frame : register(b1);
 

@@ -127,10 +127,10 @@ Surroundings surroundings_of(
         if (!is_lightmap) {
             result.even = even;
         }
-        // The light that a rough surface mirrors comes from everywhere, so it also has the colour of the light at the place.
-        const float brighter = luminance(result.even) / max(luminance(even), 1e-4);
-        const float3 colored = result.even / max(even, 1e-4);
-        result.mirrored = mirrored * min(lerp(brighter, colored, saturate(roughness * 2)), 4);
+        // The light that a rough surface mirrors comes from everywhere, so it is as bright and has the same colour as the light
+        // at the place. A smooth one shows what is there, however dark the place is.
+        const float3 other = clamp(result.even / max(even, 1e-4), 0, 4);
+        result.mirrored = mirrored * lerp(1, other, smoothstep(0, 0.6, roughness));
     }
     return result;
 }
