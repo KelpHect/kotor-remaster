@@ -71,6 +71,7 @@ impl Screen for Pazaak {
             layout.glow(card);
         }
         layout.connect_all(&tags);
+        layout.stay_bright(BEGIN);
     }
 
     fn update(&mut self, ui: &mut Ui) {

@@ -55,6 +55,9 @@ impl Screen for Table {
             tags.extend([card, format!("BTN_FLIP{number}")]);
         }
         layout.connect_all(&tags);
+        for (button, ..) in BUTTONS {
+            layout.stay_bright(button);
+        }
     }
 
     fn update(&mut self, ui: &mut Ui) {

@@ -204,6 +204,14 @@ impl Adjust<'_> {
         }
     }
 
+    /// Lets the words of a button keep their color while it can't be used. In the original only the screens that dim a button
+    /// themselves have dim ones, because it takes the color back at once (K1 0x00418db0, 0x00418e00).
+    pub fn stay_bright(&mut self, tag: &str) {
+        if let Some(Control { kind: Kind::Face(face), .. }) = self.control(tag) {
+            face.stays_bright = true;
+        }
+    }
+
     /// Lets the filling of a button, or of a row of a list, pulse while it is lit.
     pub fn pulse_filling(&mut self, tag: &str) {
         match self.control(tag).map(|control| &mut control.kind) {

@@ -215,11 +215,15 @@ fn cards_go_into_the_side_deck_and_out_of_it() {
 fn the_game_begins_with_ten_cards() {
     let mut cards = [PazaakCard::Plus(1); 10].to_vec();
     let mut player = play(view(PazaakStage::SideDeck, &cards[..9]));
+    let before = color(&mut player, "BTN_ATEXT");
     player.press("BTN_ATEXT");
     assert_eq!((player.screen(), moves(&mut player)), ("pazaaksetup".into(), vec![]));
+    assert_eq!(color(&mut player, "BTN_ATEXT"), before);
+    player.point_at("LBL_TITLE");
     cards[9] = PazaakCard::Either(6);
     player.game.pazaak = Some(view(PazaakStage::SideDeck, &cards));
     player.wait(0.0);
+    assert_eq!(color(&mut player, "BTN_ATEXT"), before, "it was as bright when it did nothing");
     player.press("BTN_ATEXT");
     assert_eq!(player.text("LB_MESSAGE"), player.string(32322));
     player.press("BTN_OK");
@@ -402,35 +406,33 @@ fn a_turn_ends_with_a_flash_of_the_button() {
     player.wait(0.7);
     player.wait(0.0);
     assert_eq!(color(&mut player, "BTN_YTEXT"), usual);
-    // The buttons are dark while it isn't the player's turn, and flash when the opponent acts.
+    // The buttons do nothing while it isn't the player's turn, and the pointer doesn't light them.
     change_table(&mut player, |table| table.may_end = false);
-    let dark = color(&mut player, "BTN_YTEXT");
-    assert!(dark[2] < usual[2], "{dark:?}");
     player.press("BTN_YTEXT");
     player.act(&[Input::PadDown { button: PadButton::Y, is_repeat: false }]);
-    assert_eq!(moves(&mut player), []);
+    assert_eq!((moves(&mut player), color(&mut player, "BTN_YTEXT")), (vec![], usual));
     for (step, buttons) in
         [(PazaakMove::EndTurn, ["BTN_XTEXT", "BTN_YTEXT"]), (PazaakMove::Stand, ["BTN_YTEXT", "BTN_XTEXT"])]
     {
         change_table(&mut player, |table| table.opponent_ended = Some(step));
         player.wait(0.2);
         let [red, other] = buttons.map(|button| color(&mut player, button));
-        assert!(red[0] > red[2] && other == dark, "{red:?} {other:?}");
+        assert!(red[0] > red[2] && other == usual, "{red:?} {other:?}");
         player.wait(0.7);
         player.wait(0.0);
-        assert_eq!(color(&mut player, buttons[0]), dark);
+        assert_eq!(color(&mut player, buttons[0]), usual);
     }
     // With 20 points the player stands by himself.
     change_table(&mut player, |table| table.player.stands = true);
     player.wait(0.1);
-    assert_eq!(color(&mut player, "BTN_YTEXT"), dark, "he has played a card of his hand");
+    assert_eq!(color(&mut player, "BTN_YTEXT"), usual, "he has played a card of his hand");
     change_table(&mut player, |table| table.player.stands = false);
     change_table(&mut player, |table| {
         table.player.laid.push(ShownCard { card: PazaakCard::Main(10), value: 10 });
         table.player.stands = true;
     });
     player.wait(0.1);
-    assert_ne!(color(&mut player, "BTN_YTEXT"), dark);
+    assert_ne!(color(&mut player, "BTN_YTEXT"), usual);
 }
 
 #[test]

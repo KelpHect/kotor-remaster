@@ -35,6 +35,8 @@ pub(crate) struct Face {
     pub lit_on: Border,
     /// Whether it stays as it is when it is lit, under the frame and the filling for that.
     pub glows: bool,
+    /// Whether its text keeps its color while it can't be used.
+    pub stays_bright: bool,
     pub text: Text,
     /// Whether the text has a black line around it.
     pub is_outlined: bool,
@@ -143,7 +145,7 @@ impl Face {
         let glows = state.lit && is_button;
         let color = match state.color {
             Some(color) => color,
-            None if state.disabled => color::OFF,
+            None if state.disabled && !self.stays_bright => color::OFF,
             None if glows => color::LIT,
             None if self.kind == FaceKind::Check => color::PLAIN,
             None => text.color,
