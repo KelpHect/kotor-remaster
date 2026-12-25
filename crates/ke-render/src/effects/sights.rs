@@ -353,7 +353,7 @@ impl Sight {
     }
 }
 
-fn motion(clip: ResRef, since: u64, looping: bool, blend: f32) -> Motion {
+pub(super) fn motion(clip: ResRef, since: u64, looping: bool, blend: f32) -> Motion {
     Motion { clip, since, from: 0.0, speed: 1.0, looping, overlay: false, blend, weight: 0.0, fade: None, cut: None }
 }
 

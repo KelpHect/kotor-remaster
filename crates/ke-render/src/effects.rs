@@ -28,6 +28,7 @@ mod sights;
 mod source;
 mod surfaces;
 mod view;
+mod weather;
 mod wind;
 mod world;
 

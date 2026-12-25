@@ -275,6 +275,42 @@ fn it_rains_and_snows_where_the_area_says_so_but_never_indoors() {
     assert_eq!(strength(&cold).map(|(kind, _)| kind), Some(Precipitation::Snow));
 }
 
+/// Whether something thunders, and then whether it is near.
+fn thunder(event: &SoundEvent) -> Option<bool> {
+    let SoundEvent::Play(sound) = event else { return None };
+    sound.name.as_str().strip_prefix("as_wt_thunder").map(|kind| kind.starts_with("cl"))
+}
+
+#[test]
+fn it_thunders_in_the_rain_and_a_flash_comes_with_what_is_near() {
+    let (mut play, _) = play(&[("ChanceRain", Value::I32(100)), ("ChanceLightning", Value::I32(100))]);
+    open(&mut play);
+    let mut claps: Vec<(u64, bool)> = Vec::new();
+    for _ in 0..60 * 300 {
+        play.step();
+        let step = play.world.clock.step();
+        let flash = snapshot(&play.world, &play.content).area.weather.and_then(|weather| weather.flash);
+        let is_new = flash.is_some_and(|flash| flash.since == step);
+        for is_near in play.output.sounds.iter().filter_map(thunder) {
+            assert_eq!(is_new, is_near, "in step {step}: {flash:?}");
+            claps.push((step, is_near));
+        }
+        if let Some(flash) = flash {
+            let leader = play.world.objects.get(play.world.party.leader()).expect("there is one").position();
+            let aside = flash.position - leader;
+            assert!(aside.z == 10.0 && aside.truncate().abs().max_element() < 10.0 && (1..=3).contains(&flash.number));
+            assert!(step - flash.since <= 120, "its light is over after two seconds");
+        }
+    }
+    for pair in claps.windows(2) {
+        let [(first, has_flash), (next, _)] = [pair[0], pair[1]];
+        let pause = next - first - if has_flash { 120 } else { 0 };
+        assert!((300..=602).contains(&pause), "five to ten seconds: {pause}");
+    }
+    let near = claps.iter().filter(|(_, is_near)| *is_near).count();
+    assert!(near > 5 && claps.len() - near > 5, "both kinds: {near} of {}", claps.len());
+}
+
 #[test]
 fn a_script_colours_the_fog() {
     let color = Value::U32(0x00_30_20_10);
@@ -330,7 +366,8 @@ fn the_bridge_of_the_endar_spire_is_heard_room_by_room() {
 #[ignore = "needs KOTOR2_INSTALL"]
 fn it_rains_on_the_moon_of_the_second_game_but_not_in_its_caves() {
     let content = load(&install("KOTOR2_INSTALL"), "402dxn");
-    let (mut world, _) = listen(&content, "402dxn", 60 * 7);
+    let (mut world, events) = listen(&content, "402dxn", 60 * 7);
+    assert!(events.iter().any(|event| thunder(event).is_some()));
     let leader = world.party.leader();
     let waypoints: Vec<Vec3> = world.objects.of_type(ObjectType::Waypoint).map(Object::position).collect();
     let mut seen = [0, 0];
@@ -340,7 +377,6 @@ fn it_rains_on_the_moon_of_the_second_game_but_not_in_its_caves() {
         match snapshot(&world, &content).area.weather {
             Some(weather) => {
                 assert_eq!((weather.kind, weather.strength), (Precipitation::Rain, 1.0));
-                assert!(weather.has_lightning);
                 seen[0] += 1;
             }
             None => seen[1] += 1,

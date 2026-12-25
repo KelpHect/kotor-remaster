@@ -1,6 +1,5 @@
-use ke_formats::Rgb;
-use ke_formats::area::Are;
-use ke_frame::{AreaSettings, Fog, ObjectId, Precipitation, SoundEvent, Weather};
+use ke_formats::{ResRef, Rgb};
+use ke_frame::{AreaSettings, Flash, Fog, ObjectId, Precipitation, Sound, SoundEvent, SoundGroup, Weather};
 use ke_math::Vec3;
 use ke_reflect::Reflect;
 use ke_script::Action;
@@ -10,6 +9,7 @@ use crate::area::Module;
 use crate::clock::{Clock, Time};
 use crate::content::Content;
 use crate::module::Stage;
+use crate::object::Object;
 use crate::script::{Ctx, Table};
 use crate::world::World;
 
@@ -77,6 +77,10 @@ pub struct Sky {
     pub since: Time,
     /// When that is decided again. The first time is as soon as the area has its turn.
     pub next: Time,
+    /// The last flash of lightning.
+    pub flash: Option<Flash>,
+    /// When it may thunder again.
+    pub next_thunder: Time,
 }
 
 /// Looks at the clock, once in every second step (K1 0x004c6210).
@@ -115,6 +119,43 @@ pub(crate) fn fall(ctx: &mut Ctx<'_>) {
     }
 }
 
+/// Lets it thunder every five to ten seconds while something falls from the sky, by the chance that the area gives. Half of
+/// the time it is far away, and else there is a flash near the leader (K2 0x007a6760, 0x007a9860, 0x008911d0).
+pub(crate) fn thunder(ctx: &mut Ctx<'_>) {
+    let now = ctx.world.clock.now();
+    if now < ctx.world.area.sky.next_thunder {
+        return;
+    }
+    let Some(header) = header(ctx.world, ctx.content) else { return };
+    let chance = header.weather.chance_of_lightning;
+    if chance == 0 || weather(ctx.world, ctx.content).is_none() {
+        return;
+    }
+    let step = ctx.world.clock.step();
+    let leader = ctx.world.objects.get(ctx.world.party.leader()).map(Object::position);
+    let dice = &mut ctx.world.random.places;
+    let pause = 5000 + dice.below(5000) as u64;
+    ctx.world.area.sky.next_thunder = now + pause;
+    if dice.below(100) >= chance {
+        return;
+    }
+    let is_near = dice.below(2) == 1;
+    if let Some(leader) = leader.filter(|_| is_near) {
+        let mut aside = || (dice.below(199) - 99) as f32 / 10.0;
+        let position = leader + Vec3::new(aside(), aside(), 10.0);
+        ctx.world.area.sky.flash = Some(Flash { position, number: 1 + dice.below(3) as u8, since: step });
+        ctx.world.area.sky.next_thunder = now + pause + FLASH;
+    }
+    let kind = if is_near { "cl" } else { "ds" };
+    if let Some(name) = ResRef::new(&format!("as_wt_thunder{kind}{}", 1 + dice.below(2))) {
+        let sound = Sound { name, group: SoundGroup::Once, place: None, volume: 127, reach: None, variance: None };
+        ctx.output.sounds.push(SoundEvent::Play(sound));
+    }
+}
+
+/// How long the light of a flash may flicker, in milliseconds: as long as the longest clip of `fx_lightning01`.
+const FLASH: u64 = 2000;
+
 /// How an area looks as a whole.
 ///
 /// It has one light for the day and one for the night. Few areas change between them; the others always have the same one
@@ -143,7 +184,7 @@ pub(crate) fn settings(world: &World, content: &Content) -> AreaSettings {
             near: distance(0),
             far: distance(1),
         }),
-        weather: weather(world, content, area),
+        weather: weather(world, content),
         surroundings: area.environment_map,
     }
 }
@@ -153,15 +194,16 @@ fn color(Rgb([red, green, blue]): Rgb) -> Vec3 {
 }
 
 /// What falls from the sky. It takes six seconds to begin and to end, and some rooms keep it out (K2 0x007a6760).
-fn weather(world: &World, content: &Content, area: &Are) -> Option<Weather> {
+fn weather(world: &World, content: &Content) -> Option<Weather> {
     const CHANGE: f32 = 6000.0;
     let sky = &world.area.sky;
     let kind = sky.fallen?;
     let share = (world.clock.now().since(sky.since) as f32 / CHANGE).min(1.0);
     let strength = if sky.is_falling { share } else { 1.0 - share };
     let is_kept_out = room(world, content).is_some_and(|room| room.disable_weather);
-    let has_lightning = area.weather.chance_of_lightning != 0;
-    (strength > 0.0 && !is_kept_out).then_some(Weather { kind, strength, has_lightning })
+    let ends = |flash: &Flash| flash.since + FLASH * Clock::STEPS_PER_SECOND / 1000;
+    let flash = sky.flash.filter(|flash| world.clock.step() < ends(flash));
+    (strength > 0.0 && !is_kept_out).then_some(Weather { kind, strength, flash })
 }
 
 pub(super) fn register(table: &mut Table) {

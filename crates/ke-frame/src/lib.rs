@@ -63,8 +63,8 @@ pub use settings::{
     SoundSettings,
 };
 pub use snapshot::{
-    AreaSettings, Attachment, Camera, EffectLook, EffectTarget, Fog, Follow, Instance, Light, Look, Motion, Place,
-    Precipitation, Room, Snapshot, Speech, VideoEffect, VisualEffect, Weather,
+    AreaSettings, Attachment, Camera, EffectLook, EffectTarget, Flash, Fog, Follow, Instance, Light, Look, Motion,
+    Place, Precipitation, Room, Snapshot, Speech, VideoEffect, VisualEffect, Weather,
 };
 pub use sound::{
     AmbienceChange, AreaAmbience, AreaMusic, AreaSound, Bark, Footstep, Listener, Maker, MusicChange, Reach, Role,

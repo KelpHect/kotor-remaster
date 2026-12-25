@@ -88,6 +88,11 @@ impl Source {
         self.parts.iter().map(|part| &part.emitter)
     }
 
+    /// Keeps all particles near a place, as [`Emitter::keep_around`].
+    pub(crate) fn keep_around(&mut self, middle: Vec3, reach: f32) {
+        self.parts.iter_mut().for_each(|part| part.emitter.keep_around(middle, reach));
+    }
+
     /// Leaves everything as it is for a step.
     pub fn wait(&mut self) {
         self.parts.iter_mut().for_each(|part| part.emitter.wait());

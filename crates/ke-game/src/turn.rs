@@ -189,6 +189,7 @@ pub(crate) fn run_module(ctx: &mut Ctx<'_>) {
         }
     } else {
         ambience::fall(ctx);
+        ambience::thunder(ctx);
         beat(ctx, area, First::Skipped);
     }
 }

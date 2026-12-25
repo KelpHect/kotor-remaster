@@ -7,7 +7,10 @@ use common::model::{Lamp, Sheet, Source, model_with};
 use common::{SIZE, Studio, camera, color, tga};
 use ke_formats::ResRef;
 use ke_formats::gff::{Gff, Struct, Value};
-use ke_frame::{AreaSettings, EffectLook, EffectTarget, Fog, Instance, ObjectId, Place, Snapshot, VisualEffect};
+use ke_frame::{
+    AreaSettings, EffectLook, EffectTarget, Fog, Instance, ObjectId, Place, Precipitation, Snapshot, VisualEffect,
+    Weather,
+};
 use ke_math::{Vec2, Vec3};
 
 const MIDDLE: u32 = SIZE / 2;
@@ -183,6 +186,40 @@ fn visual_effects_bring_models_and_shields() {
     assert_eq!(colors(100), [[255; 3], [0; 3], [0; 3]], "what lasts ends when it isn't listed any more");
     assert_eq!(colors(240), [[255; 3], [0; 3], [0; 3]], "a second, and three for the last particles");
     assert_eq!(colors(241), [[0; 3]; 3]);
+    studio.assert_clean();
+}
+
+#[test]
+fn snow_falls_around_the_camera() {
+    let [room, room_mdx] = model_with(&[], &[], &[]);
+    let [snow, snow_mdx] = model_with(&[], &[still("", "Normal", Vec3::ZERO)], &[]);
+    let mut studio = Studio::new(
+        "snow",
+        &[
+            ("area.lyt", b"beginlayout\nroomcount 1\n room 0 0 0\ndonelayout\n".to_vec()),
+            ("room.mdl", room),
+            ("room.mdx", room_mdx),
+            ("fx_snow.mdl", snow),
+            ("fx_snow.mdx", snow_mdx),
+        ],
+    );
+    let world = |step: u64, snows: bool| {
+        let weather = Weather { kind: Precipitation::Snow, strength: 0.5, flash: None };
+        let mut world = Snapshot { focus: Vec3::new(0.0, 0.0, -8.0), ..after(step) };
+        world.area.weather = snows.then_some(weather);
+        world
+    };
+    // A model hangs 4.5 metres before the camera, 8 metres above whom it follows.
+    let ahead = camera(Vec3::ZERO, Vec3::Y);
+    let mut middle = |step, snows| {
+        let picture = studio.picture(&world(step, snows), &world(step, snows), 1.0, ahead);
+        color(&picture, MIDDLE, MIDDLE)
+    };
+    assert_eq!(middle(1, false), [0; 3]);
+    // The first step with snow has to wait for the model.
+    middle(2, true);
+    assert_eq!(middle(3, true), [255; 3]);
+    assert_eq!(middle(4, false), [0; 3], "it is gone at once");
     studio.assert_clean();
 }
 

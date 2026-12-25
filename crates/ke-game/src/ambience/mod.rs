@@ -9,7 +9,7 @@ use ke_frame::SoundEvent;
 use ke_math::Vec3;
 
 pub use sky::{Daytime, Phase, Sky};
-pub(crate) use sky::{fall, pass_time, settings};
+pub(crate) use sky::{fall, pass_time, settings, thunder};
 pub use sound::{Emitter, Score, fight, heard};
 pub(crate) use sound::{forget_plays, room_sound, tracks};
 

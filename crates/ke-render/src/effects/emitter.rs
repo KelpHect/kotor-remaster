@@ -131,6 +131,20 @@ impl Emitter {
         }
     }
 
+    /// Lets particles that are more than `reach` from a place, along the X or the Y axis, come back on the other side
+    /// (K2 0x004ece70).
+    pub(crate) fn keep_around(&mut self, middle: Vec3, reach: f32) {
+        for Particle { now, before, .. } in &mut self.particles {
+            let way = now.position - middle;
+            let back = |way: f32| -((way + reach) / (2.0 * reach)).floor() * 2.0 * reach;
+            let back = Vec3::new(back(way.x), back(way.y), 0.0);
+            for state in [now, before] {
+                state.position += back;
+                state.tail += back;
+            }
+        }
+    }
+
     /// The node's part of the file.
     pub fn node(&self) -> &model::Emitter {
         &self.node

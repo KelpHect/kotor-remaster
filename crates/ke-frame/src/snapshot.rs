@@ -73,8 +73,19 @@ pub struct Weather {
     pub kind: Precipitation,
     /// How thick it falls, from 0 to 1.
     pub strength: f32,
-    /// Whether there is lightning as well.
-    pub has_lightning: bool,
+    /// A flash of lightning, as long as its light may be seen.
+    pub flash: Option<Flash>,
+}
+
+/// A flash of lightning.
+#[derive(Clone, Copy, Debug, PartialEq, Reflect)]
+pub struct Flash {
+    /// Where its light is.
+    pub position: Vec3,
+    /// How it flickers: one of three ways, from 1 on.
+    pub number: u8,
+    /// The step of the game in which it began.
+    pub since: u64,
 }
 
 /// Something that falls from the sky.

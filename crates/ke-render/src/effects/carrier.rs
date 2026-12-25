@@ -108,14 +108,15 @@ impl Carriers {
         (now + 1).saturating_sub(steps)..=now
     }
 
-    /// Adds particles and bolts to a list, then the blades of lightsabers, and lens flares last (K1 0x004514f0).
-    pub(super) fn draw(&self, view: &View, list: &mut QuadList) {
+    /// Adds particles and bolts to a list, also those of `others`, then the blades of lightsabers, and lens flares last
+    /// (K1 0x004514f0).
+    pub(super) fn draw<'a>(&'a self, others: impl Iterator<Item = SourceShow<'a>>, view: &View, list: &mut QuadList) {
         let sources = self.all.values().filter_map(|carrier| {
             let source = carrier.source.as_ref().filter(|_| carrier.is_shown)?;
             let Carrier { place, scale, opacity, .. } = *carrier;
             Some(SourceShow { source, position: place.translation, scale, opacity })
         });
-        draw_sources(&sources.collect::<Vec<_>>(), self.share, view, list);
+        draw_sources(&sources.chain(others).collect::<Vec<_>>(), self.share, view, list);
         for (carrier, saber) in self.all.values().flat_map(|carrier| carrier.blades.iter().map(move |it| (carrier, it)))
         {
             if let Some(blade) = saber.blade(carrier, self.share) {

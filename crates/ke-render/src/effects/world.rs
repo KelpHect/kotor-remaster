@@ -11,6 +11,7 @@ use ke_math::{Affine3, Vec3, Vec4};
 
 use super::carrier::{Carrier, Carriers, Solid};
 use super::sights::Sights;
+use super::weather::{Downfall, lightning};
 use super::{
     Grass, GrassPass, GrassShow, Gust, Obstacle, Placement, QuadList, Quads, Surfaces, Surroundings, View, Wind,
 };
@@ -28,6 +29,7 @@ pub(crate) struct Effects {
     surfaces: Surfaces,
     /// Whether the surfaces have the faces of all rooms.
     has_rooms: bool,
+    downfall: Option<Downfall>,
     carriers: Carriers,
     /// For every stage what moves on its models.
     stages: Vec<Carriers>,
@@ -49,6 +51,7 @@ impl Effects {
             wind: Wind::new(0, 1),
             surfaces: Surfaces::default(),
             has_rooms: false,
+            downfall: None,
             carriers: Carriers::default(),
             stages: Vec::new(),
             list: QuadList::default(),
@@ -66,7 +69,9 @@ impl Effects {
 
     /// What the visual effects of the game add to the world in this frame. The scene is still that of the last one.
     pub(crate) fn see(&mut self, scene: &Scene, shot: &Shot<'_>) -> Extras {
-        self.sights.update(shot.after, |object, name| scene.node(object, name))
+        let mut extras = self.sights.update(shot.after, |object, name| scene.node(object, name));
+        extras.models.extend(lightning(shot.after));
+        extras
     }
 
     /// Lets the steps go by that the game has made since the last frame.
@@ -76,6 +81,10 @@ impl Effects {
         let area = &shot.after.area;
         if self.layout != area.layout {
             self.enter(area.layout);
+        }
+        let falls = area.weather.map(|weather| weather.kind);
+        if self.downfall.as_ref().map(Downfall::kind) != falls {
+            self.downfall = falls.map(|kind| Downfall::new(kind, &self.assets));
         }
         let now = shot.after.step;
         let (moment, share) = match shot.before.step {
@@ -88,6 +97,11 @@ impl Effects {
         let sight = scene::View { camera, aspect, fog: None }.sides();
         for step in self.carriers.go_to(now, share) {
             self.make_step(step, camera.eye, &sight, scene);
+            if let Some(downfall) = &mut self.downfall {
+                let around =
+                    Surroundings { eye: camera.eye, sight: &sight, wind: &self.wind, surfaces: &self.surfaces };
+                downfall.step(step, &camera, shot.after.focus.z, &around, &self.assets);
+            }
         }
     }
 
@@ -240,7 +254,8 @@ impl Effects {
         textures: &Textures,
     ) -> Result<(), RenderError> {
         self.list.clear();
-        self.carriers.draw(&view(canvas), &mut self.list);
+        let falling = self.downfall.iter().flat_map(Downfall::sources);
+        self.carriers.draw(falling, &view(canvas), &mut self.list);
         self.quads.add(frame, canvas, textures, &self.assets, &self.list)
     }
 
@@ -254,7 +269,7 @@ impl Effects {
     ) -> Result<(), RenderError> {
         self.list.clear();
         if let Some(stage) = self.stages.get(stage) {
-            stage.draw(&view(canvas), &mut self.list);
+            stage.draw(std::iter::empty(), &view(canvas), &mut self.list);
         }
         self.quads.add(frame, canvas, textures, &self.assets, &self.list)
     }

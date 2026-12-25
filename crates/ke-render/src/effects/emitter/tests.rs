@@ -97,6 +97,22 @@ fn with(
 }
 
 #[test]
+fn what_leaves_the_square_around_a_place_comes_back_on_the_other_side() {
+    let mut emitter = fountain(EmitterFlags::default());
+    run(&mut emitter, 3, with(values(), |_, input| input.place = at(4.9, 3.0, 0.0)));
+    let mut around = |x: f32| {
+        emitter.keep_around(Vec3::new(x, 0.0, 99.0), 5.0);
+        // The first one was there in both of the last two steps.
+        let first = emitter.particles().next().expect("there are some");
+        [first.before.position, first.now.position].map(|at| at.to_array().map(|part| (part * 10.0).round() as i32))
+    };
+    let [before, now] = around(0.0);
+    assert_eq!([before[..2].to_vec(), now[..2].to_vec()], [[49, 30]; 2]);
+    assert_eq!(around(-0.2), [[-51, 30, before[2]], [-51, 30, now[2]]], "both, so that it isn't drawn on its way");
+    assert_eq!(around(20.0)[1], [249, 30, now[2]], "after a jump of the camera");
+}
+
+#[test]
 fn a_fountain_makes_as_many_as_the_original_at_60_pictures_a_second() {
     // The clock forgets what it was over: 50 a second gives one in every second step.
     for (rate, births) in
