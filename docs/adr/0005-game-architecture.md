@@ -31,7 +31,8 @@ of them changes it. The facts the new shape has to fit:
    `ke-game` implements it, one module per family of actions.
 6. Script work for later is plain data: script name, position, saved stack, object, due time. It lives in `World` and is
    saved. Effects, locations, events and talents are ordinary Rust values, freed with their last holder.
-7. Every field of `World` is either saved or marked as rebuilt on loading. A test fails when a field is neither.
+7. Every field of `World` is either saved or marked as rebuilt on loading. The build fails when a field is neither
+   ([ADR 0006](0006-content-tools-and-remastered-world.md), decision 1).
 
 ## Decision 2: threads
 
@@ -70,6 +71,8 @@ of them changes it. The facts the new shape has to fit:
 Screens can be tested without a game or a graphics card: made-up view in, drawing list and commands out.
 
 ## Developer tools
+
+[ADR 0006](0006-content-tools-and-remastered-world.md) makes both available to agents through the same commands.
 
 - The **console** sends the same commands as the interface, plus its own: go to a module, set a quest state or variable,
   give an item, change the party, heal, stop time. They are recorded in replays like all others. Test routes use them too,

@@ -4,16 +4,18 @@ Use the [campaign plan](plan.md) for acceptance criteria. Record the starting ch
 
 ## Rust engine
 
-The engine is being rewritten in Rust on Direct3D 12, for the graphics card only and without ray tracing. [ADR 0004](docs/adr/0004-rust-engine-direct3d12.md) has the decisions, the crate layout, and the proof each stage needs; [ADR 0005](docs/adr/0005-game-architecture.md) has the game side: how the world is stored, threads, and the interface. There are two tracks, renderer (F, R) and game (G). In each, a stage starts when the one before it is proven.
+The engine is being rewritten in Rust on Direct3D 12, for the graphics card only and without ray tracing. [ADR 0004](docs/adr/0004-rust-engine-direct3d12.md) has the decisions, the crate layout, and the proof each stage needs; [ADR 0005](docs/adr/0005-game-architecture.md) has the game side: how the world is stored, threads, and the interface; [ADR 0006](docs/adr/0006-content-tools-and-remastered-world.md) has content, tools that agents can use, animation, and the remastered world. There are two tracks, renderer (F, R) and game (G). In each, a stage starts when the one before it is proven.
 
-To start: `cargo xtask sdk` fetches the DirectX packages, `cargo test --workspace` runs what exists. C or C++ only where Rust has no equal: DirectStorage, AMD's FSR SDK, FFmpeg's Bink decoder.
+To start: `cargo xtask sdk` fetches the DirectX packages, `cargo test --workspace` runs what exists. C or C++ only where Rust has no equal: DirectStorage, AMD's FSR SDK, FFmpeg's Bink decoder, meshoptimizer in the converter.
 
 **Foundation**
 
 - [ ] First of all, automatic checks on GitHub for every push: format, lints, build and every Rust test that needs no game files. Graphics tests use the software adapter there.
 - [ ] F1, device layer (`crates/ke-gpu`). Written and tested: device, queues, memory, bindless heaps, uploads, HLSL build, pipeline cache on disk, swap chain. Left: open a window on the graphics card, clear and present; Agility SDK files beside the program; GPU upload heap checked on the card.
-  - when the card fails or a driver resets: a clear message and a log with the driver's reason and the last work it did (DRED), never a black screen. The error is already detected
+  - when the card fails or a driver resets: a clear message and a log with the driver's reason and the last work it did (DRED), never a black screen. The error is already detected. Add DirectX dump files where the driver has them
 - [ ] F2: job system, render graph with resource aliasing and enhanced barriers, command lists recorded on many threads, async compute.
+  - `ke-reflect`: one description of every type, used by saves, replays, console, inspector, editor and file checks
+  - `ke`, the command line and MCP server that let an agent drive the engine: describe, pictures without a window, picture comparison, timings, change and undo. Every later feature adds its commands
   - profiler with CPU and GPU time per pass, and debug views of every buffer the graph holds
   - shader hot reload in development builds: an edited shader shows in the running game
   - frame delivery: frame cap, even pacing, AMD Anti-Lag 2 where the driver has it. The swap chain already supports variable refresh rate
@@ -22,8 +24,11 @@ To start: `cargo xtask sdk` fetches the DirectX packages, `cargo test --workspac
 - [ ] F3: GPU scene, meshlets and mesh shaders, GPU skinning, interface drawing, Classic frame. Needs the file formats of G1. Then the OpenGL renderer and the Linux builds go.
   - game logic in fixed steps of 1/60 s, the step the C++ tests use; the renderer blends the last two snapshots, so play is the same at any frame rate
   - window, game, render and audio threads as in ADR 0005, with `ke-frame` for the data they exchange
-  - record and replay: a session's inputs and random seeds in a file, played back to the same result step by step
-  - one converted-asset format for textures, meshes and animations, built from the player's install and mods. Changing a mod converts only what it touches
+  - record and replay: a session's inputs and random seeds in a file, played back to the same result step by step. A crash record always holds the replay since the last save
+  - speed tests from replays: the same recording on every version, slowdowns reported
+  - `ke-anim`: the original's animation, separate from the game's rules
+  - one converted-asset format for textures, meshes and animations, built from the player's install and mods. Changing a mod converts only what it touches. It has room for world cells and levels of detail from the start
+  - `ke-assets`: content in layers (install, mods, remaster, settings), lasting names, background loading, reload while running
 - [ ] F4: GPU-driven rendering with two-phase hierarchical occlusion culling, variable rate shading, DirectStorage asset cache, sampler feedback streaming, pipeline precompilation at first start.
   - quality presets, and dynamic resolution driven by the measured GPU time
   - preload the next area when the player nears its door, so the change of area doesn't wait on the disk
@@ -34,6 +39,7 @@ To start: `cargo xtask sdk` fetches the DirectX packages, `cargo test --workspac
   - metallic-roughness materials: albedo, normal, roughness, metallic, occlusion, height; procedural noise detail
   - image-based light with irradiance and prefiltered specular cubemaps
   - soft cascaded sun shadows, screen-space contact shadows, point and spot shadows
+  - scene files and the live editor: lights, fog, water, materials and effects placed and tuned while the game runs, by a person or by commands
   - GTAO, volumetric fog, emissive bloom, Fresnel rim light, TAA
 - [ ] R2, the full frame. Then the Vulkan renderer goes.
   - screen-space global illumination and reflections, planar reflections for water
@@ -44,8 +50,14 @@ To start: `cargo xtask sdk` fetches the DirectX packages, `cargo test --workspac
 - [ ] R3, effects and animation:
   - GPU particles: blaster bolts, Force powers, sparks, dust, smoke, saber trails and clashes
   - cloth and wind for robes and banners
-  - blend spaces, additive layers, foot and hand IK
+  - animation graphs, blend spaces, additive layers, foot and hand IK
   - facial rigs with better visemes, morph targets for expressions
+- [ ] R4, the remastered world. Starts when K1 can be played from start to finish on the Rust engine.
+  - open-world streaming: original areas joined into larger places without loading screens
+  - geometry with continuous detail, as Nanite does it, for models with many triangles
+  - physics: ragdolls, debris, ropes, loose props
+  - visual scripting: node graphs stored as text, for scene logic, materials, animation and effects
+  - crowds, wildlife and plants in an entity component system beside the game world
 
 **Game**
 
@@ -55,7 +67,7 @@ To start: `cargo xtask sdk` fetches the DirectX packages, `cargo test --workspac
 - [ ] G4: areas, objects, pathfinding, actions, dialogue, combat, party, saves. All state in one `World`, objects by id.
   - developer console: go to any area, set a quest state, give an item, change the party
   - object inspector: click anything to see its state, action queue, effects and variables
-- [ ] G5: the interface crate `ke-ui` with the front end, all screens and the heads-up display, minigames, movies, audio. Controller support, key rebinding, keyboard-only navigation, interface scaling for 4K and ultrawide, HRTF and environment reverb belong here.
+- [ ] G5: the interface crate `ke-ui` with the front end, all screens and the heads-up display, minigames, movies, audio. Controller support, key rebinding, keyboard-only navigation, interface scaling for 4K and ultrawide, HRTF, environment reverb and screen reader support belong here.
 - [ ] G6: both campaigns from start to finish, with all quests and minigames.
 
 The gameplay items below are fixed in the C++ engine as they are found, because it is what the port is tested against. Use Hydralysis on the user's own executables for questions the recon notes don't answer.
@@ -113,3 +125,5 @@ Much later, not part of the stages above.
 
 - [ ] Play both campaigns with the big community mods: the K1 Community Patch and the K2 Restored Content Mod (TSLRCM).
 - [ ] DLSS and XeSS upscaling. This PC can't test them properly.
+- [ ] Camera and timeline tool, for remaking the pre-rendered cutscenes in the engine.
+- [ ] Multiplayer: decide once both games are playable.

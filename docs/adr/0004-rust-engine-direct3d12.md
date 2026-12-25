@@ -7,8 +7,8 @@ stands, above all: one simulation, two looks (Classic and Remaster), and no GPU 
 ## Decision
 
 1. **The engine is rewritten in Rust.** C and C++ remain only as thin interop for libraries that have no equal in Rust:
-   DirectStorage, AMD's FSR SDK and FFmpeg's Bink decoder. Direct3D 12 itself is called from Rust through the
-   `windows` crate.
+   DirectStorage, AMD's FSR SDK, FFmpeg's Bink decoder and, in the asset converter, meshoptimizer. Direct3D 12 itself is
+   called from Rust through the `windows` crate.
 2. **The C++ engine in `engine/` is the reference the Rust engine is tested against.** It takes gameplay fixes, because
    they define what the port must do, and no new features. It is deleted when the Rust engine passes the same campaign
    routes and draws every scene at least as well.
@@ -35,17 +35,22 @@ One Cargo workspace at the repository root. An arrow of dependency points only d
 | Crate | Owns |
 |---|---|
 | `ke-engine` | the program: window, input, frame loop, command line, settings |
+| `ke-tools` | commands and queries, the `ke` command line, the MCP server for agents, the live editor |
 | `ke-ui` | the screens of both games: layout, focus, scaling; view in, commands and drawing list out |
 | `ke-render` | GPU scene, streaming, culling, materials, lights, passes, Classic and Remaster frames, interface drawing |
+| `ke-scene` | the remaster's own content: lights, plants, wildlife, props, effects; reads the game, never changes it |
+| `ke-anim` | poses from clips: the original's animation, and the Remaster's blending on top |
 | `ke-game` | the simulation: areas, objects, pathfinding, dialogue, combat, party, quests, minigames, saves |
 | `ke-rules` | 2DA-driven d20 rules, separate for K1 and K2 |
 | `ke-script` | NCS virtual machine and the action tables of both games |
 | `ke-audio` | mixer, streaming, spatial audio |
 | `ke-frame` | the plain data that threads exchange: input, commands, snapshot, interface view, sound events |
+| `ke-assets` | content layers, names and handles, conversion, background loading, reload |
 | `ke-formats` | the games' file formats and the resource search order; reads untrusted bytes, contains no `unsafe` |
 | `ke-graph` | render graph: passes, resource lifetimes, barriers, queue scheduling, parallel recording |
 | `ke-gpu` | device, queues, timelines, memory, descriptor heaps, uploads, readback, pipelines, shaders, swap chain |
 | `ke-jobs` | worker threads and frame-scoped tasks |
+| `ke-reflect` | one description of every type, for saves, replays, tools and file checks |
 
 `unsafe` is confined to `ke-gpu` and the interop crates (`*-sys`). HLSL lives beside `ke-render` and is compiled offline to
 signed DXIL.
@@ -53,7 +58,8 @@ signed DXIL.
 The game hands the renderer an immutable **frame snapshot** (camera, instances, bone palettes, lights, emitters, area
 settings). The renderer never reads or writes simulation state. K1 and K2 differ in data and in explicit profile types,
 never in `if` statements spread through shared code. [ADR 0005](0005-game-architecture.md) has the world, the threads and
-the interface.
+the interface; [ADR 0006](0006-content-tools-and-remastered-world.md) has content, tools, animation and the remastered
+world, with what they add to the stages below.
 
 The simulation advances in **fixed steps of 1/60 s**, the step the C++ engine's tests use, whatever the frame rate. The
 renderer blends the last two snapshots. The result depends only on the starting state, the inputs and the random seeds,
@@ -126,6 +132,7 @@ finished when its proof passes; the next one in its track doesn't start on an un
 | R1 | materials, image-based light, shadows, GTAO, contact shadows, fog, bloom, tone mapping, TAA | never worse than the Vulkan remaster in the showcase scenes |
 | R2 | SSGI, SSR, planar water, sky, clouds, weather, decals, skin, motion blur, depth of field, FSR | same, every module |
 | R3 | GPU particles, sabers, cloth, blend spaces, additive layers, foot and hand IK, morph targets, visemes | animation and effects checks, both looks |
+| R4 | the remastered world: open-world streaming, continuous detail, physics, node graphs, crowds | in ADR 0006 |
 
 **Game**
 
