@@ -440,7 +440,11 @@ impl State {
         unsafe {
             let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
             let frame = WS_OVERLAPPEDWINDOW.0 as isize;
-            if let Some(placement) = self.windowed.take() {
+            if let Some(mut placement) = self.windowed.take() {
+                if !IsWindowVisible(hwnd).as_bool() {
+                    // Going back would show it otherwise.
+                    placement.showCmd = SW_HIDE.0 as u32;
+                }
                 SetWindowLongPtrW(hwnd, GWL_STYLE, style | frame);
                 let _ = SetWindowPlacement(hwnd, &placement);
                 let same = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE;
@@ -449,10 +453,6 @@ impl State {
                 let mut placement =
                     WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
                 let _ = GetWindowPlacement(hwnd, &mut placement);
-                if !IsWindowVisible(hwnd).as_bool() {
-                    // Going back would show it otherwise.
-                    placement.showCmd = SW_HIDE.0 as u32;
-                }
                 self.windowed.set(Some(placement));
                 SetWindowLongPtrW(hwnd, GWL_STYLE, style & !frame);
                 self.cover_display(hwnd);
@@ -668,6 +668,28 @@ mod tests {
         let sizes_only = log.borrow().iter().all(|event| matches!(event, Event::Resized(_)));
         assert!(sizes_only, "the switch is not a key press for the game: {:?}", log.borrow());
         assert_eq!(log.borrow().last(), Some(&Event::Resized(size)));
+    }
+
+    /// A window that began over the whole display is a normal, visible one after Alt+Enter.
+    #[test]
+    fn a_full_screen_start_leads_back_to_a_window() {
+        let desc = WindowDesc { title: "test", size: [640, 360], full_screen: true };
+        let window = Window::open(&desc, |_| ()).expect("a window");
+        let display = display_of(window.hwnd).rcMonitor;
+        assert_eq!(place(&window), display);
+        // Shown, but so that nobody sees or touches it.
+        let ghost = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        // SAFETY: a live window. A layered window stays invisible until it gets a picture.
+        unsafe {
+            SetWindowLongPtrW(window.hwnd, GWL_EXSTYLE, ghost.0 as isize);
+            let _ = ShowWindow(window.hwnd, SW_SHOWNA);
+        }
+        send(&window, WM_SYSKEYDOWN, VK_RETURN.0.into(), key(0x1C) | 1 << 29);
+        // SAFETY: a live window.
+        assert!(unsafe { IsWindowVisible(window.hwnd) }.as_bool(), "the window has vanished");
+        // SAFETY: a live window.
+        let dpi = unsafe { GetDpiForWindow(window.hwnd) };
+        assert_eq!(picture(&window), [640 * dpi / 96, 360 * dpi / 96]);
     }
 
     #[test]
