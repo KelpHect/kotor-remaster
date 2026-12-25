@@ -6,8 +6,10 @@
 //! | `attack.rs` | from the wish to attack to its start: the list, sight, distance, who goes first |
 //! | `blow.rs` | what is rolled for an attack, and what happens when a blow lands |
 //! | `clips.rs` | which clips the two play, and when their blows land |
+//! | `mark.rs` | what weapons and special attacks do to those they hit, besides damage |
 //! | `harm.rs` | losing hit points and getting them back, death, lying on the ground and getting up |
 //! | `alert.rs` | who counts as fighting, calling friends, giving up |
+//! | `screen.rs` | what the player sees of a fight, and what he can do to an enemy |
 //!
 //! The numbers come from `ke-rules`. Everybody who causes damage, heals, kills or brings back to life goes through
 //! `harm.rs`, and everybody who does something in a round, such as casting a power, through [`begin_deed`].
@@ -18,30 +20,36 @@ mod blow;
 mod clips;
 pub(crate) mod handlers;
 mod harm;
+mod mark;
 mod round;
+mod screen;
 mod voice;
 
 use std::collections::VecDeque;
 
-use ke_frame::ObjectId;
+use ke_frame::{Notice, ObjectId};
 use ke_math::Vec3;
 use ke_reflect::Reflect;
 use ke_rules::{FeatId, PowerId};
 
 pub(crate) use alert::alarm;
-pub use alert::{Alert, stand_down};
+pub use alert::{Alert, hates, stand_down};
 pub use attack::{Assault, Scripted, begin_deed, order_attack, use_feat};
 pub use blow::{Blow, Outcome, Swing};
 pub(crate) use harm::recover;
 pub use harm::{Cause, Harm, Hurt, Recovery, blame, damage, heal, is_down, is_out, kill, resurrect};
 pub use round::{Duel, Purpose, Role, Round};
+pub(crate) use screen::fight;
+pub use screen::offers;
 pub(crate) use voice::{Call, call};
 
 use crate::animation::{self, Ambient};
 use crate::clock::Time;
+use crate::effect;
 use crate::object::{Hook, Object, Objects};
+use crate::party::stealth;
 use crate::script::Ctx;
-use crate::task::{Progress, Task};
+use crate::task::{self, Progress, Task};
 use crate::world::World;
 
 /// How many entries the list of a creature holds. One more is forgotten (K1 0x004d3660).
@@ -71,6 +79,8 @@ pub struct State {
     pub faces: ObjectId,
     /// Whether it stays where it is, because it found its target by itself.
     stays: bool,
+    /// Whether it is on the way to its target.
+    closes_in: bool,
     /// Where it stood when it couldn't see its target.
     blocked_at: Option<Vec3>,
     /// Which of the clips for an attack it played last, so that the next one is another.
@@ -261,15 +271,15 @@ pub(crate) fn face(world: &mut World, id: ObjectId, target: ObjectId) {
 /// Whether a creature can't act or defend itself. A member of the party that lies on the ground can't either (K1
 /// 0x005b4880).
 pub fn is_helpless(world: &World, id: ObjectId) -> bool {
-    is_down(world, id)
+    effect::is_debilitated(world, id)
 }
 
 /// The player orders an attack. Whom he names while the character attacks somebody else comes next (K1 0x005254c0).
 pub(crate) fn command_attack(ctx: &mut Ctx<'_>, target: ObjectId, feat: Option<FeatId>) {
     let id = ctx.world.party.leader();
-    let Some(state) = state_mut(&mut ctx.world.objects, id) else { return };
-    if !state.is_alert() {
-        state.list.clear();
+    let Some(creature) = ctx.world.objects.get_mut(id).and_then(Object::creature_mut) else { return };
+    if !creature.manner.is_ready() {
+        creature.combat.list.clear();
     }
     let feat = feat.and_then(|feat| attack::best_rank(ctx, id, feat));
     order_attack(ctx, id, Assault { feat, ..Assault::on(target) });
@@ -299,11 +309,7 @@ pub(crate) fn disengage(ctx: &mut Ctx<'_>) {
 }
 
 fn halt(world: &mut World) {
-    let id = world.party.leader();
-    forget_attacks(world, id);
-    if let Some(object) = world.objects.get_mut(id) {
-        object.tasks.clear();
-    }
+    task::clear(world, world.party.leader());
 }
 
 /// Works on an order (K1 0x005b6210, 0x005bbbf0, 0x0051b420).
@@ -406,8 +412,13 @@ fn run_round(ctx: &mut Ctx<'_>, id: ObjectId, millis: i32) {
     }
 }
 
-/// What comes near the end of a creature's turn: who hasn't been in a fight for eight seconds is out of it (K1 0x004fe210).
+/// What comes near the end of a creature's turn: nobody hides who is attacked, and who hasn't been in a fight for eight
+/// seconds is out of it (K1 0x004fe210).
 pub(crate) fn calm_down(ctx: &mut Ctx<'_>, id: ObjectId, elapsed: i32) {
+    let alert = state(&ctx.world.objects, id).and_then(|state| state.alert);
+    if alert.is_some_and(|alert| alert.is_involved) {
+        stealth::end(ctx.world, id);
+    }
     let Some(state) = state_mut(&mut ctx.world.objects, id) else { return };
     let Some(alert) = &mut state.alert else { return };
     if alert.left > 0 {
@@ -424,6 +435,10 @@ pub(crate) fn end_round(ctx: &mut Ctx<'_>, id: ObjectId) {
     let (purpose, fallen) = close_round(ctx.world, id);
     if purpose != Some(Purpose::Scripted) {
         if ctx.world.party.leader() == id {
+            let leader = ctx.world.objects.get(id).and_then(Object::creature);
+            if leader.is_some_and(|leader| leader.manner.is_ready()) {
+                ctx.output.notices.push(Notice::Alert(ke_frame::Alert::RoundOver));
+            }
             attack::go_on(ctx, id, matches!(purpose, Some(Purpose::Deed { .. })), fallen);
         } else if purpose != Some(Purpose::Deed { is_silent: true }) && !is_out(ctx.world, id) {
             // When the script asks what was done last, it hears about the round before this one.

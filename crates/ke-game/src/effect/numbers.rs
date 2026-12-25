@@ -12,13 +12,13 @@ use ke_script::Effect;
 use super::{Kind, int};
 
 /// The number that stands for every race: how many there are.
-pub(super) const ALL_RACES: i32 = 7;
+pub(crate) const ALL_RACES: i32 = 7;
 
 /// The number that stands for every skill (K1 0x00533d00).
 pub(super) const ALL_SKILLS: i32 = 255;
 
 /// The number that stands for all damage (K1 0x00530b20). Defence against it counts against everything.
-pub(super) const ALL_DAMAGE: i32 = 16391;
+pub(crate) const ALL_DAMAGE: i32 = 16391;
 
 /// The number that scripts have for the same (K2 0x00599f00).
 const ALL_DAMAGE_OF_SCRIPTS: i32 = 8199;

@@ -41,6 +41,7 @@ pub use sight::Sight;
 pub use state::{Condition, Faculties};
 
 pub(crate) use harm::{end_at_death, wear};
+pub(crate) use numbers::{ALL_DAMAGE, ALL_RACES};
 pub(crate) use points::absorb;
 pub(crate) use sight::{fade, mark};
 pub(crate) use state::{is_debilitated, is_poisoned, run_state_script};

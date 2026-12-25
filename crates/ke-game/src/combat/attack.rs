@@ -10,11 +10,12 @@ use super::{
     Deed, DeedKind, Order, Purpose, Role, alert, blow, close_round, end_round, face, is_helpless, is_out, state,
     state_mut, voice,
 };
+use crate::content::Content;
 use crate::faction::{FRIEND, reputation};
 use crate::movement::{self, Gait, Walk};
 use crate::object::{Object, Solid, by_rules};
 use crate::script::Ctx;
-use crate::task::{Progress, Task};
+use crate::task::{self, Progress, Task};
 use crate::world::World;
 
 /// The wish to attack somebody.
@@ -53,10 +54,10 @@ pub fn order_attack(ctx: &mut Ctx<'_>, id: ObjectId, assault: Assault) {
     // The player's character drops what it is busy with when a fight begins.
     let is_calm = state(&ctx.world.objects, id).is_some_and(|state| !state.is_alert());
     let is_leader = ctx.world.party.leader() == id;
-    let Some(object) = ctx.world.objects.get_mut(id).filter(|object| object.creature().is_some()) else { return };
     if is_calm && is_leader {
-        object.tasks.clear();
+        task::clear(ctx.world, id);
     }
+    let Some(object) = ctx.world.objects.get_mut(id).filter(|object| object.creature().is_some()) else { return };
     begin_list(ctx.content.game(), object);
 }
 
@@ -158,7 +159,9 @@ struct Reach {
 /// Attacks somebody, or first comes near enough for it (K1 0x005bbbf0).
 pub(super) fn attack(ctx: &mut Ctx<'_>, id: ObjectId, assault: &Assault) -> Progress {
     let target = assault.target;
-    if is_out(ctx.world, id) || is_helpless(ctx.world, id) || target == id {
+    let can_attack =
+        ctx.world.objects.get(id).and_then(Object::creature).is_some_and(|me| me.condition.faculties.can_attack());
+    if is_out(ctx.world, id) || !can_attack || target == id {
         abandon(ctx.world, id);
         return Progress::Over;
     }
@@ -186,6 +189,7 @@ pub(super) fn attack(ctx: &mut Ctx<'_>, id: ObjectId, assault: &Assault) -> Prog
     let is_near = distance <= reach.most * reach.most && step_back.is_none();
     let Some(state) = state_mut(&mut ctx.world.objects, id) else { return Progress::Over };
     state.blocked_at = (!is_clear).then_some(from);
+    state.closes_in = !(is_clear && is_near) && distance > 0.25;
     if is_clear && is_near {
         return if state.round.is_held() { Progress::Going } else { start(ctx, id, assault) };
     }
@@ -506,8 +510,12 @@ pub(super) fn body(ctx: &Ctx<'_>, object: &Object) -> Body {
 
 /// The kind of the weapon that a creature holds.
 pub(super) fn held<'a>(ctx: &'a Ctx<'_>, object: &Object, slot: Slot) -> Option<&'a BaseItem> {
+    holds(ctx.world, ctx.content, object, slot)
+}
+
+pub(super) fn holds<'a>(world: &World, content: &'a Content, object: &Object, slot: Slot) -> Option<&'a BaseItem> {
     let weapon = object.creature()?.goods.worn.get(slot)?;
-    ctx.content.rules()?.base_item(ctx.world.objects.get(weapon)?.item()?.base)
+    content.rules()?.base_item(world.objects.get(weapon)?.item()?.base)
 }
 
 pub(super) fn is_shooting(ctx: &Ctx<'_>, object: &Object) -> bool {
@@ -526,7 +534,8 @@ pub(super) fn fighter(ctx: &Ctx<'_>, object: &Object) -> Fighter {
     Fighter::new(!is_beast, wield(Slot::RightWeapon), wield(Slot::LeftWeapon))
 }
 
-/// The best rank of a way of attacking that a creature knows. The menus and scripts name the first one (K1 0x004ecee0).
+/// The best rank of a way of attacking that a creature knows, counted from the one that is named, which it has to know (K1
+/// 0x004ecee0).
 pub(super) fn best_rank(ctx: &Ctx<'_>, id: ObjectId, feat: FeatId) -> Option<FeatId> {
     let rules = ctx.content.rules()?;
     by_rules(ctx.world, ctx.content, id, |it| {

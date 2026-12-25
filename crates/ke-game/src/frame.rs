@@ -9,7 +9,7 @@ use ke_formats::gff::Gender;
 use ke_formats::{Lyt, ResId, ResRef, ResType};
 use ke_frame::{
     Attachment, FigureView, Instance, InterfaceView, Look, MemberMark, MemberView, MenuView, Motion, ObjectId,
-    PersonView, Place, Room, Snapshot, Words,
+    PersonView, Place, PlayingView, Room, Snapshot, Words,
 };
 use ke_math::real::atan2;
 use ke_math::{Quat, Vec3};
@@ -73,6 +73,11 @@ pub fn view(world: &World, content: &Content, output: &Output) -> InterfaceView 
         printed: output.printed.clone(),
         menu: Arc::new(menu(world, content)),
         visit: item::view::visit(world, content).or_else(|| party::galaxy::view(world)).map(Arc::new),
+        playing: PlayingView {
+            fight: combat::fight(world, content),
+            is_lost: world.combat.is_lost,
+            ..PlayingView::default()
+        },
         ..InterfaceView::default()
     }
 }

@@ -2,18 +2,20 @@
 
 mod common;
 
-use common::goods::{PISTOL, STAFF, SWORD};
+use common::goods::{PISTOL, STAFF, SWORD, fields};
 use common::{Code, Play, nothing, ran, resref};
+use ke_formats::gff::Value;
 use ke_formats::{Game, ResId, ResType, TwoDa};
-use ke_frame::{Command, ObjectId, PlayerAction, StepInput};
+use ke_frame::{ActionView, Alert, Command, FightNews, Notice, ObjectId, PlayerAction, StepInput};
 use ke_game::ai::Senses;
 use ke_game::animation::Animation;
 use ke_game::combat::{self, Role};
+use ke_game::effect::State;
 use ke_game::faction::Factions;
-use ke_game::object::{Hook, Kind};
-use ke_game::step;
-use ke_rules::Skill;
+use ke_game::object::{Hook, Kind, by_rules};
+use ke_game::{step, view};
 use ke_rules::testing::table;
+use ke_rules::{Abilities, FeatId, Skill};
 use ke_script::Action;
 
 /// The places of weapons, by their numbers in scripts.
@@ -411,4 +413,109 @@ fn whoever_fights_takes_a_chance_with_a_lock() {
     assert!(fight.state(hero).is_alert());
     assert!(rolls.iter().all(|line| line.starts_with("Success ")), "{rolls:?}");
     assert!(rolls.iter().any(|line| line != "Success 20"), "{rolls:?}");
+}
+
+#[test]
+fn the_display_shows_what_the_leader_does_and_will_do() {
+    let mut fight = Fight::new(Game::K1);
+    let (foe, hero) = (fight.foe("foe", 2.2), fight.hero);
+    fight.arm(hero, "sword", RIGHT);
+    fight.settle();
+    let shown = |fight: &Fight| view(&fight.play.world, &fight.play.content, &fight.play.output).playing.fight;
+    assert_eq!(shown(&fight), None, "the weapon is put away");
+    let offers = combat::offers(&fight.play.world, &fight.play.content, foe);
+    assert_eq!(
+        offers.map(|slot| slot.iter().map(|offer| offer.action).collect::<Vec<_>>()),
+        [vec![PlayerAction::Attack], vec![], vec![]]
+    );
+    fight.attack(foe);
+    fight.attack(foe);
+    let attack = resref("i_attack");
+    let now = shown(&fight).expect("it fights");
+    assert_eq!((now.queue, now.is_acting, now.news), (vec![attack; 2], true, FightNews::Engaged));
+    // The round ends, the character goes on by itself, and the player may want to pause there.
+    let alert = (1..=200).find(|_| {
+        fight.play.step();
+        fight.play.output.notices.contains(&Notice::Alert(Alert::RoundOver))
+    });
+    assert_eq!(alert, Some(179));
+    fight.command(Command::Disengage);
+    assert_eq!(shown(&fight), None);
+    assert_eq!(combat::offers(&fight.play.world, &fight.play.content, hero), <[Vec<ActionView>; 3]>::default());
+}
+
+#[test]
+fn a_critical_strike_stuns_and_costs_defence() {
+    let mut fight = Fight::new(Game::K1);
+    let (foe, hero) = (fight.foe("foe", 2.2), fight.hero);
+    fight.arm(hero, "sword", RIGHT);
+    let sheet = &mut fight.play.object(hero).creature_mut().expect("a creature").sheet;
+    sheet.feats.push(FeatId::CRITICAL_STRIKE);
+    // The stronger he is, the harder it is to resist: here the target needs 13.
+    sheet.abilities = Abilities::new([30, 10, 10, 10, 10, 10]);
+    fight.settle();
+    let defence = |fight: &Fight| {
+        by_rules(&fight.play.world, &fight.play.content, hero, |hero| hero.defence().total()).expect("there are rules")
+    };
+    let before = defence(&fight);
+    let mut stunned = 0;
+    for round in 0..20 {
+        fight.command(Command::Act { action: PlayerAction::Feat(FeatId::CRITICAL_STRIKE.0), target: foe });
+        assert_eq!(defence(&fight), before - 5, "round {round}");
+        fight.times(SECOND, "", foe);
+        let state = fight.play.object(foe).creature().expect("a creature").condition.state;
+        stunned += u32::from(state == Some(State::Stunned));
+        fight.command(Command::Disengage);
+        fight.play.object(foe).hit_points = 30;
+        fight.times(7 * SECOND, "", foe);
+        assert_eq!(defence(&fight), before, "the cost is for three seconds");
+        assert_eq!(
+            fight.play.object(foe).creature().expect("a creature").condition.state,
+            None,
+            "six seconds are over"
+        );
+    }
+    assert!((3..18).contains(&stunned), "{stunned} of 20 attacks have stunned");
+    assert_eq!(fight.state(hero).last_deed.feat, Some(FeatId::CRITICAL_STRIKE));
+}
+
+#[test]
+fn a_weapon_can_do_more_than_hurt() {
+    let mut fight = Fight::new(Game::K1);
+    let (foe, hero) = (fight.foe("foe", 2.2), fight.hero);
+    // Whoever is hit falls asleep for two rounds, one time in four, if he fails a saving throw against 14.
+    let sleep = fields(&[
+        ("PropertyName", Value::U16(32)),
+        ("Subtype", Value::U16(0)),
+        ("CostTable", Value::U8(25)),
+        ("CostValue", Value::U16(1)),
+        ("Param1", Value::U8(0)),
+        ("Param1Value", Value::U8(0)),
+    ]);
+    fight.play.uti("dreamer", SWORD, &[("PropertiesList", Value::List(vec![sleep]))]);
+    fight.arm(hero, "dreamer", RIGHT);
+    fight.settle();
+    fight.attack(foe);
+    let slept = (0..200 * SECOND).any(|_| {
+        fight.play.step();
+        fight.play.object(foe).hit_points = 30;
+        fight.play.object(foe).creature().expect("a creature").condition.state == Some(State::Asleep)
+    });
+    assert!(slept, "nobody fell asleep in three minutes");
+    fight.command(Command::Disengage);
+    let awake = (1..1000).find(|_| {
+        fight.play.step();
+        fight.play.object(foe).creature().expect("a creature").condition.state.is_none()
+    });
+    assert_eq!(awake, Some(720), "twelve seconds after the step in which it fell asleep");
+
+    // Whoever is asleep and has no more than four levels dies of the next blow.
+    fight.play.act(|ctx| combat::order_attack(ctx, hero, combat::Assault::on(foe)));
+    while fight.play.object(foe).creature().expect("a creature").condition.state.is_none() {
+        fight.play.step();
+        fight.play.object(foe).hit_points = 30;
+    }
+    fight.play.object(foe).hit_points = 1000;
+    fight.times(6 * SECOND, "", foe);
+    assert!(fight.play.world.is_dead(foe) || !fight.play.world.objects.contains(foe));
 }

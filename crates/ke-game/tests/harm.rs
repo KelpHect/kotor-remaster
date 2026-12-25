@@ -4,7 +4,7 @@ mod common;
 
 use common::{Play, nothing, ran, resref};
 use ke_formats::{Game, ResId, ResType, TwoDa};
-use ke_frame::{Command, ObjectId, StepInput};
+use ke_frame::{Alert, Command, Notice, ObjectId, RisingText, StepInput};
 use ke_game::combat::{self, Cause, Hurt};
 use ke_game::object::{Hook, Kind};
 use ke_game::step;
@@ -181,10 +181,16 @@ fn difficulty_changes_only_what_the_party_loses() {
 fn healing_stops_at_the_most_and_passes_over_the_dead() {
     let (mut play, leader) = play();
     strike(&mut play, leader, NOBODY, 12);
-    assert_eq!((combat::heal(&mut play.world, leader, 5), points(&play, leader)), (5, 13));
-    assert_eq!((combat::heal(&mut play.world, leader, 50), points(&play, leader)), (7, 20));
+    let heal = |play: &mut Play, amount| {
+        let mut healed = 0;
+        play.act(|ctx| healed = combat::heal(ctx, leader, amount));
+        healed
+    };
+    assert_eq!((heal(&mut play, 5), points(&play, leader)), (5, 13));
+    assert_eq!(play.output.notices, [Notice::Rising { object: leader, text: RisingText::Healing(5) }]);
+    assert_eq!((heal(&mut play, 50), points(&play, leader)), (7, 20));
     strike(&mut play, leader, NOBODY, 50);
-    assert_eq!(combat::heal(&mut play.world, leader, 5), 0);
+    assert_eq!(heal(&mut play, 5), 0);
     combat::resurrect(&mut play.world, leader, 25);
     assert_eq!(points(&play, leader), 5, "a quarter of 20");
 }
@@ -207,4 +213,37 @@ fn a_broken_thing_hears_of_it_and_is_gone_two_seconds_later() {
         !play.world.objects.contains(crate_)
     });
     assert_eq!(steps, Some(119));
+}
+
+#[test]
+fn the_player_reads_what_his_character_does_and_suffers() {
+    let (mut play, leader) = play();
+    let (foe, friend) = (play.creature("foe", 3.0), play.creature("friend", 1.0));
+    play.world.party.join(friend);
+    for id in [foe, friend] {
+        set_points(&mut play, id, 20);
+    }
+    let rising = |object, text| vec![Notice::Rising { object, text }];
+    strike(&mut play, foe, leader, 7);
+    assert_eq!(play.output.notices, rising(foe, RisingText::Harm(7)));
+    strike(&mut play, leader, foe, 5);
+    assert_eq!(play.output.notices, rising(leader, RisingText::Harm(5)));
+    strike(&mut play, foe, friend, 3);
+    assert_eq!(play.output.notices, [], "what the others do isn't told");
+    strike(&mut play, friend, foe, 30);
+    assert_eq!(play.output.notices, [Notice::Alert(Alert::MemberFallen)]);
+}
+
+#[test]
+fn another_member_leads_when_the_leader_falls() {
+    let (mut play, leader) = play();
+    let friends = ["first", "second"].map(|tag| play.creature(tag, 1.0));
+    for friend in friends {
+        play.world.party.join(friend);
+        set_points(&mut play, friend, 20);
+    }
+    strike(&mut play, friends[0], NOBODY, 30);
+    assert_eq!(play.world.party.leader(), leader);
+    strike(&mut play, leader, NOBODY, 30);
+    assert_eq!(play.world.party.leader(), friends[1], "the first one lies on the ground, too");
 }

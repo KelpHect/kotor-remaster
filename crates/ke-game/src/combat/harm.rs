@@ -1,10 +1,10 @@
-use ke_frame::ObjectId;
+use ke_frame::{Alert, Notice, ObjectId, RisingText};
 use ke_reflect::Reflect;
 use ke_rules::{Damage, DamageTypes, FeatId, take_damage};
 
 use super::voice::{self, Call};
-use super::{News, close_round, note_deed, state_mut};
-use crate::animation::{self, Ambient};
+use super::{News, close_round, is_helpless, note_deed, state_mut};
+use crate::animation::{self, Ambient, Animation};
 use crate::area;
 use crate::clock::Time;
 use crate::content::Content;
@@ -12,8 +12,11 @@ use crate::effect::{self, Faculties};
 use crate::encounter;
 use crate::event::{Event, Signal, What};
 use crate::faction::{ENEMY, PLAYER, reputation};
+use crate::growth::reward_kill;
 use crate::object::{Hook, Object, ObjectType, broke, by_rules};
+use crate::party;
 use crate::script::Ctx;
+use crate::task;
 use crate::world::World;
 
 /// The hit points of the dead (K1 0x004e0ac0).
@@ -76,7 +79,12 @@ pub fn damage(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId, hurt: &Hurt) {
         damage = damage.cut_to(total);
     }
     match kind {
-        ObjectType::Creature => wound(ctx, id, by, damage),
+        ObjectType::Creature => {
+            wound(ctx, id, by, damage);
+            if hurt.cause != Cause::Blow {
+                flinch(ctx, id, by, &damage);
+            }
+        }
         ObjectType::Door | ObjectType::Placeable => batter(ctx, id, by, damage),
         _ => {}
     }
@@ -106,6 +114,12 @@ fn wound(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId, damage: Damage) {
         if let Some(object) = ctx.world.objects.get_mut(id) {
             set_hit_points(object, object.hit_points - lost);
         }
+        // The player reads what his character does to others and what it loses itself (K1 0x004dfa40, 0x004f3830).
+        if ctx.world.party.leader() == by {
+            rise(ctx, id, RisingText::Harm(damage.total));
+        } else if is_leader {
+            rise(ctx, id, RisingText::Harm(lost));
+        }
     }
     if !is_leader && !ctx.world.is_dead(id) && !is_down(ctx.world, id) {
         ctx.run_hook(id, Hook::Damaged);
@@ -115,6 +129,29 @@ fn wound(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId, damage: Damage) {
     }
 }
 
+/// A body twitches from what isn't a blow. Lightning and the dark side shake whoever stands about for a second, which also
+/// comes off his round (K1 0x004dfa40).
+fn flinch(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId, damage: &Damage) {
+    const SHAKEN: i32 = 1000;
+    let Some(object) = ctx.world.objects.get(id) else { return };
+    if damage.total <= 0 || is_out(ctx.world, id) || is_helpless(ctx.world, id) {
+        return;
+    }
+    let shakes =
+        DamageTypes::ELECTRICAL.iter().chain(DamageTypes::DARK_SIDE.iter()).any(|kind| damage.of_kind(kind) > 0);
+    if !shakes {
+        return animation::set(ctx.world, ctx.content, id, Animation::FLINCH, 1.0);
+    }
+    if !matches!(object.animation.wanted(), Animation::PAUSE | Animation::READY) {
+        return;
+    }
+    if let Some(state) = state_mut(&mut ctx.world.objects, id).filter(|state| !state.round.is_held()) {
+        state.round.hold(by, SHAKEN);
+        state.round.shorten(SHAKEN);
+    }
+    animation::set(ctx.world, ctx.content, id, Animation::SPASM, 1.0);
+}
+
 /// Damages a door or a placeable. Its script hears of it as an event.
 fn batter(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId, damage: Damage) {
     let world = &mut *ctx.world;
@@ -122,7 +159,10 @@ fn batter(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId, damage: Damage) {
     (object.harm.damager, object.harm.damage) = (by, damage);
     set_hit_points(object, object.hit_points - damage.total.max(0));
     world.events.signal(world.clock.now(), by, id, Signal::Combat(News::Damaged));
-    if world.is_dead(id) {
+    if world.party.leader() == by && damage.total > 0 {
+        rise(ctx, id, RisingText::Harm(damage.total));
+    }
+    if ctx.world.is_dead(id) {
         kill(ctx, id, by);
     }
 }
@@ -141,14 +181,22 @@ pub(super) fn set_hit_points(object: &mut Object, points: i32) {
 
 /// Gives hit points back, up to those of somebody healthy (K1 0x004e0750). The dead and those who lie on the ground get
 /// none. Gives back how many it was.
-pub fn heal(world: &mut World, id: ObjectId, amount: i32) -> i32 {
-    if world.is_dead(id) || is_down(world, id) {
+pub fn heal(ctx: &mut Ctx<'_>, id: ObjectId, amount: i32) -> i32 {
+    if ctx.world.is_dead(id) || is_down(ctx.world, id) {
         return 0;
     }
-    let Some(object) = world.objects.get_mut(id).filter(|object| object.creature().is_some()) else { return 0 };
+    let Some(object) = ctx.world.objects.get_mut(id).filter(|object| object.creature().is_some()) else { return 0 };
     let amount = amount.min(object.max_hit_points - object.hit_points);
     set_hit_points(object, object.hit_points + amount);
+    if ctx.world.party.contains(id) {
+        rise(ctx, id, RisingText::Healing(amount));
+    }
     amount
+}
+
+/// Lets a text rise from an object.
+pub(super) fn rise(ctx: &mut Ctx<'_>, object: ObjectId, text: RisingText) {
+    ctx.output.notices.push(Notice::Rising { object, text });
 }
 
 /// Whether a member of the party lies on the ground. It gets up again when the fight is over (K1 0x004ef890).
@@ -166,8 +214,10 @@ pub fn kill(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId) {
         object.hit_points = 1;
         return;
     }
-    object.tasks.clear();
-    if object.object_type() != ObjectType::Creature {
+    let is_creature = object.object_type() == ObjectType::Creature;
+    task::clear(world, id);
+    let Some(object) = world.objects.get_mut(id) else { return };
+    if !is_creature {
         // Doors and placeables. Their script hears of it, and two seconds later they are gone.
         object.remains.is_lying = true;
         object.hit_points = object.hit_points.min(0);
@@ -182,7 +232,13 @@ pub fn kill(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId) {
     object.harm.killer = by;
     object.remains.is_lying = true;
     object.hit_points = object.hit_points.min(0);
-    if !world.party.contains(id) {
+    if let Some(experience) = reward_kill(world, ctx.content, id) {
+        rise(ctx, id, RisingText::Experience(experience));
+    }
+    let world = &mut *ctx.world;
+    if !world.party.contains(id)
+        && let Some(object) = world.objects.get_mut(id)
+    {
         object.faction = NEUTRAL;
     }
     close_round(world, id);
@@ -204,12 +260,18 @@ pub fn kill(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId) {
     if world.party.contains(id) {
         let (now, module) = (world.clock.now(), world.module.object);
         world.events.signal(now, id, module, Signal::Combat(News::MemberFell(id)));
+        if world.party.members().iter().any(|member| !is_down(world, *member)) {
+            ctx.output.notices.push(Notice::Alert(Alert::MemberFallen));
+        }
     } else {
         let delay = destroy_delay(ctx.content, object);
         encounter::lose(world, id);
         world.events.post(Event { due: world.clock.now() + delay, caller: by, target: id, what: What::Destroy });
     }
     voice::call(ctx, id, Call::Death);
+    if ctx.world.party.leader() == id {
+        party::lead_next_living(ctx);
+    }
 }
 
 /// The body lies there from now on: on its back or on its face, as chance has it (K1 0x004e0ac0).
@@ -242,7 +304,8 @@ pub fn resurrect(world: &mut World, id: ObjectId, percent: i32) {
     if object.hit_points < 1 {
         object.hit_points = (object.max_hit_points * percent / 100).max(1);
     }
-    object.tasks.clear();
+    task::clear(world, id);
+    let Some(object) = world.objects.get_mut(id) else { return };
     object.commandable = true;
     object.remains.is_lying = false;
     if let Some(creature) = object.creature_mut() {

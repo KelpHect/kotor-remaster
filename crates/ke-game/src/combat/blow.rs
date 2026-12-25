@@ -1,21 +1,26 @@
 use std::collections::VecDeque;
 
-use ke_frame::ObjectId;
+use ke_frame::{ObjectId, RisingText};
 use ke_math::Vec3;
 use ke_reflect::Reflect;
 use ke_rules::{
     Ability, Attack, AttackResult, AttackRoll, Certainty, CombatMove, Creature, Damage, Deflection, FeatId, Hand, Hit,
-    Immunity, PartyAid, Save, Sight, Slot, SneakView, Weighting,
+    Immunity, PartyAid, Protection, Save, Sight, Slot, SneakView, Wear, Weighting,
 };
+use ke_script::Effect;
 
 use super::attack::{Assault, fighter, is_shooting};
 use super::clips::{self, Move, Reaction};
+use super::harm::rise;
+use super::mark::{self, Mark};
 use super::round::ATTACK;
 use super::voice::{self, Call};
 use super::{Cause, Hurt, News, is_helpless, kill, state, state_mut};
 use crate::animation::{self, Animation};
+use crate::effect::{self, Kind};
 use crate::event::{Event, Signal, What};
 use crate::object::{Object, by_rules};
+use crate::party::stealth;
 use crate::random::Random;
 use crate::script::Ctx;
 
@@ -57,8 +62,8 @@ pub struct Blow {
     pub is_sneak: bool,
     /// What it does.
     pub damage: Damage,
-    /// Whether it stuns.
-    pub stuns: bool,
+    /// What else it does to the target.
+    effects: Vec<Effect>,
 }
 
 /// How a blow ends, with the numbers that scripts use.
@@ -125,12 +130,21 @@ struct Bout<'a> {
     is_duel: bool,
 }
 
-/// Rolls an attack at its start, and lets both show it (K1 0x005bba80).
+/// Rolls an attack at its start, and lets both show it. Whoever attacks no longer hides (K1 0x005bba80).
 pub(super) fn resolve(ctx: &mut Ctx<'_>, id: ObjectId, assault: &Assault, is_duel: bool) {
+    stealth::end(ctx.world, id);
     let mut random = ctx.world.random.combat.clone();
     let rolled = Bout::new(ctx, id, *assault, is_duel).and_then(|bout| bout.roll(&mut random));
     ctx.world.random.combat = random;
-    let Some(Rolled { swing, clip, variant }) = rolled else { return };
+    let Some(Rolled { mut swing, clip, variant, marks, wear, cost }) = rolled else { return };
+    for (blow, mark) in marks {
+        let effects = mark.effects(ctx.world, id, swing.target);
+        swing.blows[blow].effects.extend(effects);
+    }
+    effect::wear(ctx, swing.target, &wear);
+    if let Some(cost) = cost.and_then(|combat_move| mark::cost(ctx.world, id, &combat_move)) {
+        effect::apply(ctx, id, cost);
+    }
     let last = swing.blows.back().map(|blow| blow.result);
     let any_hit = swing.blows.iter().any(|blow| blow.result != Outcome::Miss);
     let criticals = swing.blows.iter().filter(|blow| blow.result == Outcome::Critical).count();
@@ -187,6 +201,32 @@ struct Rolled {
     clip: Option<i32>,
     /// Which one it was among several that fit.
     variant: Option<i32>,
+    /// What the blows do besides damage, each with the number of its blow.
+    marks: Vec<(usize, Mark)>,
+    /// What the target's protection has lost.
+    wear: Vec<Wear>,
+    /// The way of attacking, when it costs the attacker something.
+    cost: Option<CombatMove>,
+}
+
+/// How one attack was aimed and how it ended.
+#[derive(Clone, Copy)]
+struct Aim {
+    hand: Hand,
+    result: Outcome,
+    /// What was rolled, if anything was.
+    roll: Option<AttackRoll>,
+    /// Whether it is the first one that counts. Only that can do what is special about the way of attacking.
+    is_first: bool,
+}
+
+/// What changes from blow to blow while an attack is rolled.
+struct Throw<'a> {
+    random: &'a mut Random,
+    /// What still protects the target. One effect protects from all blows together.
+    protection: Protection,
+    blows: VecDeque<Blow>,
+    marks: Vec<(usize, Mark)>,
 }
 
 impl<'a> Bout<'a> {
@@ -203,13 +243,25 @@ impl<'a> Bout<'a> {
     fn roll(&self, random: &mut Random) -> Option<Rolled> {
         let Ctx { world, content, .. } = self.ctx;
         let target = self.them.id();
+        let is_shot = is_shooting(self.ctx, self.me);
         let mut roll = |me: &Creature<'_>, them: Option<&Creature<'_>>| {
-            if is_shooting(self.ctx, self.me) {
-                let (clip, blows) = self.shots(me, them, random);
-                Rolled { swing: Swing { target, is_shot: true, blows }, clip, variant: None }
+            let protection = them.map(Creature::protection).unwrap_or_default();
+            let mut throw = Throw { random: &mut *random, protection, blows: VecDeque::new(), marks: Vec::new() };
+            let (clip, variant) = if is_shot {
+                (self.shots(me, them, &mut throw), None)
             } else {
-                let (clip, variant, blows) = self.blows(me, them, random);
-                Rolled { swing: Swing { target, is_shot: false, blows }, clip, variant: Some(variant) }
+                let (clip, variant) = self.blows(me, them, &mut throw);
+                (clip, Some(variant))
+            };
+            let Throw { protection, blows, marks, .. } = throw;
+            let cost = self.combat_move.filter(|_| blows.iter().any(|blow| blow.roll.is_some()));
+            Rolled {
+                swing: Swing { target, is_shot, blows },
+                clip,
+                variant,
+                marks,
+                wear: protection.wear().to_vec(),
+                cost,
             }
         };
         by_rules(world, content, self.me.id(), |me| {
@@ -219,12 +271,7 @@ impl<'a> Bout<'a> {
     }
 
     /// The blows of an attack by hand. The clip is chosen anew for each, and the last choice is played (K1 0x005bb890).
-    fn blows(
-        &self,
-        me: &Creature<'_>,
-        them: Option<&Creature<'_>>,
-        random: &mut Random,
-    ) -> (Option<i32>, i32, VecDeque<Blow>) {
+    fn blows(&self, me: &Creature<'_>, them: Option<&Creature<'_>>, throw: &mut Throw<'_>) -> (Option<i32>, i32) {
         let (mine, theirs) = (fighter(self.ctx, self.me), fighter(self.ctx, self.them));
         let is_creature = self.them.creature().is_some();
         let moves = Move {
@@ -232,57 +279,48 @@ impl<'a> Bout<'a> {
             is_duel: self.is_duel && (mine.fences && theirs.fences || !mine.is_person || !theirs.is_person),
             meets_beast: !mine.is_person || is_creature && !theirs.is_person,
         };
+        let is_ours = self.ctx.world.party.contains(self.them.id());
         let mut variant = state(&self.ctx.world.objects, self.me.id()).map_or(0, |state| state.variant);
         let mut clip = None;
         let main = me.main_hand_attacks(self.combat_move.as_ref());
-        let blows = (0..main + me.off_hand_attacks()).map(|number| {
+        for number in 0..main + me.off_hand_attacks() {
             let hand = if number < main { Hand::Main } else { Hand::Off };
-            let certainty = match them {
-                Some(them) if them.is_at_mercy(self.ctx.world.party.contains(self.them.id())) => Certainty::Kill,
-                _ => Certainty::None,
-            };
-            let (result, roll) = self.roll_attack(me, them, hand, certainty, random);
-            variant = pick(moves, variant, random);
+            let is_at_mercy = them.is_some_and(|them| them.is_at_mercy(is_ours));
+            let certainty = if is_at_mercy { Certainty::Kill } else { self.certainty() };
+            let (result, roll) = self.roll_attack(me, them, hand, certainty, throw.random);
+            variant = pick(moves, variant, throw.random);
             clip = self.assault.script.map(|script| script.clip).or_else(|| moves.row(mine, variant));
             let at = clips::hit_time(self.ctx.content, clip, usize::from(number));
-            self.finish(me, them, hand, result, roll, number == 0, random, |_| (at, 0, self.them.position()))
-        });
-        let blows = blows.collect();
-        (clip, variant, blows)
+            let place = |_: &mut Random| (at, 0, self.them.position());
+            self.finish(me, them, Aim { hand, result, roll, is_first: number == 0 }, throw, place);
+        }
+        (clip, variant)
     }
 
     /// The bolts of an attack from afar. A clip fires more of them than the attacker has attacks; chance decides which of
     /// them count (K1 0x005bb590).
-    fn shots(
-        &self,
-        me: &Creature<'_>,
-        them: Option<&Creature<'_>>,
-        random: &mut Random,
-    ) -> (Option<i32>, VecDeque<Blow>) {
+    fn shots(&self, me: &Creature<'_>, them: Option<&Creature<'_>>, throw: &mut Throw<'_>) -> Option<i32> {
         let mine = fighter(self.ctx, self.me);
         let clip = self.assault.script.map(|script| script.clip).or_else(|| clips::shot_row(mine, self.assault.feat));
         let shots = clips::shots(self.ctx, self.me, clip);
         let main = me.main_hand_attacks(self.combat_move.as_ref());
         let mut left = main + me.off_hand_attacks();
         let mut made = 0;
-        let mut blows = VecDeque::with_capacity(shots.len());
         for (number, shot) in shots.iter().enumerate() {
             let remaining = (shots.len() - number) as i32;
-            let counts = random.draw() % remaining < i32::from(left);
+            let counts = throw.random.draw() % remaining < i32::from(left);
             let hand = if made < main { Hand::Main } else { Hand::Off };
             let (mut result, roll) = if counts {
                 left -= 1;
-                self.roll_attack(me, them, hand, Certainty::None, random)
+                self.roll_attack(me, them, hand, self.certainty(), throw.random)
             } else {
                 (Outcome::Miss, None)
             };
             let is_first = counts && made == 0;
             made += u8::from(counts);
             // A bolt that would miss anyway is stopped by a lightsaber for the eye.
-            if result == Outcome::Miss
-                && self.is_faced()
-                && them.is_some_and(|them| them.can_deflect(me, me.strike(hand, false)))
-            {
+            let can_deflect = them.is_some_and(|them| them.can_deflect(me, me.strike(hand, false)));
+            if result == Outcome::Miss && can_deflect && self.is_faced() {
                 result = Outcome::Deflected;
             }
             let place = |random: &mut Random| {
@@ -290,9 +328,23 @@ impl<'a> Bout<'a> {
                 let distance = goal.distance(self.me.position());
                 (shot.at, (distance * FLIGHT) as u32, goal)
             };
-            blows.push_back(self.finish(me, them, hand, result, roll, is_first, random, place));
+            self.finish(me, them, Aim { hand, result, roll, is_first }, throw, place);
         }
-        (clip, blows)
+        clip
+    }
+
+    /// Effects can make sure that somebody hits.
+    fn certainty(&self) -> Certainty {
+        if self.me.effects.has(Kind::AssuredHit) { Certainty::Hit } else { Certainty::None }
+    }
+
+    /// Whether the target can stop a bolt. An effect can make sure of that, too (K1 0x005b8e50).
+    fn deflection(&self) -> Deflection {
+        if !self.is_faced() {
+            return Deflection::Impossible;
+        }
+        let assured = self.them.effects.of(Kind::AssuredDeflection).last();
+        assured.map_or(Deflection::Possible, |effect| Deflection::Certain { returned: effect::int(effect, 0) != 0 })
     }
 
     /// Rolls one attack. A script can have decided how it ends, but the die is thrown all the same.
@@ -314,7 +366,7 @@ impl<'a> Bout<'a> {
             distance: self.distance(),
             sight: if self.is_seen() { Sight::Seen } else { Sight::Unnoticed },
             certainty,
-            deflection: if self.is_faced() { Deflection::Possible } else { Deflection::Impossible },
+            deflection: self.deflection(),
             is_answered: self.is_answered(),
             aid: self.aid(),
         };
@@ -322,28 +374,34 @@ impl<'a> Bout<'a> {
         (roll.result.into(), Some(roll))
     }
 
-    /// Everything about a blow after its result: the stun, the way of a bolt and the damage, in the original's order.
-    #[expect(clippy::too_many_arguments, reason = "the parts of a blow, all needed at once")]
+    /// Everything about a blow after its result, in the original's order: what a special attack does to the target, the way
+    /// of a bolt, the damage, and what the weapon does.
     fn finish(
         &self,
         me: &Creature<'_>,
         them: Option<&Creature<'_>>,
-        hand: Hand,
-        result: Outcome,
-        roll: Option<AttackRoll>,
-        is_first: bool,
-        random: &mut Random,
+        aim: Aim,
+        throw: &mut Throw<'_>,
         place: impl FnOnce(&mut Random) -> (i32, u32, Vec3),
-    ) -> Blow {
-        let stuns = is_first && result.is_hit() && self.stuns(me, them, random);
-        let (at, flight, goal) = place(random);
+    ) {
+        let Aim { hand, result, roll, is_first } = aim;
+        let number = throw.blows.len();
+        if is_first && let Some(mark) = self.special_mark(me, them, result, throw.random) {
+            throw.marks.push((number, mark));
+        }
+        let (at, flight, goal) = place(throw.random);
         let is_sneak = roll.is_some() && them.is_some_and(|them| self.is_sneak(me, them));
-        let damage = if result.is_hit() || result == Outcome::Returned {
-            self.damage(me, them, hand, result, is_sneak, random)
-        } else {
-            Damage::default()
-        };
-        Blow {
+        let is_felt = result.is_hit() || result == Outcome::Returned;
+        let damage = if is_felt { self.damage(me, them, &aim, is_sneak, throw) } else { Damage::default() };
+        if let Some(them) = them.filter(|_| is_felt && roll.is_some()) {
+            for on_hit in me.on_hits(me.strike(hand, false)) {
+                let mut dice = || throw.random.draw() as u16;
+                if them.roll_on_hit(on_hit, Some(me.as_opponent()), &mut dice).works {
+                    throw.marks.push((number, Mark::OnHit(*on_hit)));
+                }
+            }
+        }
+        throw.blows.push_back(Blow {
             at,
             flight,
             goal,
@@ -353,51 +411,68 @@ impl<'a> Bout<'a> {
             roll,
             is_sneak,
             damage,
-            stuns,
-        }
+            effects: Vec::new(),
+        });
     }
 
     fn damage(
         &self,
         me: &Creature<'_>,
         them: Option<&Creature<'_>>,
-        hand: Hand,
-        result: Outcome,
+        aim: &Aim,
         is_sneak_attack: bool,
-        random: &mut Random,
+        throw: &mut Throw<'_>,
     ) -> Damage {
-        let strike = me.strike(hand, false);
+        let strike = me.strike(aim.hand, false);
         if self.them.plot {
             return Damage::default();
         }
         if let Some(script) = self.assault.script {
             return Damage::new(me.attack_types(strike), script.damage);
         }
+        if them.is_none() && me.cuts_doors(strike) {
+            return Damage::new(me.attack_types(strike), self.them.hit_points);
+        }
         let hit = Hit {
             strike,
-            is_critical: result == Outcome::Critical,
+            is_critical: aim.result == Outcome::Critical,
             is_sneak_attack,
             combat_move: self.combat_move,
             // The difficulty of the server, which weighs dice, never leaves its middle (K1 0x004b1b00).
             weighting: Weighting::None,
             opponent: them.map(Creature::as_opponent),
         };
-        let mut protection = them.map(Creature::protection).unwrap_or_default();
-        me.roll_damage(&hit, &mut protection, &mut || random.draw() as u16)
+        // A bolt that comes back meets the protection of the one who has fired it.
+        if aim.result == Outcome::Returned {
+            return me.roll_damage(&hit, &mut me.protection(), &mut || throw.random.draw() as u16);
+        }
+        me.roll_damage(&hit, &mut throw.protection, &mut || throw.random.draw() as u16)
     }
 
-    /// Whether a special attack stuns its target, which can save itself with its fortitude (K1 0x005ba540, 0x005ba8e0).
-    fn stuns(&self, me: &Creature<'_>, them: Option<&Creature<'_>>, random: &mut Random) -> bool {
-        let Some((ability, them)) = self.combat_move.and_then(|combat_move| combat_move.stun).zip(them) else {
-            return false;
+    /// What a special attack does when it hits, unless the target saves itself with its fortitude (K1 0x005ba540, 0x005ba8e0,
+    /// K2 0x006db4a0, 0x006df2a0).
+    fn special_mark(
+        &self,
+        me: &Creature<'_>,
+        them: Option<&Creature<'_>>,
+        result: Outcome,
+        random: &mut Random,
+    ) -> Option<Mark> {
+        let (combat_move, them) = (self.combat_move?, them.filter(|_| result.is_hit())?);
+        let (mark, danger, difficulty) = match (combat_move.stun, combat_move.knockdown) {
+            (Some(ability), _) => (Mark::Stun, Immunity::Stun, me.modifier(ability)),
+            (_, Some(ability)) if result == Outcome::Critical => {
+                (Mark::Knockdown, Immunity::Knockdown, 2 * me.modifier(ability))
+            }
+            _ => return None,
         };
         let opponent = Some(me.as_opponent());
-        if them.is_immune(Immunity::Stun, opponent) {
-            return false;
+        if them.is_immune(danger, opponent) {
+            return None;
         }
-        let difficulty = i32::from(me.sheet.level()) + me.modifier(ability);
         let mut dice = || random.draw() as u16;
-        !them.roll_save(Save::Fortitude, difficulty, None, opponent, &mut dice).result.is_safe()
+        let save = them.roll_save(Save::Fortitude, me.level() + difficulty, None, opponent, &mut dice);
+        (!save.result.is_safe()).then_some(mark)
     }
 
     fn distance(&self) -> f32 {
@@ -523,7 +598,18 @@ fn land(ctx: &mut Ctx<'_>, id: ObjectId, target: ObjectId, is_shot: bool, blow: 
     match blow.result {
         Outcome::Returned => world.events.post(hurt(id, target, u64::from(blow.flight) * 2)),
         result if result.is_hit() => world.events.post(hurt(target, id, blow.flight.into())),
+        // Bolts of the leader that miss are not told (K1 0x005b75d0).
+        _ if !is_shot && world.party.leader() == id => rise(ctx, target, RisingText::Miss),
         _ => {}
+    }
+    // What a blade does to a creature works at once, and before the damage. Everything else takes the way of the damage.
+    let is_creature = ctx.world.objects.get(target).is_some_and(|target| target.creature().is_some());
+    for effect in &blow.effects {
+        if is_creature && !is_shot {
+            effect::apply(ctx, target, effect.clone());
+        } else {
+            effect::apply_later(ctx.world, target, effect.clone(), blow.flight.into());
+        }
     }
     if blow.result == Outcome::Certain && !is_shot {
         kill(ctx, target, id);

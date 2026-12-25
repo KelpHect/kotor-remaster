@@ -9,7 +9,7 @@ use crate::animation;
 use crate::faction::{self, ENEMY, reputation};
 use crate::object::{Hook, Object, ObjectType};
 use crate::script::Ctx;
-use crate::task::Task;
+use crate::task::{self, Task};
 use crate::world::World;
 
 /// How long a creature counts as fighting after the last sign of a fight, in milliseconds.
@@ -106,7 +106,7 @@ pub(crate) fn announce(ctx: &mut Ctx<'_>, id: ObjectId, other: ObjectId) {
 }
 
 /// Whether `id` takes `other` for an enemy.
-pub(super) fn hates(world: &World, id: ObjectId, other: ObjectId) -> bool {
+pub fn hates(world: &World, id: ObjectId, other: ObjectId) -> bool {
     reputation(&world.objects, &world.party, &world.factions, other, id) <= ENEMY
 }
 
@@ -192,9 +192,7 @@ pub(super) fn be_attacked(ctx: &mut Ctx<'_>, attacker: ObjectId, id: ObjectId, f
 
 /// A creature leaves its fight and drops everything it was about to do (K1 0x004fdaa0).
 pub fn cancel(ctx: &mut Ctx<'_>, id: ObjectId) {
-    if let Some(object) = ctx.world.objects.get_mut(id) {
-        object.tasks.clear();
-    }
+    task::clear(ctx.world, id);
     stand_down(ctx, id);
     if let Some(state) = state_mut(&mut ctx.world.objects, id) {
         state.targets.opponent = ObjectId::INVALID;

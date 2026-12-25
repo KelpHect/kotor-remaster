@@ -158,21 +158,21 @@ pub fn take_level(world: &mut World, content: &Content, id: ObjectId, sheet: She
 }
 
 /// Gives the experience for a creature that has died, unless it was on the player's side. This comes before its death
-/// changes its faction (K1 0x004fb1e0, 0x004f19e0, K2 0x00575600).
-pub fn reward_kill(world: &mut World, content: &Content, victim: ObjectId) {
+/// changes its faction (K1 0x004fb1e0, 0x004f19e0, K2 0x00575600). Gives back how much it was, if it counts.
+pub(crate) fn reward_kill(world: &mut World, content: &Content, victim: ObjectId) -> Option<i32> {
     if world.party.player == victim || world.party.contains(victim) {
-        return;
+        return None;
     }
-    let player = world.objects.get(world.party.player).and_then(Object::creature);
-    let Some((dead, creature)) = world.objects.get(victim).and_then(|dead| Some((dead, dead.creature()?))) else {
-        return;
-    };
-    let (Some(player), Some(rules)) = (player, content.rules()) else { return };
-    if world.factions.standing(dead.faction, PLAYER) <= ENEMY {
-        let companions = world.party.joined().len() as u8;
-        let experience = rules.kill_experience(player.sheet.experience, creature.challenge_rating, companions);
-        distribute(world, content, experience as i32);
+    let player = world.objects.get(world.party.player)?.creature()?;
+    let dead = world.objects.get(victim)?;
+    let (rules, rating) = (content.rules()?, dead.creature()?.challenge_rating);
+    if world.factions.standing(dead.faction, PLAYER) > ENEMY {
+        return None;
     }
+    let companions = world.party.joined().len() as u8;
+    let experience = rules.kill_experience(player.sheet.experience, rating, companions) as i32;
+    distribute(world, content, experience);
+    Some(experience)
 }
 
 /// Gives the party a part of the experience for a plot, in percent and rounded up (K1 0x00566600, 0x005666e0,

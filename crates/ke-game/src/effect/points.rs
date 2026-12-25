@@ -51,7 +51,7 @@ pub(super) fn heal(ctx: &mut Ctx<'_>, id: ObjectId, effect: &Effect) -> Fate {
     if combat::is_out(ctx.world, id) {
         return Fate::Gone;
     }
-    combat::heal(ctx.world, id, int(effect, 0));
+    combat::heal(ctx, id, int(effect, 0));
     // Wounds that would have bled for a time are closed.
     let bleeds = |effect: &&Effect| lasts(effect, Lasting::Temporary);
     let wound = |ctx: &Ctx<'_>| Some(ctx.world.objects.get(id)?.effects.of(Kind::Wounding).find(bleeds)?.id);

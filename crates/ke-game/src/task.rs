@@ -135,9 +135,11 @@ pub fn clear(world: &mut World, id: ObjectId) {
     combat::forget_attacks(world, id);
 }
 
+/// How many tasks an object may end in one turn. The original gives each object a millisecond instead, and some scripts need
+/// that: they add a task again each time it ends, which it does at once when it can't be done.
+const LIMIT: usize = 1000;
+
 /// Works on the tasks of an object until one of them takes longer than this turn (K1 0x0057f4a0).
-///
-/// The original also stops when it has spent too much time on one object. Here only the game's own rules count.
 pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {
     let now = ctx.world.clock.now();
     if let Some(object) = ctx.world.objects.get_mut(id).filter(|object| object.tasks.is_empty()) {
@@ -145,7 +147,7 @@ pub(crate) fn work(ctx: &mut Ctx<'_>, id: ObjectId) {
         combat::forget_targets(ctx.world, id);
         return;
     }
-    loop {
+    for _ in 0..LIMIT {
         // The task is out of the queue while it runs. What its script adds or clears doesn't touch it.
         let Some(object) = ctx.world.objects.get_mut(id) else { return };
         let Some(mut task) = object.tasks.waiting.pop_front() else { return };

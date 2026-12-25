@@ -5,10 +5,10 @@ mod common;
 use common::{Code, Play};
 use ke_formats::gff::Value;
 use ke_formats::{Game, TwoDa};
-use ke_frame::{Command, Gains, ObjectId, PartyCommand};
+use ke_frame::{Command, Gains, Notice, ObjectId, PartyCommand, RisingText};
 use ke_game::faction::Factions;
 use ke_game::object::{Hook, Object};
-use ke_game::{Global, growth, view};
+use ke_game::{Global, combat, growth, view};
 use ke_rules::{Alignment, ClassId};
 use ke_script::Action;
 
@@ -150,13 +150,14 @@ fn a_kill_is_worth_something_only_when_it_was_an_enemy() {
         let victim = play.fighter("victim", 3.0);
         play.object(victim).creature_mut().expect("a creature").challenge_rating = 1.5;
         play.object(victim).faction = faction;
-        growth::reward_kill(&mut play.world, &play.content, victim);
-        experience(play, hero)
+        play.act(|ctx| combat::kill(ctx, victim, hero));
+        let rises = |notice: &Notice| matches!(notice, Notice::Rising { text: RisingText::Experience(75), .. });
+        (experience(play, hero), play.output.notices.iter().any(rises))
     };
-    assert_eq!([kill(&mut play, 1), kill(&mut play, 2)], [0, 75]);
+    assert_eq!([kill(&mut play, 1), kill(&mut play, 2)], [(0, false), (75, true)]);
     let friend = companion(&mut play, 0, "friend");
     play.object(friend).faction = 2;
-    growth::reward_kill(&mut play.world, &play.content, friend);
+    play.act(|ctx| combat::kill(ctx, friend, hero));
     assert_eq!(experience(&play, hero), 75);
 }
 

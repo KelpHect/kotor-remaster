@@ -11,7 +11,7 @@ use super::{Assault, Deed, Order, Scripted, State, alert, is_out, order_attack, 
 use crate::faction;
 use crate::object::{Object, ObjectType, by_rules};
 use crate::script::{Ctx, Table};
-use crate::task::Task;
+use crate::task::{self, Task};
 
 pub(crate) fn register(table: &mut Table) {
     table.add(Action::ActionAttack, |ctx: &mut Ctx<'_>, target: ObjectId, _passive: bool| {
@@ -41,6 +41,12 @@ fn targets(table: &mut Table) {
     });
     table.add(Action::GetAttemptedAttackTarget, |ctx: &mut Ctx<'_>| {
         of(ctx, ctx.caller()).map(|state| state.targets.chosen).unwrap_or_default()
+    });
+    table.add(Action::GetSpellTarget, |ctx: &mut Ctx<'_>, id: ObjectId| {
+        of(ctx, id).map(|state| state.targets.powered).unwrap_or_default()
+    });
+    table.add(Action::GetAttemptedSpellTarget, |ctx: &mut Ctx<'_>| {
+        of(ctx, ctx.caller()).map(|state| state.targets.chosen_for_power).unwrap_or_default()
     });
     table.add(Action::GetGoingToBeAttackedBy, |ctx: &mut Ctx<'_>, id: ObjectId| {
         of(ctx, id).map(|state| state.targets.attacker).unwrap_or_default()
@@ -203,9 +209,7 @@ fn surrender_by_faction(ctx: &mut Ctx<'_>, from: i32, to: i32) {
     for id in members {
         faction::join(ctx.world, id, to);
         stand_down(ctx, id);
-        if let Some(object) = ctx.world.objects.get_mut(id) {
-            object.tasks.clear();
-        }
+        task::clear(ctx.world, id);
         alert::pacify(ctx, id);
     }
 }
