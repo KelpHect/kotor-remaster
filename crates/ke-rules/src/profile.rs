@@ -48,6 +48,8 @@ pub(crate) struct Profile {
     /// and not that of the class, intelligence counts without effects, and every power of the level is chosen. K1
     /// 0x005b27e0, K2 0x006bedf0.
     pub levels_all_alike: bool,
+    /// Whether a companion whom the player meets receives experience at once. K1 0x00564300, K2 0x005f9ff0.
+    pub joining_is_rewarded: bool,
     /// What being as light as possible raises for a consular. K1 0x004dee90, K2 0x005a9730.
     pub light_consular_gains: Ability,
     /// What being as dark as possible raises for a sentinel. In K1 poison can't harm him instead. K1 0x004df160, K2
@@ -128,6 +130,7 @@ static K1: Profile = Profile {
     costs_have_extras: false,
     halves_skill_points: true,
     levels_all_alike: false,
+    joining_is_rewarded: false,
     light_consular_gains: Ability::Charisma,
     dark_sentinel_gains: None,
     benches_by_item: false,
@@ -189,6 +192,7 @@ static K2: Profile = Profile {
     costs_have_extras: true,
     halves_skill_points: false,
     levels_all_alike: true,
+    joining_is_rewarded: true,
     light_consular_gains: Ability::Wisdom,
     dark_sentinel_gains: Some(Ability::Dexterity),
     benches_by_item: true,

@@ -28,7 +28,7 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 | objects and world state | `object/`, `door.rs`, `placeable.rs`, `globals.rs`, `faction.rs`, `messages.rs` | objects and their lists, variables, how doors and boxes stand, lock, block the way and are used, how objects go and what stays of them, sides and who belongs to them, what the player is told |
 | areas and modules | `area.rs`, `module.rs`, `trigger.rs`, `encounter.rs` | going from module to module, what is left behind there, who hears of whom, creatures that come when the party does |
 | encounters and AI | `ai/` | heartbeats, who notices whom |
-| party, companions, journal | `party/` | who can come along, who does, who leads or hides, what is kept of companions who are away, playing another character, the summary of gains and losses |
+| party, companions, journal | `party/`, `journal.rs` | who can come along, who does, who leads or hides, what is kept of companions who are away, playing another character; alignment and the influence of K2; the galaxy map; the quests; the summary of gains and losses |
 | movement, pathfinding | `movement/` | walls, floors and the view through them, path finding, walks, ways around others, the player's steering; following, jumps and doors to other modules come next |
 | items, inventory, stores | `item/` | who has which items, stacks, money, what is worn and what it does, containers and bags, shops, the choice of the best weapon; nobody uses items yet, and there are no benches |
 | combat | `combat/` | rounds and who takes turns with whom, attacks and their blows, calls for help and giving up, damage, healing, death and getting up again; what blows do besides damage, jumps to a target and the combat log are missing |
@@ -36,7 +36,8 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 | dialogue | `dialogue/`, `lengths.rs` | who calls whom (`call.rs`), the lines and replies (`talk.rs`, `line.rs`), tokens in texts (`words.rs`), bubbles and listening (`speech.rs`); cameras, fades and movies follow |
 | saves | `save/`, `campaign.rs` | the folder with our saves and its list, loading the saves of the original, when the game saves itself |
 | minigames | `minigames/` | nothing yet |
-| character creation, level-up | `growth/` | nothing yet, apart from `module::add_player` |
+| experience, levels | `growth.rs` | who gets how much experience, what follows a level, levels that companions take by themselves |
+| character creation, level-up by the player | `creation/` | nothing yet |
 | bodies | `animation/`, `appearance.rs` | which clips play on creatures, doors and placeables, one after the other; bodies by clothes, faces, masks, weapons and lit blades; feet that keep up with the ground, and turning |
 | what others see | `output.rs`, `frame.rs`, `trace.rs` | models with their places and clips, party, first sounds, the record of a run |
 

@@ -11,6 +11,7 @@ use crate::event::Events;
 use crate::faction::Factions;
 use crate::globals::Globals;
 use crate::item::Supplies;
+use crate::journal::Journal;
 use crate::messages::Messages;
 use crate::minigame;
 use crate::module::Visits;
@@ -56,6 +57,8 @@ pub struct World {
     pub party: Party,
     /// What they have together.
     pub supplies: Supplies,
+    /// How far the quests are.
+    pub journal: Journal,
     /// How the player steers the leader.
     pub control: Control,
     /// What the factions think of each other.
@@ -94,6 +97,7 @@ impl World {
             visits: Visits::default(),
             dialogue: crate::dialogue::Dialogue::default(),
             party: Party::default(),
+            journal: Journal::default(),
             supplies: Supplies::default(),
             control: Control::default(),
             factions: Factions::default(),

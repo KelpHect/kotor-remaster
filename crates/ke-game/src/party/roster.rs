@@ -9,11 +9,13 @@ use ke_frame::ObjectId;
 use ke_reflect::Reflect;
 use ke_script::{Action, Location, Text};
 
+use super::alignment::{UNKNOWN, follow_player};
 use super::{Party, known, lead, stealth};
 use crate::area::{self, Arrival};
 use crate::combat;
 use crate::content::Content;
 use crate::faction;
+use crate::growth;
 use crate::item::{self, Furnish};
 use crate::module;
 use crate::movement::{self, Line};
@@ -33,11 +35,13 @@ pub struct Companion {
     pub object: ObjectId,
     /// What it is when it comes into the world the next time. A change that nobody stored since then is lost.
     pub stored: Option<Stored>,
+    /// K2: what the player means to it, from 0 to 100, or -1 when nothing has asked for that yet.
+    pub influence: i32,
 }
 
 impl Default for Companion {
     fn default() -> Self {
-        Self { available: false, selectable: 1, object: ObjectId::INVALID, stored: None }
+        Self { available: false, selectable: 1, object: ObjectId::INVALID, stored: None, influence: UNKNOWN }
     }
 }
 
@@ -115,7 +119,11 @@ fn make_available(world: &mut World, content: &Content, companion: u8, id: Objec
         return false;
     }
     item::join_party(world, content, id);
+    growth::welcome(world, content, companion, id);
     take_side(world, id);
+    if content.game() == Game::K2 {
+        follow_player(world, content, id);
+    }
     let entry = &mut world.party.companions[usize::from(companion)];
     entry.available = true;
     entry.stored = Stored::of(&world.objects, id);
@@ -156,8 +164,8 @@ pub(super) fn bring(world: &mut World, companion: u8) -> ObjectId {
     id
 }
 
-/// Brings a companion into the area, at a place or where it was last. It forgets what it was about to do
-/// (K1 0x00565130, K2 0x005fd480).
+/// Brings a companion into the area, at a place or where it was last. It forgets what it was about to do, and catches up on
+/// the experience that it missed (K1 0x00565130, K2 0x005fd480).
 pub(super) fn spawn(world: &mut World, content: &Content, companion: u8, place: Option<Location>) -> ObjectId {
     let id = bring(world, companion);
     if content.game() == Game::K2 {
@@ -170,6 +178,10 @@ pub(super) fn spawn(world: &mut World, content: &Content, companion: u8, place: 
     let position = movement::safe_place(world, content, id, place.position, 20.0, Line::Free);
     world.objects.set_position(id, position.unwrap_or(place.position));
     area::enter(world, id, Arrival::Quiet);
+    growth::catch_up(world, content, companion, id);
+    if content.game() == Game::K2 {
+        follow_player(world, content, id);
+    }
     id
 }
 
@@ -194,6 +206,9 @@ pub(crate) fn add_member(world: &mut World, content: &Content, companion: u8, id
     world.party.companions[usize::from(companion)].object = id;
     world.party.joined.push(companion);
     enlist(world, content, id);
+    if content.game() == Game::K2 {
+        follow_player(world, content, id);
+    }
     true
 }
 

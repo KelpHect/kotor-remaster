@@ -112,14 +112,18 @@ pub struct Gains {
     pub light: u8,
     /// Steps towards the dark side.
     pub dark: u8,
+    /// K2: the companions, by their numbers, who like the player better.
+    pub influence_gained: Vec<u8>,
+    /// K2: those who like the player less.
+    pub influence_lost: Vec<u8>,
     /// An item came in.
     pub item_received: bool,
     /// An item went.
     pub item_lost: bool,
     /// Somebody can take a level.
     pub level_up: bool,
-    /// A quest began.
-    pub quest_begun: bool,
+    /// A quest goes on.
+    pub quest_changed: bool,
     /// A quest is over.
     pub quest_done: bool,
 }

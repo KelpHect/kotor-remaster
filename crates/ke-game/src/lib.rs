@@ -21,7 +21,9 @@ pub mod event;
 pub mod faction;
 mod frame;
 mod globals;
+pub mod growth;
 pub mod item;
+pub mod journal;
 mod lengths;
 pub mod messages;
 pub mod minigame;
@@ -80,6 +82,8 @@ fn register(table: &mut script::Table) {
     encounter::register(table);
     party::register(table);
     dialogue::register(table);
+    journal::register(table);
+    growth::register(table);
     task::register(table);
     movement::register(table);
     combat::handlers::register(table);

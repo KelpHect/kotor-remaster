@@ -10,7 +10,8 @@ use crate::script::{Ctx, Table};
 use crate::world::World;
 
 /// Something that the player is told about, together with everything else that happened until it is free to look.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(name = "PartyNews")]
 pub enum News {
     /// The journal has something new.
     Journal,
@@ -28,8 +29,12 @@ pub enum News {
     ItemLost,
     /// Somebody can take a level.
     LevelUp,
-    /// A quest began.
-    QuestBegun,
+    /// K2: the companion with this number likes the player better.
+    InfluenceGained(u8),
+    /// K2: it likes the player less.
+    InfluenceLost(u8),
+    /// A quest goes on.
+    QuestChanged,
     /// A quest is over.
     QuestDone,
 }
@@ -39,6 +44,8 @@ pub enum News {
 pub struct Summary {
     /// What came together so far.
     gathered: Gains,
+    /// What will be noted when the step is over.
+    late: Vec<News>,
     /// How many of the next news are left out: `SuppressStatusSummaryEntry`.
     suppressed: i32,
     /// Since when the player has been free.
@@ -80,14 +87,30 @@ pub fn note(world: &mut World, news: News) {
         News::ItemReceived => gathered.item_received = true,
         News::ItemLost => gathered.item_lost = true,
         News::LevelUp => gathered.level_up = true,
-        News::QuestBegun => gathered.quest_begun = true,
+        News::InfluenceGained(companion) => add(&mut gathered.influence_gained, companion),
+        News::InfluenceLost(companion) => add(&mut gathered.influence_lost, companion),
+        News::QuestChanged => gathered.quest_changed = true,
         News::QuestDone => gathered.quest_done = true,
     }
+}
+
+fn add(companions: &mut Vec<u8>, companion: u8) {
+    if let Err(place) = companions.binary_search(&companion) {
+        companions.insert(place, companion);
+    }
+}
+
+/// Notes something that the original's screens hear of from its rules, which is after the scripts of this step.
+pub(crate) fn note_after_step(world: &mut World, news: News) {
+    world.party.summary.late.push(news);
 }
 
 /// Tells the player what came together, once it has been free for a quarter of a second (K1 0x0062ef90, 0x00602eb0).
 pub(crate) fn tell(world: &mut World) {
     const PATIENCE: u64 = 250;
+    for news in std::mem::take(&mut world.party.summary.late) {
+        note(world, news);
+    }
     let now = world.clock.now();
     let is_free = world.module.stage == Stage::Open;
     let summary = &mut world.party.summary;

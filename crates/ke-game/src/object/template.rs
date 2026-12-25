@@ -8,7 +8,7 @@ use ke_formats::objects::{
 };
 use ke_formats::{ResRef, TwoDa};
 use ke_frame::ObjectId;
-use ke_rules::{Equipment, Sheet};
+use ke_rules::{Alignment, Equipment, Sheet};
 
 use super::{Creature, Hook, Hooks, Kind, Lock, Object, Remains, direction};
 use crate::ai::{Routine, Senses};
@@ -68,7 +68,12 @@ pub(crate) fn creature(from: &Utc, content: &Content, random: &mut Random) -> Op
         manner: Manner::stored(from.state.ambient_animation),
         goods: Goods { body_bag: from.body_bag, ..Goods::default() },
         movement: movement::State::read(from, content),
-        membership: Membership { style: from.state.ai_state as u16, ..Membership::default() },
+        membership: Membership {
+            style: from.state.ai_state as u16,
+            made_by_player: from.k2.created_by_player,
+            own_alignment: Alignment::new(from.k2.base_alignment.map_or(from.good_evil.into(), i32::from)),
+            ..Membership::default()
+        },
     };
     let mut object = Object::new(Kind::Creature(Box::new(part)), content.encode(&from.tag));
     let CreatureScripts {

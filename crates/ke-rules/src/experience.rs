@@ -59,6 +59,15 @@ pub fn mentored_experience(amount: u32, level: u8) -> u32 {
     amount + (f64::from(share) * f64::from(amount)).ceil() as u32
 }
 
+/// What becomes of the experience of a companion whom the player meets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Joining {
+    /// What it receives at once. Like all experience this is shared out by [`Rules::experience_share`].
+    pub received: u32,
+    /// How much of its experience never counts as gained with the party.
+    pub brought: u32,
+}
+
 impl Rules {
     /// The experience that the party gets when it kills a creature with this challenge rating. It depends on the level that
     /// the `experience` of the player allows, not on the levels that were taken. K1 0x004f19e0 and 0x004fb1e0.
@@ -79,14 +88,29 @@ impl Rules {
     }
 
     /// What a companion receives who comes along again after missing something. The party has got `party` so far, and the
-    /// companion `gained` since it joined. Like all experience this is shared out by [`Rules::experience_share`]. K1
-    /// 0x00565130.
-    pub fn missed_experience(&self, companion: u8, party: u32, gained: u32) -> u32 {
+    /// companion `gained` since it joined. That can be less than nothing: a companion with less experience than its level
+    /// takes reaches that in this way. Like all experience this is shared out by [`Rules::experience_share`]. K1 0x00565130.
+    pub fn missed_experience(&self, companion: u8, party: u32, gained: i32) -> u32 {
         let percent = f64::from(self.companion_percentage(companion));
-        if percent == 0.0 || gained >= (f64::from(party) * percent * f64::from(0.01_f32)) as u32 {
+        if percent == 0.0 || i64::from(gained) >= (f64::from(party) * percent * f64::from(0.01_f32)) as i64 {
             return 0;
         }
-        party.saturating_sub((f64::from(gained) / percent * 100.0) as u32)
+        (i64::from(party) - (f64::from(gained) / percent * 100.0) as i64) as u32
+    }
+
+    /// What happens to the experience of a companion of this level when it is met. The party has got `party` so far. K1
+    /// 0x00564300, K2 0x005f9ff0.
+    pub fn joining(&self, companion: u8, level: u8, party: u32) -> Joining {
+        // The original adds up a thousand more for each level instead of reading the table, which says the same.
+        let needed = 500 * u32::from(level) * u32::from(level).saturating_sub(1);
+        let percent = f64::from(self.companion_percentage(companion));
+        if self.profile.joining_is_rewarded {
+            let share = (f64::from(party) * f64::from((percent / 100.0) as f32)) as u32;
+            Joining { received: if share < needed { needed - share } else { share }, brought: 0 }
+        } else {
+            let share = (f64::from(party) * (percent * f64::from(0.01_f32))) as u32;
+            Joining { received: 0, brought: needed.saturating_sub(share) }
+        }
     }
 
     fn companion_percentage(&self, companion: u8) -> u32 {
@@ -96,8 +120,8 @@ impl Rules {
 
 #[cfg(test)]
 mod tests {
-    use super::mentored_experience;
-    use crate::testing::rules;
+    use super::{Joining, mentored_experience};
+    use crate::testing::{k2_rules, rules};
 
     #[test]
     fn a_mentor_teaches_more_with_every_few_levels() {
@@ -127,5 +151,23 @@ mod tests {
         assert_eq!(rules.missed_experience(0, 1000, 400), 500, "400 came from 500");
         assert_eq!(rules.experience_share(500, Some(0)) + 400, 800, "which is 80 percent of 1000");
         assert_eq!([rules.missed_experience(0, 1000, 800), rules.missed_experience(1, 1000, 0)], [0, 0]);
+    }
+
+    #[test]
+    fn a_companion_of_the_first_game_reaches_what_its_level_takes() {
+        let rules = rules();
+        let Joining { received, brought } = rules.joining(0, 4, 0);
+        assert_eq!((received, brought), (0, 6000), "the experience of level 4");
+        let missed = rules.missed_experience(0, 0, 500 - brought as i32);
+        assert_eq!(500 + rules.experience_share(missed, Some(0)), 6000, "although its template has only 500");
+        assert_eq!(rules.joining(0, 4, 5000).brought, 2001, "the party's 5000 are 3999 for it");
+        assert_eq!(rules.joining(0, 4, 50_000).brought, 0);
+    }
+
+    #[test]
+    fn a_companion_of_the_second_game_receives_everything_at_once() {
+        let joining = |party| k2_rules().joining(0, 4, party);
+        assert_eq!(joining(5000), Joining { received: 2000, brought: 0 }, "what is missing to level 4");
+        assert_eq!(joining(10_000).received, 8000, "or its share, when that is more");
     }
 }

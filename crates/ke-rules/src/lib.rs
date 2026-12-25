@@ -75,7 +75,7 @@ pub use effect::{
     WeaponPlace, is_immune,
 };
 pub use encounter::{Candidate, Crowd, EncounterRules, choose_any};
-pub use experience::mentored_experience;
+pub use experience::{Joining, mentored_experience};
 pub use feat::Feat;
 pub use form::Form;
 pub use ids::{BaseItemId, ClassId, FeatId, PowerId, Race};

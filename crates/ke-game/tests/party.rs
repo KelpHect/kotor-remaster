@@ -6,7 +6,7 @@ use common::goods::{MEDPAC, SWORD};
 use common::{Code, Play, resref};
 use ke_formats::gff::{Gff, Struct, Value};
 use ke_formats::{Game, ResId, ResType, TwoDa};
-use ke_frame::{Command, Gains, ObjectId, StepInput};
+use ke_frame::{Command, Gains, ObjectId, PlanetCommand, StepInput, VisitView};
 use ke_game::ai::Senses;
 use ke_game::module::Stage;
 use ke_game::object::{Hook, Object};
@@ -362,4 +362,36 @@ fn companions_come_to_life_again_in_every_world_they_enter() {
     let again = spawn(&mut play, 4);
     let started = |happening: &Happening| *happening == Happening::Script { script: resref("spawn"), object: again };
     assert!(play.output.happenings().iter().any(started), "its first turn comes in the same step");
+}
+
+#[test]
+fn only_planets_that_are_known_and_open_can_be_chosen() {
+    let (mut play, _) = play_with(Game::K1, &[]);
+    let chosen = |play: &mut Play| ask(play, Action::GetSelectedPlanet, &[]);
+    let map = |play: &Play| match view(&play.world, &play.content, &play.output).visit.as_deref() {
+        Some(VisitView::GalaxyMap(map)) => Some(map.clone()),
+        _ => None,
+    };
+    let order = |play: &mut Play, command| drop(play.step_with(vec![Command::Planet(command)]));
+    assert_eq!((chosen(&mut play), map(&play)), (-1, None));
+    for (planet, is_known, is_open) in [(1, 1, 0), (2, 0, 1), (4, 1, 1), (7, 1, 1), (16, 1, 1)] {
+        tell(&mut play, Action::SetPlanetAvailable, &[planet, is_known]);
+        tell(&mut play, Action::SetPlanetSelectable, &[planet, is_open]);
+    }
+    tell(&mut play, Action::ShowGalaxyMap, &[2]);
+    let shown = map(&play).expect("the map is up");
+    assert_eq!((shown.chosen, shown.planets.len()), (Some(4), 16), "the first one that is possible");
+    let of = |planet: usize| (shown.planets[planet].is_known, shown.planets[planet].is_open);
+    assert_eq!([of(1), of(2), of(4)], [(true, false), (false, true), (true, true)]);
+    order(&mut play, PlanetCommand::Choose(1));
+    order(&mut play, PlanetCommand::Choose(7));
+    assert!(play.world.clock.is_paused());
+    play.script("k_sup_galaxymap", Code::new().call(Action::GetSelectedPlanet).call(Action::PrintInteger).end());
+    order(&mut play, PlanetCommand::Travel);
+    assert_eq!((play.output.printed.as_slice(), map(&play)), (&["7".to_owned()][..], None));
+    order(&mut play, PlanetCommand::Choose(4));
+    assert_eq!(chosen(&mut play), 7, "the map is closed");
+    tell(&mut play, Action::ShowGalaxyMap, &[-1]);
+    order(&mut play, PlanetCommand::Close);
+    assert!(play.output.printed.is_empty() && !play.world.clock.is_paused());
 }

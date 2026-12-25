@@ -1,8 +1,12 @@
 //! The player's character and its companions: who can come along, who does, who leads, and what becomes of them when they
 //! aren't there.
 
+mod alignment;
+pub(crate) mod galaxy;
 mod lead;
+mod orders;
 mod roster;
+mod sheet;
 pub mod stealth;
 pub mod summary;
 mod switch;
@@ -11,13 +15,17 @@ mod travel;
 use ke_formats::Game;
 use ke_frame::ObjectId;
 use ke_reflect::Reflect;
+use ke_rules::Alignment;
 use ke_script::Action;
 
+pub use galaxy::Galaxy;
 pub use roster::{Companion, Stored};
 pub use summary::Summary;
 
+pub(crate) use alignment::follow_player;
 pub use lead::{lead, lead_next, lead_next_living, lead_own, set_solo};
 pub(crate) use lead::{order_solo, release};
+pub(crate) use orders::obey;
 pub(crate) use travel::{enter_module, gather, leave_module};
 
 use crate::script::{Ctx, Table};
@@ -42,6 +50,12 @@ pub struct Party {
     pub own: Option<Stored>,
     /// How everybody in the party fights without orders: the number that `SetPartyAIStyle` gave.
     pub style: i32,
+    /// All experience that the party has got.
+    pub experience: u32,
+    /// Whether companions take their levels by themselves. The player sets this in the options.
+    pub auto_level_up: bool,
+    /// The galaxy map.
+    pub galaxy: Galaxy,
     /// What the player has to hear of next.
     pub summary: Summary,
     /// Which of the companions `GetNextPC` of K2 gives next.
@@ -55,6 +69,12 @@ pub struct Membership {
     pub style: u16,
     /// Whether it hides from others.
     pub hidden: bool,
+    /// How much of its experience it hasn't gained with the party. That doesn't count when it catches up on what it missed.
+    pub brought_experience: u32,
+    /// Whether it is the character that the player made. In K2 this stays true while a companion is played in its place.
+    pub made_by_player: bool,
+    /// K2: its alignment without the player, who draws it to the one side or the other.
+    pub own_alignment: Alignment,
 }
 
 impl Party {
@@ -133,8 +153,11 @@ pub(crate) fn register(table: &mut Table) {
             creature.membership.style = style as u16;
         }
     });
+    alignment::register(table);
+    galaxy::register(table);
     lead::register(table);
     roster::register(table);
+    sheet::register(table);
     summary::register(table);
     switch::register(table);
 }

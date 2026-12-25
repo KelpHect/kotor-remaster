@@ -21,6 +21,7 @@ use crate::content::Content;
 use crate::item;
 use crate::object::{Creature, Object, by_rules};
 use crate::output::Output;
+use crate::party;
 use crate::world::World;
 use crate::{combat, effect};
 
@@ -67,7 +68,7 @@ pub fn view(world: &World, content: &Content, output: &Output) -> InterfaceView 
         bark: crate::dialogue::bark_view(world, content),
         printed: output.printed.clone(),
         menu: Arc::new(menu(world, content)),
-        visit: item::view::visit(world, content).map(Arc::new),
+        visit: item::view::visit(world, content).or_else(|| party::galaxy::view(world)).map(Arc::new),
         ..InterfaceView::default()
     }
 }
@@ -86,6 +87,8 @@ fn menu(world: &World, content: &Content) -> MenuView {
     MenuView {
         people: world.party.members().iter().map(person).collect(),
         credits: world.supplies.purse.credits,
+        quests: world.journal.open.view(content),
+        ended_quests: world.journal.ended.view(content),
         items: item::view::pack(world, content),
         ..MenuView::default()
     }

@@ -86,6 +86,8 @@ pub enum Signal {
     Blocked(ObjectId),
     /// The picture is dark, and the crossing that this creature began goes on.
     Cross(ObjectId, u8),
+    /// The player's character has a new level.
+    PlayerLevelUp(ObjectId),
     /// The last creature that an encounter brought in is dead.
     Exhausted,
     /// Something of a fight happens to it.
@@ -125,6 +127,8 @@ pub struct Last {
     pub perceived: ObjectId,
     /// How.
     pub sense: Option<Sense>,
+    /// The character that has taken a new level last.
+    pub levelling: ObjectId,
     /// Who opened it last. For a door it is also who used it last.
     pub opened_by: ObjectId,
     /// Who closed it last.
@@ -252,6 +256,10 @@ fn hear(ctx: &mut Ctx<'_>, caller: ObjectId, target: ObjectId, signal: Signal) {
             Hook::Blocked
         }
         Signal::Cross(creature, number) => return module::finish_crossing(ctx, target, creature, number),
+        Signal::PlayerLevelUp(creature) => {
+            last.levelling = creature;
+            Hook::PlayerLevelUp
+        }
         Signal::Exhausted => Hook::Exhausted,
         Signal::Combat(news) => return combat::hear(ctx, caller, target, news),
         Signal::Touched(touch) => return touch::hear(ctx, caller, target, touch),

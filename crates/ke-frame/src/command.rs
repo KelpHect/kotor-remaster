@@ -1,7 +1,7 @@
 use ke_formats::ResRef;
 use ke_reflect::Reflect;
 
-use crate::{CreationCommand, ItemCommand, Lesson, ObjectId, PartyCommand, PazaakMove, PlayerAction};
+use crate::{CreationCommand, ItemCommand, Lesson, ObjectId, PartyCommand, PazaakMove, PlanetCommand, PlayerAction};
 
 /// Something a screen, the console, a tool or a test route wants the game to do.
 ///
@@ -69,6 +69,8 @@ pub enum Command {
     Creation(CreationCommand),
     /// Do something with the party.
     Party(PartyCommand),
+    /// Do something on the galaxy map.
+    Planet(PlanetCommand),
     /// Do something with an item.
     Item(ItemCommand),
     /// Make something near the leader its target.

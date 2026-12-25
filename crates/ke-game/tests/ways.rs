@@ -134,7 +134,8 @@ fn check(variable: &str, name: &str, without: &[ObjectType]) {
 #[test]
 #[ignore = "needs KOTOR_INSTALL"]
 fn k1_every_path_point_can_be_reached() {
-    let without = [ObjectType::Creature, ObjectType::Door];
+    // Encounters bring in creatures, who would stand in the way.
+    let without = [ObjectType::Creature, ObjectType::Door, ObjectType::Encounter];
     ["end_m01aa", "tar_m03aa"].iter().for_each(|name| check("KOTOR_INSTALL", name, &without));
 }
 

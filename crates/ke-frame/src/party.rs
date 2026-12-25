@@ -16,6 +16,8 @@ pub enum PartyCommand {
     },
     /// Takes every level that somebody has the experience for, with the choices that the tables recommend (K1 0x005b27e0).
     LevelUp(ObjectId),
+    /// Lets companions take their levels by themselves, or not. The player sets this in the options (K1 0x0061b740).
+    SetAutoLevelUp(bool),
     /// Puts the quests that go on, or those that have ended, into another order (K1 0x00676bc0, 0x00676bf0).
     SortQuests {
         /// Whether those that have ended are meant.

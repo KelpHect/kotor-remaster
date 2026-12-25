@@ -10,7 +10,8 @@ use ke_formats::ifo::Ifo;
 use ke_formats::model::ClipList;
 use ke_formats::objects::{Source, Utc, Utd, Ute, Uti, Utm, Utp, Uts, Utt};
 use ke_formats::{
-    CodePage, FormatError, Game, Lyt, Pth, ReadError, ResId, ResRef, ResType, Resources, TalkTable, TwoDa, Walkmesh,
+    CodePage, FormatError, Game, Jrl, Lyt, Pth, ReadError, ResId, ResRef, ResType, Resources, TalkTable, TwoDa,
+    Walkmesh,
 };
 use ke_frame::Words;
 use ke_rules::{Bodies, Rules};
@@ -106,7 +107,7 @@ macro_rules! views {
     };
 }
 
-views! { Are Dlg Git Ifo Utc Utd Ute Uti Utm Utp Uts Utt }
+views! { Are Dlg Git Ifo Jrl Utc Utd Ute Uti Utm Utp Uts Utt }
 
 /// What a template describes.
 pub trait Template: Resource {
@@ -128,7 +129,7 @@ templates! { Utc UTC Utd UTD Ute UTE Uti UTI Utm UTM Utp UTP Uts UTS Utt UTT }
 
 impl Content {
     /// The types of files that the simulation uses.
-    const KINDS: [ResType; 17] = [
+    const KINDS: [ResType; 18] = [
         ResType::NCS,
         ResType::DLG,
         ResType::DWK,
@@ -146,6 +147,7 @@ impl Content {
         ResType::UTT,
         ResType::UTW,
         ResType::PWK,
+        ResType::JRL,
     ];
 
     /// Content of a game that has nothing in it yet.

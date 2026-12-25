@@ -69,10 +69,12 @@ impl FeatId {
     pub const CLOSE_COMBAT: Self = Self(139);
     pub const IMPROVED_CLOSE_COMBAT: Self = Self(140);
     pub const REGENERATE_FORCE_POINTS: Self = Self(143);
+    pub const DARK_SIDE_CORRUPTION: Self = Self(149);
     pub const IGNORE_PAIN_1: Self = Self(150);
     pub const INCREASE_COMBAT_DAMAGE_1: Self = Self(153);
     pub const SUPERIOR_FOCUS_LIGHTSABER_1: Self = Self(156);
     pub const SUPERIOR_FOCUS_TWO_WEAPONS_1: Self = Self(159);
+    pub const LIGHT_SIDE_ENLIGHTENMENT: Self = Self(167);
     pub const DEFLECT: Self = Self(168);
     pub const INNER_STRENGTH_1: Self = Self(169);
     pub const INCREASE_MELEE_DAMAGE_1: Self = Self(172);

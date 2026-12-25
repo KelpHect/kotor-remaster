@@ -270,6 +270,12 @@ impl Code {
         self.with(&[&[0x05, 0x00], &number.to_be_bytes(), &[arguments]])
     }
 
+    /// Calls an action to which K2 gives more arguments than K1, with this number of them.
+    pub fn call_with(self, action: Action, arguments: u8) -> Self {
+        let number = signatures(Game::K2).iter().position(|signature| signature.action == action).expect("K2 has it");
+        self.with(&[&[0x05, 0x00], &(number as u16).to_be_bytes(), &[arguments]])
+    }
+
     /// A piece of the script for an action that runs it later. Its code comes here, although it is the last argument.
     pub fn piece(self, body: Self) -> Self {
         let body = body.end();
