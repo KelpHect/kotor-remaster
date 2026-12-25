@@ -79,7 +79,7 @@ cargo test --workspace
 
 ## Documentation
 
-- [Campaign plan](plan.md) and [open work](todo.md) — playability criteria and remaining routes
+- [Campaign plan](plan.md) and [open work](TODO.md) — playability criteria and remaining routes
 - [`docs/MASTER_PLAN.md`](docs/MASTER_PLAN.md) — scope, strategy and architecture
 - [`docs/K1_PLAYABILITY.md`](docs/K1_PLAYABILITY.md) — current playable surface, stability checks and remaining gaps
 - [`engine/docs/BUILD.md`](engine/docs/BUILD.md) — build, run and test

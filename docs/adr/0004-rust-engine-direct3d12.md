@@ -52,20 +52,28 @@ The game hands the renderer an immutable **frame snapshot** (camera, instances, 
 settings). The renderer never reads or writes simulation state. K1 and K2 differ in data and in explicit profile types,
 never in `if` statements spread through shared code.
 
+The simulation advances in **fixed steps of 1/60 s**, the step the C++ engine's tests use, whatever the frame rate. The
+renderer blends the last two snapshots.
+
 Positions stay in the game's own space from file to shader: right-handed, Z-up, metres. Only the projection matrix knows
 about Direct3D's clip space, with reversed depth.
 
 ## Core systems
 
 - **Device:** Agility SDK beside the executable, so every player has the same runtime. Capabilities are read once into a
-  plain struct. The debug layer, GPU-based validation, DRED and PIX markers are switches.
+  plain struct. The debug layer, GPU-based validation and PIX markers are switches. When the device is lost, the player
+  gets a message and the log gets the driver's reason and the DRED record.
 - **Memory:** placed resources from pooled heaps. Per-frame linear upload memory, GPU upload heap when the machine has
-  resizable BAR, deferred release keyed by fence value.
+  resizable BAR, deferred release keyed by fence value. Allocations count against the budget Windows
+  grants, and streaming gives memory back before it is exceeded.
 - **Bindless:** one shader-visible resource heap and one sampler heap for the whole program, one root signature, 32-bit
   handles in GPU structures. No descriptor tables.
 - **Render graph:** a frame is a list of passes declaring what they read and write. The graph drops unused passes, places
   transient resources in shared memory, issues enhanced barriers, moves eligible passes to the compute queue, and
-  records command lists on worker threads. Submission order does not depend on thread timing.
+  records command lists on worker threads. Submission order does not depend on thread timing. Every pass is timed on the
+  CPU and GPU, and any resource can be shown on screen. Passes take the drawing size from the graph, separate from the
+  display size, so that dynamic resolution and FSR need no special cases.
+- **Frame delivery:** variable refresh rate, frame cap, even pacing, and AMD Anti-Lag 2 where the driver has it.
 - **Pipelines:** every pipeline the game can need is described by data, precompiled at first start on worker threads and
   stored on disk keyed by driver and shader hash. A pipeline that is missing during play is a bug that the tests catch,
   not a hitch.
@@ -73,8 +81,11 @@ about Direct3D's clip space, with reversed depth.
   culling runs on the GPU in two phases against a hierarchical depth buffer, per instance and then per meshlet.
 - **Animation on the GPU:** skinning, morph targets, cloth and dangly meshes run in compute and keep last frame's
   positions for motion vectors.
-- **Streaming:** DirectStorage loads a converted cache built from the player's own install (outside the install and
-  outside this repository). Textures are tiled; sampler feedback decides which tiles are resident.
+- **Assets:** one converted format for textures, meshes and animations, built from the player's own install and mods and
+  kept outside the install and this repository. Entries are keyed by the content of their sources, so changing a mod
+  converts only what it touches.
+- **Streaming:** DirectStorage loads the converted assets. Textures are tiled; sampler feedback decides which tiles are
+  resident.
 - **Shading rate:** a rate image from last frame's contrast and motion, plus per-draw rates for fog and particles.
 
 ## The Remaster frame
@@ -97,17 +108,17 @@ compared with the original's.
 
 ## Order of work
 
-Two tracks run side by side because they meet only at the frame snapshot. A stage is finished when its proof passes; the
-next one in its track doesn't start on an unproven stage.
+Two tracks run side by side because they meet only at the frame snapshot and the file formats: F3 needs G1. A stage is
+finished when its proof passes; the next one in its track doesn't start on an unproven stage.
 
 **Renderer**
 
 | Stage | Contents | Proof |
 |---|---|---|
-| F1 | device, queues, memory, bindless heaps, uploads, shader build, pipeline cache, swap chain | WARP tests with zero validation messages |
-| F2 | job system, render graph, parallel recording, async compute, GPU timings | graph unit tests; identical pictures with 1 and N recording threads |
-| F3 | GPU scene, meshlets, GPU skinning, interface drawing, Classic frame | picture comparison with the OpenGL renderer and the original in every module |
-| F4 | two-phase occlusion culling, variable rate shading, DirectStorage cache, sampler feedback | same picture with culling on and off; measured frame and load times |
+| F1 | device, queues, memory, bindless heaps, uploads, shader build, pipeline cache, swap chain | WARP tests with zero validation messages; a forced device removal ends in a message and a log |
+| F2 | job system, render graph, parallel recording, async compute, profiler, debug views, frame delivery, memory budget | graph unit tests; identical pictures with 1 and N recording threads; use stays under a small forced budget |
+| F3 | fixed simulation steps, converted assets, GPU scene, meshlets, GPU skinning, interface drawing, Classic frame | picture comparison with the OpenGL renderer and the original in every module |
+| F4 | two-phase occlusion culling, variable rate shading, DirectStorage, sampler feedback, quality presets, dynamic resolution | same picture with culling on and off; measured frame and load times |
 | R1 | materials, image-based light, shadows, GTAO, contact shadows, fog, bloom, tone mapping, TAA | never worse than the Vulkan remaster in the showcase scenes |
 | R2 | SSGI, SSR, planar water, sky, clouds, weather, decals, skin, motion blur, depth of field, FSR | same, every module |
 | R3 | GPU particles, sabers, cloth, blend spaces, additive layers, foot and hand IK, morph targets, visemes | animation and effects checks, both looks |
@@ -119,7 +130,7 @@ next one in its track doesn't start on an unproven stage.
 | G1 | formats and resource search order, both games | every resource of both installs decodes to the same dump |
 | G2 | script virtual machine and action tables | the full script corpus gives the same instruction traces |
 | G3 | rules, character sheets, items | the same tables, derived values and rolls from the same seeds |
-| G4 | areas, objects, pathfinding, actions, dialogue, combat, party, saves | the walk routes of `engine/tests/walk` give the same state traces |
+| G4 | areas, objects, pathfinding, actions, dialogue, combat, party, saves | the walk routes of `engine/tests/walk` give the same state traces, at 30, 60 and 180 frames per second |
 | G5 | front end, all interface screens, heads-up display, minigames, movies, audio | the same screen and event checks; pictures of every screen |
 | G6 | K1 from character creation to both endings; K2 the same | [the campaign plan](../../plan.md) |
 

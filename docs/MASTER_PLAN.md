@@ -1,6 +1,6 @@
 # KotOR 1:1 Reimplementation — Architecture Plan
 
-For current release criteria and priorities, see the [campaign plan](../plan.md) and [open work](../todo.md).
+For current release criteria and priorities, see the [campaign plan](../plan.md) and [open work](../TODO.md).
 
 Target artifact: user-owned KotOR 1.0.3.0 build, SHA-256 `0290889e…74e6`.
 Companion docs: `recon/01_ARTIFACTS.md`, `recon/02_TECHNICAL_NOTES.md`,

@@ -1,6 +1,6 @@
 # Campaign compatibility plan
 
-The release target is a playable campaign using a player's installed files. [Open work](todo.md) tracks the next steps. [The architecture plan](docs/MASTER_PLAN.md) records the original design, and [ADR 0004](docs/adr/0004-rust-engine-direct3d12.md) the rewrite in Rust on Direct3D 12.
+The release target is a playable campaign using a player's installed files. [Open work](TODO.md) tracks the next steps. [The architecture plan](docs/MASTER_PLAN.md) records the original design, and [ADR 0004](docs/adr/0004-rust-engine-direct3d12.md) the rewrite in Rust on Direct3D 12.
 
 ## What counts as playable
 
