@@ -108,8 +108,11 @@ impl SwapChain {
         // SAFETY: the description is valid for the call. A stale window handle makes the call fail, nothing worse.
         let raw = unsafe { device.0.dxgi.CreateSwapChainForHwnd(queue, hwnd, &desc, None, None) }
             .during("IDXGIFactory2::CreateSwapChainForHwnd")?;
-        // SAFETY: as above. The program handles Alt+Enter itself; failing only leaves DXGI's own handling on.
-        let _ = unsafe { device.0.dxgi.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER) };
+        // The window handles Alt+Enter and changes of the display itself. DXGI would otherwise listen to its messages, on
+        // the window's thread and under a lock that the render thread takes too.
+        let nothing = DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER;
+        // SAFETY: as above. Failing only leaves DXGI's own handling on.
+        let _ = unsafe { device.0.dxgi.MakeWindowAssociation(hwnd, nothing) };
         let raw: IDXGISwapChain4 = raw.cast().during("IDXGISwapChain4")?;
         // SAFETY: the swap chain was made with the waitable flag, which both calls need.
         let ready = unsafe {

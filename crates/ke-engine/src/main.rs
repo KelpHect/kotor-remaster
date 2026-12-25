@@ -30,6 +30,10 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if options.help {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
     if let Err(error) = start_log(&options) {
         ke_log::warn!("no log file: {error}");
     }

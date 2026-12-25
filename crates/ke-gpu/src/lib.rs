@@ -1,8 +1,8 @@
 //! Direct3D 12 device layer.
 //!
 //! Everything the renderer needs from the GPU goes through this crate: a [`Device`] with its three [`Queue`]s, pooled
-//! memory, one bindless descriptor heap, uploads, readback, pipelines and presentation. It is the only engine crate
-//! that contains `unsafe`.
+//! memory within the budget that Windows grants ([`Device::memory`]), one bindless descriptor heap, uploads, readback,
+//! pipelines and presentation. When the device is lost, [`Device::removal`] tells what is known about it.
 //!
 //! # What "safe" means here
 //!

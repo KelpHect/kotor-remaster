@@ -15,6 +15,21 @@ The first command fetches the DirectX packages. The second runs every test that 
 ones for every push. The third adds the tests that read the games. They need `KOTOR_INSTALL` and `KOTOR2_INSTALL` set to the
 two install folders, which are only read.
 
+## Run
+
+```bat
+cargo run -p ke-engine
+cargo run -p ke-engine -- --help
+```
+
+So far it opens a window on the graphics card and clears it. The log is `engine.log` in `%LOCALAPPDATA%\kotor-remaster`. When
+the program fails, it leaves a folder in `crashes` beside the log: a report, and after a hang of the graphics card a
+DirectX dump file for PIX.
+
+- `--software --validate --hidden --frames 100` draws on the processor with every check on. New GPU work runs like this first.
+- The last line of the log tells how evenly the frames came. With `--full-screen --cap 100 --frames 500` it also tells
+  whether a variable refresh rate works: the display then refreshes every 10 ms, too.
+
 ## Look into the engine
 
 `ke` gives commands to the engine and prints the answers as JSON. By itself it starts an engine without a window for each
@@ -39,7 +54,7 @@ engine; `ke_reflect::Commands` has an example.
 ## Rules
 
 - A crate depends only on crates below it in the table of ADR 0004.
-- `unsafe` belongs in `ke-gpu` and in the `*-sys` crates.
+- `unsafe` belongs in the crates that [ADR 0007](../docs/adr/0007-dependencies.md) names.
 - A test that reads a game is marked `#[ignore = "needs KOTOR_INSTALL"]` (or `KOTOR2_INSTALL`), so that a run without the
   games says what it left out.
 - Test files are made in code. Game data, texts of the games, saves, pictures and decompiled code never enter the

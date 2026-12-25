@@ -54,7 +54,8 @@ impl Drop for WatchedDevice {
 ///
 /// A run has one record. Whatever fails after the first failure is most likely its consequence, and only goes to the log.
 pub fn write(failure: &str, stack: Option<&Backtrace>) -> Option<PathBuf> {
-    let mut record = RECORD.lock().ok()?;
+    // Taken when another thread is writing, or this one has failed at it.
+    let mut record = RECORD.try_lock().ok()?;
     if record.is_none() {
         match create(failure, stack) {
             Ok(folder) => {

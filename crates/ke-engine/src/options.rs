@@ -4,6 +4,8 @@ use std::str::FromStr;
 /// What the command line asks for.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Options {
+    /// Only tell what the options are.
+    pub help: bool,
     /// End the program after this many frames.
     pub frames: Option<u32>,
     /// Draw no more than this many frames in a second.
@@ -64,6 +66,7 @@ impl Options {
         let mut arguments = arguments.into_iter();
         while let Some(argument) = arguments.next() {
             match argument.as_str() {
+                "--help" => options.help = true,
                 "--frames" => options.frames = Some(number(&argument, arguments.next())?),
                 "--cap" => options.cap = Some(number(&argument, arguments.next())?),
                 "--full-screen" => options.full_screen = true,
