@@ -132,6 +132,17 @@ fn the_display_offers_medicine_and_the_leader_takes_his_time_with_it() {
 }
 
 #[test]
+fn a_talent_for_a_power_uses_an_item_that_has_it() {
+    let (mut play, hero) = play();
+    play.give(hero, "medpac", 2);
+    play.object(hero).hit_points = 3;
+    let talent = play.the(hero).int(HEAL.into()).call(Action::TalentSpell);
+    play.printed(hero, talent.call(Action::ActionUseTalentOnObject));
+    assert_eq!(until_it_works(&mut play).1, ["medpac", "player", "0"]);
+    assert_eq!(count(&play, "medpac"), 1);
+}
+
+#[test]
 fn a_grenade_flies_to_where_the_target_stands() {
     let (mut play, hero) = play();
     let target = play.chest("target", 20.0);

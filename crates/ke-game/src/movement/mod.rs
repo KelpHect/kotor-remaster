@@ -10,6 +10,7 @@ mod faces;
 mod follow;
 mod grid;
 mod ground;
+mod leap;
 mod order;
 mod plan;
 mod points;
@@ -32,6 +33,7 @@ use crate::object::{Object, ObjectType};
 use crate::script::Ctx;
 use crate::world::World;
 use detour::Turn;
+use leap::Leap;
 use plan::{Request, plan};
 use terrain::{Terrain, Walker, Way};
 use walk::Route;
@@ -40,6 +42,7 @@ pub(crate) use actions::register;
 pub use follow::Trail;
 pub(crate) use follow::{arrive, begin_anew, bring, facing, fetch_stragglers, gather, put};
 pub use ground::{Floor, Ground, Surfaces};
+pub(crate) use leap::{Stop, push};
 pub(crate) use order::obey;
 pub use order::{Order, Target};
 pub(crate) use shape::Shapes;
@@ -78,6 +81,8 @@ pub struct State {
     pace: f32,
     /// The way it is on.
     route: Option<Route>,
+    /// Where it is thrown to.
+    leap: Option<Leap>,
 }
 
 impl State {
@@ -109,6 +114,7 @@ impl Default for State {
             turn: Turn::default(),
             pace: 1.0,
             route: None,
+            leap: None,
         }
     }
 }

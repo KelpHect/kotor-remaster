@@ -7,6 +7,7 @@ use ke_reflect::Reflect;
 
 use super::detour::{self, Detour};
 use super::follow;
+use super::leap;
 use super::plan::{Request, plan};
 use super::terrain::{EYES, Line, Terrain, Walker};
 use crate::animation::{self, Animation};
@@ -336,7 +337,9 @@ pub(crate) fn advance(ctx: &mut Ctx<'_>, level: Level) {
     let world = &*ctx.world;
     let is_under_way = |id: &ObjectId| {
         world.objects.get(*id).is_some_and(|object| {
-            object.creature().is_some_and(|creature| creature.movement.route.is_some()) || follow::is_following(object)
+            object.creature().is_some_and(|creature| creature.movement.route.is_some())
+                || follow::is_following(object)
+                || leap::is_flying(object)
         })
     };
     let walkers: Vec<ObjectId> = world.turns.members(level).iter().copied().filter(is_under_way).collect();
@@ -345,6 +348,10 @@ pub(crate) fn advance(ctx: &mut Ctx<'_>, level: Level) {
     }
     let mut terrain = Terrain::new(ctx.world, ctx.content);
     for id in walkers {
+        if ctx.world.objects.get(id).is_some_and(leap::is_flying) {
+            leap::fly(ctx.world, ctx.content, &mut terrain, id);
+            continue;
+        }
         if ctx.world.objects.get(id).is_some_and(follow::is_following) {
             follow::follow(ctx, &mut terrain, id);
             continue;

@@ -4,15 +4,20 @@ use std::sync::Arc;
 
 use ke_formats::{Game, ResRef};
 use ke_frame::ObjectId;
+use ke_math::Vec3;
 use ke_reflect::Reflect;
 use ke_rules::{Change, FeatId, Immunity, SpeedFactor};
 use ke_script::Effect;
 
 use super::numbers::{ALL_DAMAGE, ALL_RACES, by_rules};
-use super::{Arrival, Fate, Kind, Lasting, State, add, change_number, int, is_immune, lasting, make, part_of, remove};
+use super::{
+    Arrival, Fate, Kind, Lasting, State, add, apply, change_number, for_seconds, int, is_immune, lasting, make,
+    part_of, remove,
+};
 use crate::ai;
 use crate::combat;
 use crate::content::Content;
+use crate::movement::{self, Stop};
 use crate::object::{Creature, Hook, Object};
 use crate::script::Ctx;
 use crate::world::World;
@@ -425,6 +430,33 @@ pub(super) fn knock_down(ctx: &mut Ctx<'_>, id: ObjectId, effect: &Effect, arriv
         add(ctx, id, lasting(state, Lasting::Temporary), Arrival::New);
     }
     Fate::Stays
+}
+
+/// The Force throws a creature away from whoever uses it, or from a place (K1 0x004e3800, K2 0x005a7e70).
+pub(super) fn push(ctx: &mut Ctx<'_>, id: ObjectId, effect: &Effect, arrival: Arrival) -> Fate {
+    /// How far, in metres, when the effect doesn't say it.
+    const USUAL: f32 = 5.0;
+    let maker = ctx.world.objects.get(effect.creator).map(Object::position);
+    let Some(maker) = maker.filter(|_| arrival == Arrival::New && creature_mut(ctx.world, id).is_some()) else {
+        return Fate::Stays;
+    };
+    let [x, y, z, distance] = effect.floats;
+    let (is_from_place, ignores_walls) = (int(effect, 0) != 0, int(effect, 1) != 0);
+    let center = if is_from_place { Vec3::new(x, y, z) } else { maker };
+    let distance = if distance == 0.0 { USUAL } else { distance };
+    let stop = if is_from_place && ignores_walls { Stop::Nothing } else { Stop::Anything };
+    movement::push(ctx.world, ctx.content, id, center, distance, stop);
+    let state = part_of(effect, Kind::State, &[State::Pushed as i32]);
+    add(ctx, id, lasting(state, Lasting::Temporary), Arrival::New);
+    Fate::Stays
+}
+
+/// Whoever was thrown needs some time to come to himself (K1 0x004de400).
+pub(super) fn land(ctx: &mut Ctx<'_>, id: ObjectId) {
+    const DAZE: f32 = 2.55;
+    combat::face(ctx.world, id, ObjectId::INVALID);
+    let lost = make(ctx.world, ObjectId::INVALID, Kind::LostFaculties, &[lost::EVERYTHING_BUT_LIFE]);
+    apply(ctx, id, for_seconds(lost, DAZE));
 }
 
 /// It gets up again, if it lives (K1 0x004d9c50).

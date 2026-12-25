@@ -15,6 +15,7 @@ use crate::combat::{self, Assault};
 use crate::content::Content;
 use crate::effect::{self, Kind, int};
 use crate::event::Signal;
+use crate::item;
 use crate::object::{Object, by_rules};
 use crate::script::{Ctx, Table};
 use crate::task::Task;
@@ -218,7 +219,15 @@ fn use_talent(ctx: &mut Ctx<'_>, talent: &Talent, target: ObjectId, place: Vec3)
     }
     match talent.kind {
         talent::POWER => {
-            let what = Cast { power: PowerId(number), target, place, item: ObjectId::INVALID };
+            let power = PowerId(number);
+            // Whoever has an item for it takes that, although he could do it himself.
+            let chosen = Some((talent.item, talent.item_property)).filter(|(item, _)| item.is_valid());
+            let tool = chosen.or_else(|| talent::find_item(ctx.world, ctx.content, id, power));
+            if let Some((item, property)) = tool {
+                item::order_use(ctx, id, item, property as u32, target, place);
+                return;
+            }
+            let what = Cast { power, target, place, item: ObjectId::INVALID };
             let means = match talent.multi_class {
                 talent::OWN_ABILITY => Means::Ability,
                 talent::NO_CLASS => Means::Free,

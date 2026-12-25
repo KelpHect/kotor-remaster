@@ -441,6 +441,37 @@ fn somebody_changes_sides_for_a_time() {
 }
 
 #[test]
+fn the_force_throws_somebody_five_metres_away_from_whoever_uses_it() {
+    let (mut play, hero) = play();
+    let jedi = play.creature("jedi", 3.0);
+    give(&mut play, jedi, Code::new().call(Action::EffectForcePushed), For::Seconds(0.1), hero);
+    let position = |play: &Play| object(play, hero).position();
+    assert_eq!(creature(&play, hero).condition.state, Some(State::Pushed));
+    assert_eq!(object(&play, hero).orientation.x, 1.0, "he faces the Jedi");
+    // Twelve strides of 25 metres in a second, of which the first two come at once.
+    assert_eq!(steps_until(&mut play, |play| (position(play).x - -5.0).abs() < 0.001), 10);
+    let state = |play: &Play| creature(play, hero).condition.clone();
+    assert_eq!((state(&play).state, state(&play).faculties.can_move()), (None, false));
+    let steps = steps_until(&mut play, |play| state(play).faculties.can_move());
+    assert_eq!(steps, 150, "2.55 seconds, of which four steps are over");
+    assert_eq!(position(&play).x, -5.0);
+}
+
+#[test]
+fn somebody_behind_stops_who_is_thrown_unless_the_script_says_otherwise() {
+    // The two keep 1.21 metres between them.
+    for (ignores_walls, end) in [(0, -0.79), (1, -5.0)] {
+        let mut play = Play::with_rules(Game::K1);
+        let (hero, _) = (play.creature("hero", 0.0), play.creature("other", -2.0));
+        let place = Code::new().int(ignores_walls).float(0.0).float(4.0).float(0.0).float(0.0).call(Action::Location);
+        give(&mut play, hero, place.call(Action::EffectForcePushTargeted), For::Seconds(0.1), hero);
+        (0..30).for_each(|_| drop(play.step()));
+        let x = object(&play, hero).position().x;
+        assert!((x - end).abs() < 0.01, "{x} instead of {end}");
+    }
+}
+
+#[test]
 fn the_blind_miss_half_of_the_time() {
     let mut play = Play::with_rules(Game::K2);
     play.rows("visualeffects", "type_fd\n5002 D");

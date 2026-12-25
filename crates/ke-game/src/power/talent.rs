@@ -7,7 +7,7 @@ use ke_script::Talent;
 use super::{can_afford, has_ability};
 use crate::combat;
 use crate::content::Content;
-use crate::item::{Property, inventory};
+use crate::item::{Item, Property, inventory};
 use crate::object::{Creature, Object, by_rules};
 use crate::script::Ctx;
 use crate::world::World;
@@ -64,7 +64,7 @@ fn has_power(world: &World, content: &Content, id: ObjectId, power: PowerId) -> 
 }
 
 /// An item with which somebody can use a power now: what he wears comes before what he carries. Gives back the item and the
-/// place of the property among those at work (K1 0x005a72e0, 0x005a74a0).
+/// place of the property among its own (K1 0x005a72e0, 0x005a74a0).
 pub(super) fn find_item(world: &World, content: &Content, id: ObjectId, power: PowerId) -> Option<(ObjectId, i32)> {
     let creature = world.objects.get(id)?.creature()?;
     let found = |found: Offer| (found.power == power).then_some((found.item, found.property));
@@ -76,7 +76,7 @@ pub(super) fn find_item(world: &World, content: &Content, id: ObjectId, power: P
 struct Offer {
     power: PowerId,
     item: ObjectId,
-    /// The place of the property among those at work.
+    /// The place of the property among those of the item.
     property: i32,
 }
 
@@ -100,8 +100,11 @@ fn carried(world: &World, content: &Content, id: ObjectId) -> Vec<Offer> {
 fn offers(world: &World, id: ObjectId, is_carried: bool) -> impl Iterator<Item = Offer> {
     let item = world.objects.get(id).and_then(Object::item);
     let is_charged = is_carried && item.is_some_and(|item| item.charges > 0);
-    let active = item.into_iter().flat_map(|item| (0..).zip(item.active()));
-    active
+    let is_at_work = |item: &Item, property: &Property| property.upgrade.is_none_or(|row| item.has_upgrade(row.into()));
+    let at_work = item
+        .into_iter()
+        .flat_map(move |item| (0..).zip(&item.properties).filter(move |(_, property)| is_at_work(item, property)));
+    at_work
         .filter(move |(_, property)| property.what.name == Property::POWER && (property.ready || is_charged))
         .map(move |(place, property)| Offer { power: PowerId(property.what.subtype), item: id, property: place })
 }

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use ke_frame::ObjectId;
 use ke_rules::DamageTypes;
-use ke_script::{Action, Effect};
+use ke_script::{Action, Effect, Location};
 
 use super::harm::damage_ints;
 use super::numbers::{ALL_RACES, ALL_SKILLS};
@@ -50,7 +50,7 @@ pub(crate) fn register(table: &mut Table) {
 fn register_plain(table: &mut Table) {
     /// Marks a state as one of a cutscene, from which almost nothing protects.
     const SCRIPTED: i32 = 1;
-    let without: [(Action, Origin, Kind); 11] = [
+    let without: [(Action, Origin, Kind); 12] = [
         (Action::EffectAssuredHit, magical, Kind::AssuredHit),
         (Action::EffectEntangle, magical, Kind::Entangled),
         (Action::EffectKnockdown, magical, Kind::Knockdown),
@@ -60,6 +60,7 @@ fn register_plain(table: &mut Table) {
         (Action::EffectPsychicStatic, magical, Kind::PsychicStatic),
         (Action::EffectTrueSeeing, magical, Kind::TrueSeeing),
         (Action::EffectFury, plain, Kind::Fury),
+        (Action::EffectForcePushed, plain, Kind::ForcePush),
         (Action::EffectSeeInvisible, magical, Kind::SeeInvisible),
         (Action::EffectForceSight, plain, Kind::ForceSight),
     ];
@@ -230,6 +231,11 @@ fn register_special(table: &mut Table) {
         let mut beam = magical(ctx, Kind::Beam, &[row, node, misses]);
         beam.objects[0] = source;
         beam
+    });
+    table.add(Action::EffectForcePushTargeted, |ctx: &mut Ctx<'_>, center: Arc<Location>, ignores_walls: i32| {
+        let mut push = plain(ctx, Kind::ForcePush, &[1, ignores_walls]);
+        [push.floats[0], push.floats[1], push.floats[2]] = center.position.to_array();
+        push
     });
     table.add(Action::EffectForceResisted, |ctx: &mut Ctx<'_>, source: ObjectId| {
         let mut resisted = magical(ctx, Kind::ForceResisted, &[]);
