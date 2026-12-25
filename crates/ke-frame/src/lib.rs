@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod command;
+mod craft;
 mod creation;
 mod dialogue;
 mod draw;
@@ -25,6 +26,7 @@ mod visit;
 mod words;
 
 pub use command::Command;
+pub use craft::{CraftView, RecipeView, ScrapPages, ScrapView};
 pub use creation::{
     CandidateView, CreationCommand, CreationView, DraftNumbers, DraftView, FaceView, LearnableView, LearningView,
     Progress, RankView, ScoreView, Step, Way,

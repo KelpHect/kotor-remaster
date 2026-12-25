@@ -4,7 +4,9 @@
 //! knows its holder. The functions of [`inventory`] and [`wear`] change both together and tell the module of it, as the
 //! original does. Nobody else writes to [`Item::holder`].
 
+mod bench;
 mod choice;
+mod craft;
 mod furnish;
 mod handlers;
 pub mod inventory;
@@ -27,13 +29,14 @@ use ke_frame::ObjectId;
 use ke_reflect::Reflect;
 use ke_rules::{BaseItem, BaseItemId, ItemKey, RawProperty, Rules, Slot, item_price};
 
+pub use craft::Craft;
 pub(crate) use furnish::{Furnish, supply};
 pub(crate) use handlers::{ACTIVATED, activated, register};
 pub use inventory::{Inventory, hand_over};
 pub use loot::Contents;
 pub(crate) use loot::let_go;
 pub(crate) use screen::obey;
-pub use screen::{Screen, close, open};
+pub use screen::{Screen, Workbench, close, open};
 pub(crate) use signal::hear;
 pub use signal::{Disturbance, News, Signal};
 pub use store::Store;
@@ -252,8 +255,12 @@ impl Item {
 
     /// The properties at work: the item's own, and those of the upgrades that are built in (K1 0x00553bb0).
     pub fn active(&self) -> impl Iterator<Item = &Property> {
-        let is_built_in = |row: u8| self.upgrades.checked_shr(row.into()).is_some_and(|bits| bits & 1 != 0);
-        self.properties.iter().filter(move |property| property.upgrade.is_none_or(is_built_in))
+        self.properties.iter().filter(|property| property.upgrade.is_none_or(|row| self.has_upgrade(row.into())))
+    }
+
+    /// K1: whether the upgrade in this row of `upgrade.2da` is built in.
+    pub fn has_upgrade(&self, row: u16) -> bool {
+        self.upgrades.checked_shr(row.into()).is_some_and(|bits| bits & 1 != 0)
     }
 
     /// The item as the rules see it.
@@ -287,7 +294,7 @@ pub struct Supplies {
     pub cards: [i32; 23],
     /// By how much a script has made a kind of item dearer or cheaper.
     pub price_factors: BTreeMap<BaseItemId, f32>,
-    /// The container or shop that the player looks into.
+    /// What the player has before him: a container, a shop, a workbench.
     pub screen: Option<Screen>,
 }
 

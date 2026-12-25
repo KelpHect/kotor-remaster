@@ -3,7 +3,7 @@ use ke_reflect::Reflect;
 use crate::ObjectId;
 
 /// Something the player does with items on a screen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[derive(Clone, Debug, PartialEq, Eq, Reflect)]
 pub enum ItemCommand {
     /// A member of the party puts on an item that the party carries.
     PutOn {
@@ -36,7 +36,19 @@ pub enum ItemCommand {
     Buy(ObjectId),
     /// Sells one of an item to it.
     Sell(ObjectId),
-    /// Closes the container or the shop.
+    /// Builds parts into an item that lies on the workbench, and takes others out.
+    Upgrade {
+        /// The item.
+        item: ObjectId,
+        /// What it has after that in each of its [slots](crate::BenchItem::slots): the [row](crate::BenchPart::row) of a
+        /// part, or nothing. A lightsaber always keeps a crystal for its color.
+        parts: Vec<Option<u16>>,
+    },
+    /// K2: makes a thing at the workbench or in the lab, by its [row](crate::RecipeView::row).
+    Make(u16),
+    /// K2: breaks up one of an item there.
+    BreakUp(ObjectId),
+    /// Closes the container, the shop, the workbench or the lab.
     Close,
     /// The player has seen that an item is new.
     See(ObjectId),

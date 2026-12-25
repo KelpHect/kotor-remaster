@@ -11,7 +11,9 @@ use ke_script::{Action, Event, Location, Text};
 
 use super::inventory::{carried, carried_mut, hand_over, item, item_mut, make, make_credits, most_in_stack};
 use super::task::{self, Order};
-use super::{Coin, Item, News, base, choice, cost, kind, purse, purse_mut, screen, store, wear};
+use super::{
+    Coin, Craft, Item, News, Screen, Workbench, base, choice, cost, kind, purse, purse_mut, screen, store, wear,
+};
 use crate::area::{self, Arrival};
 use crate::movement::{Gait, Walk};
 use crate::object::{Object, ObjectType};
@@ -110,6 +112,19 @@ pub(crate) fn register(table: &mut Table) {
     });
 
     table.add(Action::OpenStore, open_store);
+    table.k1(Action::ShowUpgradeScreen, |ctx: &mut Ctx<'_>, item: ObjectId| {
+        show_workbench(ctx, item, Workbench { item: None, upgrades: true, craft: None });
+    });
+    table.k2(Action::ShowUpgradeScreen, show_upgrade_screen);
+    table.k2(Action::ShowChemicalUpgradeScreen, |ctx: &mut Ctx<'_>, worker: ObjectId| {
+        let craft = Craft { worker: worker_or_player(ctx, worker), table: None };
+        screen::open_station(ctx, Screen::Lab(craft));
+    });
+    table.k2(Action::DisplayDatapad, |ctx: &mut Ctx<'_>, item: ObjectId| {
+        if of(ctx, item).is_some() {
+            screen::open_station(ctx, Screen::DataPad(item));
+        }
+    });
     table.add(Action::CreateItemOnFloor, create_item_on_floor);
     table.add(Action::EventActivateItem, event_activate_item);
     table.add(Action::GetItemActivated, |ctx: &mut Ctx<'_>| news(ctx).activated);
@@ -175,6 +190,36 @@ fn create_item_on_object(
     } else {
         hand_over(world, content, id, ObjectId::INVALID, owner, true)
     }
+}
+
+/// Opens a workbench for one item, or for everything when the script names none (K1 0x0062e760).
+fn show_workbench(ctx: &mut Ctx<'_>, item: ObjectId, open: Workbench) {
+    if !item.is_valid() || of(ctx, item).is_some() {
+        screen::open_station(
+            ctx,
+            Screen::Workbench(Workbench { item: Some(item).filter(|item| item.is_valid()), ..open }),
+        );
+    }
+}
+
+/// K2 0x007cd7e0.
+fn show_upgrade_screen(
+    ctx: &mut Ctx<'_>,
+    item: ObjectId,
+    worker: ObjectId,
+    no_crafts: bool,
+    no_upgrades: bool,
+    table: Text,
+) {
+    let table = ResRef::from_bytes(table.as_bytes()).filter(|name| !name.is_empty());
+    let craft = Craft { worker: worker_or_player(ctx, worker), table };
+    show_workbench(ctx, item, Workbench { item: None, upgrades: !no_upgrades, craft: (!no_crafts).then_some(craft) });
+}
+
+/// Who works at a station: whom the script names, or the player's character (K2 0x008d1020).
+fn worker_or_player(ctx: &Ctx<'_>, worker: ObjectId) -> ObjectId {
+    let is_creature = ctx.world.objects.get(worker).is_some_and(|object| object.creature().is_some());
+    if is_creature { worker } else { ctx.world.party.player }
 }
 
 /// K1 0x005355f0.

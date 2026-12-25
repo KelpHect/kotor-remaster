@@ -83,7 +83,7 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
         Command::SetDifficulty(difficulty) => ctx.world.combat.difficulty = *difficulty,
         Command::Party(command) => party::obey(ctx, command),
         Command::Planet(command) => party::galaxy::obey(ctx, command),
-        Command::Item(command) => item::obey(ctx, *command),
+        Command::Item(command) => item::obey(ctx, command),
         Command::Act { action, target } => act(ctx, *action, *target),
         Command::TakeBackAction => combat::take_back(ctx.world),
         Command::Disengage => combat::disengage(ctx),

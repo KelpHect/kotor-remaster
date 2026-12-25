@@ -1,7 +1,7 @@
 use ke_formats::ResRef;
 use ke_reflect::Reflect;
 
-use crate::{ItemView, ObjectId, PropertyView};
+use crate::{CraftView, ItemView, ObjectId, PropertyView, Words};
 
 /// What the player deals with on a screen of its own while the world stands still.
 ///
@@ -15,6 +15,10 @@ pub enum VisitView {
     Store(StoreView),
     /// A workbench.
     Workbench(WorkbenchView),
+    /// K2: a lab, where things are made of chemicals.
+    Lab(CraftView),
+    /// K2: the text of a data pad.
+    DataPad(Words),
     /// The galaxy map.
     GalaxyMap(GalaxyMapView),
 }
@@ -59,6 +63,10 @@ pub struct GoodsView {
 pub struct WorkbenchView {
     /// The item that a script has put on it. The player doesn't choose one then.
     pub only: Option<ObjectId>,
+    /// K2: whether nothing can be changed here, so that the screen begins with what can be made.
+    pub only_crafts: bool,
+    /// K2: what can be made here, unless a script forbids that.
+    pub craft: Option<CraftView>,
     /// What can be changed: what the leader wears and what the other companions wear, by its places, and then the rest of
     /// the inventory (K1 0x006c5b90).
     pub items: Vec<BenchItem>,
@@ -115,6 +123,8 @@ pub struct BenchPart {
     pub properties: Vec<PropertyView>,
     /// Whether the one who wears the item can't wear it with this any more.
     pub unfits_wearer: bool,
+    /// K2: whether it is too good for the item, which doesn't take it (K2 0x008ceb00).
+    pub is_too_good: bool,
     /// What the item becomes, when it is another one with this. A crystal of another color makes another lightsaber.
     pub result: Option<Box<BenchResult>>,
 }

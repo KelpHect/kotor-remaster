@@ -3,14 +3,16 @@
 use ke_formats::Game;
 use ke_frame::{ItemCommand, ObjectId, SoundEvent};
 use ke_reflect::Reflect;
-use ke_rules::Slot;
+use ke_rules::{Slot, Station};
 
+use super::craft::{self, Craft};
 use super::inventory::{carried, item_mut};
 use super::task::{self, Order};
-use super::{loot, store, wear};
+use super::{bench, loot, store, wear};
 use crate::area;
 use crate::event::Signal;
 use crate::object::{Noise, Object, Touch};
+use crate::party;
 use crate::placeable::Pose;
 use crate::script::Ctx;
 use crate::world::World;
@@ -23,9 +25,37 @@ pub enum Screen {
     Container(ObjectId),
     /// A shop.
     Store(ObjectId),
+    /// A workbench.
+    Workbench(Workbench),
+    /// K2: a lab.
+    Lab(Craft),
+    /// K2: a data pad, which a script lets the player read.
+    DataPad(ObjectId),
 }
 
-/// Rows of `guisounds.2da`.
+/// A workbench, as a script has opened it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+pub struct Workbench {
+    /// The only item that can be changed here, when the script names one.
+    pub item: Option<ObjectId>,
+    /// Whether items can be changed here. Scripts of K2 can forbid it.
+    pub upgrades: bool,
+    /// K2: what can be made here, unless a script forbids it.
+    pub craft: Option<Craft>,
+}
+
+impl Screen {
+    /// Where things can be made.
+    fn craft(self) -> Option<(Station, Craft)> {
+        match self {
+            Self::Workbench(open) => Some((Station::Workbench, open.craft?)),
+            Self::Lab(craft) => Some((Station::Lab, craft)),
+            Self::Container(_) | Self::Store(_) | Self::DataPad(_) => None,
+        }
+    }
+}
+
+/// Rows of `guisounds.2da`. K2 also plays them for what is made and broken up.
 const BOUGHT: u8 = 9;
 const SOLD: u8 = 11;
 
@@ -41,7 +71,9 @@ fn show(world: &mut World, screen: Screen) {
 }
 
 fn hide(world: &mut World) {
-    world.supplies.screen = None;
+    if let Some(Screen::Workbench(_)) = world.supplies.screen.take() {
+        party::send_back(world);
+    }
     world.clock.set_paused(false);
 }
 
@@ -101,10 +133,41 @@ pub(super) fn open_store(ctx: &mut Ctx<'_>, store: ObjectId) {
     touch(ctx.world, store, customer, Touch::Opened);
 }
 
+/// Shows a workbench or a lab to the player, or a data pad. Nothing happens while something else is before him (K1
+/// 0x0062e760, K2 0x007cd7e0, 0x007cdaa0, 0x0069c020).
+pub(super) fn open_station(ctx: &mut Ctx<'_>, screen: Screen) {
+    if ctx.world.supplies.screen.is_some() {
+        return;
+    }
+    if let Screen::Workbench(Workbench { upgrades: true, .. }) = screen {
+        bench::gather(ctx.world, ctx.content.game());
+    }
+    show(ctx.world, screen);
+}
+
 /// Does what the player asks for.
-pub(crate) fn obey(ctx: &mut Ctx<'_>, command: ItemCommand) {
+pub(crate) fn obey(ctx: &mut Ctx<'_>, command: &ItemCommand) {
     let (leader, screen) = (ctx.world.party.leader(), ctx.world.supplies.screen);
-    match (command, screen) {
+    let (world, content) = (&mut *ctx.world, ctx.content);
+    match (command.clone(), screen) {
+        (ItemCommand::Upgrade { item, parts }, Some(Screen::Workbench(open @ Workbench { upgrades: true, .. }))) => {
+            if open.item.is_none_or(|only| only == item) {
+                bench::assemble(world, content, item, &parts);
+            }
+            if open.item.is_some() {
+                hide(world);
+            }
+        }
+        (ItemCommand::Make(row), Some(open)) => {
+            if open.craft().is_some_and(|(station, craft)| craft::build(world, content, station, &craft, row)) {
+                ctx.output.sounds.push(SoundEvent::Interface(BOUGHT));
+            }
+        }
+        (ItemCommand::BreakUp(item), Some(open)) => {
+            if open.craft().is_some_and(|(station, craft)| craft::break_up(world, content, station, &craft, item)) {
+                ctx.output.sounds.push(SoundEvent::Interface(SOLD));
+            }
+        }
         (ItemCommand::PutOn { creature, item, slot }, _) => put_on(ctx, creature, item, slot),
         (ItemCommand::TakeOff { creature, item }, _) => {
             if ctx.world.party.contains(creature) {
@@ -136,7 +199,7 @@ pub(crate) fn obey(ctx: &mut Ctx<'_>, command: ItemCommand) {
             }
         }
         (ItemCommand::Close, Some(Screen::Container(container))) => close(ctx, container, leader),
-        (ItemCommand::Close, Some(Screen::Store(_))) => hide(ctx.world),
+        (ItemCommand::Close, Some(_)) => hide(ctx.world),
         (ItemCommand::See(item), _) => {
             if let Some(item) = item_mut(ctx.world, item) {
                 item.is_new = false;

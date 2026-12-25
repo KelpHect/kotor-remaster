@@ -20,6 +20,7 @@ use ke_script::Action;
 
 pub use galaxy::Galaxy;
 pub use roster::{Companion, Stored};
+pub(crate) use roster::{bring_all, send_back};
 pub use summary::Summary;
 
 pub(crate) use alignment::follow_player;

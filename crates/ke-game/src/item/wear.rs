@@ -7,8 +7,9 @@ use ke_rules::{BaseItemId, Effect, Equipment, Grip, Person, Rules, Slot, WearErr
 
 use super::inventory::{Stow, are_alike, item, most_in_stack, set_holder, split, stow, take_out};
 use super::signal::{self, Signal};
-use super::{Property, base};
+use super::{Item, Property, base};
 use crate::content::Content;
+use crate::effect;
 use crate::object::by_rules_wearing;
 use crate::world::World;
 
@@ -113,9 +114,21 @@ pub(super) fn fit_beside(
     slot: Slot,
     equipment: &Equipment,
 ) -> Result<Grip, Refusal> {
-    let (Some(object), Some(rules)) = (world.objects.get(id), content.rules()) else { return Err(Refusal::Silent) };
-    let Some(item) = object.item().filter(|item| !item.forbidden) else { return Err(Refusal::Silent) };
-    let rule = item.rule(id, rules);
+    fit_item(world, content, who, item(world, id).ok_or(Refusal::Silent)?, slot, equipment)
+}
+
+/// The same for an item that needn't be anywhere.
+pub(super) fn fit_item(
+    world: &World,
+    content: &Content,
+    who: ObjectId,
+    item: &Item,
+    slot: Slot,
+    equipment: &Equipment,
+) -> Result<Grip, Refusal> {
+    let rules = content.rules().filter(|_| !item.forbidden).ok_or(Refusal::Silent)?;
+    // Nothing that is asked here depends on the number of the item.
+    let rule = item.rule(ObjectId::INVALID, rules);
     let grip = match slot.weapon_set() {
         Some(_) => rules.grip(equipment, item.base, slot),
         None if equipment.get(slot).is_some() => Some(Grip::Swaps(slot)),
@@ -224,12 +237,26 @@ pub(super) fn take_off(
     Some(kept)
 }
 
+/// Makes a change to what somebody wears. Something that changes his abilities moves his points along (K1 0x004ffaf0).
+fn change(world: &mut World, content: &Content, who: ObjectId, id: ObjectId, change: impl FnOnce(&mut World)) {
+    /// `itempropdef.2da`: more or less of an ability.
+    const ABILITY: u16 = 0;
+    if item(world, id).is_some_and(|item| item.active().any(|property| property.what.name == ABILITY)) {
+        effect::moving_points(world, content, who, change);
+    } else {
+        change(world);
+    }
+}
+
 /// An item gets to its place (K1 0x004feb90). The module hears of it, but not of a second set of weapons.
 pub(super) fn dress(world: &mut World, content: &Content, who: ObjectId, id: ObjectId, slot: Slot) {
     let look = item(world, id).map(|item| Look { base: item.base, model: item.model, texture: item.texture });
-    let Some(creature) = world.objects.get_mut(who).and_then(|object| object.creature_mut()) else { return };
-    creature.goods.worn.set(slot, Some(id));
-    creature.goods.show(slot, look);
+    change(world, content, who, id, |world| {
+        if let Some(creature) = world.objects.get_mut(who).and_then(|object| object.creature_mut()) {
+            creature.goods.worn.set(slot, Some(id));
+            creature.goods.show(slot, look);
+        }
+    });
     if slot == Slot::Body {
         change_body(world, content, who, look);
     }
@@ -240,15 +267,15 @@ pub(super) fn dress(world: &mut World, content: &Content, who: ObjectId, id: Obj
 
 /// An item leaves its place (K1 0x004faa70). It is nowhere then.
 pub(super) fn undress(world: &mut World, content: &Content, who: ObjectId, id: ObjectId) {
-    let creature = world.objects.get_mut(who).and_then(|object| object.creature_mut());
-    if let Some(goods) = creature.map(|creature| &mut creature.goods)
-        && let Some(slot) = goods.worn.slot_of(id)
-    {
-        goods.worn.set(slot, None);
-        goods.show(slot, None);
-        if slot == Slot::Body {
-            change_body(world, content, who, None);
+    let Some(slot) = worn(world, who).and_then(|worn| worn.slot_of(id)) else { return };
+    change(world, content, who, id, |world| {
+        if let Some(creature) = world.objects.get_mut(who).and_then(|object| object.creature_mut()) {
+            creature.goods.worn.set(slot, None);
+            creature.goods.show(slot, None);
         }
+    });
+    if slot == Slot::Body {
+        change_body(world, content, who, None);
     }
 }
 
@@ -285,11 +312,7 @@ fn change_body(world: &mut World, content: &Content, who: ObjectId, armor: Optio
 
 /// What an item is worth as armor (K1 0x0053a130, 0x004f3a60): the defence of its kind, and the numbers of all its bonuses
 /// to armor. The numbers are rows of a table, and the original adds them as they are.
-pub(super) fn armor_value<'a>(
-    content: &Content,
-    of: &super::Item,
-    properties: impl Iterator<Item = &'a Property>,
-) -> i32 {
+pub(super) fn armor_value<'a>(content: &Content, of: &Item, properties: impl Iterator<Item = &'a Property>) -> i32 {
     /// `itempropdef.2da`: a bonus to armor.
     const ARMOR: u16 = 1;
     let bonuses = properties.filter(|property| property.what.name == ARMOR);

@@ -164,6 +164,27 @@ pub(super) fn bring(world: &mut World, companion: u8) -> ObjectId {
     id
 }
 
+/// Brings the companions into the world whose things the player deals with, without letting them enter the area.
+pub(crate) fn bring_all(world: &mut World, is_wanted: impl Fn(&Companion) -> bool) {
+    for companion in 0..world.party.companions.len() as u8 {
+        if is_wanted(&world.party.companions[usize::from(companion)]) {
+            bring(world, companion);
+        }
+    }
+}
+
+/// Stores the companions again who were brought for that.
+pub(crate) fn send_back(world: &mut World) {
+    for companion in 0..world.party.companions.len() as u8 {
+        let id = world.party.companions[usize::from(companion)].object;
+        if world.objects.contains(id) && !world.objects.placed().contains(&id) {
+            store(world, companion);
+            take_out(world, id);
+            world.party.companions[usize::from(companion)].object = ObjectId::INVALID;
+        }
+    }
+}
+
 /// Brings a companion into the area, at a place or where it was last. It forgets what it was about to do, and catches up on
 /// the experience that it missed (K1 0x00565130, K2 0x005fd480).
 pub(super) fn spawn(world: &mut World, content: &Content, companion: u8, place: Option<Location>) -> ObjectId {

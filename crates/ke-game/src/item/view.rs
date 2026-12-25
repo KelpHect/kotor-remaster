@@ -3,15 +3,15 @@
 use ke_formats::gff::Gender;
 use ke_frame::{
     ChoiceView, ContainerView, Fit, GoodsView, HandView, ItemView, ObjectId, PlaceView, PropertyView, StoreView,
-    VisitView,
+    VisitView, WorkbenchView,
 };
-use ke_rules::{Creature, Equipment, Hand, Race, Slot, Wearer, Wield};
+use ke_rules::{Creature, Equipment, Hand, Race, Slot, Station, Wearer, Wield};
 
 use super::inventory::{carried, item};
 use super::screen::Screen;
-use super::{Item, Property, base, store, usage, wear};
+use super::{Item, Property, base, bench, craft, store, usage, wear};
 use crate::content::Content;
-use crate::object::{by_rules, by_rules_wearing};
+use crate::object::{Object, by_rules, by_rules_wearing};
 use crate::world::World;
 
 /// The places on the page for equipment.
@@ -45,22 +45,19 @@ pub(crate) fn pack(world: &World, content: &Content) -> Vec<ItemView> {
 
 /// An item. What it says about its use is meant for the leader.
 pub(crate) fn view(world: &World, content: &Content, id: ObjectId) -> Option<ItemView> {
-    let object = world.objects.get(id)?;
+    let leader = world.party.leader();
+    let is_usable = usage::is_usable(world, content, leader, id, usage::Use::Any);
+    let refusal = usage::refusal(world, content, leader, id, is_usable);
+    Some(ItemView { object: id, is_usable, refusal, ..look(content, world.objects.get(id)?)? })
+}
+
+/// What is to be said about an item without somebody who has it, such as one that could be made. It has no number.
+pub(super) fn look(content: &Content, object: &Object) -> Option<ItemView> {
     let part = object.item()?;
     let base = base(content, part)?;
     let words = if part.identified { &part.words.identified } else { &part.words.unidentified };
-    let properties = part.active().map(|property| PropertyView {
-        property: property.what.name,
-        subtype: property.what.subtype,
-        cost_table: property.what.cost_table,
-        cost: property.what.cost_value,
-        parameter_table: property.parameter_table,
-        parameter: property.what.param1_value,
-    });
-    let leader = world.party.leader();
-    let is_usable = usage::is_usable(world, content, leader, id, usage::Use::Any);
     Some(ItemView {
-        object: id,
+        object: ObjectId::INVALID,
         name: content.phrase(&object.name, Gender::Male),
         description: content.phrase(words, Gender::Male),
         icon: base.icon(part.model).map(|icon| icon.to_string()).unwrap_or_default(),
@@ -68,12 +65,12 @@ pub(crate) fn view(world: &World, content: &Content, id: ObjectId) -> Option<Ite
         count: part.count.max(0) as u32,
         charges: part.charges,
         uses: part.active().filter(|property| property.what.name == Property::POWER).map(|it| uses(part, it)).collect(),
-        properties: properties.collect(),
+        properties: part.active().map(property).collect(),
         is_new: part.is_new,
         is_plot: object.plot,
         is_wearable: base.slots != 0,
-        is_usable,
-        refusal: usage::refusal(world, content, leader, id, is_usable),
+        is_usable: false,
+        refusal: None,
     })
 }
 
@@ -92,6 +89,18 @@ fn uses(item: &Item, property: &Property) -> [u16; 2] {
         _ => [0, 0],
     };
     [if property.ready { left } else { 0 }, most]
+}
+
+/// Something that an item does, for the screen to put into words.
+pub(super) fn property(property: &Property) -> PropertyView {
+    PropertyView {
+        property: property.what.name,
+        subtype: property.what.subtype,
+        cost_table: property.what.cost_table,
+        cost: property.what.cost_value,
+        parameter_table: property.parameter_table,
+        parameter: property.what.param1_value,
+    }
 }
 
 /// What somebody wears, by the places of the page for equipment, and what else could go there (K1 0x006b9470, 0x006b8eb0).
@@ -181,7 +190,7 @@ fn ends_twice(content: &Content, equipment: &Equipment) -> bool {
     right.is_some_and(|right| right.wield == Some(Wield::TwoHanded))
 }
 
-/// The container or the shop that is open.
+/// The container, the shop, the workbench or the lab that is open.
 pub(crate) fn visit(world: &World, content: &Content) -> Option<VisitView> {
     let look = |id: &ObjectId| view(world, content, *id);
     match world.supplies.screen? {
@@ -203,6 +212,17 @@ pub(crate) fn visit(world: &World, content: &Content) -> Option<VisitView> {
                 goods: goods.collect(),
                 offers: offers.collect(),
             }))
+        }
+        Screen::Workbench(open) => Some(VisitView::Workbench(WorkbenchView {
+            only: open.item,
+            only_crafts: !open.upgrades,
+            craft: open.craft.and_then(|open| craft::view(world, content, Station::Workbench, &open)),
+            items: bench::view(world, content, open.item),
+        })),
+        Screen::Lab(open) => craft::view(world, content, Station::Lab, &open).map(VisitView::Lab),
+        Screen::DataPad(id) => {
+            let words = &item(world, id)?.words.identified;
+            Some(VisitView::DataPad(content.phrase(words, Gender::Male)))
         }
     }
 }

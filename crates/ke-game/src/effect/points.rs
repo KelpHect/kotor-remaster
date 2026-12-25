@@ -160,25 +160,31 @@ pub(super) fn gain_force_points(ctx: &mut Ctx<'_>, id: ObjectId, effect: &Effect
 
 /// Makes a change to a creature that can change its abilities, such as putting on an item. Its points now move along with
 /// the most that it can have, and that can kill it (K1 0x004ffaf0).
-pub fn moving_points(ctx: &mut Ctx<'_>, id: ObjectId, change: impl FnOnce(&mut Ctx<'_>)) {
-    moving_points_by(ctx, id, ObjectId::INVALID, change);
+pub fn moving_points(world: &mut World, content: &Content, id: ObjectId, change: impl FnOnce(&mut World)) {
+    let before = Limits::of(world, content, id);
+    change(world);
+    move_points(world, content, id, ObjectId::INVALID, before);
 }
 
 /// The same for a change that is somebody's doing.
 pub(super) fn moving_points_by(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId, change: impl FnOnce(&mut Ctx<'_>)) {
-    let (before, was_out) = (Limits::of(ctx.world, ctx.content, id), combat::is_out(ctx.world, id));
+    let before = Limits::of(ctx.world, ctx.content, id);
     change(ctx);
-    let (Some(before), Some(after)) = (before, Limits::of(ctx.world, ctx.content, id)) else { return };
-    let most = by_rules(ctx.world, ctx.content, id, |it| it.max_hit_points());
-    let Some(object) = ctx.world.objects.get_mut(id) else { return };
+    move_points(ctx.world, ctx.content, id, by, before);
+}
+
+fn move_points(world: &mut World, content: &Content, id: ObjectId, by: ObjectId, before: Option<Limits>) {
+    let (Some(before), Some(after)) = (before, Limits::of(world, content, id)) else { return };
+    let most = by_rules(world, content, id, |it| it.max_hit_points());
+    let Some(object) = world.objects.get_mut(id) else { return };
     object.max_hit_points = most.unwrap_or(object.max_hit_points);
     set_hit_points(object, object.hit_points + after.hit_points - before.hit_points);
     if let Some(creature) = object.creature_mut() {
         creature.force_points += after.force_points - before.force_points;
     }
-    if !was_out && combat::is_out(ctx.world, id) {
-        let death = make(ctx.world, by, Kind::Death, &[0, 1]);
-        apply_later(ctx.world, id, lasting(death, Lasting::Instant), 0);
+    if !before.is_out && combat::is_out(world, id) {
+        let death = make(world, by, Kind::Death, &[0, 1]);
+        apply_later(world, id, lasting(death, Lasting::Instant), 0);
     }
 }
 
@@ -186,15 +192,17 @@ pub(super) fn moving_points_by(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId, ch
 struct Limits {
     hit_points: i32,
     force_points: i32,
+    is_out: bool,
 }
 
 impl Limits {
     fn of(world: &World, content: &Content, id: ObjectId) -> Option<Self> {
+        let is_out = combat::is_out(world, id);
         by_rules(world, content, id, |creature| {
             let changes_ability = |effect: &&ke_rules::Effect| matches!(effect.kind, EffectKind::Ability { .. });
             let effects: Vec<_> = creature.effects.iter().filter(changes_ability).cloned().collect();
             let creature = ke_rules::Creature { effects: &effects, ..*creature };
-            Self { hit_points: creature.max_hit_points(), force_points: creature.max_force_points() }
+            Self { hit_points: creature.max_hit_points(), force_points: creature.max_force_points(), is_out }
         })
     }
 }

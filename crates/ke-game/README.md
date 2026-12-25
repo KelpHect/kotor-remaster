@@ -30,7 +30,7 @@ the rest of the program. `snapshot` and `view` copy out what the renderer and th
 | encounters and AI | `ai/` | heartbeats, who notices whom |
 | party, companions, journal | `party/`, `journal.rs` | who can come along, who does, who leads or hides, what is kept of companions who are away, playing another character; alignment and the influence of K2; the galaxy map; the quests; the summary of gains and losses |
 | movement, pathfinding | `movement/` | walls, floors and the view through them, path finding, walks, ways around others, the player's steering; following, jumps and doors to other modules come next |
-| items, inventory, stores | `item/` | who has which items, stacks, money, what is worn and what it does, containers and bags, shops, the choice of the best weapon; nobody uses items yet, and there are no benches |
+| items, inventory, stores | `item/` | who has which items, stacks, money, what is worn and what it does, containers and bags, shops, the choice of the best weapon, the workbench and the lab; nobody uses items yet |
 | combat | `combat/` | rounds and who takes turns with whom, attacks and their blows, calls for help and giving up, damage, healing, death and getting up again; what blows do besides damage, jumps to a target and the combat log are missing |
 | effects, Force powers | `effect/` | how effects come, last and end; states such as sleep; poison, shields, icons, what the renderer shows. Not yet: powers, talents, areas of effect, pushing, jumping, dispelling, disguises |
 | dialogue | `dialogue/`, `lengths.rs` | who calls whom (`call.rs`), the lines and replies (`talk.rs`, `line.rs`), tokens in texts (`words.rs`), bubbles and listening (`speech.rs`); cameras, fades and movies follow |
