@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use ke_formats::{ArchiveKind, ArchiveWriter, ErfStamp, Install, ResId, ResRef, ResType, RimLayout, StoredName};
 
@@ -70,7 +71,10 @@ pub fn key_and_bif(names: &[&str]) -> (Vec<u8>, Vec<u8>) {
 impl TestInstall {
     /// An install whose files contain the names after them. Every loose file contains its own path.
     pub fn new(test: &str, base: &[&str], files: &[(&str, &[&str])]) -> Self {
-        let this = Self(std::env::temp_dir().join(format!("ke-formats-{test}-{}", std::process::id())));
+        // Tests can run side by side in one process and use a name twice.
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let this = Self(std::env::temp_dir().join(format!("ke-formats-{test}-{}-{number}", std::process::id())));
         let _ = fs::remove_dir_all(&this.0);
         let (key, bif) = key_and_bif(base);
         this.write("chitin.key", &key);
