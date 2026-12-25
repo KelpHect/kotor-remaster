@@ -279,13 +279,7 @@ impl Creature<'_> {
     pub fn can_wear(&self, item: &Item, slot: Slot) -> Result<(), WearError> {
         let base = self.rules.base_item(item.base).filter(|base| base.slots != 0).ok_or(WearError::WrongPlace)?;
         self.meets_limits(item, base)?;
-        // What fits into a hand fits into the same hand of the second set. K2 0x005bd6a0.
-        let place = match slot {
-            Slot::RightWeapon2 => Slot::RightWeapon,
-            Slot::LeftWeapon2 => Slot::LeftWeapon,
-            slot => slot,
-        };
-        if base.slots & place.mask() == 0 { Err(WearError::WrongPlace) } else { Ok(()) }
+        if base.goes_into(slot) { Ok(()) } else { Err(WearError::WrongPlace) }
     }
 
     /// Whether it can use `item` at all, also one that isn't worn. A weapon can be one size larger than its user. K1

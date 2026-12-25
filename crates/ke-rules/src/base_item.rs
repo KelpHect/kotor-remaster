@@ -1,7 +1,7 @@
 use ke_formats::ResRef;
 
 use crate::table::{Column, Table, TableError, feats_in};
-use crate::{DamageTypes, DefencePart, FeatId};
+use crate::{DamageTypes, DefencePart, FeatId, Slot};
 
 /// A row of `baseitems.2da`: a kind of item.
 #[derive(Clone, Debug)]
@@ -113,6 +113,16 @@ impl BaseItem {
             (true, true) => "f_",
         };
         ResRef::new(&format!("{}_{gender}{variation:03}", self.resource))
+    }
+
+    /// Whether it is made for a place. What fits into a hand fits into the same hand of K2's second pair. K2 0x005bd6a0.
+    pub fn goes_into(&self, slot: Slot) -> bool {
+        let place = match slot {
+            Slot::RightWeapon2 => Slot::RightWeapon,
+            Slot::LeftWeapon2 => Slot::LeftWeapon,
+            slot => slot,
+        };
+        self.slots & place.mask() != 0
     }
 
     /// Whether it leaves no hand free. K1 0x005b3150.

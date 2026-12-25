@@ -6,7 +6,7 @@ use common::goods::{ARMOR, BLADE, GLOVES, PISTOL, ROBE, STAFF, SWORD, held, prop
 use common::{Code, Play};
 use ke_formats::gff::Value;
 use ke_formats::{Game, ResType};
-use ke_frame::{ItemCommand, ObjectId};
+use ke_frame::{ChoiceView, Fit, ItemCommand, ObjectId};
 use ke_game::ai::Senses;
 use ke_game::faction::Factions;
 use ke_game::object::{Hook, Object, by_rules};
@@ -335,6 +335,15 @@ fn the_second_game_has_two_pairs_of_weapons() {
     play.put_on(hero, pistol, 18);
     play.command(ItemCommand::SwitchWeapons(hero));
     assert_eq!([RIGHT, 18].map(|slot| play.worn(hero, slot)), ["pistol", "sword"]);
+
+    // The page shows the second pair, too, and what goes with it.
+    let pistol = play.give(hero, "pistol", 1);
+    let view = view(&play.world, &play.content, &play.output);
+    let place =
+        |slot: i32| view.menu.people[0].places.iter().find(|place| i32::from(place.slot) == slot).expect("both");
+    assert_eq!(place(18).worn.as_ref().map(|item| item.object), Some(sword));
+    assert_eq!(place(19).choices, [ChoiceView { item: pistol, fit: Fit::Unpaired }]);
+    assert_eq!(place(LEFT).choices, [ChoiceView { item: pistol, fit: Fit::Fits }]);
 }
 
 #[test]

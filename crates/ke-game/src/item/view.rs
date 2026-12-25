@@ -1,7 +1,7 @@
 //! What the screens show of items.
 
-use ke_formats::ResRef;
 use ke_formats::gff::Gender;
+use ke_formats::{Game, ResRef};
 use ke_frame::{
     ActionView, ChoiceView, ContainerView, Fit, GoodsView, HandView, Hindrance, ItemView, ObjectId, PlaceView,
     PlayerAction, PropertyView, StoreView, VisitView, Words, WorkbenchView,
@@ -17,8 +17,8 @@ use crate::messages::{self, words};
 use crate::object::{Object, by_rules, by_rules_wearing};
 use crate::world::World;
 
-/// The places on the page for equipment.
-const PLACES: [Slot; 9] = [
+/// The places on the page for equipment. The last two, for the second pair of weapons, are only in K2.
+const PLACES: [Slot; 11] = [
     Slot::Head,
     Slot::Body,
     Slot::Hands,
@@ -28,6 +28,8 @@ const PLACES: [Slot; 9] = [
     Slot::RightArm,
     Slot::Implant,
     Slot::Belt,
+    Slot::RightWeapon2,
+    Slot::LeftWeapon2,
 ];
 
 /// Texts that say why something can't be done.
@@ -150,7 +152,8 @@ pub fn action(world: &World, content: &Content, id: ObjectId) -> Option<ActionVi
 
 /// What somebody wears, by the places of the page for equipment, and what else could go there (K1 0x006b9470, 0x006b8eb0).
 pub(crate) fn places(world: &World, content: &Content, who: ObjectId) -> Vec<PlaceView> {
-    PLACES.iter().filter_map(|slot| place(world, content, who, *slot)).collect()
+    let count = if content.game() == Game::K1 { 9 } else { PLACES.len() };
+    PLACES.iter().take(count).filter_map(|slot| place(world, content, who, *slot)).collect()
 }
 
 fn place(world: &World, content: &Content, who: ObjectId, slot: Slot) -> Option<PlaceView> {
@@ -158,7 +161,8 @@ fn place(world: &World, content: &Content, who: ObjectId, slot: Slot) -> Option<
     let worn = |slot| creature.goods.worn.get(slot);
     let kind = |id: ObjectId| base(content, item(world, id)?);
     // Only the weapon in the right hand can take the left one.
-    let right = worn(Slot::RightWeapon).filter(|_| slot == Slot::LeftWeapon).and_then(kind);
+    let hands = slot.weapon_set();
+    let right = hands.filter(|(_, left)| *left == slot).and_then(|(right, _)| worn(right)).and_then(kind);
     let is_blocked = right.is_some_and(|right| right.size == 4);
     let race = creature.sheet.race;
     let choice = |id: &ObjectId| {
@@ -168,12 +172,12 @@ fn place(world: &World, content: &Content, who: ObjectId, slot: Slot) -> Option<
             Wearer::Humans => race == Race::HUMAN,
             Wearer::Droids => race == Race::DROID,
         };
-        if base.slots & slot.mask() == 0 || !is_for_him {
+        if !base.goes_into(slot) || !is_for_him {
             return None;
         }
-        let pair = match slot {
-            Slot::RightWeapon if base.size != 4 => (Some(base), worn(Slot::LeftWeapon).and_then(kind)),
-            Slot::LeftWeapon => (right, Some(base)),
+        let pair = match hands {
+            Some((_, left)) if left == slot => (right, Some(base)),
+            Some((_, left)) if base.size != 4 => (Some(base), worn(left).and_then(kind)),
             _ => (None, None),
         };
         let fit = match pair {

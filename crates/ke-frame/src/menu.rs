@@ -150,7 +150,8 @@ pub struct PowerView {
 /// A place for equipment.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PlaceView {
-    /// Its number: 0 head, 1 body, 3 hands, 4 right weapon, 5 left weapon, 7 left arm, 8 right arm, 9 implant, 10 belt.
+    /// Its number: 0 head, 1 body, 3 hands, 4 right weapon, 5 left weapon, 7 left arm, 8 right arm, 9 implant, 10 belt. K2
+    /// has a second pair of weapons in 18 and 19.
     pub slot: u8,
     /// What is in it.
     pub worn: Option<ItemView>,
