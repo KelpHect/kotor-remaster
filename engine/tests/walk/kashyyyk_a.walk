@@ -2,7 +2,7 @@
 # Rwookrrorro gate, the gate guard, Chuundar's hall and the village (kas_m23aa).
 autodialogue first
 idle 3
-goto kashyyykdoor3 timeout=400 through
+goto kashyyykdoor3 timeout=400
 idle 5
 use kashyyykdoor3 timeout=100
 module kas_m22ab timeout=60
