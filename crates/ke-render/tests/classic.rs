@@ -7,8 +7,10 @@ mod common;
 use common::model::{Lamp, Sheet, Skin, cloth, model, model_with, placeable, skin};
 use common::{SIZE, Studio, camera, color, tga};
 use ke_formats::ResRef;
-use ke_frame::{AreaSettings, Attachment, Fog, Instance, ObjectId, Place, Snapshot, VideoEffect};
+use ke_frame::{AreaSettings, Attachment, DrawList, Fog, Instance, ObjectId, Place, Snapshot, VideoEffect};
+use ke_graph::Contents;
 use ke_math::{Segment, Vec3};
+use ke_render::Shot;
 
 const MIDDLE: u32 = SIZE / 2;
 
@@ -453,6 +455,32 @@ fn skins_follow_their_bones() {
     assert!(is_white(-20, 20) && !is_white(-20, 23));
     assert!(is_white(30, -29) && !is_white(34, -20), "one on the right goes up with its bone");
     assert!(is_white(24, 23) && !is_white(27, 25), "the other halfway");
+    studio.assert_clean();
+}
+
+#[test]
+fn skins_come_back_after_pictures_without_them() {
+    let bones = Skin { bones: [Vec3::ZERO; 2], weights: [[1.0, 0.0]; 4] };
+    let [mdl, mdx] = skin(&Sheet { glow: Vec3::ONE, ..Sheet::floor("white", Vec3::ZERO) }, &bones);
+    let mut studio =
+        Studio::new("skins_again", &[("thing.mdl", mdl), ("thing.mdx", mdx), ("white.tga", plain([255; 4]))]);
+    let above = camera(Vec3::new(0.0, 0.0, 3.0), Vec3::ZERO);
+    let instance = |number| Instance { object: ObjectId::new(number), model: name("thing"), ..Instance::default() };
+    let crowd = |count| Snapshot { instances: (0..count).map(instance).collect(), ..Snapshot::default() };
+    studio.picture(&crowd(1), &crowd(1), 1.0, above);
+    // Each crowd needs more room than the one before. A single picture fills it, and then the screens cover the world.
+    for (pauses, count) in [(1, 3), (2, 9), (3, 33)] {
+        let crowd = crowd(count);
+        let shot = Shot { before: &crowd, after: &crowd, fraction: 1.0, camera: above, seconds: 0.0 };
+        let world = |studio: &mut Studio| studio.draw(|renderer, frame, output| renderer.draw(frame, &shot, output));
+        world(&mut studio);
+        for _ in 0..pauses {
+            studio.draw(|renderer, frame, output| {
+                renderer.draw_interface(frame, &DrawList::default(), &[], output, Contents::Clear([0.0; 4]))
+            });
+        }
+        assert_eq!(color(&world(&mut studio), MIDDLE, MIDDLE), [255; 3], "{pauses}");
+    }
     studio.assert_clean();
 }
 

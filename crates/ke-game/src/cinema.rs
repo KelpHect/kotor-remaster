@@ -418,29 +418,6 @@ pub(crate) fn register(table: &mut Table) {
         (ctx.world.cinema.video, ctx.world.cinema.keeps_video) = (None, false);
     });
     table.add(Action::ShowTutorialWindow, show_tutorial_window);
-    table.k2(Action::DisplayMessageBox, |ctx: &mut Ctx<'_>, text: i32, icon: Text| {
-        let text = u32::try_from(text).map(Words::Number).unwrap_or_default();
-        ctx.output
-            .notices
-            .push(Notice::Message { text, icon: ResRef::from_bytes(icon.as_bytes()).filter(|icon| !icon.is_empty()) });
-    });
-    // K1 0x00530170.
-    table.add(Action::DisplayFeedBackText, |ctx: &mut Ctx<'_>, object: ObjectId, row: i32| {
-        let table = ctx.content.table("feedbacktext");
-        let text = table.and_then(|table| table.int(usize::try_from(row).ok()?, table.column("strref")));
-        if let Some(text) = text.and_then(|text| u32::try_from(text).ok()) {
-            messages::remark(ctx.world, object, messages::words(ctx.world, ctx.content, text));
-        }
-    });
-    // No controller shakes in the original for PC, but scripts hear whether there is such a pattern (K1 0x00401590).
-    let has_pattern = |ctx: &mut Ctx<'_>, row: i32| {
-        let patterns = ctx.content.table("rumble").map_or(0, |table| table.rows());
-        usize::try_from(row).is_ok_and(|row| row < patterns)
-    };
-    table.add(Action::PlayRumblePattern, has_pattern);
-    table.add(Action::StopRumblePattern, has_pattern);
-    // Nobody has looked into which keys count from then on. Two scripts would stop here.
-    table.k2(Action::SetInputClass, |_: &mut Ctx<'_>, _: i32| {});
     table.k1(Action::PlayMovie, |ctx: &mut Ctx<'_>, name: Text| play_movie(ctx, &name));
     table.k2(Action::PlayMovie, |ctx: &mut Ctx<'_>, name: Text, _keeps_music: i32| play_movie(ctx, &name));
     // A movie never plays while a script runs.

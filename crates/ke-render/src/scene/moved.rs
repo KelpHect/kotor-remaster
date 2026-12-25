@@ -38,8 +38,8 @@ pub(crate) struct MovedVertices {
 struct Memory {
     /// The vertices of this frame and the last one, in turns: an even frame writes the first buffer.
     vertices: [Buffer; 2],
-    /// The first frame that wrote into them.
-    first_frame: u64,
+    /// The last frame that wrote into each of them. Not every frame does: the screens may cover the world.
+    written: [Option<u64>; 2],
     /// How cloth was moving after the last step of the game. The room of skins stays empty.
     states: Buffer,
     /// Whether a pass has written into the states.
@@ -112,7 +112,7 @@ impl MovedVertices {
         };
         let old = self.memory.replace(Memory {
             vertices: [buffer("moved vertices", Self::VERTEX)?, buffer("moved vertices, too", Self::VERTEX)?],
-            first_frame: self.frame,
+            written: [None; 2],
             states: buffer("cloth", Self::STATE)?,
             has_states: false,
         });
@@ -128,7 +128,7 @@ impl MovedVertices {
 
     /// Whether what a frame has written is there as the past of the one that is on its way.
     pub(crate) fn is_past(&self, frame: u64) -> bool {
-        self.memory.as_ref().is_some_and(|memory| frame >= memory.first_frame) && frame + 1 == self.frame
+        frame + 1 == self.frame && self.memory.as_ref().is_some_and(|memory| memory.has(frame))
     }
 
     /// Moves a skin in this frame. `places` take its vertices to the space of the model: one for each bone, and the last one
@@ -159,6 +159,7 @@ impl MovedVertices {
         let outgrown = self.outgrown.take();
         let Some(memory) = &mut self.memory else { return Ok(None) };
         let has_states = std::mem::replace(&mut memory.has_states, true) || outgrown.is_some();
+        memory.written[usize::from(!self.frame.is_multiple_of(2))] = Some(self.frame);
         let [now, before] = memory.in_order(self.frame);
         let target = frame.import_buffer("moved vertices", now);
         let before =
@@ -187,10 +188,15 @@ impl MovedVertices {
 }
 
 impl Memory {
-    /// The vertices of a frame, then those of the one before, or the same again when nothing is in there yet.
+    /// Whether the vertices of a frame are in there.
+    fn has(&self, frame: u64) -> bool {
+        self.written.contains(&Some(frame))
+    }
+
+    /// The vertices of a frame, then those of the one before, or the same again when that has written none.
     fn in_order(&self, frame: u64) -> [&Buffer; 2] {
         let [even, odd] = &self.vertices;
         let [now, before] = if frame.is_multiple_of(2) { [even, odd] } else { [odd, even] };
-        [now, if frame > self.first_frame { before } else { now }]
+        [now, if frame > 0 && self.has(frame - 1) { before } else { now }]
     }
 }
