@@ -1,8 +1,10 @@
 // From light to what the display shows.
 #include "remaster/color.hlsli"
+#include "sky/glare.hlsli"
 
 struct Push { uint picture; uint bloom; uint ends; float exposure; float bloom_share; float sharpness; };
 ConstantBuffer<Push> push : register(b0);
+ConstantBuffer<Glare> glare : register(b2);
 
 // Fits light of any strength into what a display can show. Up to a bright white nothing changes, so the colours stay those
 // of the games. Above it, light is pressed together and loses its colour bit by bit, as in the curve "PBR Neutral" of the
@@ -10,15 +12,16 @@ ConstantBuffer<Push> push : register(b0);
 float3 fit(float3 light)
 {
     const float start = 0.76;
-    const float fade = 0.05;
+    const float fade = 0.12;
     const float peak = max(light.r, max(light.g, light.b));
     if (peak < start) {
         return light;
     }
     const float room = 1 - start;
     const float new_peak = 1 - room * room / (peak + room - start);
-    const float white = 1 - 1 / (fade * (peak - new_peak) + 1);
-    return lerp(light * (new_peak / peak), new_peak, white);
+    // It bleaches as on film: red over orange and yellow to white, and not to pink.
+    const float kept = 1 / (fade * (peak - new_peak) + 1);
+    return pow(max(light / peak, 1e-4), kept) * new_peak;
 }
 
 // Noise between -1 and 1, mostly near 0, another one for each pixel. It hides the steps between the 256 values of a colour.
@@ -66,6 +69,8 @@ float4 main(float4 position : SV_Position, float2 uv : UV) : SV_Target
     Texture2D<float4> bloom = ResourceDescriptorHeap[push.bloom];
     SamplerState ends = SamplerDescriptorHeap[push.ends];
     float3 light = sharp_light(picture, ends, uv) * push.exposure;
+    light += glare_at(glare, uv) * push.exposure;
+    light *= eye_at(glare);
     light += bloom.SampleLevel(ends, uv, 0).rgb * push.bloom_share;
     return float4(saturate(to_stored(fit(light)) + noise(uint2(position.xy)) / 255), 1);
 }

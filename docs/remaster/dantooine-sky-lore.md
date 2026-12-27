@@ -4,6 +4,8 @@ Basis for the moon motion, moon colours and day length of Dantooine (danm14aa). 
 
 Tags: **Canon** = the Wookieepedia "Dantooine" and "Dina" pages. **Legends** = the `/Legends` pages and older Legends-only sources. **Own** = our choice where no source gives a value.
 
+**Overruled on 27 Dec 2026:** the user decided after the pictures of SWTOR that both moons have the same pale grey, without a tint of their own. What colour they show comes from the air, the hour and the clouds. The canon page says "the larger of which shone a light purple luminescence, while the lesser of the two gave a greenish radiance"; that no longer counts. The new engine follows this in `content/sky/planets/dantooine.json`; "What the engine uses" below is about the C++ engine.
+
 Limits: the Wookieepedia pages returned HTTP 402 to our fetch tool. Their facts below come from search snippets and the archivum.wiki mirror, so the quoted wording is not checked against the live pages.
 
 ## Facts
@@ -11,7 +13,10 @@ Limits: the Wookieepedia pages returned HTTP 402 to our fetch tool. Their facts 
 | Item | Value | Tag | Source |
 |---|---|---|---|
 | Moons | Two | Canon, Legends | starwars.fandom.com/wiki/Dantooine (infobox, via starwars.archivum.wiki/article/dantooine); starwars.fandom.com/wiki/Dantooine/Legends |
-| Relative size | "the larger" and "the lesser" only; no diameters | Canon | starwars.fandom.com/wiki/Dantooine (search snippet) |
+| Relative size | The lesser is about 0.55 times as wide as the larger, measured in one picture that shows both by day | SWTOR | the look of the Dantooine stronghold; the canon page only says "the larger" and "the lesser" |
+| Look by day | Only the lit crescent is seen, pale and washed out; the night side has the colour of the sky | SWTOR | as above |
+| Look at night | A nearly white crescent, the night side dark slate, a little brighter than the sky; the violet belongs to the sky and to thin cloud | SWTOR | its loading screen of Dantooine |
+| Surface | Fine mottling, small craters, slightly darker veins; no large dark seas | SWTOR | as above |
 | Colour | Larger: light purple. Lesser: greenish | Canon; also in Legends | starwars.fandom.com/wiki/Dantooine; jedipedia.net/wiki/Dantooine (KotOR II footnote, Legends) |
 | Visibility | Both visible together on especially clear days; the larger usually lower | Legends (KotOR II footnote) | jedipedia.net/wiki/Dantooine |
 | Moon names, diameters, orbital periods, phases | Not given by any source checked | none | none |

@@ -1,0 +1,11 @@
+{
+  "$type": "AreaSky",
+  "$versions": {
+    "AreaSky": 1
+  },
+  "planet": "dantooine",
+  "land": {
+    "top": 1.2,
+    "fade": 0.8
+  }
+}

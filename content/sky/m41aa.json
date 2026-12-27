@@ -1,0 +1,8 @@
+{
+  "$type": "AreaSky",
+  "$versions": {
+    "AreaSky": 1
+  },
+  "planet": "lehon",
+  "is_morning": true
+}

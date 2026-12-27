@@ -1,0 +1,76 @@
+{
+  "$type": "Planet",
+  "$versions": {
+    "Planet": 1,
+    "Star": 1,
+    "Moon": 1,
+    "Air": 1
+  },
+  "sources": [
+    "One sun, Dina, and two moons without names, a larger and a lesser one (Wookieepedia, Dantooine and Dina).",
+    "The moons as SWTOR shows them: the lesser is 0.55 times as wide as the larger, and both have the same pale grey. The violet and green of the older texts don't count.",
+    "Ours, because nobody says it: a yellow-white star, all other sizes, the places of the moons, the latitude and the season.",
+    "Air: few people and no industry, so it is clean."
+  ],
+  "suns": [
+    {
+      "name": "Dina",
+      "temperature": 5700,
+      "width": 0.8,
+      "light": 1.2
+    }
+  ],
+  "moons": [
+    {
+      "name": "dantooine_large",
+      "width": 6,
+      "light": 0.000004,
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "ahead": 140,
+      "aside": -4
+    },
+    {
+      "name": "dantooine_small",
+      "width": 3.3,
+      "light": 0.000001,
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "ahead": 112,
+      "aside": 5
+    }
+  ],
+  "air": {
+    "dust": [
+      0.0032,
+      0.0028,
+      0.0022
+    ],
+    "dust_dark": [
+      0.0002,
+      0.0002,
+      0.0003
+    ],
+    "ring": 0.25,
+    "ground": [
+      0.16,
+      0.14,
+      0.07
+    ],
+    "gas": [
+      0.0051,
+      0.0138,
+      0.0335
+    ],
+    "forwards": 0.8
+  },
+  "latitude": 35,
+  "season": 20,
+  "sky": 2
+}

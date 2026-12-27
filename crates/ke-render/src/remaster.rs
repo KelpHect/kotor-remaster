@@ -47,6 +47,7 @@ use crate::rows::Copies;
 use crate::scene::{MeshKey, Scene, SceneTables, Tasks};
 use crate::shaders::remaster::{GRASS_EDGES_PS, GRASS_PS, QUADS_PS};
 use crate::shadows::ShadowEdges;
+use crate::sky::{Glare, Heaven, HeavenFrame};
 use crate::water::{Water, WaterFrame};
 use crate::{RenderError, Shot};
 use blended::Blended;
@@ -97,6 +98,9 @@ pub(crate) struct Remaster {
     /// How shadows look. `None` draws none.
     shadows: Option<ShadowEdges>,
     lighting: Lighting,
+    /// The sky of ours, and that of the original.
+    heaven: Heaven,
+    glare: Glare,
     sky: Sky,
     fog: FogPass,
     mixing: Mixing,
@@ -116,8 +120,13 @@ pub(crate) struct Stage<'a, 'f> {
     pub(crate) tables: SceneTables<'f>,
     pub(crate) view: &'a FrameView,
     pub(crate) light: &'a Light<'f>,
+    /// The sky of ours, where the area has one.
+    pub(crate) heaven: Option<HeavenFrame<'f>>,
     pub(crate) targets: Targets<'f>,
 }
+
+/// What the light of a picture is made of besides the lamps: the grid, the probes if there are any yet, and the sky.
+type Around<'f> = (Grid<'f>, Option<Probes<'f>>, Option<HeavenFrame<'f>>);
 
 ke_gpu::shader_data! {
     /// `PassConstants` in `pass.hlsli`.
@@ -158,6 +167,8 @@ impl Remaster {
             shade: ShadePass::new(device)?,
             shadows: Some(ShadowEdges::Hard),
             lighting: Lighting::new(device)?,
+            heaven: Heaven::new(device)?,
+            glare: Glare::new(device)?,
             sky: Sky::new(device)?,
             fog: FogPass::new(device)?,
             mixing: Mixing::new(device)?,
@@ -208,16 +219,18 @@ impl Remaster {
     ) -> Result<(), RenderError> {
         let area = &shot.after.area;
         let layers = scene.layers();
-        if let Some(Knowledge { light, grid, probes }) = self.survey.enter(&layers, area.layout) {
+        if let Some(Knowledge { light, grid, probes, sky }) = self.survey.enter(&layers, area.layout) {
             self.area_light = light;
             self.grid.set(grid);
             self.probes.set_places(probes)?;
+            self.heaven.enter(sky)?;
         }
         let mut copies = Copies::default();
         let grid = self.grid.send(&self.device, frame, &mut copies)?;
         copies.add_pass(frame);
+        let heaven = self.heaven.begin(frame, settings.hour);
         if scene.is_complete() {
-            self.add_probe(frame, scene, tables, area, grid)?;
+            self.add_probe(frame, scene, tables, area, (grid, heaven))?;
         }
         let probes = self.probes.finished(frame);
 
@@ -237,12 +250,12 @@ impl Remaster {
         let gathers = settings.antialiasing != Antialiasing::Off;
         let (view, past) = self.cameras.next(shot, size, gathers);
         let targets = Targets::new(frame, size.drawing, &mut self.depths, past)?;
-        let light = self.light(frame, scene, area, &view, (grid, probes))?;
+        let light = self.light(frame, scene, area, &view, (grid, probes, heaven))?;
         self.water.enter(&layers, area.layout)?;
         let depths = self.water.depths_at(view.eye(), area, &light);
         // Under water it is the water that hides what is far away.
         let light = if depths.is_some() { light.without_fog() } else { light };
-        let stage = Stage { tables, view: &view, light: &light, targets };
+        let stage = Stage { tables, view: &view, light: &light, heaven, targets };
         let water = self.water.begin(frame, shot)?;
         let replaced = self.water.replaced().to_vec();
         let pieces = Pieces::sort(scene, view.eye(), &replaced);
@@ -251,10 +264,12 @@ impl Remaster {
         self.fog.add(frame, &stage);
         if let Some(water) = &water {
             if scene.is_complete() {
-                self.add_sky_for_water(frame, scene, tables, area, grid, view.eye())?;
+                self.add_sky_for_water(frame, scene, tables, area, (grid, heaven), view.eye())?;
             }
             let mirror = match self.water.mirror_view(&view) {
-                Some(view) => Some(self.add_mirror(frame, scene, tables, area, &view, (grid, probes), &replaced)?),
+                Some(view) => {
+                    Some(self.add_mirror(frame, scene, tables, area, &view, (grid, probes, heaven), &replaced)?)
+                }
                 None => None,
             };
             self.water.surfaces(frame, &stage, water, mirror)?;
@@ -285,7 +300,9 @@ impl Remaster {
             None => picture,
         };
         let bloom = self.bloom.add(frame, picture, settings.exposure.exp2());
-        self.tone.add(frame, picture, bloom, settings, output);
+        let lens = (shot.seconds, settings.glare);
+        let glare = self.glare.add(frame, heaven.as_ref(), &view, &stage.targets, lens)?;
+        self.tone.add(frame, picture, bloom, &glare, settings, output);
         Ok(())
     }
 
@@ -303,6 +320,7 @@ impl Remaster {
         if let Some(water) = water {
             self.water.wet_ground(frame, stage, water);
         }
+        let is_own = own.is_some();
         let mut shade = None;
         if let Some((effects, scene)) = own {
             let see = |pass: &mut Pass<'_, 'f>| stage.read_in(pass);
@@ -317,7 +335,9 @@ impl Remaster {
         }
         // The place of decals, and of light that is worked out on the screen.
         self.lighting.add(frame, stage, water, shade);
-        self.sky.add(frame, stage, &pieces.sky)
+        let Some(heaven) = &stage.heaven else { return self.sky.add(frame, stage, &pieces.sky) };
+        self.heaven.draw(frame, stage, heaven, is_own);
+        if heaven.land().is_some() { self.sky.add(frame, stage, &pieces.sky) } else { Ok(()) }
     }
 
     /// The light in a picture.
@@ -327,10 +347,10 @@ impl Remaster {
         scene: &Scene,
         area: &AreaSettings,
         view: &FrameView,
-        (grid, probes): (Grid<'f>, Option<Probes<'f>>),
+        (grid, probes, heaven): Around<'f>,
     ) -> Result<Light<'f>, RenderError> {
         let lamps = self.lamps.add(frame, view, scene.lamps(), probes.as_ref())?;
-        Ok(Light::new(area, &self.area_light, grid, lamps, probes, self.ends))
+        Ok(Light::new(area, &self.area_light, heaven.as_ref(), grid, lamps, probes, self.ends))
     }
 
     /// Draws what calm water mirrors. There is no water in it.
@@ -342,11 +362,12 @@ impl Remaster {
         tables: SceneTables<'f>,
         area: &AreaSettings,
         view: &FrameView,
-        around: (Grid<'f>, Option<Probes<'f>>),
+        around: Around<'f>,
         replaced: &[MeshKey],
     ) -> Result<Targets<'f>, RenderError> {
         let light = self.light(frame, scene, area, view, around)?;
-        let stage = Stage { tables, view, light: &light, targets: Targets::of_a_part(frame, view.size()) };
+        let stage =
+            Stage { tables, view, light: &light, heaven: around.2, targets: Targets::of_a_part(frame, view.size()) };
         let pieces = Pieces::sort(scene, view.eye(), replaced);
         self.add_solid_things(frame, &stage, &pieces, None, None)?;
         self.fog.add(frame, &stage);
@@ -360,15 +381,15 @@ impl Remaster {
         scene: &Scene,
         tables: SceneTables<'f>,
         area: &AreaSettings,
-        grid: Grid<'f>,
+        (grid, heaven): (Grid<'f>, Option<HeavenFrame<'f>>),
         eye: Vec3,
     ) -> Result<(), RenderError> {
         let Some(views) = self.water.sky_views(eye) else { return Ok(()) };
         let pieces = Pieces { solid: Tasks::default(), ..Pieces::of_rooms(scene) };
         let mut sides = Vec::with_capacity(views.len());
         for view in &views {
-            let light = self.light(frame, scene, area, view, (grid, None))?;
-            let stage = Stage { tables, view, light: &light, targets: Targets::of_a_part(frame, view.size()) };
+            let light = self.light(frame, scene, area, view, (grid, None, heaven))?;
+            let stage = Stage { tables, view, light: &light, heaven, targets: Targets::of_a_part(frame, view.size()) };
             self.add_solid_things(frame, &stage, &pieces, None, None)?;
             sides.push(stage.targets.picture);
         }
@@ -383,14 +404,14 @@ impl Remaster {
         scene: &Scene,
         tables: SceneTables<'f>,
         area: &AreaSettings,
-        grid: Grid<'f>,
+        (grid, heaven): (Grid<'f>, Option<HeavenFrame<'f>>),
     ) -> Result<(), RenderError> {
         let Some(views) = self.probes.next_views() else { return Ok(()) };
         let pieces = Pieces::of_rooms(scene);
         let mut sides = Vec::with_capacity(views.len());
         for view in &views {
-            let light = self.light(frame, scene, area, view, (grid, None))?;
-            let stage = Stage { tables, view, light: &light, targets: Targets::of_a_part(frame, view.size()) };
+            let light = self.light(frame, scene, area, view, (grid, None, heaven))?;
+            let stage = Stage { tables, view, light: &light, heaven, targets: Targets::of_a_part(frame, view.size()) };
             self.add_solid_things(frame, &stage, &pieces, None, None)?;
             sides.push(stage.targets);
         }

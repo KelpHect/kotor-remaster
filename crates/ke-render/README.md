@@ -25,7 +25,7 @@ colours in 8 bits and mixed as they are stored. Its order and its rules have the
 | grass | `effects/grass` | blades of grass, with the light of the ground they stand on |
 | shade | `shadows.rs`, `shade.rs` | the shadow volumes of Classic, counted for each pixel; the light stage darkens the lightmaps by them |
 | light | `lighting.rs` | adds what the surfaces give back |
-| sky | `sky.rs` | the domes and planes of the area, behind everything |
+| sky | `sky`, `remaster/sky.rs` | air, suns and stars where the area has a sky of ours, else the domes and planes of the original |
 | fog | `fog.rs` | the area's own fog, exactly as in Classic |
 | water | `water` | surfaces, falls, mirrors; reads the picture behind it |
 | see-through | `mixing.rs`, `blended.rs` | glass, veils, the edges of leaves, from far to near |
@@ -33,6 +33,7 @@ colours in 8 bits and mixed as they are stored. Its order and its rules have the
 | who hides | `effects/bent.rs` | bends the picture behind somebody in a stealth field |
 | from below | `water/below.rs` | when the camera is under water |
 | temporal or fsr | `temporal.rs`, `fsr.rs` | a smooth picture of the size of the display, from this frame and the ones before |
+| glare | `sky/glare.rs` | how much of each sun can be seen, for the light that a lens spreads around it |
 | bloom, tone | `bloom.rs`, `tone.rs` | light spreads from lamps; light becomes what a display shows, and its edges are sharpened |
 
 A stage gets a `Stage`: the tables of the scene, the view, the light, and the `Targets` that all share. The same stages draw
@@ -101,6 +102,13 @@ Nothing may be lit twice. `light.hlsli`, `light_surface`, is the one place where
   a metre or more, and how much of the sun reaches each. It says how bright the room is around what has no lightmap, and lights
   what the game gives no light.
 - **Sun and sky** of an area come from `content/light/<area>.json`, which `examples/find_light.rs` reads from the lightmaps.
+- **A sky of ours** (`src/sky`) comes from two files: `content/sky/<area>.json` names the planet and says whether the original
+  shows a morning, and `content/sky/planets/<planet>.json` has its suns, moons and air, with the sources of the numbers. The
+  colours follow from what is in the air. The sun goes over the area so that it stands where the lightmaps say at the time that
+  the original shows, and that is the time unless `hour` says another (`--set hour=18` in the picture tool). Its light on the
+  ground is `SkyLight`. A sun's disc is as bright as it really is, but the picture only gets what a photograph shows of it;
+  the glare is made from the true light. Moons light the air already but have no body yet, and the lightmaps still have the
+  light of the original's time.
 - **Things** get the light that the game gives them (`light_in_game`), up to a quarter more where the grid says that the room
   is brighter. They keep its colour. Of the rooms' lamps they only add the glint. What came later, such as the blade of a
   lightsaber, shines on everything.
@@ -158,8 +166,8 @@ side, but for the order given here.
    there (`Surroundings::sun`). Occlusion on the screen goes into `Surface::occlusion` (the alpha of `albedo`) between solid and
    light, at half size with the depth of the last frame.
 2. **Anti-aliasing and FSR.** Done, as described above.
-3. **Sky, fog and weather.** Replaces the domes only where it is better, by a file for each area; clouds, sun disc and stars
-   as light, so that probes and water mirror them. Rain and snow are decided by the game (`AreaSettings::weather`) and need
+3. **Clouds, moons, fog and weather.** All as light, so that probes and water mirror them. Rain and snow are decided by the
+   game (`AreaSettings::weather`) and need
    wetness in the G-buffer, as `water/wet.rs` does it. Air only where an area has it: no fog for atmosphere's sake.
 4. **Light on the screen.** Reflections that search the depth, with the probes as what is left; bounced light of what moves.
    For a ray that ends on the screen, the light is in the last smooth picture at the place minus its motion, and

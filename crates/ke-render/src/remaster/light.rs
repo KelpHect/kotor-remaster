@@ -1,12 +1,13 @@
 use ke_frame::{AreaSettings, Fog};
 use ke_gpu::SamplerIndex;
 use ke_graph::Pass;
-use ke_math::Vec3;
+use ke_math::{Vec3, Vec4};
 
 use super::AreaLight;
 use super::grid::{Grid, GridConstants};
 use super::lamps::{LampConstants, Lamps};
 use super::probes::{ProbeConstants, Probes};
+use crate::sky::HeavenFrame;
 
 /// The light on everything in a picture.
 #[derive(Clone, Debug)]
@@ -17,6 +18,8 @@ pub(crate) struct Light<'f> {
     sun: Vec3,
     /// The light of the sky without the sun.
     sky: Vec3,
+    /// See [`HeavenFrame::land`]. All of it is kept where the area has no sky of ours.
+    land: (Vec4, f32),
     fog: Option<Fog>,
     grid: Grid<'f>,
     lamps: Lamps<'f>,
@@ -32,11 +35,12 @@ ke_gpu::shader_data! {
         sun: Vec3,
         fog_density: f32,
         sky: Vec3,
-        unused: f32,
+        land_fade: f32,
         fog: Vec3,
         lamps: LampConstants,
         grid: GridConstants,
         probes: ProbeConstants,
+        land: Vec4,
     }
 }
 
@@ -45,15 +49,22 @@ impl<'f> Light<'f> {
     pub(crate) fn new(
         area: &AreaSettings,
         light: &AreaLight,
+        heaven: Option<&HeavenFrame<'f>>,
         grid: Grid<'f>,
         lamps: Lamps<'f>,
         probes: Option<Probes<'f>>,
         ends: SamplerIndex,
     ) -> Self {
+        let own = (light.sun.map_or((Vec3::Z, Vec3::ZERO), |sun| (sun.way(), sun.light)), light.sky);
+        let ((sun_way, sun), sky) = heaven.map(HeavenFrame::light).map_or(own, |light| {
+            let [first, _] = light.suns;
+            ((first.way, first.light), light.above)
+        });
         Self {
-            sun_way: light.sun.map_or(Vec3::Z, |sun| sun.way()),
-            sun: light.sun.map_or(Vec3::ZERO, |sun| sun.light),
-            sky: light.sky,
+            sun_way,
+            sun,
+            sky,
+            land: heaven.and_then(HeavenFrame::land).unwrap_or((Vec4::new(1.0, 1.0, 1.0, 2.0), 1.0)),
             fog: area.fog,
             grid,
             lamps,
@@ -100,11 +111,12 @@ impl<'f> Light<'f> {
             sun: self.sun,
             fog_density: 1.0 / (fog.far - fog.near),
             sky: self.sky,
-            unused: 0.0,
+            land_fade: self.land.1,
             fog: fog.color,
             lamps: self.lamps.read_in(pass),
             grid: self.grid.read_in(pass),
             probes: self.probes.as_ref().map_or_else(|| ProbeConstants::none(self.ends), |probes| probes.read_in(pass)),
+            land: self.land.0,
         }
     }
 }

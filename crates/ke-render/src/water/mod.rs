@@ -17,7 +17,7 @@ mod ground;
 mod mirrors;
 mod scenery;
 mod spectrum;
-mod store;
+pub(crate) mod store;
 mod surface;
 mod survey;
 #[cfg(test)]
@@ -47,7 +47,7 @@ use falls::{CardFall, Falls};
 use frame::{BodyRow, CardBody};
 use mirrors::{Mirrored, Mirrors, calm_near};
 use spectrum::Spectrum;
-use store::Store;
+pub(crate) use store::{Store, Stored};
 use surface::Surfaces;
 use touches::{Touch, Touches};
 use waves::Waves;

@@ -6,6 +6,7 @@ use ke_graph::{Contents, Frame, TextureId, fullscreen_pipeline};
 use super::{Antialiasing, RemasterSettings};
 use crate::RenderError;
 use crate::shaders::remaster::TONE_PS;
+use crate::sky::GlareFrame;
 
 /// Turns light into what the display shows. The output may be larger than the picture.
 #[derive(Debug)]
@@ -42,6 +43,7 @@ impl Tone {
         frame: &mut Frame<'f>,
         picture: TextureId<'f>,
         bloom: TextureId<'f>,
+        glare: &GlareFrame<'f>,
         settings: &RemasterSettings,
         output: TextureId<'f>,
     ) {
@@ -55,6 +57,8 @@ impl Tone {
             // Without anti-aliasing, edges are sharper than they should be already.
             sharpness: if settings.antialiasing == Antialiasing::Off { 0.0 } else { settings.sharpness },
         };
+        let glare = glare.read_in(&mut pass);
+        pass.constants(&glare);
         pass.color(output, Contents::Replace);
         pass.fullscreen(&self.pipeline, &push);
     }

@@ -9,15 +9,15 @@ use crate::shaders::water::STORE_CS;
 
 /// Brings pictures that the processor has made to the graphics card.
 #[derive(Debug)]
-pub(super) struct Store {
+pub(crate) struct Store {
     device: Device,
     pipeline: Pipeline,
 }
 
 /// A picture with four numbers for every point, in layers.
 #[derive(Debug)]
-pub(super) struct Stored {
-    pub(super) texture: Texture,
+pub(crate) struct Stored {
+    pub(crate) texture: Texture,
     /// The numbers, until they are in the texture.
     waiting: Option<Buffer>,
 }
@@ -27,13 +27,13 @@ shader_data! {
 }
 
 impl Store {
-    pub(super) fn new(device: &Device) -> Result<Self, RenderError> {
+    pub(crate) fn new(device: &Device) -> Result<Self, RenderError> {
         let pipeline = device.create_compute_pipeline(&ComputeDesc { name: STORE_CS.name, shader: &STORE_CS })?;
         Ok(Self { device: device.clone(), pipeline })
     }
 
     /// Makes a picture of at least two layers. The numbers go row by row and layer by layer.
-    pub(super) fn picture(
+    pub(crate) fn picture(
         &self,
         name: &str,
         format: Format,
@@ -58,12 +58,12 @@ impl Store {
     }
 
     /// The picture in this frame. The first time adds the pass that fills it.
-    pub(super) fn send<'f>(&self, frame: &mut Frame<'f>, name: &'static str, stored: &mut Stored) -> TextureId<'f> {
+    pub(crate) fn send<'f>(&self, frame: &mut Frame<'f>, name: &'static str, stored: &mut Stored) -> TextureId<'f> {
         let target = frame.import_texture(name, &stored.texture);
         if let Some(buffer) = stored.waiting.take() {
             let size = Extent::new(stored.texture.width(), stored.texture.height());
             let layers = u32::from(stored.texture.layers());
-            let mut pass = frame.pass("water: store");
+            let mut pass = frame.pass("store");
             let push = Push {
                 numbers: buffer.read_view(),
                 offset: 0,

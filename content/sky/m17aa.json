@@ -1,0 +1,7 @@
+{
+  "$type": "AreaSky",
+  "$versions": {
+    "AreaSky": 1
+  },
+  "planet": "tatooine"
+}

@@ -19,12 +19,15 @@ struct Light {
     float fog_density;
     // The light of the sky above, without the sun.
     float3 sky;
-    float unused;
+    // The sine of the angle over which the painted land goes over into the sky.
+    float land_fade;
     // The colour of the fog as it is stored.
     float3 fog;
     LampPlaces lamps;
     GridPlaces grid;
     ProbePlaces probes;
+    // The light on the land that the original has painted on its sky, and the sine of the height up to which it is kept.
+    float4 land;
 };
 
 // How much of the sun reaches a point, from 0 to 1.

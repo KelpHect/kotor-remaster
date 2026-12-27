@@ -15,8 +15,10 @@ Sky main(SurfaceVertex vertex)
     if (alpha <= material.alpha_limit) {
         discard;
     }
+    const float4 land = pass.light.land;
+    alpha *= saturate((land.a - normalize(vertex.world - pass.view.eye).z) / pass.light.land_fade);
     const Shown shown = show(vertex, part, material, texel);
-    const float3 color = shown.glow + shown.surface.albedo * shown.baked;
+    const float3 color = (shown.glow + shown.surface.albedo * shown.baked) * land.rgb;
 
     Sky sky;
     // The rest is mixed as: colour + what is behind * (1 - alpha).

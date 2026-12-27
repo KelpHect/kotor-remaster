@@ -153,6 +153,18 @@ impl FrameView {
         self.view.camera.eye
     }
 
+    /// How many metres a pixel covers at a distance of one metre.
+    pub(crate) fn pixel(&self) -> f32 {
+        2.0 * (self.view.camera.field_of_view.to_radians() * 0.5).tan() / self.size.height as f32
+    }
+
+    /// The place in the picture, from 0 to 1, of something far away in this direction. It may lie outside. `None` when it is
+    /// behind the eye.
+    pub(crate) fn place_of(&self, way: Vec3) -> Option<Vec2> {
+        let clip = self.matrix().mul_vec4(way.extend(0.0));
+        (clip.w > 1e-3).then(|| Vec2::new(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5))
+    }
+
     /// The sides of what it sees. The last is the far one.
     pub(crate) fn planes(&self) -> [Vec4; 6] {
         self.view.sides()
@@ -168,7 +180,7 @@ impl FrameView {
         let [near, far] = view.camera.range;
         ViewConstants {
             culling: view.constants_with(clip_from_world),
-            pixel: 2.0 * (view.camera.field_of_view.to_radians() * 0.5).tan() / size.height as f32,
+            pixel: self.pixel(),
             clip_before,
             way_from_clip: (clip_from_world * from_eye).inverse(),
             jitter,

@@ -1,0 +1,15 @@
+{
+  "$type": "AreaSky",
+  "$versions": {
+    "AreaSky": 1
+  },
+  "planet": "tatooine",
+  "sun": {
+    "direction": 90,
+    "height": 28
+  },
+  "land": {
+    "top": 2.5,
+    "fade": 1.4
+  }
+}
