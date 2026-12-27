@@ -1,0 +1,39 @@
+# Peragus, the last way through the administration level (101per): Kreia waits behind the lift, the droid HK-50 before the
+# administration, and Atton comes along. The Harbinger (151har) lies at the dock.
+autodialogue first
+levelup optional
+goto -30,-9 stop=3 timeout=90
+idle 5
+save
+goto -14,-22 stop=2 timeout=60
+goto -6,-34.6 stop=1.5 timeout=60
+idle 3
+fight range=30 heal=60 optional
+save
+goto 20,-43 stop=2 timeout=90
+fight range=20 heal=60 optional
+idle 20
+goto 46,-50 stop=2 timeout=90
+fight range=20 heal=60 optional
+goto 62,-35.5 stop=2 timeout=90
+fight range=20 heal=60 optional
+save
+goto 84,-48 stop=2 timeout=90
+idle 5
+fight range=20 heal=60 optional
+save
+levelup optional
+use 151HARDoor
+idle 5
+save
+module 151har timeout=60
+idle 10
+expect module 151har
+expect party kreia
+expect party atton
+expect global 101PER_Kreia_Joined = 1
+expect global 101PER_Atton_Joined = 1
+# A droid that blows up beside HK-50 leaves its script in the middle of a loop with one number too many on the stack. That is
+# so in the game's own file, and the original gives the script up as well.
+expect scriptfailures <= 1
+end

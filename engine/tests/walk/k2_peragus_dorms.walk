@@ -1,0 +1,81 @@
+# Peragus, the dormitories (105per): the shift console opens the doors to the miners, whose administrator left his log.
+# With it the relay tells the code of the lift. The lift takes it backwards and goes to the administration level (101per).
+autodialogue first
+goto -47,21 stop=2 timeout=90
+fight range=15 heal=60 optional
+goto -39,16 stop=2 timeout=90
+fight range=15 heal=60 optional
+heal below=70
+save
+goto -29,30 stop=2.5 timeout=90
+fight range=15 heal=60 optional
+goto WP_SHFTCON stop=1 timeout=200
+fight range=15 heal=60 optional
+heal below=80
+save
+autodialogue hint shftcon:13=0,shftcon:18=3,shftcon:19=1
+use ShiftConsole
+idle 12
+expect global 105PER_Dorm_Door = 1
+autodialogue first
+goto 28,18.5 stop=2.5 timeout=60
+fight range=15 heal=60 optional
+equip 100_mask01
+goto 48,30 stop=2 timeout=120
+fight range=15 heal=60 optional
+goto 53,28 stop=1.5 timeout=60
+use LowCorpse
+loot
+save
+autodialogue hint mincon:0=1,mincon:19=0,mincon:26=2,mincon:2=2,mincon:3=2
+use Mincon
+idle 45
+expect journal TurboliftLockdown = 40
+goto 63,45 stop=2 timeout=60
+use LowCorpse
+loot
+# The gas makes weak for a while, so the fight for the way back waits until that is over.
+goto 40,30 stop=2 timeout=60
+idle 45
+heal below=70
+goto 23,9.8 stop=2 timeout=60
+fight range=30 heal=60 optional
+idle 60
+goto 14,-3 stop=3 timeout=120
+fight range=15 heal=60 optional
+goto 7,-13 stop=3 timeout=120
+fight range=15 heal=60 optional
+save
+idle 40
+goto -4,-11 stop=1 timeout=60
+# One droid repairs the others, so it goes first.
+fight range=20 heal=60 targets=g_assassindrd01 optional timeout=60
+fight range=20 heal=60 optional timeout=120
+idle 60
+save
+goto -17,-24 stop=2 timeout=60
+goto -17,-29 stop=2 timeout=60
+fight range=15 heal=60 powers=droid_stun optional
+idle 40
+goto -17.5,-37 stop=3 timeout=60
+fight range=20 heal=60 powers=droid_stun optional
+save
+goto -21,-36 stop=2 timeout=60
+fight range=20 heal=60 powers=droid_stun optional
+goto -45,-38 stop=2 timeout=60
+fight range=20 heal=60 optional
+save
+autodialogue hint turbocon:0=0,turbocon:2=1,turbocon:3=6,turbocon:4=4,turbocon:5=12,turbocon:6=16,turbocon:7=2,turbocon:16=1
+use TurboConsole
+idle 20
+expect journal TurboliftLockdown = 99
+autodialogue first
+save
+use Door_To_101PER
+module 101per timeout=60
+idle 5
+save
+expect module 101per
+expect global 101PER_Kreia_Spawn = 3
+expect scriptfailures = 0
+end
