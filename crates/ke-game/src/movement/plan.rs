@@ -21,6 +21,8 @@ pub(super) struct Request {
     pub search: Search,
     /// Whether to look on a grid, also when the area has path points.
     pub is_on_grid: bool,
+    /// Whether nobody of the party is in the area. The original only looks along the straight way then, to save time.
+    pub is_unwatched: bool,
 }
 
 /// A way that was found.
@@ -51,6 +53,8 @@ pub(super) fn plan(terrain: &Terrain<'_>, paths: Option<&Pth>, walker: &Walker, 
         if let Some(end) = part {
             return Some(straight_to(start, goal, end));
         }
+        None
+    } else if request.is_unwatched {
         None
     } else if let Some(paths) = paths.filter(|paths| !request.is_on_grid && !paths.points.is_empty()) {
         // One can neither start nor end where nobody can stand. The walk to such a place ends beside it.

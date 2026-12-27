@@ -134,7 +134,15 @@ pub fn way(world: &World, content: &Content, creature: ObjectId, from: Vec3, to:
     let terrain = Terrain::new(world, content);
     let radius = walker.body.radius;
     let search = Search::AroundOrStay;
-    let request = Request { start: from, goal: to, range: 0.0, is_to_goal: false, search, is_on_grid: false };
+    let request = Request {
+        start: from,
+        goal: to,
+        range: 0.0,
+        is_to_goal: false,
+        search,
+        is_on_grid: false,
+        is_unwatched: false,
+    };
     let Some(plan) = plan(&terrain, content.paths(), &walker, &request) else {
         return Err(match terrain.way(&walker, from.truncate(), to.truncate(), radius) {
             Way::Thing(id) | Way::Creature(id) => Obstacle::Object(id),

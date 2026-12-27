@@ -9,7 +9,7 @@ use ke_game::door::Door;
 use ke_game::event::{Event, What};
 use ke_game::faction::Factions;
 use ke_game::module::Passage;
-use ke_game::movement::{self, Gait, Line, Obstacle, Walk};
+use ke_game::movement::{self, Gait, Line, Obstacle, Search, Walk};
 use ke_game::object::{Hook, Kind, Object};
 use ke_game::step;
 use ke_game::task::Task;
@@ -138,6 +138,7 @@ fn effects_make_somebody_faster_or_slower() {
 #[test]
 fn a_creature_looks_for_a_way_around_others() {
     let mut play = play();
+    play.player(-90.0);
     let creature = play.creature("creature", 0.0);
     let other = play.creature("other", 2.0);
     play.object(creature).tasks.push(Task::Walk(Walk::to(Vec3::X * 4.0)));
@@ -145,6 +146,27 @@ fn a_creature_looks_for_a_way_around_others() {
     let (_, nearest) = until_done(&mut play, creature, place);
     assert_eq!(position(&play, creature), Vec3::X * 4.0);
     assert!(nearest >= 1.0, "it kept its distance: {nearest}");
+}
+
+/// Before the party is in the area, a creature only tries the straight way. One that has to be there in time appears there.
+#[test]
+fn nobody_looks_for_a_way_around_while_nobody_watches() {
+    let mut play = play();
+    play.creature("other", 2.0);
+    let goal = Vec3::X * 4.0;
+    let end = |play: &mut Play, walk: Walk| {
+        let creature = play.creature("creature", 0.0);
+        play.object(creature).tasks.push(Task::Walk(walk));
+        let (steps, _) = until_done(play, creature, goal);
+        let end = position(play, creature);
+        play.world.objects.set_position(creature, Vec3::Y * 50.0);
+        (steps, end)
+    };
+    let (_, short) = end(&mut play, Walk::to(goal));
+    assert!((0.5..1.0).contains(&short.x), "as far as it goes straight: {short:?}");
+    let (steps, there) = end(&mut play, Walk::to(goal).searching(Search::AroundOrStay).for_at_most(30_000));
+    assert_eq!(there, goal);
+    assert!(steps <= 2, "at once: {steps}");
 }
 
 /// The original only gets around a creature on the left of its way when it stands in the middle of a long straight part.

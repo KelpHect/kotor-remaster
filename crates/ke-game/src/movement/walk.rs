@@ -283,6 +283,7 @@ fn look(ctx: &mut Ctx<'_>, id: ObjectId, walk: &Walk, begun: Time, mut goal: Vec
         is_to_goal: walk.ends_in_sight,
         search: walk.search,
         is_on_grid: walk.is_to_attack && from.distance_squared(goal) < 25.0,
+        is_unwatched: world.turns.level(id) == Some(Level::Idle),
     };
     let Some(plan) = plan(&terrain, content.paths(), &walker, &request) else {
         if deadline.is_some() {
