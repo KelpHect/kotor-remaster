@@ -8,7 +8,8 @@ autodialogue first
 idle 3
 fight range=25 timeout=300 heal=50
 idle 10
-# Somebody may have stunned him, and he speaks when he has come to himself.
+# He says nothing when somebody of the two is stunned at the moment he yields. Then the player speaks to him.
+talk kas25_freyyr_01 timeout=20 optional
 expect journal kas23_mainwookplot >= 95 timeout=60
 goto 186,245 timeout=400 through
 module kas_m24aa timeout=60
