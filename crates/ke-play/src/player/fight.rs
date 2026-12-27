@@ -4,11 +4,12 @@ use std::collections::BTreeSet;
 use std::collections::btree_map::{BTreeMap, Entry};
 
 use ke_frame::{Command, ObjectId, PlayerAction};
-use ke_game::combat;
 use ke_game::faction::{self, ENEMY};
 use ke_game::movement::{self, Obstacle};
 use ke_game::object::{Object, ObjectType};
+use ke_game::{combat, view};
 use ke_math::Vec3;
+use ke_rules::FeatId;
 
 use super::powers;
 use super::remedy::Healing;
@@ -104,6 +105,32 @@ pub(super) fn attack(sight: Sight<'_>, hands: &mut Hands) -> Progress {
     let Some(enemy) = nearest else { return Progress::Failed("no enemy is near".to_owned()) };
     hands.give(Command::Act { action: PlayerAction::Attack, target: enemy.id() });
     Progress::Done(enemy.tag().to_string())
+}
+
+/// The best of the feats that the game offers against an enemy when it is the leader's target.
+fn best_feat(sight: Sight<'_>, enemy: ObjectId) -> Option<PlayerAction> {
+    let target = view(sight.world, sight.content, sight.output).playing.target?;
+    let offers = target.actions.iter().flatten().filter(|offer| offer.hindrance.is_none()).map(|offer| offer.action);
+    best_of(&offers.collect::<Vec<_>>()).filter(|_| target.object == enemy)
+}
+
+/// The best feat among what the leader can do. More blows are better than harder ones.
+fn best_of(offers: &[PlayerAction]) -> Option<PlayerAction> {
+    const BEST_FIRST: [FeatId; 12] = [
+        FeatId::MASTER_FLURRY,
+        FeatId::MASTER_RAPID_SHOT,
+        FeatId::IMPROVED_FLURRY,
+        FeatId::IMPROVED_RAPID_SHOT,
+        FeatId::MASTER_POWER_ATTACK,
+        FeatId::MASTER_POWER_BLAST,
+        FeatId::FLURRY,
+        FeatId::RAPID_SHOT,
+        FeatId::IMPROVED_POWER_ATTACK,
+        FeatId::IMPROVED_POWER_BLAST,
+        FeatId::POWER_ATTACK,
+        FeatId::POWER_BLAST,
+    ];
+    BEST_FIRST.map(|feat| PlayerAction::Feat(feat.0)).into_iter().find(|feat| offers.contains(feat))
 }
 
 /// A line that lets the player fight.
@@ -329,10 +356,27 @@ impl Work for Fighting {
                 Some(door) => (self.door, self.doors) = (Some(Using::door(door, sight)), self.doors + 1),
                 None => {
                     let power = self.next_power(sight).map(PlayerAction::Power);
-                    hands.give(Command::Act { action: power.unwrap_or(PlayerAction::Attack), target: nearest.id() });
+                    let action = power.or_else(|| best_feat(sight, nearest.id())).unwrap_or(PlayerAction::Attack);
+                    hands.give(Command::Act { action, target: nearest.id() });
                 }
             }
         }
         Progress::Going
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn more_blows_are_better_than_harder_ones() {
+        let feats = [FeatId::POWER_ATTACK, FeatId::CRITICAL_STRIKE, FeatId::FLURRY];
+        let mut offers = vec![PlayerAction::Attack, PlayerAction::Bash];
+        assert_eq!(best_of(&offers), None);
+        offers.extend(feats.map(|feat| PlayerAction::Feat(feat.0)));
+        assert_eq!(best_of(&offers), Some(PlayerAction::Feat(FeatId::FLURRY.0)));
+        offers.push(PlayerAction::Feat(FeatId::MASTER_POWER_ATTACK.0));
+        assert_eq!(best_of(&offers), Some(PlayerAction::Feat(FeatId::MASTER_POWER_ATTACK.0)));
     }
 }

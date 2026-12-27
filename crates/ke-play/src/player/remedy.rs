@@ -1,7 +1,7 @@
 //! Medicine. A person can only use it on whoever leads the party, so everybody who needs some leads for a moment.
 
 use ke_frame::{Command, ItemCommand, ObjectId, PlayerAction};
-use ke_game::object::Object;
+use ke_game::object::{Object, Objects};
 use ke_game::{combat, view};
 
 use super::{Hands, Progress, Sight, Work};
@@ -64,8 +64,8 @@ impl Healing {
         }
         self.asked = None;
         let offers = view(sight.world, sight.content, sight.output).playing.actions;
-        let medicine = offers[1].iter().find(|offer| offer.hindrance.is_none()).map(|offer| offer.action);
-        if let Some(PlayerAction::Item(medicine)) = medicine {
+        let offers = offers[1].iter().filter(|offer| offer.hindrance.is_none()).map(|offer| offer.action);
+        if let Some(medicine) = medicine(&sight.world.objects, &offers.collect::<Vec<_>>()) {
             self.taken = Some((medicine, count(sight, medicine)));
             self.uses += 1;
             hands.give(Command::Item(ItemCommand::Use(medicine)));
@@ -81,6 +81,16 @@ fn count(sight: Sight<'_>, item: ObjectId) -> i32 {
     sight.world.objects.get(item).and_then(Object::item).map_or(0, |item| item.count)
 }
 
+/// The first medicine that heals among those that the game offers. An antidote is one of them, but only helps against
+/// poison.
+fn medicine(objects: &Objects, offers: &[PlayerAction]) -> Option<ObjectId> {
+    const ANTIDOTE: &[u8] = b"g_i_medeqpmnt04";
+    let heals =
+        |id: &ObjectId| objects.get(*id).is_some_and(|item| !item.tag().as_bytes().eq_ignore_ascii_case(ANTIDOTE));
+    let items = offers.iter().filter_map(|offer| if let PlayerAction::Item(id) = offer { Some(*id) } else { None });
+    items.into_iter().find(heals)
+}
+
 /// Whether somebody has to wait before he can take the next thing, as after one in a fight.
 fn rests(sight: Sight<'_>, patient: &Object) -> bool {
     let until = patient.creature().and_then(|creature| creature.goods.rests_until);
@@ -93,5 +103,23 @@ impl Work for Healing {
             return Progress::Going;
         }
         Progress::Done(format!("{} used", self.uses))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ke_game::World;
+    use ke_game::object::Kind;
+
+    use super::*;
+
+    #[test]
+    fn an_antidote_does_not_heal() {
+        let mut world = World::new(1);
+        let mut item = |tag| world.add(Object::new(Kind::Item(Box::default()), tag));
+        let (antidote, medpac) = (item("G_I_MEDEQPMNT04"), item("G_I_MEDEQPMNT01"));
+        let offers = [antidote, medpac].map(PlayerAction::Item);
+        assert_eq!(medicine(&world.objects, &offers), Some(medpac));
+        assert_eq!(medicine(&world.objects, &offers[..1]), None);
     }
 }
