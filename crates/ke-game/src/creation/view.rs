@@ -71,6 +71,7 @@ fn of_draft(draft: &Draft, world: &World, content: &Content) -> Option<DraftView
         figure,
         numbers: draft.numbers,
         granted: level.granted_feats().iter().map(|feat| feat.0).collect(),
+        granted_powers: level.granted_powers().iter().map(|power| power.0).collect(),
     })
 }
 

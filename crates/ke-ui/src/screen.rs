@@ -815,6 +815,13 @@ impl Ui<'_> {
         }
     }
 
+    /// Gives the frame of a control another color while it isn't lit.
+    pub(crate) fn tint(&mut self, tag: &str, frame: Color) {
+        if let Some(wish) = self.wish(tag) {
+            wish.tint = Some(frame);
+        }
+    }
+
     /// Makes a control more or less visible, from 0 to 1.
     pub fn alpha(&mut self, tag: &str, alpha: f32) {
         if let Some(wish) = self.wish(tag) {

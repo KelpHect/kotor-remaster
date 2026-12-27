@@ -8,8 +8,9 @@ pub(super) struct News {
     learned: Vec<Learned>,
 }
 
-/// That these feats came with the level.
-const GRANTED: u32 = 42258;
+/// That these feats came with the level, and in K2 that these powers did.
+const FEATS_CAME: u32 = 42258;
+const POWERS_CAME: u32 = 111635;
 
 impl News {
     /// A box with this message.
@@ -17,9 +18,10 @@ impl News {
         Self { message, learned }
     }
 
-    /// Feats that came with a level.
-    pub(super) fn granted(feats: Vec<Learned>) -> Self {
-        Self::new(GRANTED, feats)
+    /// Feats or powers that came with a level. `None` when there are none.
+    pub(super) fn granted(learned: Vec<Learned>) -> Option<Self> {
+        let message = if let Learned::Power(_) = learned.first()? { POWERS_CAME } else { FEATS_CAME };
+        Some(Self::new(message, learned))
     }
 }
 

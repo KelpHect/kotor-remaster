@@ -9,6 +9,8 @@ pub(super) struct Name {
     name: String,
     /// The name that the game proposed last.
     suggestion: String,
+    /// Whether it is a box over the main page instead of a page, as in K2 (0x00918b10).
+    is_box: bool,
 }
 
 /// How many letters the box takes, and which it doesn't.
@@ -24,9 +26,13 @@ impl Screen for Name {
             layout: "name",
             first: "NAME_BOX_EDIT",
             fleeting: &["END_BTN", "BTN_RANDOM", "BTN_BACK"],
-            backdrop: Some("back"),
+            backdrop: (!self.is_box).then_some("back"),
             ..Look::default()
         }
+    }
+
+    fn in_k2(self) -> Box<dyn Screen> {
+        Box::new(Self { is_box: true, ..self })
     }
 
     fn update(&mut self, ui: &mut Ui) {

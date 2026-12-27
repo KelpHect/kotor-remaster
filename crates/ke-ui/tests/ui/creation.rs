@@ -44,6 +44,28 @@ impl Making {
         making
     }
 
+    /// The same in K2.
+    pub fn in_k2(size: [u32; 2]) -> Self {
+        Self::of("KOTOR2_INSTALL", Shipped::k2(), size)
+    }
+
+    /// On the sheet of a character who has a new level coming. With `class` as the only class and `level` as the one before.
+    pub fn before_a_level(mut self, class: ClassId, level: u8) -> Self {
+        for button in ["BTN_SEL3", "QUICK_CHAR_BTN", "BTN_STEPNAME1", "BTN_ACCEPT", "BTN_STEPNAME2", "END_BTN"] {
+            self.press(button);
+        }
+        self.press("BTN_STEPNAME3");
+        self.world.destination = None;
+        let object = self.world.objects.get_mut(self.world.party.player).expect("the character is there");
+        let creature = object.creature_mut().expect("a creature");
+        creature.sheet.experience = u32::from(level) * u32::from(level + 1) * 500;
+        (creature.sheet.classes[0].class, creature.sheet.classes[0].level) = (class, level);
+        self.player.interface.close_all();
+        self.player.interface.open(Character::default());
+        self.look();
+        self
+    }
+
     /// On the main page with the first step of a character that the player makes.
     pub fn by_hand(figure: usize, size: [u32; 2]) -> Self {
         let mut making = Self::at_the_figures(size);
@@ -475,20 +497,8 @@ fn the_keys_lead_through_all_pages() {
 #[ignore = "needs KOTOR_INSTALL"]
 fn a_new_level_has_the_same_pages() {
     for class in [ClassId::SOLDIER, ClassId(3)] {
-        let mut making = Making::at_the_figures(SIZE);
-        for button in ["BTN_SEL3", "QUICK_CHAR_BTN", "BTN_STEPNAME1", "BTN_ACCEPT", "BTN_STEPNAME2", "END_BTN"] {
-            making.press(button);
-        }
-        making.press("BTN_STEPNAME3");
+        let mut making = Making::at_the_figures(SIZE).before_a_level(class, 1);
         let hero = making.world.party.player;
-        making.world.destination = None;
-        let object = making.world.objects.get_mut(hero).expect("the character is there");
-        let creature = object.creature_mut().expect("a creature");
-        (creature.sheet.experience, creature.sheet.classes[0].class) = (1000, class);
-        making.player.interface.close_all();
-        making.player.interface.open(Character::default());
-        making.look();
-
         making.press("BTN_LEVELUP");
         assert_eq!((making.screen().as_str(), making.text("LBL_LEVEL_VAL").as_str()), ("maincg", "2"));
         assert_eq!(making.text("MAIN_TITLE_LBL"), making.player.string(1071));
@@ -534,7 +544,7 @@ fn a_new_level_has_the_same_pages() {
 #[test]
 #[ignore = "needs KOTOR2_INSTALL"]
 fn the_pages_work_in_k2() {
-    let mut making = Making::of("KOTOR2_INSTALL", Shipped::k2(), SIZE);
+    let mut making = Making::in_k2(SIZE);
     let steps = [
         ("classsel", "BTN_SEL5"),
         ("maincg", "CUST_CHAR_BTN"),
@@ -560,10 +570,51 @@ fn the_pages_work_in_k2() {
     ];
     for (screen, button) in steps {
         assert_eq!(making.screen(), screen);
+        if screen == "name" {
+            let numbers = making.player.picture("uibit_stf_chr4_p").expect("a picture of the main page");
+            assert!(making.player.shows(numbers), "the name is a box over the main page");
+        }
         making.press(button);
     }
     let way = making.world.destination.as_ref().expect("the game begins");
     assert_eq!(way.module.as_str(), "001ebo");
     // A place in the layout for the portrait.
     making.player.finds_everything_but(&["po_pmha1"]);
+}
+
+/// What comes with a level by itself is told at once in K2, unless there is a page for it (0x00903ba0).
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn k2_tells_what_a_level_brings() {
+    let told = |making: &mut Making| {
+        making.press("BTN_LEVELUP");
+        let mut told = Vec::new();
+        while making.screen() == "skillinfo" {
+            told.push((making.text("LBL_MESSAGE"), making.text("LB_SKILLS")));
+            making.press("BTN_OK");
+        }
+        assert_eq!(making.screen(), "maincg");
+        told
+    };
+    // The second level of a master brings a feat, but none to choose.
+    let mut making = Making::in_k2(SIZE).before_a_level(ClassId::JEDI_MASTER, 1);
+    let brought = told(&mut making);
+    let feat = {
+        let feat = making.draft().granted[0];
+        making.player.name_of("feat", feat)
+    };
+    assert_eq!(brought, [(making.player.string(42258), feat)]);
+    assert!(!making.draft().steps.contains(&Step::Feats));
+    // The eleventh level of a Jedi brings a form. The page for powers tells of it.
+    let mut making = Making::in_k2(SIZE).before_a_level(ClassId::JEDI_GUARDIAN, 10);
+    assert_eq!(told(&mut making), []);
+    assert_eq!(making.draft().granted_powers, [258]);
+    for buttons in [["BTN_STEPNAME2", "BTN_ACCEPT", "BTN_OK"], ["BTN_STEPNAME3", "BTN_RECOMMENDED", "BTN_OK"]] {
+        buttons.iter().for_each(|button| making.press(button));
+    }
+    making.press("BTN_ACCEPT");
+    making.press("BTN_STEPNAME4");
+    let form = making.player.name_of("spells", 258);
+    assert_eq!(making.screen(), "skillinfo");
+    assert_eq!((making.text("LBL_MESSAGE"), making.text("LB_SKILLS")), (making.player.string(111635), form));
 }

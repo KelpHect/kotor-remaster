@@ -1,10 +1,12 @@
 //! Paints screens for a person to look at.
 
 use ke_frame::LoadingView;
+use ke_rules::ClassId;
 use ke_ui::front::{Credits, KeyMapping, Loading, MainMenu, Movies, Music, Options, Resolution, Saves};
 use ke_ui::menu::{self, Abilities, Character, Equipment, Inventory, Journal, Map, Messages, Style};
 use ke_ui::{Ability, AbilityState, ItemState, Look, Row, RowLook, Screen, Ui};
 
+use crate::creation::Making;
 use crate::party;
 use crate::player::Player;
 use crate::scenery::Scenery;
@@ -300,5 +302,46 @@ fn menu_of_a_running_game_of_k2() {
         for (name, mut player) in k2_menu::every_page(size) {
             player.show(&format!("k2-menu-{name}"));
         }
+    }
+}
+
+/// The pages of a new character of K2, and those of a new level.
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn creation_of_k2() {
+    for size in [[800, 600], [1024, 768], [2560, 1440]] {
+        let mut making = Making::in_k2(size);
+        let steps = [
+            ("figures", "BTN_SEL5"),
+            ("ways", "CUST_CHAR_BTN"),
+            ("steps", "BTN_STEPNAME1"),
+            ("portrait", "BTN_ACCEPT"),
+            ("steps-portrait", "BTN_STEPNAME2"),
+            ("abilities", "BTN_RECOMMENDED"),
+            ("abilities-chosen", "BTN_ACCEPT"),
+            ("steps-abilities", "BTN_STEPNAME3"),
+            ("skills", "BTN_RECOMMENDED"),
+            ("skills-chosen", "BTN_ACCEPT"),
+            ("steps-skills", "BTN_STEPNAME4"),
+            ("feats-granted", "BTN_OK"),
+            ("feats", "BTN_RECOMMENDED"),
+            ("feats-recommended", "BTN_OK"),
+            ("feats-chosen", "BTN_ACCEPT"),
+            ("steps-feats", "BTN_STEPNAME5"),
+            ("name", "END_BTN"),
+        ];
+        for (name, button) in steps {
+            making.player.show(&format!("k2-creation-{name}"));
+            making.press(button);
+        }
+        making.player.show("k2-creation-steps-name");
+        let mut making = Making::in_k2(size);
+        making.press("BTN_SEL2");
+        making.press("QUICK_CHAR_BTN");
+        making.player.show("k2-creation-quick");
+        // The levels of a guardian and then of a master.
+        let mut making = Making::in_k2(size).before_a_level(ClassId(3), 10);
+        making.press("BTN_LEVELUP");
+        making.player.show("k2-level");
     }
 }

@@ -2,7 +2,7 @@ use std::mem;
 
 use ke_frame::{CreationCommand, Lesson, RankView, Refusal, StepView};
 
-use crate::{Answer, Direction, Learned, Look, PadButton, Screen, Sound, Ui, color};
+use crate::{Answer, Both, Direction, Learned, Look, PadButton, Screen, Sound, Ui, color};
 
 /// The page on which points are spent on skills (K1 0x006f51d0).
 #[derive(Debug, Default)]
@@ -105,8 +105,14 @@ impl Screen for Skills {
             if is_chosen {
                 ui.mark(&label);
             }
-            let color = if rank.refusal.is_some() { color::DISABLED } else { color::PLAIN };
-            if !is_chosen || rank.refusal.is_some() {
+            // K2 shows what is cheap for the character in another color, also when it is chosen (0x0090f610).
+            let is_cheap = rank.cost == 1 && ui.of_game(Both(false, true));
+            let color = match rank.refusal {
+                Some(_) if !(is_chosen && is_cheap) => Some(color::DISABLED),
+                _ if is_cheap => Some(color::OWNED),
+                _ => (!is_chosen).then_some(color::PLAIN),
+            };
+            if let Some(color) = color {
                 ui.color(&label, color);
                 ui.color(&value, color);
             }
@@ -124,6 +130,9 @@ impl Screen for Skills {
             }
             let kind = ui.string(if rank.is_class_skill { CLASS_SKILL } else { OTHER_SKILL });
             ui.text("CLASSSKL_LBL", kind);
+            if rank.is_class_skill && ui.of_game(Both(false, true)) {
+                ui.color("CLASSSKL_LBL", color::OWNED);
+            }
             ui.text("COST_POINTS_LBL", rank.cost.to_string());
             ui.description("LB_DESC", &*about.description);
             let key = ui.beyond(&value);

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::{env, mem};
 
 use ke_formats::Game;
-use ke_frame::{Command, DrawList, ImageId, InterfaceView, Notice, ProgramCommand, ProgramView, SaveView};
+use ke_frame::{Command, DrawItem, DrawList, ImageId, InterfaceView, Notice, ProgramCommand, ProgramView, SaveView};
 use ke_ui::{Both, Input, Interface, Node, Output, Role, Screen, Sound, Source, View};
 
 use crate::painter::{Picture, paint};
@@ -225,9 +225,21 @@ impl Player {
         self.shipped.text(strref)
     }
 
+    /// What a row of a table is called.
+    pub fn name_of(&mut self, table: &str, row: u16) -> String {
+        let table = self.shipped.table(table).expect("the game has it");
+        let name = table.int(row.into(), table.column("name")).expect("a number of a text");
+        self.string(name as u32)
+    }
+
     /// The number that a picture of the game has in drawing lists.
     pub fn picture(&mut self, name: &str) -> Option<ImageId> {
         self.shipped.image(name).map(|image| image.id)
+    }
+
+    /// Whether a picture is drawn right now.
+    pub fn shows(&mut self, image: ImageId) -> bool {
+        self.drawing().items.iter().any(|item| matches!(item, DrawItem::Quad(quad) if quad.image == Some(image)))
     }
 
     /// What is drawn right now.

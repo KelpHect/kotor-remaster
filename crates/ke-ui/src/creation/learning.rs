@@ -1,13 +1,13 @@
 use ke_frame::{CreationCommand, LearnableView, LearningView, Lesson, Progress, StepView};
 
 use super::news::News;
-use crate::{AbilityState, Adjust, Learned, Look, PadButton, Row, Screen, Ui, color};
+use crate::{AbilityState, Adjust, Both, Learned, Look, PadButton, Row, Screen, Ui, color};
 
 /// The page for feats (K1 0x006f3d60) and the one for Force powers (0x006f2180).
 #[derive(Debug)]
 pub(super) struct Learning {
     kind: &'static Kind,
-    /// Whether the player still has to hear which feats come with the level by themselves.
+    /// Whether the player still has to hear what comes with the level by itself.
     has_news: bool,
 }
 
@@ -153,15 +153,19 @@ impl Screen for Learning {
             _ => return ui.close(),
         };
         let Some(draft) = ui.draft() else { return };
+        let granted = if kind.accepting_picks { &draft.granted } else { &draft.granted_powers };
         if ui.is_first {
-            // The original only explains feats when there are news (K1 0x006f2f30).
-            self.has_news = kind.accepting_picks && !draft.granted.is_empty();
-            if self.has_news || !kind.accepting_picks {
+            // The originals only explain feats when there are news (K1 0x006f2f30, K2 0x0090ad90), and K2 does the same with
+            // powers (0x00908460).
+            self.has_news = !granted.is_empty();
+            if self.has_news || !kind.accepting_picks && ui.of_game(Both(true, false)) {
                 ui.teach(kind.lesson);
             }
         } else if self.has_news && ui.is_top {
             self.has_news = false;
-            ui.open(News::granted(draft.granted.iter().map(|feat| Learned::Feat(*feat)).collect()));
+            if let Some(news) = News::granted(granted.iter().map(|it| (kind.learned)(*it)).collect()) {
+                ui.open(news);
+            }
         }
         // The page for powers keeps its title.
         if kind.accepting_picks {
@@ -182,7 +186,8 @@ impl Screen for Learning {
             if works {
                 ui.color(kind.select, color::PLAIN);
             } else {
-                ui.dim(kind.select);
+                ui.color(kind.select, color::OFF);
+                ui.tint(kind.select, color::GRAY_FRAME);
             }
             if ui.pressed(kind.select) || is_pressed && (kind.accepting_picks || !accepts) {
                 self.pick(ui, chosen, learning.left);

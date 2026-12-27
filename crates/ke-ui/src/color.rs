@@ -45,6 +45,10 @@ pub const WARNING: Color = both([0.98, 0.45, 0.0], [0.98, 0.45, 0.0]);
 pub const DISABLED: Color = both([0.0, 0.33, 0.49], [0.4, 0.4, 0.3]);
 /// The frame of a button that does nothing now (K1 0x007a2384, K2 0x00a7fd4c).
 pub(crate) const DIM_FRAME: Color = both([0.35; 3], [0.4, 0.4, 0.3]);
-/// The text of a button that is switched off (K1 0x0078d3b4). K2 has a color of its own for that (0x00a1ba20), but its screens
-/// always take another (such as 0x00854a00), and give the frame that of [`DISABLED`].
+/// The frame of something that can't be learned now (K1 0x007a2384, K2 0x00a7fd70).
+pub(crate) const GRAY_FRAME: Color = both([0.35; 3], [0.35; 3]);
+/// The text of a button that is switched off (K1 0x0078d3b4). K2 has a color of its own for that, [`SWITCHED_OFF`], but most of
+/// its screens take another (such as 0x00854a00), and give the frame that of [`DISABLED`].
 pub(crate) const OFF: Color = both([0.0, 0.33, 0.49], [0.05, 0.35, 0.27]);
+/// The text of a control that is switched off, where the screen doesn't choose a color itself (K1 0x0078d3b4, K2 0x00a1ba20).
+pub(crate) const SWITCHED_OFF: Color = both([0.0, 0.33, 0.49], [0.13, 0.9, 0.7]);

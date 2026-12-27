@@ -55,6 +55,8 @@ pub struct DraftView {
     pub numbers: Option<DraftNumbers>,
     /// The feats that come with the level by themselves, by their rows in `feat.2da`.
     pub granted: Vec<u16>,
+    /// The Force powers that do, by their rows in `spells.2da`. Only K2 has some.
+    pub granted_powers: Vec<u16>,
 }
 
 /// How a character is made.

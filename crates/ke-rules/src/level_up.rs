@@ -182,6 +182,7 @@ pub struct LevelUp<'a> {
     start: Sheet,
     /// How many of its feats the character had before.
     known_feats: usize,
+    granted_powers: Vec<PowerId>,
     /// The same with the choices.
     sheet: Sheet,
     feats: Vec<FeatId>,
@@ -199,9 +200,11 @@ impl<'a> LevelUp<'a> {
         start.growth.add(LevelDice { hit_die: class.hit_die, force_die: class.force_die });
         let known_feats = start.feats.len();
         rules.granted_feats(&start, who).into_iter().for_each(|feat| start.learn(feat));
-        rules.granted_powers(&start).into_iter().for_each(|power| start.learn_power(power));
+        let granted_powers = rules.granted_powers(&start);
+        granted_powers.iter().for_each(|power| start.learn_power(*power));
         let sheet = start.clone();
-        let mut this = Self { rules, class, who, start, known_feats, sheet, feats: vec![], powers: vec![] };
+        let mut this =
+            Self { rules, class, who, start, known_feats, granted_powers, sheet, feats: vec![], powers: vec![] };
         this.choose_ability(None);
         Some(this)
     }
@@ -301,6 +304,11 @@ impl<'a> LevelUp<'a> {
     /// The feats that come with the level by themselves. K1 0x00649950.
     pub fn granted_feats(&self) -> &[FeatId] {
         &self.start.feats[self.known_feats..]
+    }
+
+    /// The powers that come with the level by themselves, which only K2 has. K2 0x00847a70.
+    pub fn granted_powers(&self) -> &[PowerId] {
+        &self.granted_powers
     }
 
     /// How many feats the level lets the character choose.

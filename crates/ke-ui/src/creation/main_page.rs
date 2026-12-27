@@ -9,7 +9,7 @@ use super::name::Name;
 use super::news::News;
 use super::portrait::Portrait;
 use super::skills::Skills;
-use crate::{Adjust, Answer, Learned, Look, Screen, Ui, color, figure};
+use crate::{Adjust, Answer, Both, Learned, Look, Screen, Ui, color, figure};
 
 /// The page from which a character is made step by step, with its figure and its numbers (K1 0x006eb420). A new level has the
 /// same one (0x006e8ef0).
@@ -138,8 +138,13 @@ impl MainPage {
             if position != draft.next {
                 ui.disable(&number);
                 ui.disable(&name);
-                // A button that is off isn't darker by itself (K1 0x00418db0).
-                ui.color(&name, color::PLAIN);
+                ui.color(&number, color::SWITCHED_OFF);
+                // A button that is off isn't darker by itself (K1 0x00418db0), and brighter in K2 (0x0041a210).
+                ui.color(&name, Both(color::PLAIN.0, color::SWITCHED_OFF.1));
+                // K2 tells those that are done from those to come only for a new character (0x009145e0, 0x009159e0, 0x00903f40).
+                if ui.of_game(Both(false, true)) && (position < draft.next || self.way == Way::Level) {
+                    ui.tint(&name, color::FRAME);
+                }
                 continue;
             }
             ui.light(&ring);
@@ -151,7 +156,11 @@ impl MainPage {
         }
         if draft.next == 0 {
             ui.disable("BTN_BACK");
-            ui.color("BTN_BACK", color::DISABLED);
+            let is_custom = self.way == Way::Custom && ui.of_game(Both(false, true));
+            ui.color("BTN_BACK", if is_custom { color::FRAME } else { color::DISABLED });
+            if !is_custom && ui.of_game(Both(false, true)) {
+                ui.tint("BTN_BACK", color::FRAME);
+            }
         }
         if ui.cancels("BTN_BACK") {
             ui.create(CreationCommand::GoBack);
@@ -175,8 +184,8 @@ impl MainPage {
             Step::Name => ui.open(Name::default()),
             Step::Finish => {
                 // Feats that come by themselves are news when no page has told of them.
-                if self.way == Way::Level && !draft.steps.contains(&Step::Feats) {
-                    self.news = draft.granted.iter().map(|feat| Learned::Feat(*feat)).collect();
+                if self.way == Way::Level && ui.of_game(Both(true, false)) {
+                    self.news = untold(draft, Step::Feats);
                 }
                 ui.create(CreationCommand::Accept);
             }
@@ -193,6 +202,15 @@ impl MainPage {
             let question = ui.string(ASK_START_OVER);
             ui.ask(question);
         }
+    }
+}
+
+/// The feats or powers that come with a level and that no page for a step tells of.
+fn untold(draft: &DraftView, step: Step) -> Vec<Learned> {
+    match step {
+        _ if draft.steps.contains(&step) => vec![],
+        Step::Powers => draft.granted_powers.iter().map(|power| Learned::Power(*power)).collect(),
+        _ => draft.granted.iter().map(|feat| Learned::Feat(*feat)).collect(),
     }
 }
 
@@ -233,8 +251,8 @@ impl Screen for MainPage {
     fn update(&mut self, ui: &mut Ui) {
         let Some(draft) = ui.draft() else {
             ui.close();
-            if !self.news.is_empty() {
-                ui.open(News::granted(mem::take(&mut self.news)));
+            if let Some(news) = News::granted(mem::take(&mut self.news)) {
+                ui.open(news);
             }
             return;
         };
@@ -242,6 +260,14 @@ impl Screen for MainPage {
             ui.close();
             ui.open(Self { way: draft.way, ..mem::take(self) });
             return;
+        }
+        // K2 tells of these news first, and of powers after feats (0x00903ba0).
+        if ui.is_first && self.way == Way::Level && ui.of_game(Both(false, true)) {
+            for step in [Step::Powers, Step::Feats] {
+                if let Some(news) = News::granted(untold(draft, step)) {
+                    ui.open(news);
+                }
+            }
         }
         self.show(ui, draft);
         if self.way == Way::Undecided {
