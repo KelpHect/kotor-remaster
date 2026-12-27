@@ -416,6 +416,29 @@ fn only_planets_that_are_known_and_open_can_be_chosen() {
     assert!(play.output.printed.is_empty() && !play.world.clock.is_paused());
 }
 
+#[test]
+fn k2_lets_the_player_look_at_planets_that_are_closed() {
+    let (mut play, _) = play_with(Game::K2, &[]);
+    let map = |play: &Play| match view(&play.world, &play.content, &play.output).visit.as_deref() {
+        Some(VisitView::GalaxyMap(map)) => (map.chosen, map.start),
+        _ => panic!("the map is up"),
+    };
+    let order = |play: &mut Play, command| drop(play.step_with(vec![Command::Planet(command)]));
+    for (planet, is_known, is_open) in [(1, 1, 0), (2, 0, 1), (4, 1, 1)] {
+        tell(&mut play, Action::SetPlanetAvailable, &[planet, is_known]);
+        tell(&mut play, Action::SetPlanetSelectable, &[planet, is_open]);
+    }
+    tell(&mut play, Action::ShowGalaxyMap, &[-1]);
+    assert_eq!(map(&play), (Some(4), None), "it comes up with the first one that is open");
+    for (planet, chosen) in [(1, 1), (2, 1)] {
+        order(&mut play, PlanetCommand::Choose(planet));
+        assert_eq!(map(&play), (Some(chosen), None));
+    }
+    order(&mut play, PlanetCommand::Close);
+    tell(&mut play, Action::ShowGalaxyMap, &[-1]);
+    assert_eq!(map(&play), (Some(1), Some(1)));
+}
+
 /// Adds companions who are available without being in the world, and lets a script ask the player for his choice.
 fn ask_for_choice(play: &mut Play, others: &[i32], required: i32, can_keep: bool) {
     for companion in others {

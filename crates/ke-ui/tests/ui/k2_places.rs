@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use ke_formats::ResRef;
 use ke_frame::{
-    BenchItem, BenchKind, BenchPart, BenchSlot, Command, ContainerView, CraftView, GoodsView, InterfaceView,
-    ItemCommand, ItemView, MenuView, PersonView, PlaceView, PropertyView, RecipeView, ScrapPages, ScrapView, SkillView,
-    StoreView, VisitView, Words, WorkbenchView,
+    BenchItem, BenchKind, BenchPart, BenchSlot, Command, ContainerView, CraftView, GalaxyMapView, GoodsView,
+    InterfaceView, ItemCommand, ItemView, MenuView, PersonView, PlaceView, PlanetCommand, PlanetView, PropertyView,
+    RecipeView, ScrapPages, ScrapView, SkillView, StoreView, VisitView, Words, WorkbenchView,
 };
 use ke_ui::play::Playing;
 use ke_ui::{Input, PadButton};
@@ -49,6 +49,8 @@ pub fn every_page(size: [u32; 2]) -> Vec<(&'static str, Player)> {
         buttons.iter().for_each(|button| player.press(button));
         player
     };
+    let mut there = visit(VisitView::GalaxyMap(galaxy_map(DXUN)), size);
+    there.press("BTN_ACCEPT");
     let bench = || VisitView::Workbench(WorkbenchView { only_crafts: true, ..workbench() });
     let long = "What somebody wrote down about what he saw. ".repeat(40);
     vec![
@@ -68,6 +70,8 @@ pub fn every_page(size: [u32; 2]) -> Vec<(&'static str, Player)> {
         ("workbench-break", crafting(bench(), &["BTN_Examine"])),
         ("lab-make", crafting(VisitView::Lab(lab()), &["BTN_CREATE_STIMS"])),
         ("lab-break", crafting(VisitView::Lab(lab()), &["BTN_Examine"])),
+        ("galaxy-map", visit(VisitView::GalaxyMap(galaxy_map(ONDERON)), size)),
+        ("galaxy-map-there", there),
         ("data-pad", visit(VisitView::DataPad(Words::Own("A short note.".into())), size)),
         ("data-pad-long", visit(VisitView::DataPad(Words::Own(long)), size)),
     ]
@@ -467,4 +471,44 @@ fn a_data_pad_gets_wider_for_a_long_text() {
     assert!(width(&long) > width(&short));
     short.press("BTN_OK");
     assert_eq!(asked(&mut short), [Command::Item(ItemCommand::Close)]);
+}
+
+/// The rows of planets in `planetary.2da`.
+const DANTOOINE: u8 = 0;
+const DXUN: u8 = 1;
+const EBON_HAWK: u8 = 2;
+const ONDERON: u8 = 7;
+const TELOS: u8 = 9;
+
+/// The ship is at Dxun. The party can go to Telos, knows Dantooine and Onderon, and has never heard of the others.
+fn galaxy_map(chosen: u8) -> GalaxyMapView {
+    let planet = |row| PlanetView {
+        is_known: [DANTOOINE, DXUN, EBON_HAWK, ONDERON, TELOS].contains(&row),
+        is_open: [DXUN, TELOS].contains(&row),
+    };
+    GalaxyMapView { chosen: Some(chosen), start: Some(DXUN), planets: (0..16).map(planet).collect() }
+}
+
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn the_galaxy_map_says_why_the_ship_stays() {
+    let at = |chosen| visit(VisitView::GalaxyMap(galaxy_map(chosen)), SIZE);
+    let mut player = at(DXUN);
+    // A planet that is closed can be looked at, too.
+    player.press("LBL_Planet_Onderon");
+    player.key(0xCD);
+    let steps = [ONDERON, EBON_HAWK].map(|planet| Command::Planet(PlanetCommand::Choose(planet)));
+    assert_eq!(asked(&mut player), steps);
+    for (planet, reason) in [(DXUN, 125_629), (ONDERON, 136_291)] {
+        let mut player = at(planet);
+        player.press("BTN_ACCEPT");
+        assert_eq!((player.screen(), player.text("LB_MESSAGE")), ("confirm".into(), player.string(reason)));
+        assert_eq!(asked(&mut player), []);
+    }
+    let mut player = at(DANTOOINE);
+    player.press("BTN_ACCEPT");
+    assert_eq!((player.screen(), asked(&mut player)), ("galaxymap".into(), vec![]), "there is no reason in the table");
+    let mut player = at(TELOS);
+    player.press("BTN_ACCEPT");
+    assert_eq!(asked(&mut player), [Command::Planet(PlanetCommand::Travel)]);
 }

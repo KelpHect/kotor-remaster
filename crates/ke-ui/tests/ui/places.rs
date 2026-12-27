@@ -382,7 +382,11 @@ fn map(chosen: u8) -> Player {
         is_known: [TARIS, DANTOOINE, TATOOINE, KASHYYYK].contains(&row),
         is_open: [TARIS, DANTOOINE, KASHYYYK].contains(&row),
     };
-    visit(game(VisitView::GalaxyMap(GalaxyMapView { chosen: Some(chosen), planets: (0..16).map(planet).collect() })))
+    visit(game(VisitView::GalaxyMap(GalaxyMapView {
+        chosen: Some(chosen),
+        start: None,
+        planets: (0..16).map(planet).collect(),
+    })))
 }
 
 /// The planet that the screens asked for since the last time.

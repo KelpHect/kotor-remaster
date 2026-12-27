@@ -180,6 +180,8 @@ pub struct SwoopPart {
 pub struct GalaxyMapView {
     /// The chosen planet, by its row in `planetary.2da`.
     pub chosen: Option<u8>,
+    /// K2: the planet that was chosen already when the map came up, which is where the ship is.
+    pub start: Option<u8>,
     /// The planets, by their rows.
     pub planets: Vec<PlanetView>,
 }

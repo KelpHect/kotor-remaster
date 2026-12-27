@@ -1,6 +1,6 @@
 //! The galaxy map: which planets the player knows of, which of them it can go to, and which one it has chosen.
 
-use ke_formats::ResRef;
+use ke_formats::{Game, ResRef};
 use ke_frame::{GalaxyMapView, ObjectId, PlanetCommand, PlanetView, VisitView};
 use ke_reflect::Reflect;
 use ke_script::Action;
@@ -15,6 +15,8 @@ pub struct Galaxy {
     pub planets: [Planet; 16],
     /// The one that the player has chosen.
     pub chosen: Option<u8>,
+    /// The one that was chosen when the map came up. Without any the map chooses one itself.
+    start: Option<u8>,
     /// Whether the player looks at the map.
     is_shown: bool,
 }
@@ -29,9 +31,9 @@ pub struct Planet {
 }
 
 impl Galaxy {
-    /// Chooses a planet that is known and open. Nothing changes for others (K1 0x00563b60).
-    fn choose(&mut self, planet: usize) {
-        if self.planets.get(planet).is_some_and(|planet| planet.is_known && planet.is_open) {
+    /// Chooses a planet that is known and, in K1, open. Nothing changes for others (K1 0x00563b60, K2 0x005fed90).
+    fn choose(&mut self, planet: usize, game: Game) {
+        if self.planets.get(planet).is_some_and(|planet| planet.is_known && (planet.is_open || game == Game::K2)) {
             self.chosen = u8::try_from(planet).ok();
         }
     }
@@ -39,9 +41,9 @@ impl Galaxy {
 
 /// What the player sees of the map while it is up.
 pub(crate) fn view(world: &World) -> Option<VisitView> {
-    let Galaxy { planets, chosen, is_shown } = &world.party.galaxy;
+    let Galaxy { planets, chosen, start, is_shown } = &world.party.galaxy;
     let show = |planet: &Planet| PlanetView { is_known: planet.is_known, is_open: planet.is_open };
-    let view = GalaxyMapView { chosen: *chosen, planets: planets.iter().map(show).collect() };
+    let view = GalaxyMapView { chosen: *chosen, start: *start, planets: planets.iter().map(show).collect() };
     is_shown.then_some(VisitView::GalaxyMap(view))
 }
 
@@ -51,7 +53,7 @@ pub(crate) fn obey(ctx: &mut Ctx<'_>, command: &PlanetCommand) {
         return;
     }
     match command {
-        PlanetCommand::Choose(planet) => ctx.world.party.galaxy.choose((*planet).into()),
+        PlanetCommand::Choose(planet) => ctx.world.party.galaxy.choose((*planet).into(), ctx.content.game()),
         PlanetCommand::Travel => {
             // The script decides whether the party goes, and where to. It runs on no object (K1 0x00695980).
             ctx.run(ResRef::new("k_sup_galaxymap").unwrap_or_default(), ObjectId::INVALID);
@@ -92,15 +94,17 @@ fn planet_mut<'a>(ctx: &'a mut Ctx<'_>, planet: i32) -> Option<&'a mut Planet> {
 }
 
 /// Shows the map, with this planet chosen if that is possible. Without any choice the first possible one is chosen
-/// (K1 0x0062d040, 0x00694b40).
+/// (K1 0x0062d040, 0x00694b40, K2 0x007ca730, 0x008984d0).
 fn show_galaxy_map(ctx: &mut Ctx<'_>, planet: i32) {
+    let game = ctx.content.game();
     let galaxy = &mut ctx.world.party.galaxy;
     if let Ok(planet) = usize::try_from(planet) {
-        galaxy.choose(planet);
+        galaxy.choose(planet, game);
     }
+    galaxy.start = galaxy.chosen;
     if galaxy.chosen.is_none() {
         let first = galaxy.planets.iter().position(|planet| planet.is_known && planet.is_open);
-        first.into_iter().for_each(|planet| galaxy.choose(planet));
+        first.into_iter().for_each(|planet| galaxy.choose(planet, game));
     }
     galaxy.is_shown = true;
     ctx.world.clock.set_paused(true);
