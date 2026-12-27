@@ -16,6 +16,7 @@ use crate::world::World;
 /// Who only stands in the area stays with it, as a creature like any other: when the party comes back to a module that the
 /// game keeps, it is still there (K1 0x00507680).
 pub(crate) fn leave_module(world: &mut World) {
+    movement::forget_trail(world);
     let player = world.party.player;
     for companion in 0..world.party.companions.len() as u8 {
         let id = world.party.companions[usize::from(companion)].object;

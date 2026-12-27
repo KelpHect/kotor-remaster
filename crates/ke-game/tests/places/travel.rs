@@ -1,7 +1,7 @@
 //! Opening modules made in code, and going from one to another.
 
 use crate::common::place::{arrive, play_with_player};
-use crate::common::{Code, Play, resref};
+use crate::common::{Code, Play, resref, wall};
 use ke_formats::{Game, ResId, ResType, TwoDa};
 use ke_frame::{Command, ObjectId, StepInput, Words};
 use ke_game::animation::{self, Ambient, Animation};
@@ -12,7 +12,7 @@ use ke_game::module::Passage;
 use ke_game::object::{Hook, Kind, Object, ObjectType};
 use ke_game::trigger::{jump, walk};
 use ke_game::{World, module, step, view};
-use ke_math::Vec3;
+use ke_math::{Vec2, Vec3};
 use ke_script::Action;
 
 fn x_of(play: &Play, id: ObjectId) -> f32 {
@@ -45,6 +45,39 @@ fn a_script_leads_the_party_to_another_module() {
     assert_eq!(play.world.objects.get(player).expect("it is there").orientation, Vec3::Y);
     assert!(!play.world.objects.contains(guard), "the first module is gone");
     assert_eq!((play.world.module.name, play.world.destination.clone()), (resref("second"), None));
+}
+
+#[test]
+fn companions_forget_the_way_behind_their_leader_when_the_party_leaves() {
+    let (mut play, player) = play_with_player();
+    play.table("creaturespeed", "2DA V2.0\n\n2daname walkrate runrate\n0 PLAYER 2 5\n");
+    let columns = "moverate perspace creperspace hitradius height driveaccl drivemaxspeed driveanimwalk";
+    play.table("appearance", &format!("2DA V2.0\n\n{columns}\n0 PLAYER 0.3 0.4 0.5 1.8 50 5 1.5\n"));
+    // The door at x = 30 is a wall across the way.
+    play.table("genericdoors", "2DA V2.0\n\nmodelname\n0 dor\n");
+    play.content.insert(ResId::new(resref("dor0"), ResType::DWK), wall());
+    arrive(&mut play, &Destination::entry(resref("first")));
+    let friend = play.creature("friend", 98.0);
+    play.script("follow", Code::new().call(Action::ActionFollowLeader).end());
+    play.hook(friend, Hook::Spawn, "follow");
+    for action in [Action::AddAvailableNPCByObject, Action::AddPartyMember] {
+        play.printed(friend, Code::new().object(0).int(1).call(action));
+    }
+    let input = StepInput { movement: Vec2::Y, ..StepInput::default() };
+    for _ in 0..90 {
+        step(&mut play.world, &play.content, &input, &mut play.output);
+    }
+    assert!(x_of(&play, player) > 104.0, "there is a trail");
+    // The wall is between the friend and the trail.
+    play.world.objects.set_position(friend, Vec3::new(10.0, 0.0, 0.0));
+    let to = Destination { waypoint: "arrival".into(), ..Destination::entry(resref("second")) };
+    arrive(&mut play, &to);
+    let friend = play.world.objects.by_tag(b"friend")[0];
+    for _ in 0..240 {
+        play.step();
+        let away = (x_of(&play, friend) - x_of(&play, player)).abs();
+        assert!(away < 5.0, "the friend is {away} m away");
+    }
 }
 
 #[test]

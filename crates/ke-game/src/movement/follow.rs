@@ -153,6 +153,12 @@ pub(super) fn begin_trail(world: &mut World, content: &Content) {
     }
 }
 
+/// The party leaves its area, and the trail stays there. Companions are in the next area before the leader arrives, and would
+/// go back to where they followed him last.
+pub(crate) fn forget_trail(world: &mut World) {
+    world.trail.points.clear();
+}
+
 /// The party has arrived in an area: the companions stand beside the leader, and there is no trail yet (K1 0x00565b00).
 pub(crate) fn arrive(world: &mut World, content: &Content) {
     let Some((leader, start)) = leader(world) else { return };

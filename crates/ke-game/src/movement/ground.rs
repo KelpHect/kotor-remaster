@@ -224,15 +224,23 @@ impl Room {
                 let (a, b) = (face.corners[side].truncate(), face.corners[(side + 1) % 3].truncate());
                 let edge = b - a;
                 let rate = edge.perp_dot(way);
-                (rate < 0.0 && edge.perp_dot(to - a) < 0.0).then(|| (side, edge.perp_dot(from - a) / -rate))
+                if rate >= 0.0 || edge.perp_dot(to - a) >= 0.0 {
+                    return None;
+                }
+                let crossed = edge.perp_dot(from - a) / -rate;
+                // How far beside the side itself the line crosses its extension.
+                let on_edge = (from + way * crossed - a).dot(edge) / edge.length();
+                let beside = (-on_edge).max(on_edge - edge.length()).max(0.0);
+                Some((side, crossed, if beside < 0.001 { 0.0 } else { beside }))
             });
-            let side = leaves.min_by(|a, b| a.1.total_cmp(&b.1));
-            along = side.map_or(1.0, |(_, crossed)| crossed.clamp(along, 1.0));
+            // Some faces are as thin as a line. Then all sides are crossed in the same place, but only one is there.
+            let side = leaves.min_by(|a, b| a.2.total_cmp(&b.2).then(a.1.total_cmp(&b.1)));
+            along = side.map_or(1.0, |(_, crossed, _)| crossed.clamp(along, 1.0));
             let point = if side.is_some() { from + way * along } else { to };
             let height = face.height(point);
             stretch.to = point.extend(height);
             (stretch.low, stretch.high) = (stretch.low.min(height), stretch.high.max(height));
-            let Some((side, _)) = side else { return stretch };
+            let Some((side, ..)) = side else { return stretch };
             match self.beyond[number as usize][side] {
                 Beyond::Floor(edge) => (number, entered) = (edge.face, Some(edge.side as usize)),
                 Beyond::Room(room) => return Stretch { next: Next::Room(room), ..stretch },
@@ -375,6 +383,21 @@ pub(super) mod tests {
         assert_eq!(follow(Vec2::new(-1.0, 0.0), to), [], "nobody stands there");
         let last = follow(from, Vec2::new(25.0, -1.0)).pop();
         assert_eq!(last, Some((1000, 2000, 200, Next::Nothing)));
+    }
+
+    /// As before the door to the Overseer in the refugee quarter of Nar Shaddaa, where two of the faces are lines.
+    #[test]
+    fn a_line_leaves_a_face_without_an_area_where_it_crosses_it() {
+        let vertices = [(-4.0, -4.0), (4.0, 0.0), (-4.0, 0.0), (2.0, 0.0), (-3.0, 0.0)];
+        let vertices = vertices.map(|(x, y)| Vec3::new(x, y, 0.0)).to_vec();
+        let faces = vec![face([0, 1, 2], FLOOR), face([1, 3, 2], FLOOR), face([3, 4, 2], FLOOR)];
+        let edge = |face, side| Some(WalkEdge { face, side });
+        let neighbours = vec![[None, edge(1, 2), None], [None, edge(2, 2), edge(0, 1)], [None, None, edge(1, 1)]];
+        let mut first = mesh(vertices, faces, neighbours);
+        first.borders = vec![vec![WalkBorder { edge: WalkEdge { face: 2, side: 0 }, room: Some(1) }]];
+        let ground = Ground::new([Some(Arc::new(first)), room(-5.0, 0.0, None)], SURFACES);
+        let next = |x: f32| ground.stretches(Vec2::new(x, -0.25), Vec2::new(x, 1.0)).next().map(|part| part.next);
+        assert_eq!([next(0.0), next(3.0)], [Some(Next::Room(1)), Some(Next::Nothing)]);
     }
 
     /// As between the elevator and the south of the Upper City on Taris.
