@@ -88,3 +88,147 @@ x 1 m). Every player passes its four places on the way to the Enclave, sees it f
 one texture and no writing, and it stands 31 times in six modules of the game. Proof: beside Classic from two metres,
 in both looks, its outline from the front and the side unchanged. The footlocker (`plc_footlker`, one texture, 200 in
 41 modules) is the thing to take second: it is seen far more, but its lid moves, which tries the step with bones.
+
+### Textures, lamps, sounds and effects
+
+- **Textures.** Most are 512 x 512, the foliage 128 x 128, the water 64 x 64. Nearest and most seen: the meadow ground
+  (`lda_grass07`, about 19 pixels a metre), the earth banks (`lda_rock04`, 81), the leaf cards (`lda_leaf02`, 54), the
+  paving (`lda_flr01`, 150), the ruin's stone (`lrk_*`, 120 to 135), the bark (`lda_bark04`, 60). A surface 2 m from the
+  eye fills about 500 pixels a metre at 1440p, so every one of these is three to twenty-five times too coarse.
+- **Light painted in.** Banks and bark have their shade painted from top to bottom; a light from the engine adds a
+  second one. It has to come out (relief lane).
+- **Lamps.** The lights in the models are nearly all indoors (about 155 in danm13, 145 in danm16, a handful outside).
+  Outdoors the sun is all there is.
+- **Sounds.** Each outdoor area has bird or animal calls, wind, a stream or fall and a speeder's idle; the Enclave has
+  steam, room tone and droid chatter; the cave calls of kinrath and water; the ruin old computers, voices and rumbles.
+  Nothing for insects, grass, leaves or footsteps on wet ground beyond the walkmesh's surface kinds.
+- **Effects.** Flying creatures already circle in the sky of 13 and 14aa to 14ad (emitter `lun_birds`); mist at the
+  Enclave's vents; dust in the cave and the ruin; drifting motes and falling leaves in the Sandral estate.
+
+## 3. What it looks like today
+
+Seen on 27 December 2026: 88 viewpoints in both looks (arrivals, doors, conversations, sounds, landmarks, four
+directions in the open areas). The Remaster differs little from Classic, so what the plan gains comes from content.
+
+**Worse than Classic, to be closed first** (the gate):
+
+1. danm14ae, crystals: the glow is far too bright; green and blue turn into mottled yellow-white shapes and lose their
+   facets.
+2. danm14ae, the underground pool: a flat grey sheet where Classic is black.
+3. danm13, dark rooms: the ceiling grates and the gaps between wall slats glint where Classic stays dark.
+4. danm14ab, the masts on the Matale towers mirror more than before.
+
+**Weak in both looks**, which new content has to mend:
+
+- The earth banks are the biggest thing in every open view and look like a frozen wave: one streaked texture, a smooth
+  outline, a sharp turf lip, no foot.
+- Leaf cards read as brush strokes; from below, a tree is a flat net.
+- Grass is evenly orange-brown with single florets; the ground under it is a tiled noise.
+- The far land is one flat textured plane with visible edges.
+- The stone ring in the grove is plain dark slabs and reads as a missing texture.
+- The overhang of the courtyard's plaza is pure black underneath; the cave is so dark that the kinrath can hardly be
+  seen.
+- Landmarks that players stop for and that are built from a few dozen faces: the Matale towers, the Enclave's fins and
+  saucer roof, the fin avenue to the ruin, the obelisks, the crystals.
+
+## 4. What Dantooine is
+
+Order of authority: SWTOR's picture of it, then KOTOR's own art, then the texts of Legends. Facts below are
+paraphrased; a source in brackets, its address at the end of the chapter. "search only" means seen in a search summary
+and not on the page itself.
+
+| Subject | What the sources say | Where they disagree or are silent |
+|---|---|---|
+| Land | Rolling hills and wide fields, thinly settled (SJ). Grass plains with rivers, deep cuts and gentle hills; mountains and larger forests mostly near the coasts (JP). Rocks break out of the plain in striking groups that shelter small animals (JP). Far mountains around the SWTOR stronghold (SF). | No text gives soil colour or kind of rock. KOTOR's art: warm tan and brown. |
+| Grass and flowers | Knee-high yellow-green grass that turns strongly lavender in the spring rains (JP). Lavender savannas (GB). Lichen and moss cover much ground (JP); a painkilling root, vincha (JP). | Lavender only on some continents (SW, search only); purple fields all year (SWG). KOTOR's own grass is orange-brown, KOTOR II's yellow-tan. No native flower is named anywhere. The plan keeps KOTOR's grass and reads the lavender as flowers in it, as our blog scene did. |
+| Blba tree | Hardy, centuries old, hard to uproot; families marry under old ones (TC). The planet's one sizeable native plant, few leaves, mostly alone by boulders (JP). Short, thorny, dense wood (SW, search only). | Forests of blba between estates (GB). No height, leaf shape or leaf colour: KOTOR's art decides. |
+| Crops and farms | Kibla greens and yot beans, lately also fast crops from off world (SJ); triticale, pasture, moisture farming (JP); cane syrup (SB). Farm pieces of the SWTOR set: melon and tall fruit crops, plowed soil, plow, harvester, cargo carrier, silo, stone wall, fence, collapsed well (SD); vaporator, corral, herder's hut (SFC). | No text describes a regional building style. |
+| Animals | Kath hound, a pack hunter, usually tame, unusually fierce in KOTOR's days (game, SB). Iriaz, a grazer of about 1.5 m, gazelle build, green hide, two head and two shoulder horns (JP). Brith, a flying ray of 3 to 4 m, black back, white belly, eats flying insects (JP). Kinrath in damp caves (JP). Also fabool (a balloon-like flyer), thune, bol, piket, quenker, huurton, voritor, snakes that come out at dawn and dusk (JP, SWG). Mace flies and mantis-like insects (JP). | Cannoks and bomas are not Dantooine's. No fireflies or night birds are named. |
+| Weather and sky | Mild, mostly dry; spring rains turn the steppe to mud (JP). Day of 25 hours, star Dina (RPG). Two moons: the larger lower and faintly violet, the smaller greenish (JP). | See docs/remaster/dantooine-sky-lore.md. |
+| Jedi Enclave | Founded about 4000 years before the game, for the quiet and the crystal caves (SJ). By water; a round main building with long arms that is seen far across the plains; a welcoming east court; a round inner court with a great blba among raised ponds; a round council hall with a deep orange ceiling and light shafts with planting; a quieter western garden; vaults and archive below (JPx). Local stone and great fin-like stones around it (SW, search only). | KOTOR's own building agrees with almost all of it. |
+| Ruins | The Rakata ruled here and left monuments (SJ); the ruin of KOTOR lies east of the Enclave and was thought to be a burial mound (game). | |
+| Crystal cave | Winding passages with mixed crystals deep inside and a kinrath nest among them (JPx); the kinrath come for the crystals' light and warmth (game). | |
+| Five years later | Bombed from orbit; the Enclave a crater with parts below intact; the Matale estate rebuilt as Khoonda by a landing port; salvagers, mercenaries, a thin militia, kath and kinrath unchecked (game); ruin overgrown in SWTOR's day (SJ). | The alien plants and crash site of SWTOR 7.8 came with a ship and are not native (WR). |
+
+Nothing was found from the artists of KOTOR, and the printed reference books were not reached.
+
+Sources: JP <https://www.jedipedia.net/wiki/Dantooine>; JPx: the pages Jedi-Enklave_(Dantooine), Kristallhöhle_(Dantooine),
+Kinrath, Brith, Iriaz of the same wiki; SJ: <https://swtor.jedipedia.net/en/cdx/> (dantooine, dantooine-agriculture,
+jedi-enclave-ruins, infinite-empire-dantooine, dantooine-enclave-restoration); TC
+<https://torcommunity.com/database/codex/5swealE/blba+tree/>; SB <https://swtorista.com/codex/?type=beast>; SF
+<https://swtorista.com/decorations/dantooine-farm-stronghold/>; SD
+<https://swtorista.com/decorations/category/decorations/collections-decorations/dantooine/>; SFC
+<https://swtorista.com/decorations/category/decorations/collections-decorations/farm/>; WR
+<https://www.swtor.com/info/news/wreckage-on-dantooine-coming-with-game-update-7-8/>; GB
+<https://www.gamebanshee.com/starwarskotor/worlds/dantooine.php>; SW <https://starwars.fandom.com/wiki/Dantooine>; SWG
+<https://swg.fandom.com/wiki/Dantooine>; RPG <https://swrpggm.com/dantooine/>.
+
+## 5. The areas
+
+Places are x, y in metres in the area's own frame (north is +y). Road as in section 2; lights, effects and sounds are
+**new** or **keep**. Every entry ends with what one sees when it is right, always beside Classic from the same eye.
+Shared things (trees, stones, boulders, banks, grass, shrubs, doors, lamps) come from section 2 and are only placed
+here. A new solid thing stands only where the walkmesh already keeps the player out.
+
+### danm14aa, the Enclave courtyard
+
+**Idea.** The front garden of the Order: warm paving and clipped water running from the door into a wild meadow with
+old trees and standing stones. It is the player's first Dantooine and has to say wide, quiet and old at one look.
+
+**Great views.** From the meadow south of the plaza (near 174,75, looking north-west): the Enclave's saucer and fins
+between two blba, the larger moon above. From the ruin's door (341,80, looking north): the avenue of stone fins.
+
+**From the sky lane:** a low warm sun from the side that grazes banks and stones, both moons over the Enclave, clouds
+whose shadows cross the meadow, distant hills in place of the flat plane, and a night on which the stones stand against
+the sky.
+
+| What | Where | Size | Why | Work | Road | Right when |
+|---|---|---|---|---|---|---|
+| Earth banks around the whole area, broken into layers with stony foot, overhanging turf, roots, fallen clods | all edges | 5 to 13 m high | the largest thing in every view | model, surface | new on the original's outline | no straight streaks; a foot and a lip; nothing sticks into the walkmesh |
+| Land beyond the banks: rolling ground with field lines, single trees, far hills | outside the area | to the horizon | the plane and its edge go | model | new | no edge or void from any walkable point, also from the plaza |
+| Enclave building: stone courses, window bands, panel joints, drains, roof plates, the fins as great worked stones | west, round 100,140 | about 70 m across | the planet's landmark | model, surface | rework | outline unchanged from the meadow; joints readable from 10 m |
+| Meadow: blade grass in clumps of several heights, worn patches along the paths, lavender florets in drifts, seed heads | 25,300 m2 | grass to knee, at most 0.5 m | most of the floor | plant | new | waves run through it in wind; no carpet edge at paving; bags and bodies stay visible |
+| Nine blba on the near ground and those on the banks | (109,222) (71,212) (135,192) (96,125) (112,159) (187,68) (207,168) (81,79) (130,59) | 5.3 to 6.8 m | the planet's tree | plant | new | each differs; roots enter the ground; crown shape as before |
+| Standing stones: weathered columns with lichen, moss at the foot, grass tufts, fallen chips | groups at (162,155) (246,109) (264,112) (155,179) (306,90) (146,137) (263,95) (172,67) | 2.8 to 6.7 m | landmarks, cover in fights | model, surface | new, same outline | same silhouette; lichen on the weather side |
+| Plaza and paths: cut stone with chamfers, worn joints, sand in them, grass at the edge; the low walls and copings with their rose stone, caps and drain holes | paving south and east of the Enclave | 2,200 m2 | where conversations happen | surface, model | relief (paving), rework (copings) | joints cast shade; no tile repeats in one view |
+| Under the overhang: a lit soffit with beams and two lamps | south edge of the plaza | about 20 m | today a black slab | model, light | new | structure readable by day, pools of light by night |
+| Water: the channel with stone lining, clear shallow water over pebbles, the fountain's jet | channel x 132 to 158, y 0 to 222 | 0.2 m deep | the blog's promise, sound already there | effect, surface | relief (bed), new (water, water lane) | bed visible, sound and water meet |
+| Ruin avenue: the fins as broken Rakata stone, carved faces half worn, rubble at the feet | east, 300 to 350, 60 to 110 | 3 to 8 m | says that something older lies here | model, surface | rework | reads as the same stone as inside danm15 |
+| Rock outcrops with small animals' hollows | by the banks, off the walkmesh | 1 to 3 m | lore's rocks of the plain | model | new | none on walkable ground |
+| Two parked landspeeders: panels, seats, intakes, dust, a settling light under them | (170,150) (157,128) | 4.4 x 2.3 m | seen at arm's length, players know them | model, surface | rework | shape and colours as before |
+| Benches | (110,79) (133,101) (112,146) (112,132) | 1.4 x 0.5 x 1 m | the trial of section 2 | model | rework | as section 2 |
+| Rubble heaps | (238..261, 96..112) | to 1 m | one mesh repeated | model | new | three variants, same footprint |
+| Doors to the Enclave (four) and to the ruin | (98,173) (109,184) (109,94) (98,104) (344,74) | 2.3 to 5 m wide | every player stands before them | model, surface | rework | frame, seams, a threshold with wear, one lamp each |
+| Life at the small scale: insects over the flowers, leaves dropping under the trees, dust where speeders idle | meadow, trees | | see section 6 | effect | new | seen near, gone at 20 m |
+| Lamps at doors, bench lights, path lights low at the paving's edge | plaza and doors | | night has to be walkable | light | new | dark night with warm pools; the way is clear |
+| Sounds: grass in wind, leaves, insects by day and by night, water at the channel | where the thing is | | what is seen is heard | sound | keep, plus new | the old calls still heard |
+
+### danm13, the Jedi Enclave
+
+**Idea.** A house of quiet study built around living trees: pale stone and warm wood, daylight falling in through
+planted wells, lamps that are few and soft. Outside is always present: sky above the courts, wind at the doors, green
+against stone.
+
+**Great views.** The council chamber from its entry (107,45, looking south): the ring floor, the orange ceiling discs,
+the trees behind the seats. The round inner court with its two trees (from 95,89). The landing court with the ship
+under open sky.
+
+**From the sky lane:** the sky above the open courts and the landing pad, sun that reaches the planters and draws a
+slow line across the floor, moonlight at night.
+
+| What | Where | Size | Why | Work | Road | Right when |
+|---|---|---|---|---|---|---|
+| Wall kit: stone drums with courses and joints, plinths, cornices, wood slats as real slats with a shadow gap, vents, cable covers | all rooms, 6,700 m2 floor | walls 4 to 8 m | the frame of every view | model, surface | new (kit on the original's planes) | no flat painted wall within 5 m; rooms keep their size and doors |
+| Floors: large stone tiles, inlaid rings in round rooms, wear at doorways, a faint damp sheen near planting only | all rooms | | a fifth of the screen | surface | relief | nothing mirrors; tiles do not repeat visibly |
+| Council chamber: the painted tree pictures become planted alcoves under light shafts, the seats real, the ceiling rings with coves | about (107,31) | hall about 30 m | the game's most remembered room, and what lore describes | model, plant, light | new | masters sit where they sat; trees behind, not in front |
+| The great trees of the inner courts in raised stone ponds with water, moss, fallen leaves | court at (81,93) and the western one | 6 m and more | the Enclave's heart | plant, effect | new (tree), rework (planter) | planter's footprint unchanged, water only inside it |
+| Landing court: paving with markings without writing, fuel lines, a low parapet with view over the plains | round (193,81) | about 60 x 40 m | arrival and departure | model, surface | relief, plus new beyond the parapet | the ship and the ramp untouched |
+| Ceilings: beams, grilles that stay dull, light wells with sky | all rooms | | seen in every conversation shot | model | new | no glint (see WORSE 3) |
+| Hanging ivy and creepers where courts are open | drum walls of the courts | 1 to 4 m long | life on stone | plant | new | sways; never across a door |
+| Door frames and leaves: 26 doors, jambs, sills, a small status lamp, seals | every door | 2.3 to 5 m | 26 of them | model | rework | opening and closing as before |
+| Furniture: footlockers, chairs, the repair table, the training computer | (55,62..77) (56,40) (80,41) (79,50) | 0.4 to 1.5 m | handled from near | model | rework | shape and screen as before; usable things still stand out |
+| Garden beds with herbs and small flowers, seed trays, watering droid's rail | western court, off the walkmesh | beds 0.5 m high | the Enclave's gardens of lore | plant, model | new | no bed where one walks |
+| Small things of study: datapads on benches, scrolls in wall niches, meditation mats, pots, a training remote on its stand | niches and ledges | 0.1 to 0.6 m | people live here | model | new | nothing looks like something to pick up: in niches, behind rails |
+| Lamps: strip lights of the benches and planters, wall lamps, soft ceiling coves | about 155 lights | | today flat | light | keep places, new fixtures | dark corners stay dark, faces are lit in conversations |
+| Dust in the light shafts, moths at the lamps at night, steam at the vents as now | shafts, lamps, (200,66..85) | | stillness with movement | effect | new, keep | seen only close |
+| Sounds: water in the ponds, leaves, far voices of training, wind at the outer doors | | | | sound | keep, plus new | never over dialogue |
