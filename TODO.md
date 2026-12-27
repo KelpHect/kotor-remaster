@@ -56,6 +56,13 @@ To start: [crates/README.md](crates/README.md) has the commands and the rules fo
   - Dantooine first, all eight areas of K1 down to the smallest thing. In work: scene files with the live editor, the sky, the plan of the place (`docs/remaster/dantooine.md`), our own models
   - a sky from physics: suns as real light sources with their glare, moons and planets as bodies with a surface of their own, clouds, stars, time of day from the game's clock
   - our own models and textures, made with Blender and Sculta from text sources in this repository
+  - scene by scene, things of the original that deserve better than relief are reworked. The plan of each place marks which ones. Try it on one thing from start to end first, beside Classic:
+    1. Sculta joins the loose pieces of the original into one closed mesh and gives it rounder forms and better edges. Outline, size, joints and the names that scripts and animations use stay; whatever moves takes over its bones and weights.
+    2. [foil](https://github.com/codepawl/foil) lays out the new UVs, seams where nobody looks. It is a tool for making content, not a part of the engine: one version pinned, its code read before the first use, preferably its WebAssembly module.
+    3. Blender carries the original's texture over to the new layout, so that every part has its old colour and drawing in the right place, and writes the layout, a mask of the parts and maps of edges and hollows beside it.
+    4. An image model (ElevenLabs, or ChatGPT by hand) paints a better texture on that base. A folder per thing holds what goes in and takes what comes back under the same name. What it moved, blurred across a seam or invented is put right; writing, signs and faces are compared with the original.
+    5. Normal, roughness, height and occlusion maps come from the finished texture and from the finer mesh, not from the image model.
+  - decide before a release how such textures reach the player: they come from the original's art, so they stay out of this repository
   - open-world streaming: original areas joined into larger places without loading screens
   - geometry with continuous detail, as Nanite does it, for models with many triangles
   - physics: ragdolls, debris, ropes, loose props
