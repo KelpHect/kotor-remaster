@@ -77,6 +77,9 @@
     {"route": "k2_intro", "game": "K2", "start": {"Campaign": "001ebo"}},
     {"route": "k2_skip", "game": "K2", "start": {"Campaign": "001ebo"}},
     {"route": "k2_prologue", "game": "K2", "start": {"Campaign": "001ebo"}},
-    {"route": "k2_peragus_a", "game": "K2", "start": {"After": "k2_prologue"}}
+    {"route": "k2_peragus_a", "game": "K2", "start": {"After": "k2_prologue"}},
+    {"route": "k2_peragus_t3", "game": "K2", "start": {"After": "k2_peragus_a"}},
+    {"route": "k2_peragus_tunnels", "game": "K2", "start": {"After": "k2_peragus_t3"}},
+    {"route": "k2_peragus_fuel", "game": "K2", "start": {"After": "k2_peragus_tunnels"}}
   ]
 }

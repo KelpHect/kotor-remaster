@@ -1,0 +1,114 @@
+# Peragus, the mining tunnels (102per): from the hatch of the administration level through the hot steam, for which the miners had
+# shields, to the central controller. It shuts the containment fields down and shows what the miners were up to. North of
+# them the lift goes to the fuel depot (103per).
+autodialogue first
+levelup optional
+goto WP_EMER_HATCH stop=2 timeout=100
+save
+goto 34,-38 stop=1.5
+goto 36.3,-26 stop=1.5
+goto 36.3,-23.9 through
+module 102per timeout=30
+idle 3
+goto 26,-56 stop=2
+use MilLowPlstcCylin
+loot
+equip mineruniform
+equip 100_belt01
+equip 100_fore01
+equip 100_mask01
+use LowBroknDrd
+loot
+fight range=15 heal=50 optional
+goto -8,-42 stop=2 timeout=60
+goto -16.9,-52.8 stop=2 timeout=60
+fight range=20 heal=50 optional
+goto -16.7,-63 stop=2 timeout=60
+fight range=20 heal=50 optional
+use LowBroknDrd
+loot
+goto -30,-71 stop=2 timeout=60
+fight range=20 heal=50 optional
+goto -44,-73 stop=2 timeout=60
+fight range=20 heal=50 optional
+use HighCorpse
+loot
+save
+goto -58,-73 stop=2 timeout=60
+fight range=20 heal=50 optional
+goto -70,-73 stop=2 timeout=60
+fight range=20 heal=50 optional
+goto -77,-76 stop=2 timeout=60
+fight range=20 heal=50 optional
+use HighCorpse
+loot
+save
+levelup optional
+# The shield keeps the heat away.
+item 100_fore01
+goto -76,-61 stop=1.5 timeout=60
+goto -80,-38 stop=2 timeout=60
+fight range=20 heal=50 optional
+goto -70,-33 stop=2 timeout=60
+fight range=20 heal=50 optional
+goto -55,-25 stop=2 timeout=60
+fight range=20 heal=50 optional
+use HighCorpse
+loot
+goto -56,-3 stop=2 timeout=60
+fight range=20 heal=50 optional
+save
+goto -45,12 stop=2 timeout=60
+fight range=20 heal=50 optional
+goto -23,20 stop=2 timeout=60
+fight range=20 heal=50 optional
+use HighCorpse
+loot
+goto Shftcom stop=2 timeout=60
+fight range=20 heal=50 optional
+save
+autodialogue hint shfcon:4=1,shfcon:13=0,shfcon:14=1
+heal below=60
+use Shftcom
+idle 8
+# The camera shows what the miners were up to, and then the console asks again.
+autodialogue hint shfcon:4=2,shfcon:9=2
+use Shftcom
+idle 4
+autodialogue hint shfcon:4=4,shfcon:9=4
+idle 60
+autodialogue first
+goto -15,34 stop=2 timeout=60
+fight range=20 heal=50 optional
+goto -2,43 stop=2 timeout=60
+fight range=20 heal=50 optional
+goto 10,38 stop=2 timeout=60
+fight range=20 heal=50 optional
+save
+goto 21,45 stop=2 timeout=60
+goto 22,52 stop=2 timeout=60
+fight range=20 heal=50 optional
+goto 12,66 stop=2 timeout=60
+fight range=20 heal=50 optional
+goto 15,76 stop=2 timeout=60
+fight range=20 heal=50 optional
+goto 21,86 stop=2 timeout=60
+fight range=20 heal=50 optional
+goto 29,93 stop=2 timeout=60
+fight range=20 heal=50 optional
+goto 35,103 stop=2 timeout=60
+fight range=20 heal=50 optional
+save
+# There somebody waits. Ask him for the way to the hangar bay, for the code and for what the dead officer said last.
+autodialogue hint hk50:7=4,hk50:17=0,hk50:21=1,hk50:25=0,hk50:29=1,hk50:30=1,hk50:41=0,hk50:42=5,hk50:9=0,hk50:13=2
+use Door_To_103PER
+module 103per timeout=60
+idle 5
+dialogue hint hk50:7=4,hk50:17=0,hk50:21=1,hk50:25=0,hk50:29=1,hk50:30=1,hk50:41=0,hk50:42=5,hk50:9=0,hk50:13=2 timeout=100 optional
+idle 2
+expect journal RecoverEbonHawk = 20
+expect global 103PER_HK50_Code = 1
+expect global 103PER_HK50_Voice = 1
+expect alive HK50
+expect scriptfailures = 0
+end

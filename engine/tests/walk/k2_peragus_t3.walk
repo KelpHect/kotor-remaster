@@ -1,0 +1,107 @@
+# Peragus, T3-M4 alone in the hangar bay (106per): out through the store room, down to the lower fuel depot (103per) for the parts that
+# the hangar terminal needs, back through the ambush, the blast door to the fuel depot, and the emergency hatch of the
+# administration level, which he opens before the droid with the rifle finds him.
+autodialogue first
+levelup optional
+use LowBroknDrd
+loot
+goto 7.5,70 stop=1
+unlock MilLowFootLker
+use MilLowFootLker
+loot
+goto -4,70 stop=1
+unlock MilLowFootLker
+use MilLowFootLker
+loot
+goto BlastDoor stop=2
+# It is welded shut.
+bash BlastDoor timeout=90
+use Cylinder1
+loot
+use Cylinder2
+loot
+goto 23.5,80 stop=1
+unlock MilLowFootLker
+use MilLowFootLker
+loot
+goto -5.5,74.1 stop=0.7
+unlock PeragusDoor1
+goto -10,73.5 stop=1
+fight range=20 heal=50 optional
+goto -18,82 stop=2
+fight range=20 heal=50 optional
+save
+goto -17,100 stop=2
+fight range=20 heal=50 optional
+goto -24,111.6 stop=2
+fight range=20 heal=50 optional
+use MilLowPlstcCylin
+loot
+goto -33.2,75 stop=2 timeout=60
+fight range=20 heal=50 optional
+use Door_to_103PER2
+module 103per timeout=60
+idle 3
+autodialogue hint hangterm:6=0,hangterm:9=0,hangterm:33=0,hangterm:45=0,hangterm:34=1,hangterm:37=1
+goto -25.5,57 stop=1.5
+fight range=20 heal=50 optional
+goto -30,43 stop=2
+fight range=20 heal=50 optional
+use LowBroknDrd
+loot
+use LowCorpse
+loot
+goto -20.5,63 stop=2
+save
+use DOOR_103PER2
+module 106per timeout=60
+idle 2
+goto -33.2,75 stop=2 timeout=60
+# The datapad has called two droids with shields. The ion devices from the wreck are made for those.
+equip d_device_06
+equip d_device_12
+goto -28.7,98 stop=1.5
+item d_device_12 on=106droid2
+idle 1
+item d_device_12 on=106droid2
+fight range=40 heal=60
+goto -17,100 stop=2 timeout=60
+goto -10,74 stop=2 timeout=60
+fight range=30 heal=50 optional
+goto 0,65.5 stop=0.7
+unlock PeragusDoor1
+goto 0,60 stop=1 timeout=60
+goto HangarTer stop=3 timeout=60
+save
+use HangarTer
+idle 25
+save
+goto -21,47 stop=3 timeout=60
+fight range=20 heal=50 optional
+goto -30,34 stop=3
+fight range=20 heal=50 optional
+goto -40,24 stop=3
+fight range=20 heal=50 optional
+goto -40.2,14.5 stop=1
+goto -40,5 stop=1.5
+fight range=20 heal=50 optional
+use LowBroknDrd
+loot
+goto -52,5 stop=2
+fight range=20 heal=50 optional
+use Door_to_103PER
+module 103per timeout=60
+idle 3
+autodialogue hint fuelcon:3=2,fuelcon:4=0,fuelcon:5=1
+goto ComputerPanel stop=2 timeout=60
+save
+use ComputerPanel
+module 101per timeout=60
+idle 5
+expect journal RecoverEbonHawk = 17
+expect journal RescueT3 = 10
+expect journal RescuePC = 99
+expect global 101PER_Open_Hatch = 1
+expect global 103PER_T3_Ambush = 2
+expect scriptfailures = 0
+end

@@ -1,0 +1,56 @@
+# Peragus, the fuel depot (103per) and the outside of the asteroid (104per): past the droids of the maintenance level to its
+# console, which is broken so that the airlock opens. Behind it one walks in a space suit to the dormitories (105per) and
+# sees the Harbinger come.
+autodialogue first
+levelup optional
+goto -74,-17 stop=2 timeout=60
+fight range=15 heal=50 optional
+use MilHighPlstcCylin
+loot
+save
+goto -61,-15.5 stop=1.5 timeout=60
+fight range=15 heal=50 optional
+heal below=80
+goto -58,-21 stop=1.5 timeout=60
+fight range=15 heal=60 optional
+heal below=80
+goto -56.5,-23 stop=1 timeout=60
+bash PeragusDoor1
+goto -56,-29 stop=1.5 timeout=60
+fight range=15 heal=60 optional
+heal below=80
+goto WP_DROCON stop=1.5 timeout=100
+fight range=15 heal=60 optional
+heal below=80
+# The cameras show T3-M4 in the fuel line. In the end the console is broken, which opens the airlock.
+autodialogue hint drocon:0=3,drocon:3=2
+use DroCon
+idle 8
+autodialogue hint drocon:3=4,drocon:0=5
+idle 30
+expect journal RescueT3 = 20
+expect journal VoiceprintProtocol = 90
+expect global 103PER_Airlock_Code = 2
+autodialogue first
+save
+goto SpaceSuitLocker stop=1.5 timeout=90
+use SpaceSuitLocker
+loot
+save
+use AirlockOuterDoor_103PER
+module 104per timeout=60
+idle 5
+# Atton talks through the window. Then the Harbinger comes, which takes more than a minute.
+goto -1.6,-163.3 stop=2 timeout=300
+idle 5
+heal below=60
+expect journal RecoverEbonHawk = 23
+save
+goto To_105_PER through timeout=200
+module 105per timeout=60
+idle 5
+save
+expect module 105per
+expect global 101PER_Sion_Arrives = 1
+expect scriptfailures = 0
+end
