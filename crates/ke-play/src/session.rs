@@ -137,6 +137,8 @@ struct Checked {
     runs: u32,
     /// How many of them called the same actions as ours.
     same: u32,
+    /// How many of the others got another random number before they went another way.
+    by_chance: u32,
 }
 
 #[commands]
@@ -320,17 +322,21 @@ impl Session {
         folder: String,
         /// The recording, such as a file of `engine/tests/fixtures/retail_traces`.
         recording: String,
-        /// The module, when the recording doesn't name it.
+        /// The folder with the saved games that recordings began with.
         #[reflect(default)]
-        module: Option<ResRef>,
+        saves: String,
+        /// How many calls before each difference to list, with their arguments and answers.
+        #[reflect(default = 5, range = 0..=10_000)]
+        calls: u32,
         /// List also the scripts that always call the same.
         #[reflect(default)]
         all: bool,
     ) -> Result<Comparison, CommandError> {
         let text = fs::read_to_string(&recording).map_err(|error| format!("{recording}: {error}"))?;
-        let recording = OriginalRecording::read(&text, module).map_err(|error| format!("{recording}: {error}"))?;
-        let mut comparison = recording.compare(&mut Files::open(folder).map_err(refused)?).map_err(refused)?;
-        comparison.scripts.retain(|script| all || script.difference.is_some());
+        let recording = OriginalRecording::read(&text).map_err(|error| format!("{recording}: {error}"))?;
+        let mut files = Files::open(folder).and_then(Files::with_lengths).map_err(refused)?;
+        let mut comparison = recording.compare(&mut files, Path::new(&saves), calls as usize).map_err(refused)?;
+        comparison.scripts.retain(|script| all || !script.differences.is_empty());
         Ok(comparison)
     }
 
@@ -379,10 +385,11 @@ impl Session {
             results.add_visits(game, visit_all(&files, &modules, seconds));
             if game == Game::K1 {
                 let recordings = files_in(Path::new(&recordings), "jsonl").map_err(refused)?;
+                let files = files.with_lengths().map_err(refused)?;
                 let compared = together::for_each(&files, &recordings, |files, file| {
                     let text = fs::read_to_string(file).map_err(|error| error.to_string())?;
-                    let recording = OriginalRecording::read(&text, None)?;
-                    let compare = || recording.compare(files).map_err(|error| error.to_string());
+                    let recording = OriginalRecording::read(&text)?;
+                    let compare = || recording.compare(files, Path::new(&saves), 3).map_err(|error| error.to_string());
                     recording.has_scripts().then(compare).transpose()
                 });
                 for compared in compared {
@@ -391,7 +398,8 @@ impl Session {
             }
         }
         fs::write(&page, results.page()).map_err(|error| format!("{page}: {error}"))?;
-        let ((passed, routes), (quiet, modules), (same, runs)) = (results.routes(), results.modules(), results.runs());
+        let ((passed, routes), (quiet, modules)) = (results.routes(), results.modules());
+        let runs = results.runs();
         let count = |number: usize| number as u32;
         Ok(Checked {
             page,
@@ -399,8 +407,9 @@ impl Session {
             passed: count(passed),
             modules: count(modules),
             without_trouble: count(quiet),
-            runs,
-            same,
+            runs: runs.all,
+            same: runs.same,
+            by_chance: runs.by_chance,
         })
     }
 }

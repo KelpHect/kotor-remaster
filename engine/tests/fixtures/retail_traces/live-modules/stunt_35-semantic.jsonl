@@ -1,2 +1,2 @@
-{"callstack": null, "kind": "header", "payload": {"modules": ["stunt_35"], "schema": "kotor.retail-semantic/1"}, "seq": 0}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x468afd8", "hook": "run-command", "site": "run-command"}, "seq": 4922, "t_mono_ns": 1793815074537000000, "thread_id": null}
+{"kind":"header","payload":{"schema":"kotor.retail-semantic/3","modules":["stunt_35"],"save":"hideout","before":[["tar_m02af",18984],["m12ab",1986],["stunt_00",2016],["stunt_03a",2020],["stunt_06",2035],["stunt_07",2010],["stunt_12",2011],["stunt_14",2024],["stunt_16",2001],["stunt_18",2003],["stunt_19",2015],["stunt_31b",2006],["stunt_34",2013]]}}
+{"kind":"kotor.module","ms":43124,"module":"stunt_35","end":43148}

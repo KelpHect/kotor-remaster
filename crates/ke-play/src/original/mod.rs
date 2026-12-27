@@ -1,0 +1,260 @@
+//! Recordings of the original games: which scripts ran, and which actions they called, in their order.
+//!
+//! `engine/tests/fixtures/retail_traces` holds some of modules of the first game. A program that watched the original wrote
+//! them, and `tools/harness/semantic_from_events.py` says what is in them. They name a script only by the length of its code, if
+//! at all, but every action by its number and its place in the code.
+//!
+//! The original gives its objects turns until the time of a frame is over, and creatures think at random moments, so its
+//! runs come in another order each time. But what one run of a script calls depends only on what the actions answer it.
+//! So each recorded run is compared with the run of the same script in our engine that is most like it.
+
+mod ours;
+mod read;
+mod run;
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use ke_formats::{Game, ResRef};
+use ke_frame::ObjectId;
+use ke_reflect::Reflect;
+use ke_script::{Action, signatures};
+
+use crate::files::{Library, PlayError};
+use crate::start::Start;
+use ours::Ours;
+use run::{Call, Cell, Run, RunKind};
+
+/// A recording of the original.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OriginalRecording {
+    /// The name of the saved game that the recording began with. Without one it began with a new campaign.
+    pub save: Option<String>,
+    /// The modules through which the session went before, and how many milliseconds it stayed in each.
+    before: Vec<(ResRef, u32)>,
+    /// The modules in which the player was, one after the other.
+    stretches: Vec<Stretch>,
+}
+
+/// What happened in one module.
+#[derive(Clone, Debug, PartialEq)]
+struct Stretch {
+    module: ResRef,
+    /// Milliseconds since the recording began.
+    start: u32,
+    end: u32,
+    runs: Vec<Recorded>,
+}
+
+/// A run of a script in the original.
+#[derive(Clone, Debug, PartialEq)]
+struct Recorded {
+    /// The length of the script's code in bytes, unless the recording doesn't tell it.
+    length: Option<usize>,
+    run: Run,
+}
+
+/// How a module of the original compares with ours.
+#[derive(Clone, Debug, PartialEq, Reflect)]
+pub struct Comparison {
+    /// The module.
+    pub module: ResRef,
+    /// How many runs of scripts are recorded.
+    pub runs: u32,
+    /// How many of them called the same actions as a run of ours.
+    pub same: u32,
+    /// How many of the others got another random number before they went another way.
+    pub by_chance: u32,
+    /// The saved game that the recording began with, when it isn't there. Then ours began a new campaign instead, and not every
+    /// difference is a fault.
+    pub missing_save: Option<String>,
+    /// Each script that the original ran.
+    pub scripts: Vec<ScriptComparison>,
+}
+
+/// How the runs of a script in a recording compare with ours.
+#[derive(Clone, Debug, PartialEq, Reflect)]
+pub struct ScriptComparison {
+    /// The script, or how long its code is when none of the module's fits. A piece of a script that was put off counts apart
+    /// from those that begin at its start.
+    pub script: String,
+    /// How often it ran in the recording.
+    pub recorded: u32,
+    /// How often it ran in our engine in the same time.
+    pub ours: u32,
+    /// How many of the recorded runs called the same actions as one of ours.
+    pub same: u32,
+    /// The ways that the other runs went.
+    pub differences: Vec<RunDifference>,
+}
+
+/// Where runs of a script went another way than in the original.
+#[derive(Clone, Debug, PartialEq, Reflect)]
+pub struct RunDifference {
+    /// How many recorded runs did so.
+    pub runs: u32,
+    /// How many actions were the same.
+    pub same_actions: u32,
+    /// What the original called next.
+    pub original: String,
+    /// What ours called next.
+    pub ours: String,
+    /// Whether a random number was another one before. Then chance is the reason.
+    pub after_chance: bool,
+    /// The last calls that were the same, with their arguments and answers, in the first of these runs of the original.
+    pub original_before: Vec<String>,
+    /// The same calls in our run that is most like it.
+    pub ours_before: Vec<String>,
+}
+
+impl OriginalRecording {
+    /// Reads a recording.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a line isn't an event of a recording.
+    pub fn read(text: &str) -> Result<Self, String> {
+        read::read(text)
+    }
+
+    /// Whether any script is in it.
+    pub fn has_scripts(&self) -> bool {
+        self.last().runs.iter().any(|recorded| !recorded.run.calls.is_empty())
+    }
+
+    /// The module that is compared: the last one. When there are others before it, they are the way there.
+    fn last(&self) -> &Stretch {
+        self.stretches.last().expect("a recording without a module isn't read")
+    }
+
+    /// The saved game that it began with, when it isn't in the folder of all saves.
+    fn missing_save(&self, saves: &Path) -> Option<&String> {
+        self.save.as_ref().filter(|save| !saves.join(save).is_dir())
+    }
+
+    /// The state of the game to begin with. A new campaign takes the place of a missing save.
+    fn start(&self, saves: &Path) -> Start {
+        match &self.save {
+            Some(save) if self.missing_save(saves).is_none() => Start::Save(save.clone()),
+            _ => Start::Campaign(self.last().module),
+        }
+    }
+
+    /// Plays the same module and compares the runs of every script. `saves` is the folder with the saved games that
+    /// recordings began with. `calls` is how many calls before a difference to list.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the module or the saved game can't be opened.
+    pub fn compare(&self, library: &mut impl Library, saves: &Path, calls: usize) -> Result<Comparison, PlayError> {
+        let stretch = self.last();
+        let game = library.module(stretch.module)?.game();
+        let ours = Ours::play(self, library, saves)?;
+        let tags = stretch.tags(game);
+        let mut scripts: BTreeMap<String, ScriptComparison> = BTreeMap::new();
+        let (mut runs, mut same, mut by_chance) = (0, 0, 0);
+        for recorded in &stretch.runs {
+            if recorded.run.calls.is_empty() {
+                continue;
+            }
+            let (name, candidates) = ours.runs_of(recorded, library.module(stretch.module)?);
+            let script = scripts.entry(name.clone()).or_insert_with(|| ScriptComparison {
+                script: name,
+                recorded: 0,
+                ours: candidates.len() as u32,
+                same: 0,
+                differences: Vec::new(),
+            });
+            (runs, script.recorded) = (runs + 1, script.recorded + 1);
+            match difference(game, &recorded.run, &candidates, calls, [&tags, &ours.tags]) {
+                None => (same, script.same) = (same + 1, script.same + 1),
+                Some(new) => {
+                    by_chance += u32::from(new.after_chance);
+                    match script.differences.iter_mut().find(|known| known.is_like(&new)) {
+                        Some(known) => known.runs += 1,
+                        None => script.differences.push(new),
+                    }
+                }
+            }
+        }
+        Ok(Comparison {
+            module: stretch.module,
+            runs,
+            same,
+            by_chance,
+            missing_save: self.missing_save(saves).cloned(),
+            scripts: scripts.into_values().collect(),
+        })
+    }
+}
+
+impl Stretch {
+    /// The tags of objects, as far as scripts have asked for them.
+    fn tags(&self, game: Game) -> BTreeMap<ObjectId, String> {
+        let mut tags = BTreeMap::new();
+        for call in self.runs.iter().flat_map(|recorded| &recorded.run.calls) {
+            let (object, tag) = match action(game, call.action) {
+                Some(Action::GetTag) => (call.arguments.first(), call.answer.first()),
+                Some(Action::GetObjectByTag | Action::GetWaypointByTag) => {
+                    (call.answer.first(), call.arguments.first())
+                }
+                _ => continue,
+            };
+            if let (Some(Cell::Object(object)), Some(Cell::Text(tag))) = (object, tag) {
+                tags.insert(*object, tag.clone());
+            }
+        }
+        tags
+    }
+}
+
+impl RunDifference {
+    /// Whether the same thing went another way.
+    fn is_like(&self, other: &Self) -> bool {
+        let way = |of: &Self| (of.same_actions, of.after_chance, of.original.clone(), of.ours.clone());
+        way(self) == way(other)
+    }
+}
+
+/// How a recorded run differs from the one of ours that is most like it. Nothing when one is the same.
+fn difference(
+    game: Game,
+    recorded: &Run,
+    ours: &[&Run],
+    calls: usize,
+    [tags, our_tags]: [&BTreeMap<ObjectId, String>; 2],
+) -> Option<RunDifference> {
+    let closest = ours.iter().max_by_key(|run| recorded.likeness(run));
+    let (count, is_same) = closest.map_or((0, false), |run| recorded.likeness(run));
+    if is_same {
+        return None;
+    }
+    let next = |run: &Run| run.calls.get(count).map_or_else(|| "it ends".to_owned(), |call| call.name(game));
+    let before = |run: &Run, tags| {
+        let calls = &run.calls[count.saturating_sub(calls)..count];
+        calls.iter().map(|call| call.describe(game, tags)).collect()
+    };
+    // Another number after the same question leads another way.
+    let is_chance = |(original, ours): (&Call, &Call)| original.is_chance(game) && original.answer != ours.answer;
+    Some(RunDifference {
+        runs: 1,
+        same_actions: count as u32,
+        original: next(recorded),
+        ours: closest.map_or_else(|| "it never runs".to_owned(), |run| next(run)),
+        after_chance: closest.is_some_and(|run| recorded.calls[..count].iter().zip(&run.calls).any(is_chance)),
+        original_before: before(recorded, tags),
+        ours_before: closest.map_or_else(Vec::new, |run| before(run, our_tags)),
+    })
+}
+
+fn action(game: Game, number: u16) -> Option<Action> {
+    signatures(game).get(usize::from(number)).map(|signature| signature.action)
+}
+
+/// The name of a script, and whether a part of it was put off.
+fn name(script: &str, kind: RunKind) -> String {
+    match kind {
+        RunKind::Script => script.to_owned(),
+        RunKind::Piece => format!("{script}, a piece"),
+    }
+}

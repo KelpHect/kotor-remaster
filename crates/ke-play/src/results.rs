@@ -16,6 +16,17 @@ pub struct Results {
     comparisons: Vec<Comparison>,
 }
 
+/// How recorded runs of scripts of the original compare with ours.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Runs {
+    /// How many are recorded.
+    pub all: u32,
+    /// How many called the same actions as one of ours.
+    pub same: u32,
+    /// How many of the others got another random number before they went another way.
+    pub by_chance: u32,
+}
+
 /// How a route ended.
 #[derive(Debug)]
 struct RouteResult {
@@ -68,9 +79,13 @@ impl Results {
         self.comparisons.extend(comparisons);
     }
 
-    /// How many recorded runs of scripts called the same actions as ours, and how many are recorded.
-    pub fn runs(&self) -> (u32, u32) {
-        self.comparisons.iter().fold((0, 0), |(same, runs), module| (same + module.same, runs + module.runs))
+    /// How the recorded runs of scripts compare with ours.
+    pub fn runs(&self) -> Runs {
+        self.comparisons.iter().fold(Runs::default(), |runs, module| Runs {
+            all: runs.all + module.runs,
+            same: runs.same + module.same,
+            by_chance: runs.by_chance + module.by_chance,
+        })
     }
 
     /// How many routes were played to their end, and how many there are.
@@ -116,30 +131,36 @@ impl Results {
         if self.comparisons.is_empty() {
             return Ok(());
         }
-        let (same, runs) = self.runs();
-        writeln!(page, "\n## Compared with the original: {same} of {runs} runs of scripts call the same\n")?;
-        writeln!(page, "| module | runs | the same |\n|---|---|---|")?;
-        for Comparison { module, runs, same, .. } in &self.comparisons {
-            writeln!(page, "| {module} | {runs} | {same} |")?;
+        let Runs { all, same, by_chance } = self.runs();
+        writeln!(page, "\n## Compared with the original: {same} of {all} runs of scripts call the same\n")?;
+        writeln!(
+            page,
+            "{by_chance} others got another random number before they went another way. {} are open.\n",
+            all - same - by_chance
+        )?;
+        writeln!(page, "| module | runs | the same | by chance | began with |\n|---|---|---|---|---|")?;
+        for Comparison { module, runs, same, by_chance, missing_save, .. } in &self.comparisons {
+            let start = missing_save.as_ref().map(|save| format!("a new campaign, the save {save} is missing"));
+            writeln!(page, "| {module} | {runs} | {same} | {by_chance} | {} |", start.unwrap_or_default())?;
         }
         let mut differences: BTreeMap<_, (u32, Vec<&str>)> = BTreeMap::new();
         for module in &self.comparisons {
             for script in &module.scripts {
-                let Some(difference) = &script.difference else { continue };
-                let after = difference.after.join(", ");
-                let key = (difference.after_chance, &script.script, after, &difference.original, &difference.ours);
-                let entry = differences.entry(key).or_default();
-                entry.0 += script.recorded - script.same;
-                entry.1.push(module.module.as_str());
+                for difference in &script.differences {
+                    let after = cell(&difference.original_before.join(", "));
+                    let key = (difference.after_chance, &script.script, after, &difference.original, &difference.ours);
+                    let entry = differences.entry(key).or_default();
+                    entry.0 += difference.runs;
+                    entry.1.push(module.module.as_str());
+                }
             }
         }
         let mut differences: Vec<_> = differences.into_iter().collect();
         differences.sort_by_key(|((after_chance, ..), (count, _))| (*after_chance, std::cmp::Reverse(*count)));
         writeln!(
             page,
-            "\nThe first run of each script that is like none of ours. A script that has asked for a random number"
+            "\nThe ways that other runs went, with the last calls before in the original. Those by chance come last.\n"
         )?;
-        writeln!(page, "before may differ by chance; those come last.\n")?;
         writeln!(page, "| script | after | the original | ours | runs | in |\n|---|---|---|---|---|---|")?;
         for ((after_chance, script, after, original, ours), (count, modules)) in differences {
             let chance = if after_chance { " (chance)" } else { "" };

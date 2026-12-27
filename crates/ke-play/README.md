@@ -12,7 +12,7 @@ This crate plays the games the way a person does, only without hands and eyes: i
 | `player/` | the player who follows a route |
 | `start.rs`, `routes.json` | where each route of the repository begins |
 | `visit.rs` | a visit of every module: what goes wrong there, how long steps take, whether memory grows |
-| `original.rs` | recordings of the original: does each script call the same actions? |
+| `original/` | recordings of the original: does each script call the same actions? |
 | `results.rs` | the page that says how far the games can be played |
 | `troubles.rs` | what went wrong in scripts and files, each kind once |
 
@@ -69,13 +69,24 @@ visit, which also decodes files that nothing needed before. Times only mean some
 ## Compare with the original
 
 ```bat
-target\release\ke compare_original C:\Games\swkotor engine/tests/fixtures/retail_traces/live-modules/danm13-semantic.jsonl
+target\release\ke compare_original C:\Games\swkotor engine/tests/fixtures/retail_traces/live-modules/danm13-semantic.jsonl saves=saves
 ```
 
-The answer lists the scripts that go another way than in the recording, with the last actions that are the same and the
-next one on both sides. What the action before the difference has answered is the first thing to look at. The recordings
-don't tell the state of the game that they began with, such as companions in the party, so not every difference is a fault:
-the executable decides. `check` does the same with all recordings.
+The recordings hold every run of a script that a program saw in the original: which actions it called, in which places of
+its code, with which arguments, and what they answered. Ours begins with the same save, goes through the same modules for as
+long, and a recorded run counts as the same when one of ours has called the same actions. The answer lists the ways that the
+others went, with the last calls before on both sides: look for the first one with another argument or answer. A run that got
+another random number before counts apart. For everything else the executable decides.
+
+The saves (`hideout`, `lower_city`, `temple_beach`) were made with the original and aren't in the repository. Without one, ours
+begins a new campaign, the answer says so, and more runs differ. The save of `live-endar_spire` is lost for good.
+
+`check` does the same with all recordings. A test counts the runs that are open, and fails when there are more than before:
+
+```bat
+set KOTOR_SAVES=C:\saves
+cargo gc nextest run -p ke-play --run-ignored all no_more_scripts
+```
 
 ## Teach the player something new
 

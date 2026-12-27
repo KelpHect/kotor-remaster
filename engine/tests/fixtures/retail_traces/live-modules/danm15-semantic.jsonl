@@ -1,190 +1,148 @@
-{"callstack": null, "kind": "header", "payload": {"modules": ["danm15"], "schema": "kotor.retail-semantic/1"}, "seq": 0}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0xfea0534", "hook": "run-command", "site": "run-command"}, "seq": 15436, "t_mono_ns": 1793815104812000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 25, "hook": "script-action", "site": "script-action"}, "seq": 15437, "t_mono_ns": 1793815104812000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 217, "hook": "script-action", "site": "script-action"}, "seq": 15438, "t_mono_ns": 1793815104814000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed60", "hook": "run-command", "site": "run-command"}, "seq": 15441, "t_mono_ns": 1793815104814000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed98", "hook": "run-command", "site": "run-command"}, "seq": 15443, "t_mono_ns": 1793815104814000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed60", "hook": "run-command", "site": "run-command"}, "seq": 15445, "t_mono_ns": 1793815104814000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed98", "hook": "run-command", "site": "run-command"}, "seq": 15447, "t_mono_ns": 1793815104814000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed60", "hook": "run-command", "site": "run-command"}, "seq": 15449, "t_mono_ns": 1793815104814000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed98", "hook": "run-command", "site": "run-command"}, "seq": 15451, "t_mono_ns": 1793815104814000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed60", "hook": "run-command", "site": "run-command"}, "seq": 15453, "t_mono_ns": 1793815104814000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed60", "hook": "run-command", "site": "run-command"}, "seq": 15455, "t_mono_ns": 1793815104814000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed60", "hook": "run-command", "site": "run-command"}, "seq": 15457, "t_mono_ns": 1793815104814000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed98", "hook": "run-command", "site": "run-command"}, "seq": 15459, "t_mono_ns": 1793815104814000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0xfea0534", "hook": "run-command", "site": "run-command"}, "seq": 15461, "t_mono_ns": 1793815104814000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 25, "hook": "script-action", "site": "script-action"}, "seq": 15462, "t_mono_ns": 1793815104814000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 217, "hook": "script-action", "site": "script-action"}, "seq": 15463, "t_mono_ns": 1793815104815000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed60", "hook": "run-command", "site": "run-command"}, "seq": 15466, "t_mono_ns": 1793815104815000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed98", "hook": "run-command", "site": "run-command"}, "seq": 15468, "t_mono_ns": 1793815104815000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed60", "hook": "run-command", "site": "run-command"}, "seq": 15470, "t_mono_ns": 1793815104815000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed98", "hook": "run-command", "site": "run-command"}, "seq": 15472, "t_mono_ns": 1793815104815000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed60", "hook": "run-command", "site": "run-command"}, "seq": 15474, "t_mono_ns": 1793815104815000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed98", "hook": "run-command", "site": "run-command"}, "seq": 15476, "t_mono_ns": 1793815104815000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed60", "hook": "run-command", "site": "run-command"}, "seq": 15478, "t_mono_ns": 1793815104815000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed60", "hook": "run-command", "site": "run-command"}, "seq": 15480, "t_mono_ns": 1793815104815000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed60", "hook": "run-command", "site": "run-command"}, "seq": 15482, "t_mono_ns": 1793815104815000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed98", "hook": "run-command", "site": "run-command"}, "seq": 15484, "t_mono_ns": 1793815104815000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0xfea0534", "hook": "run-command", "site": "run-command"}, "seq": 15486, "t_mono_ns": 1793815104815000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 25, "hook": "script-action", "site": "script-action"}, "seq": 15487, "t_mono_ns": 1793815104816000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 217, "hook": "script-action", "site": "script-action"}, "seq": 15488, "t_mono_ns": 1793815104817000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed60", "hook": "run-command", "site": "run-command"}, "seq": 15491, "t_mono_ns": 1793815104817000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed60", "hook": "run-command", "site": "run-command"}, "seq": 15493, "t_mono_ns": 1793815104817000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0xfea0534", "hook": "run-command", "site": "run-command"}, "seq": 15495, "t_mono_ns": 1793815104817000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 25, "hook": "script-action", "site": "script-action"}, "seq": 15496, "t_mono_ns": 1793815104817000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 217, "hook": "script-action", "site": "script-action"}, "seq": 15497, "t_mono_ns": 1793815104818000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed60", "hook": "run-command", "site": "run-command"}, "seq": 15500, "t_mono_ns": 1793815104818000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed60", "hook": "run-command", "site": "run-command"}, "seq": 15502, "t_mono_ns": 1793815104818000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed60", "hook": "run-command", "site": "run-command"}, "seq": 15504, "t_mono_ns": 1793815104818000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed98", "hook": "run-command", "site": "run-command"}, "seq": 15506, "t_mono_ns": 1793815104818000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0xfea0534", "hook": "run-command", "site": "run-command"}, "seq": 15508, "t_mono_ns": 1793815104818000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 25, "hook": "script-action", "site": "script-action"}, "seq": 15509, "t_mono_ns": 1793815104819000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 217, "hook": "script-action", "site": "script-action"}, "seq": 15510, "t_mono_ns": 1793815104819000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x12e3ed38", "hook": "run-command", "site": "run-command"}, "seq": 15513, "t_mono_ns": 1793815104819000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0xffa5dc0", "hook": "run-command", "site": "run-command"}, "seq": 15515, "t_mono_ns": 1793815104819000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 323, "hook": "script-action", "site": "script-action"}, "seq": 15516, "t_mono_ns": 1793815104819000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 133, "hook": "script-action", "site": "script-action"}, "seq": 15517, "t_mono_ns": 1793815104819000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0xffa5dd0", "hook": "run-command", "site": "run-command"}, "seq": 15518, "t_mono_ns": 1793815104819000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 220, "hook": "script-action", "site": "script-action"}, "seq": 15520, "t_mono_ns": 1793815104819000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x10088df4", "hook": "run-command", "site": "run-command"}, "seq": 15523, "t_mono_ns": 1793815104819000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x10089dbc", "hook": "run-command", "site": "run-command"}, "seq": 15525, "t_mono_ns": 1793815104819000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x10089444", "hook": "run-command", "site": "run-command"}, "seq": 15527, "t_mono_ns": 1793815104819000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x1008976c", "hook": "run-command", "site": "run-command"}, "seq": 15529, "t_mono_ns": 1793815104819000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0x10089a94", "hook": "run-command", "site": "run-command"}, "seq": 15531, "t_mono_ns": 1793815104819000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0xffa47b0", "hook": "run-command", "site": "run-command"}, "seq": 15533, "t_mono_ns": 1793815104819000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 175, "hook": "script-action", "site": "script-action"}, "seq": 15534, "t_mono_ns": 1793815104819000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 176, "hook": "script-action", "site": "script-action"}, "seq": 15535, "t_mono_ns": 1793815104820000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 176, "hook": "script-action", "site": "script-action"}, "seq": 15536, "t_mono_ns": 1793815104820000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 176, "hook": "script-action", "site": "script-action"}, "seq": 15537, "t_mono_ns": 1793815104820000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 377, "hook": "script-action", "site": "script-action"}, "seq": 15538, "t_mono_ns": 1793815104820000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 377, "hook": "script-action", "site": "script-action"}, "seq": 15539, "t_mono_ns": 1793815104820000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 176, "hook": "script-action", "site": "script-action"}, "seq": 15540, "t_mono_ns": 1793815104820000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 176, "hook": "script-action", "site": "script-action"}, "seq": 15541, "t_mono_ns": 1793815104820000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 176, "hook": "script-action", "site": "script-action"}, "seq": 15542, "t_mono_ns": 1793815104821000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 681, "hook": "script-action", "site": "script-action"}, "seq": 15543, "t_mono_ns": 1793815104821000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 168, "hook": "script-action", "site": "script-action"}, "seq": 15544, "t_mono_ns": 1793815104832000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 197, "hook": "script-action", "site": "script-action"}, "seq": 15545, "t_mono_ns": 1793815104832000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 42, "hook": "script-action", "site": "script-action"}, "seq": 15546, "t_mono_ns": 1793815104833000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 168, "hook": "script-action", "site": "script-action"}, "seq": 15547, "t_mono_ns": 1793815104833000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 217, "hook": "script-action", "site": "script-action"}, "seq": 15548, "t_mono_ns": 1793815104833000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 107, "hook": "script-action", "site": "script-action"}, "seq": 15549, "t_mono_ns": 1793815104833000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 713, "hook": "script-action", "site": "script-action"}, "seq": 15550, "t_mono_ns": 1793815104833000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 497, "hook": "script-action", "site": "script-action"}, "seq": 15551, "t_mono_ns": 1793815104833000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 0, "hook": "script-action", "site": "script-action"}, "seq": 15552, "t_mono_ns": 1793815104833000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 679, "hook": "script-action", "site": "script-action"}, "seq": 15553, "t_mono_ns": 1793815104835000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 409, "hook": "script-action", "site": "script-action"}, "seq": 15554, "t_mono_ns": 1793815104835000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 679, "hook": "script-action", "site": "script-action"}, "seq": 15555, "t_mono_ns": 1793815104835000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 681, "hook": "script-action", "site": "script-action"}, "seq": 15556, "t_mono_ns": 1793815104835000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 681, "hook": "script-action", "site": "script-action"}, "seq": 15557, "t_mono_ns": 1793815104835000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 681, "hook": "script-action", "site": "script-action"}, "seq": 15558, "t_mono_ns": 1793815104836000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 679, "hook": "script-action", "site": "script-action"}, "seq": 15559, "t_mono_ns": 1793815104836000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 168, "hook": "script-action", "site": "script-action"}, "seq": 15560, "t_mono_ns": 1793815104836000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 197, "hook": "script-action", "site": "script-action"}, "seq": 15561, "t_mono_ns": 1793815104837000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 42, "hook": "script-action", "site": "script-action"}, "seq": 15562, "t_mono_ns": 1793815104837000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 42, "hook": "script-action", "site": "script-action"}, "seq": 15563, "t_mono_ns": 1793815104837000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 168, "hook": "script-action", "site": "script-action"}, "seq": 15564, "t_mono_ns": 1793815104837000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 197, "hook": "script-action", "site": "script-action"}, "seq": 15565, "t_mono_ns": 1793815104838000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 679, "hook": "script-action", "site": "script-action"}, "seq": 15566, "t_mono_ns": 1793815104838000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 335, "hook": "script-action", "site": "script-action"}, "seq": 15567, "t_mono_ns": 1793815104838000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 679, "hook": "script-action", "site": "script-action"}, "seq": 15568, "t_mono_ns": 1793815104838000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 679, "hook": "script-action", "site": "script-action"}, "seq": 15569, "t_mono_ns": 1793815104839000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 680, "hook": "script-action", "site": "script-action"}, "seq": 15570, "t_mono_ns": 1793815104839000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 679, "hook": "script-action", "site": "script-action"}, "seq": 15571, "t_mono_ns": 1793815104839000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 679, "hook": "script-action", "site": "script-action"}, "seq": 15572, "t_mono_ns": 1793815104839000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 197, "hook": "script-action", "site": "script-action"}, "seq": 15573, "t_mono_ns": 1793815104839000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 42, "hook": "script-action", "site": "script-action"}, "seq": 15574, "t_mono_ns": 1793815104839000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 323, "hook": "script-action", "site": "script-action"}, "seq": 15575, "t_mono_ns": 1793815104839000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0xffa2698", "hook": "run-command", "site": "run-command"}, "seq": 15578, "t_mono_ns": 1793815104841000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 680, "hook": "script-action", "site": "script-action"}, "seq": 15579, "t_mono_ns": 1793815104841000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 175, "hook": "script-action", "site": "script-action"}, "seq": 15580, "t_mono_ns": 1793815104841000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 176, "hook": "script-action", "site": "script-action"}, "seq": 15581, "t_mono_ns": 1793815104841000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 176, "hook": "script-action", "site": "script-action"}, "seq": 15582, "t_mono_ns": 1793815104841000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 176, "hook": "script-action", "site": "script-action"}, "seq": 15583, "t_mono_ns": 1793815104842000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 377, "hook": "script-action", "site": "script-action"}, "seq": 15584, "t_mono_ns": 1793815104842000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 377, "hook": "script-action", "site": "script-action"}, "seq": 15585, "t_mono_ns": 1793815104842000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 176, "hook": "script-action", "site": "script-action"}, "seq": 15586, "t_mono_ns": 1793815104842000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 176, "hook": "script-action", "site": "script-action"}, "seq": 15587, "t_mono_ns": 1793815104842000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 176, "hook": "script-action", "site": "script-action"}, "seq": 15588, "t_mono_ns": 1793815104842000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 681, "hook": "script-action", "site": "script-action"}, "seq": 15589, "t_mono_ns": 1793815104842000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 168, "hook": "script-action", "site": "script-action"}, "seq": 15590, "t_mono_ns": 1793815104842000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 197, "hook": "script-action", "site": "script-action"}, "seq": 15591, "t_mono_ns": 1793815104844000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 42, "hook": "script-action", "site": "script-action"}, "seq": 15592, "t_mono_ns": 1793815104844000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 168, "hook": "script-action", "site": "script-action"}, "seq": 15593, "t_mono_ns": 1793815104844000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 217, "hook": "script-action", "site": "script-action"}, "seq": 15594, "t_mono_ns": 1793815104844000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 107, "hook": "script-action", "site": "script-action"}, "seq": 15595, "t_mono_ns": 1793815104844000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 713, "hook": "script-action", "site": "script-action"}, "seq": 15596, "t_mono_ns": 1793815104844000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 497, "hook": "script-action", "site": "script-action"}, "seq": 15597, "t_mono_ns": 1793815104845000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 0, "hook": "script-action", "site": "script-action"}, "seq": 15598, "t_mono_ns": 1793815104845000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 679, "hook": "script-action", "site": "script-action"}, "seq": 15599, "t_mono_ns": 1793815104845000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 409, "hook": "script-action", "site": "script-action"}, "seq": 15600, "t_mono_ns": 1793815104845000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 679, "hook": "script-action", "site": "script-action"}, "seq": 15601, "t_mono_ns": 1793815104845000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 681, "hook": "script-action", "site": "script-action"}, "seq": 15602, "t_mono_ns": 1793815104846000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 681, "hook": "script-action", "site": "script-action"}, "seq": 15603, "t_mono_ns": 1793815104846000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 681, "hook": "script-action", "site": "script-action"}, "seq": 15604, "t_mono_ns": 1793815104846000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 679, "hook": "script-action", "site": "script-action"}, "seq": 15605, "t_mono_ns": 1793815104846000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 168, "hook": "script-action", "site": "script-action"}, "seq": 15606, "t_mono_ns": 1793815104847000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 197, "hook": "script-action", "site": "script-action"}, "seq": 15607, "t_mono_ns": 1793815104847000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 42, "hook": "script-action", "site": "script-action"}, "seq": 15608, "t_mono_ns": 1793815104847000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 42, "hook": "script-action", "site": "script-action"}, "seq": 15609, "t_mono_ns": 1793815104848000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 168, "hook": "script-action", "site": "script-action"}, "seq": 15610, "t_mono_ns": 1793815104849000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 197, "hook": "script-action", "site": "script-action"}, "seq": 15611, "t_mono_ns": 1793815104849000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 679, "hook": "script-action", "site": "script-action"}, "seq": 15612, "t_mono_ns": 1793815104849000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 335, "hook": "script-action", "site": "script-action"}, "seq": 15613, "t_mono_ns": 1793815104849000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 679, "hook": "script-action", "site": "script-action"}, "seq": 15614, "t_mono_ns": 1793815104850000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 679, "hook": "script-action", "site": "script-action"}, "seq": 15615, "t_mono_ns": 1793815104850000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 680, "hook": "script-action", "site": "script-action"}, "seq": 15616, "t_mono_ns": 1793815104850000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 679, "hook": "script-action", "site": "script-action"}, "seq": 15617, "t_mono_ns": 1793815104850000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 679, "hook": "script-action", "site": "script-action"}, "seq": 15618, "t_mono_ns": 1793815104850000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 197, "hook": "script-action", "site": "script-action"}, "seq": 15619, "t_mono_ns": 1793815104851000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 42, "hook": "script-action", "site": "script-action"}, "seq": 15620, "t_mono_ns": 1793815104851000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 323, "hook": "script-action", "site": "script-action"}, "seq": 15621, "t_mono_ns": 1793815104851000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0xffa1b90", "hook": "run-command", "site": "run-command"}, "seq": 15624, "t_mono_ns": 1793815104852000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 680, "hook": "script-action", "site": "script-action"}, "seq": 15625, "t_mono_ns": 1793815104852000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 175, "hook": "script-action", "site": "script-action"}, "seq": 15626, "t_mono_ns": 1793815104852000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 176, "hook": "script-action", "site": "script-action"}, "seq": 15627, "t_mono_ns": 1793815104852000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 176, "hook": "script-action", "site": "script-action"}, "seq": 15628, "t_mono_ns": 1793815104853000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 176, "hook": "script-action", "site": "script-action"}, "seq": 15629, "t_mono_ns": 1793815104853000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 377, "hook": "script-action", "site": "script-action"}, "seq": 15630, "t_mono_ns": 1793815104853000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 377, "hook": "script-action", "site": "script-action"}, "seq": 15631, "t_mono_ns": 1793815104853000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 176, "hook": "script-action", "site": "script-action"}, "seq": 15632, "t_mono_ns": 1793815104853000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 176, "hook": "script-action", "site": "script-action"}, "seq": 15633, "t_mono_ns": 1793815104853000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 176, "hook": "script-action", "site": "script-action"}, "seq": 15634, "t_mono_ns": 1793815104854000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 681, "hook": "script-action", "site": "script-action"}, "seq": 15635, "t_mono_ns": 1793815104854000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 168, "hook": "script-action", "site": "script-action"}, "seq": 15636, "t_mono_ns": 1793815104854000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 197, "hook": "script-action", "site": "script-action"}, "seq": 15637, "t_mono_ns": 1793815104854000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 42, "hook": "script-action", "site": "script-action"}, "seq": 15638, "t_mono_ns": 1793815104854000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 168, "hook": "script-action", "site": "script-action"}, "seq": 15639, "t_mono_ns": 1793815104854000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 217, "hook": "script-action", "site": "script-action"}, "seq": 15640, "t_mono_ns": 1793815104855000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 107, "hook": "script-action", "site": "script-action"}, "seq": 15641, "t_mono_ns": 1793815104855000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 713, "hook": "script-action", "site": "script-action"}, "seq": 15642, "t_mono_ns": 1793815104855000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 497, "hook": "script-action", "site": "script-action"}, "seq": 15643, "t_mono_ns": 1793815104855000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 0, "hook": "script-action", "site": "script-action"}, "seq": 15644, "t_mono_ns": 1793815104855000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 679, "hook": "script-action", "site": "script-action"}, "seq": 15645, "t_mono_ns": 1793815104856000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 409, "hook": "script-action", "site": "script-action"}, "seq": 15646, "t_mono_ns": 1793815104856000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 679, "hook": "script-action", "site": "script-action"}, "seq": 15647, "t_mono_ns": 1793815104856000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 681, "hook": "script-action", "site": "script-action"}, "seq": 15648, "t_mono_ns": 1793815104856000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 681, "hook": "script-action", "site": "script-action"}, "seq": 15649, "t_mono_ns": 1793815104856000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 681, "hook": "script-action", "site": "script-action"}, "seq": 15650, "t_mono_ns": 1793815104857000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 679, "hook": "script-action", "site": "script-action"}, "seq": 15651, "t_mono_ns": 1793815104857000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 168, "hook": "script-action", "site": "script-action"}, "seq": 15652, "t_mono_ns": 1793815104857000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 197, "hook": "script-action", "site": "script-action"}, "seq": 15653, "t_mono_ns": 1793815104858000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 42, "hook": "script-action", "site": "script-action"}, "seq": 15654, "t_mono_ns": 1793815104858000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 42, "hook": "script-action", "site": "script-action"}, "seq": 15655, "t_mono_ns": 1793815104858000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 168, "hook": "script-action", "site": "script-action"}, "seq": 15656, "t_mono_ns": 1793815104859000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 197, "hook": "script-action", "site": "script-action"}, "seq": 15657, "t_mono_ns": 1793815104859000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 679, "hook": "script-action", "site": "script-action"}, "seq": 15658, "t_mono_ns": 1793815104859000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 335, "hook": "script-action", "site": "script-action"}, "seq": 15659, "t_mono_ns": 1793815104860000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 679, "hook": "script-action", "site": "script-action"}, "seq": 15660, "t_mono_ns": 1793815104860000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 679, "hook": "script-action", "site": "script-action"}, "seq": 15661, "t_mono_ns": 1793815104860000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 680, "hook": "script-action", "site": "script-action"}, "seq": 15662, "t_mono_ns": 1793815104860000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 679, "hook": "script-action", "site": "script-action"}, "seq": 15663, "t_mono_ns": 1793815104860000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 679, "hook": "script-action", "site": "script-action"}, "seq": 15664, "t_mono_ns": 1793815104861000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 197, "hook": "script-action", "site": "script-action"}, "seq": 15665, "t_mono_ns": 1793815104861000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 42, "hook": "script-action", "site": "script-action"}, "seq": 15666, "t_mono_ns": 1793815104861000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 323, "hook": "script-action", "site": "script-action"}, "seq": 15667, "t_mono_ns": 1793815104861000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0xffa52b8", "hook": "run-command", "site": "run-command"}, "seq": 15670, "t_mono_ns": 1793815104861000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 323, "hook": "script-action", "site": "script-action"}, "seq": 15671, "t_mono_ns": 1793815104862000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 7, "hook": "script-action", "site": "script-action"}, "seq": 15672, "t_mono_ns": 1793815104862000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 133, "hook": "script-action", "site": "script-action"}, "seq": 15675, "t_mono_ns": 1793815105853000000, "thread_id": 35876}
-{"callstack": null, "kind": "kotor.command", "payload": {"command": "0xffa52c8", "hook": "run-command", "site": "run-command"}, "seq": 15676, "t_mono_ns": 1793815105853000000, "thread_id": null}
-{"callstack": null, "kind": "kotor.action", "payload": {"action": 220, "hook": "script-action", "site": "script-action"}, "seq": 15678, "t_mono_ns": 1793815105853000000, "thread_id": 35876}
+{"kind":"header","payload":{"schema":"kotor.retail-semantic/3","modules":["danm15"],"save":"hideout","before":[["tar_m02af",18984],["m12ab",1986],["stunt_00",2016],["stunt_03a",2020],["stunt_06",2035],["stunt_07",2010],["stunt_12",2011],["stunt_14",2024],["stunt_16",2001],["stunt_18",2003],["stunt_19",2015],["stunt_31b",2006],["stunt_34",2013],["stunt_35",2022],["stunt_42",2013],["stunt_44",2033],["stunt_50a",2000],["stunt_51a",2025],["stunt_54a",1999],["stunt_55a",2050],["stunt_56a",2015],["stunt_57",2003],["danm13",2021],["danm14aa",2018],["danm14ab",2026],["danm14ac",2032],["danm14ad",2028],["danm14ae",1992]]}}
+{"kind":"kotor.action","payload":{"action":25,"at":3512,"args":[],"answer":[{"object":2}]}}
+{"kind":"kotor.action","payload":{"action":217,"at":3517,"args":[{"object":2}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":25,"at":3512,"args":[],"answer":[{"object":3}]}}
+{"kind":"kotor.action","payload":{"action":217,"at":3517,"args":[{"object":3}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":25,"at":3512,"args":[],"answer":[{"object":10}]}}
+{"kind":"kotor.action","payload":{"action":217,"at":3517,"args":[{"object":10}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":25,"at":3512,"args":[],"answer":[{"object":17}]}}
+{"kind":"kotor.action","payload":{"action":217,"at":3517,"args":[{"object":17}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":25,"at":3512,"args":[],"answer":[{"object":20}]}}
+{"kind":"kotor.action","payload":{"action":217,"at":3517,"args":[{"object":20}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":323,"at":26,"args":[0,0,0],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":133,"at":55,"args":[0,1],"answer":[null]}}
+{"kind":"kotor.action","payload":{"action":220,"at":66,"args":[0,null,{"object":20},0.0],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":175,"at":2493,"args":[{"object":2},1],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":176,"at":2532,"args":[{"object":2},"GEN_I_WAS_ATTACKED",1],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":176,"at":2566,"args":[{"object":2},"GEN_I_AM_DEAD",3],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":176,"at":2603,"args":[{"object":2},"GEN_CALL_TO_ARMS",6],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":377,"at":2620,"args":[48,{"object":2}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":377,"at":2665,"args":[19,{"object":2}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":176,"at":2756,"args":[{"object":2},"GEN_GRENADE_TOSSED",12],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":176,"at":2795,"args":[{"object":2},"GEN_I_SEE_AN_ENEMY",14],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":176,"at":2833,"args":[{"object":2},"GEN_COMBAT_ACTIVE",15],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":681,"at":3879,"args":[{"object":2},2],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":168,"at":4067,"args":[{"object":2}],"answer":["dan15_ancientdrd"]}}
+{"kind":"kotor.action","payload":{"action":197,"at":4153,"args":["WP_dan15_ancientdrd_01"],"answer":[{"object":2130706432}]}}
+{"kind":"kotor.action","payload":{"action":42,"at":4180,"args":[{"object":2130706432}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":168,"at":2852,"args":[{"object":2}],"answer":["dan15_ancientdrd"]}}
+{"kind":"kotor.action","payload":{"action":217,"at":3194,"args":[{"object":2}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":107,"at":4464,"args":[{"object":2}],"answer":[2]}}
+{"kind":"kotor.action","payload":{"action":713,"at":4493,"args":[{"object":2}],"answer":[5]}}
+{"kind":"kotor.action","payload":{"action":497,"at":4522,"args":[{"object":2}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":0,"at":4547,"args":[4],"answer":[3]}}
+{"kind":"kotor.action","payload":{"action":679,"at":8116,"args":[{"object":2},71],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":409,"at":3285,"args":[{"object":2}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":679,"at":8116,"args":[{"object":2},42],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":681,"at":8331,"args":[{"object":2},0],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":681,"at":8366,"args":[{"object":2},1],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":681,"at":8401,"args":[{"object":2},2],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":679,"at":8116,"args":[{"object":2},38],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":168,"at":8987,"args":[{"object":2}],"answer":["dan15_ancientdrd"]}}
+{"kind":"kotor.action","payload":{"action":197,"at":9027,"args":["WP_dan15_ancientdrd_02"],"answer":[{"object":2130706432}]}}
+{"kind":"kotor.action","payload":{"action":42,"at":9084,"args":[{"object":2130706432}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":42,"at":9111,"args":[{"object":2130706432}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":168,"at":9255,"args":[{"object":2}],"answer":["dan15_ancientdrd"]}}
+{"kind":"kotor.action","payload":{"action":197,"at":9286,"args":["POST_dan15_ancientdrd"],"answer":[{"object":2130706432}]}}
+{"kind":"kotor.action","payload":{"action":679,"at":8116,"args":[{"object":2},39],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":335,"at":9345,"args":[{"object":2130706432}],"answer":[-1.0]}}
+{"kind":"kotor.action","payload":{"action":679,"at":8116,"args":[{"object":2},41],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":680,"at":10774,"args":[{"object":2},41,1],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":679,"at":8116,"args":[{"object":2},34],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":679,"at":8116,"args":[{"object":2},35],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":197,"at":9799,"args":["POST_dan15_ancientdrd"],"answer":[{"object":2130706432}]}}
+{"kind":"kotor.action","payload":{"action":42,"at":9804,"args":[{"object":2130706432}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":323,"at":2466,"args":[0,1,0],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":680,"at":2515,"args":[{"object":3},27,1],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":175,"at":2548,"args":[{"object":3},1],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":176,"at":2587,"args":[{"object":3},"GEN_I_WAS_ATTACKED",1],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":176,"at":2621,"args":[{"object":3},"GEN_I_AM_DEAD",3],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":176,"at":2658,"args":[{"object":3},"GEN_CALL_TO_ARMS",6],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":377,"at":2675,"args":[48,{"object":3}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":377,"at":2720,"args":[19,{"object":3}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":176,"at":2811,"args":[{"object":3},"GEN_GRENADE_TOSSED",12],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":176,"at":2850,"args":[{"object":3},"GEN_I_SEE_AN_ENEMY",14],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":176,"at":2888,"args":[{"object":3},"GEN_COMBAT_ACTIVE",15],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":681,"at":3934,"args":[{"object":3},2],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":168,"at":4122,"args":[{"object":3}],"answer":["dan15_guarda"]}}
+{"kind":"kotor.action","payload":{"action":197,"at":4208,"args":["WP_dan15_guarda_01"],"answer":[{"object":2130706432}]}}
+{"kind":"kotor.action","payload":{"action":42,"at":4235,"args":[{"object":2130706432}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":168,"at":2907,"args":[{"object":3}],"answer":["dan15_guarda"]}}
+{"kind":"kotor.action","payload":{"action":217,"at":3249,"args":[{"object":3}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":107,"at":4519,"args":[{"object":3}],"answer":[5]}}
+{"kind":"kotor.action","payload":{"action":713,"at":4548,"args":[{"object":3}],"answer":[1]}}
+{"kind":"kotor.action","payload":{"action":497,"at":4577,"args":[{"object":3}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":0,"at":4602,"args":[4],"answer":[3]}}
+{"kind":"kotor.action","payload":{"action":679,"at":8171,"args":[{"object":3},71],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":409,"at":3340,"args":[{"object":3}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":679,"at":8171,"args":[{"object":3},42],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":681,"at":8386,"args":[{"object":3},0],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":681,"at":8421,"args":[{"object":3},1],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":681,"at":8456,"args":[{"object":3},2],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":679,"at":8171,"args":[{"object":3},38],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":168,"at":9042,"args":[{"object":3}],"answer":["dan15_guarda"]}}
+{"kind":"kotor.action","payload":{"action":197,"at":9082,"args":["WP_dan15_guarda_02"],"answer":[{"object":2130706432}]}}
+{"kind":"kotor.action","payload":{"action":42,"at":9139,"args":[{"object":2130706432}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":42,"at":9166,"args":[{"object":2130706432}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":168,"at":9310,"args":[{"object":3}],"answer":["dan15_guarda"]}}
+{"kind":"kotor.action","payload":{"action":197,"at":9341,"args":["POST_dan15_guarda"],"answer":[{"object":2130706432}]}}
+{"kind":"kotor.action","payload":{"action":679,"at":8171,"args":[{"object":3},39],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":335,"at":9400,"args":[{"object":2130706432}],"answer":[-1.0]}}
+{"kind":"kotor.action","payload":{"action":679,"at":8171,"args":[{"object":3},41],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":680,"at":2515,"args":[{"object":3},41,1],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":679,"at":8171,"args":[{"object":3},34],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":679,"at":8171,"args":[{"object":3},35],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":197,"at":9854,"args":["POST_dan15_guarda"],"answer":[{"object":2130706432}]}}
+{"kind":"kotor.action","payload":{"action":42,"at":9859,"args":[{"object":2130706432}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":323,"at":2486,"args":[0,1,0],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":680,"at":2515,"args":[{"object":10},27,1],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":175,"at":2548,"args":[{"object":10},1],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":176,"at":2587,"args":[{"object":10},"GEN_I_WAS_ATTACKED",1],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":176,"at":2621,"args":[{"object":10},"GEN_I_AM_DEAD",3],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":176,"at":2658,"args":[{"object":10},"GEN_CALL_TO_ARMS",6],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":377,"at":2675,"args":[48,{"object":10}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":377,"at":2720,"args":[19,{"object":10}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":176,"at":2811,"args":[{"object":10},"GEN_GRENADE_TOSSED",12],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":176,"at":2850,"args":[{"object":10},"GEN_I_SEE_AN_ENEMY",14],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":176,"at":2888,"args":[{"object":10},"GEN_COMBAT_ACTIVE",15],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":681,"at":3934,"args":[{"object":10},2],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":168,"at":4122,"args":[{"object":10}],"answer":["dan15_guardb"]}}
+{"kind":"kotor.action","payload":{"action":197,"at":4208,"args":["WP_dan15_guardb_01"],"answer":[{"object":2130706432}]}}
+{"kind":"kotor.action","payload":{"action":168,"at":2907,"args":[{"object":10}],"answer":["dan15_guardb"]}}
+{"kind":"kotor.action","payload":{"action":217,"at":3249,"args":[{"object":10}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":107,"at":4519,"args":[{"object":10}],"answer":[5]}}
+{"kind":"kotor.action","payload":{"action":713,"at":4548,"args":[{"object":10}],"answer":[1]}}
+{"kind":"kotor.action","payload":{"action":497,"at":4577,"args":[{"object":10}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":679,"at":8171,"args":[{"object":10},71],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":409,"at":3340,"args":[{"object":10}],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":679,"at":8171,"args":[{"object":10},42],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":681,"at":8386,"args":[{"object":10},0],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":681,"at":8421,"args":[{"object":10},1],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":681,"at":8456,"args":[{"object":10},2],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":679,"at":8171,"args":[{"object":10},38],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":168,"at":9042,"args":[{"object":10}],"answer":["dan15_guardb"]}}
+{"kind":"kotor.action","payload":{"action":197,"at":9082,"args":["WP_dan15_guardb_02"],"answer":[{"object":2130706432}]}}
+{"kind":"kotor.action","payload":{"action":168,"at":9310,"args":[{"object":10}],"answer":["dan15_guardb"]}}
+{"kind":"kotor.action","payload":{"action":197,"at":9341,"args":["POST_dan15_guardb"],"answer":[{"object":2130706432}]}}
+{"kind":"kotor.action","payload":{"action":679,"at":8171,"args":[{"object":10},39],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":679,"at":8171,"args":[{"object":10},41],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":680,"at":2515,"args":[{"object":10},41,1],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":679,"at":8171,"args":[{"object":10},34],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":679,"at":8171,"args":[{"object":10},35],"answer":[0]}}
+{"kind":"kotor.action","payload":{"action":197,"at":9854,"args":["POST_dan15_guardb"],"answer":[{"object":2130706432}]}}
+{"kind":"kotor.action","payload":{"action":323,"at":26,"args":[0,0,1],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":7,"at":95,"args":[1.0],"answer":[]}}
+{"kind":"kotor.action","payload":{"action":133,"at":71,"args":[0,1],"answer":[null]}}
+{"kind":"kotor.action","payload":{"action":220,"at":82,"args":[0,null,{"object":17},0.0],"answer":[]}}
+{"kind":"kotor.module","ms":73401,"module":"danm15","end":74464}
+{"kind":"kotor.run","ms":73423,"object":1,"calls":[0,1]}
+{"kind":"kotor.run","ms":73425,"object":1,"calls":[2,3]}
+{"kind":"kotor.run","ms":73427,"object":1,"calls":[4,5]}
+{"kind":"kotor.run","ms":73428,"object":1,"calls":[6,7]}
+{"kind":"kotor.run","ms":73430,"object":1,"calls":[8,9]}
+{"kind":"kotor.run","ms":73430,"object":20,"calls":[10,11,12]}
+{"kind":"kotor.run","ms":73430,"object":2,"calls":[13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,38,47,48,49,50,51,52,53]}
+{"kind":"kotor.run","ms":73452,"object":3,"calls":[54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,80,89,90,91,92,93,94,95]}
+{"kind":"kotor.run","ms":73463,"object":10,"calls":[96,97,98,99,100,101,102,103,104,105,106,107,108,67,109,110,111,112,113,73,114,115,116,117,118,119,120,121,122,83,84,123,124,125,88,120,126,127,128,129,130,94,95]}
+{"kind":"kotor.run","ms":73473,"object":17,"calls":[131,132]}
+{"kind":"kotor.run","ms":74464,"calls":[133,134]}

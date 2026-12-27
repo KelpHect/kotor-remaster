@@ -61,6 +61,16 @@ impl Files {
         Self { install, texts, lengths, last: None }
     }
 
+    /// The same files with the lengths of recorded lines and movies, which takes some seconds to read.
+    ///
+    /// # Errors
+    ///
+    /// Fails when they can't be read.
+    pub fn with_lengths(self) -> Result<Self, PlayError> {
+        let lengths = Arc::new(Lengths::read(self.install.resources())?);
+        Ok(Self { lengths, last: None, ..self })
+    }
+
     /// The install.
     pub fn install(&self) -> &Install {
         &self.install
