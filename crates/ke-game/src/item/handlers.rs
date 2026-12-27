@@ -12,7 +12,7 @@ use ke_script::{Action, Event, Location, Text};
 use super::inventory::{carried, carried_mut, hand_over, item, item_mut, make, make_credits, most_in_stack};
 use super::task::{self, Order, When};
 use super::{
-    Coin, Craft, Item, News, Screen, Workbench, base, choice, cost, kind, purse, purse_mut, screen, store, wear,
+    Coin, Craft, Item, News, Screen, Workbench, base, choice, cost, kind, loot, purse, purse_mut, screen, store, wear,
 };
 use crate::area::{self, Arrival};
 use crate::content::Content;
@@ -126,6 +126,7 @@ pub(crate) fn register(table: &mut Table) {
     table.k2(Action::ShowSwoopUpgradeScreen, |ctx: &mut Ctx<'_>| screen::open_station(ctx, Screen::SwoopWorkshop));
     table.k2(Action::DisplayDatapad, |ctx: &mut Ctx<'_>, item: ObjectId| {
         if of(ctx, item).is_some() {
+            loot::mark_read(ctx.world, item);
             screen::open_station(ctx, Screen::DataPad(item));
         }
     });

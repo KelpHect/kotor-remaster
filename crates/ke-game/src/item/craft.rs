@@ -9,7 +9,7 @@ use ke_rules::{Recipe, Station};
 use super::inventory::{hand_over, item, make};
 use super::usage::{self, Use};
 use super::view::look;
-use super::{Coin, base, bench, cost, purse_mut};
+use super::{Coin, base, bench, cost, kind, purse_mut};
 use crate::content::Content;
 use crate::object::{Object, by_rules, template};
 use crate::world::World;
@@ -136,14 +136,13 @@ fn scraps(world: &World, content: &Content, station: Station, craft: &Craft) -> 
 }
 
 fn pages(world: &World, content: &Content, worker: ObjectId, thing: &Object) -> Option<ScrapPages> {
-    const DATA_PAD: u8 = 24;
     let base = base(content, thing.item()?)?;
     let tools = usage::is_usable(world, content, worker, thing.id(), Use::Any);
     Some(ScrapPages {
         weapons: base.slots & 0x30 != 0,
         clothes: base.slots & 0x78B != 0,
         tools,
-        rest: base.slots == 0 && base.item_type != DATA_PAD && !tools,
+        rest: base.slots == 0 && base.item_type != kind::DATA_PAD && !tools,
     })
 }
 

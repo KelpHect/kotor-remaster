@@ -10,7 +10,7 @@ use super::inventory::{
 };
 use super::screen::{self, Screen};
 use super::signal::Signal;
-use super::{purse, purse_mut};
+use super::{base, kind, purse, purse_mut};
 use crate::content::Content;
 use crate::event::{self, Event, What};
 use crate::object::remains::End;
@@ -56,8 +56,7 @@ pub(crate) fn let_go(ctx: &mut Ctx<'_>, id: ObjectId, end: End) {
     if ctx.world.supplies.screen == Some(Screen::Container(id)) {
         // What the player looks at is his (K1 0x00587770).
         let leader = ctx.world.party.leader();
-        take_all(ctx.world, ctx.content, id, leader);
-        screen::close(ctx, id, leader);
+        take_all(ctx, id, leader);
     }
     let (world, content) = (&mut *ctx.world, ctx.content);
     let Some(kind) = world.objects.get(id).map(Object::object_type) else { return };
@@ -156,21 +155,61 @@ fn holder(world: &World, id: ObjectId) -> ObjectId {
     item(world, id).map_or(ObjectId::INVALID, |item| item.holder)
 }
 
-/// Gives everything in a container to somebody, the last item first (K1 0x00587560).
-pub(super) fn take_all(world: &mut World, content: &Content, container: ObjectId, by: ObjectId) {
-    let items = carried(world, container).map(|items| items.items().to_vec()).unwrap_or_default();
+/// The switch of a data pad that the player has read already.
+const WAS_READ: i32 = 94;
+
+/// Gives everything in a container to somebody, the last item first, and closes it (K1 0x00587560). In K2 the player then
+/// reads the data pad that came last, unless he has read it before (K2 0x005f5770).
+pub(super) fn take_all(ctx: &mut Ctx<'_>, container: ObjectId, by: ObjectId) {
+    let items = carried(ctx.world, container).map(|items| items.items().to_vec()).unwrap_or_default();
+    let mut pad = None;
     for id in items.into_iter().rev() {
-        take(world, content, container, by, id);
+        let is_news = ctx.content.game() == Game::K2 && begins_to_read(ctx.world, ctx.content, container, id);
+        let kept = take(ctx.world, ctx.content, container, by, id);
+        if is_news {
+            pad = kept;
+        }
+    }
+    screen::close(ctx, container, by);
+    if let Some(pad) = pad {
+        screen::open_station(ctx, Screen::DataPad(pad));
     }
 }
 
-/// Gives one item in a container to somebody. The container hears of it.
-pub(super) fn take(world: &mut World, content: &Content, container: ObjectId, by: ObjectId, id: ObjectId) {
+/// Whether the player should read an item now: a data pad that is new to him. From now on it isn't. What lies in one certain
+/// locker is never shown to him.
+fn begins_to_read(world: &mut World, content: &Content, container: ObjectId, id: ObjectId) -> bool {
+    let is_pad =
+        item(world, id).and_then(|item| base(content, item)).is_some_and(|base| base.item_type == kind::DATA_PAD);
+    let is_silent = world
+        .objects
+        .get(container)
+        .is_some_and(|object| object.tag().as_bytes().eq_ignore_ascii_case(b"lockertsfinv"));
+    is_pad && mark_read(world, id) && !is_silent
+}
+
+/// Notes that the player has read a data pad. Says whether that is new.
+pub(super) fn mark_read(world: &mut World, pad: ObjectId) -> bool {
+    let Some(pad) = world.objects.get_mut(pad) else { return false };
+    let is_new = pad.locals.switch(WAS_READ) == 0;
+    pad.locals.set_switch(WAS_READ, true);
+    is_new
+}
+
+/// Gives one item in a container to somebody, and says which one he has now, since it may join others. The container hears of
+/// it.
+pub(super) fn take(
+    world: &mut World,
+    content: &Content,
+    container: ObjectId,
+    by: ObjectId,
+    id: ObjectId,
+) -> Option<ObjectId> {
     if !take_out(world, container, id) {
-        return;
+        return None;
     }
     let how = Stow { stacks: true, tells: true, is_new: true };
-    if let Some(kept) = stow(world, content, by, id, how) {
-        set_holder(world, kept, by, true, None);
-    }
+    let kept = stow(world, content, by, id, how)?;
+    set_holder(world, kept, by, true, None);
+    Some(kept)
 }

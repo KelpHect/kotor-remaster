@@ -65,6 +65,8 @@ use crate::world::World;
 pub(crate) mod kind {
     /// The credits in it join the money of whoever gets it.
     pub const CREDITS: u8 = 23;
+    /// K2: something to read.
+    pub const DATA_PAD: u8 = 24;
     /// A Pazaak card, which joins the party's collection.
     pub const PAZAAK_CARD: u8 = 42;
     /// The deck, in which the player finds the cards.

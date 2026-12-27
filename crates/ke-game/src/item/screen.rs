@@ -211,8 +211,7 @@ pub(crate) fn obey(ctx: &mut Ctx<'_>, command: &ItemCommand) {
             loot::take(ctx.world, ctx.content, container, leader, item);
         }
         (ItemCommand::TakeAll, Some(Screen::Container(container))) => {
-            loot::take_all(ctx.world, ctx.content, container, leader);
-            close(ctx, container, leader);
+            loot::take_all(ctx, container, leader);
         }
         (ItemCommand::PutIn { item, count }, Some(Screen::Container(container))) => {
             let is_ours = carried(ctx.world, leader).is_some_and(|items| items.contains(item));

@@ -2,7 +2,7 @@
 
 use std::f32::consts::FRAC_PI_2;
 
-use crate::common::goods::{CREDITS, MEDPAC, SWORD};
+use crate::common::goods::{CREDITS, MEDPAC, NOTES, SWORD};
 use crate::common::{Code, Play, nothing, ran};
 use ke_formats::gff::Value;
 use ke_formats::{Game, ResType};
@@ -89,6 +89,30 @@ fn the_player_takes_one_thing_and_puts_another_in() {
     assert_eq!(play.inventory(hero), left);
     play.command(ItemCommand::Close);
     assert_eq!(play.inventory(chest).len(), 1, "closing takes nothing");
+}
+
+#[test]
+fn the_player_of_k2_reads_the_data_pad_that_he_takes_out_with_everything_else() {
+    let mut play = Play::with_rules(Game::K2);
+    ["first", "second", "third"].iter().for_each(|pad| play.uti(pad, NOTES, &[]));
+    let (hero, chest, locker) = (play.hero(), play.chest("chest", 1.0), play.chest("LockerTSFInv", 1.0));
+    let empty = |play: &mut Play, chest: ObjectId| {
+        play.act(|ctx| item::open(ctx, chest, hero));
+        play.command(ItemCommand::TakeAll);
+        play.world.supplies.screen
+    };
+    play.give(chest, "first", 1);
+    let second = play.give(chest, "second", 1);
+    assert_eq!(empty(&mut play, chest), Some(Screen::DataPad(second)), "the one that comes last");
+    assert!(play.world.clock.is_paused() && play.inventory(chest).is_empty());
+    play.command(ItemCommand::Close);
+    // He knows both, and never sees what is in the locker.
+    for (place, pad) in [(chest, second), (locker, play.give(locker, "third", 1))] {
+        play.act(|ctx| item::open(ctx, place, hero));
+        play.command(ItemCommand::PutIn { item: pad, count: 1 });
+        play.command(ItemCommand::Close);
+        assert_eq!(empty(&mut play, place), None);
+    }
 }
 
 #[test]
