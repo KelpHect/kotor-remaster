@@ -4,11 +4,12 @@ mod common;
 
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
 use common::{Code, Shelf, resref};
 use ke_formats::dlg::{Dlg, DlgCondition, DlgLink, DlgNode};
 use ke_formats::gff::{LocString, Struct};
-use ke_formats::{CodePage, Game, ResId, ResRef, ResType, TwoDa};
+use ke_formats::{CodePage, Game, PathPoint, Pth, ResId, ResRef, ResType, TwoDa, WalkFace, Walkmesh};
 use ke_frame::{ObjectId, StepInput};
 use ke_game::area::{self, Arrival};
 use ke_game::door::Door;
@@ -38,7 +39,13 @@ fn lines_say_what_to_do() {
     );
     assert_eq!(
         read("use BodyBag ptar_sitharmor timeout=45"),
-        Step::Use { tag: "BodyBag".into(), holding: Some("ptar_sitharmor".into()), nth: 0, timeout: 45.0 }
+        Step::Use {
+            tag: "BodyBag".into(),
+            holding: Some("ptar_sitharmor".into()),
+            nth: 0,
+            optional: false,
+            timeout: 45.0
+        }
     );
     let needs_key = DoorResult::NeedsKey("w_sithkey".into());
     assert_eq!(
@@ -329,6 +336,9 @@ fn the_player_breaks_open_what_is_locked() {
 fn nobody_uses_what_he_does_not_have() {
     let (player, _) = follow("item a_mine");
     assert_eq!(player.lines()[0].detail, "the party has no a_mine");
+    let (player, _) = follow("use a_mine optional\nuse a_mine timeout=1");
+    let lines: Vec<(bool, &str)> = player.lines().iter().map(|line| (line.passed, line.detail.as_str())).collect();
+    assert_eq!(lines, [(true, "it is gone"), (false, "no door or thing has the tag a_mine")]);
 }
 
 #[test]
@@ -500,4 +510,51 @@ fn a_player_who_has_walked_away_from_a_fight_attacks_again() {
         }
     }
     assert!(idle_steps < 60, "the leader stands about for {idle_steps} steps");
+}
+
+#[test]
+fn nobody_runs_a_long_way_round_to_an_enemy_he_does_not_look_for() {
+    // A wall of a hundred metres, with a way around it.
+    let mut shelf = Shelf::default();
+    shelf.add("first", Code::default());
+    let content = shelf.content("first");
+    let tables = TwoDa::read(b"2DA V2.0\n\nmodelname\n0 box\n").expect("a table");
+    content.insert(ResId::new(resref("placeables"), ResType::TWO_DA), tables);
+    let face = |vertices| WalkFace { vertices, surface: 0, normal: Vec3::X, distance: 0.0 };
+    let wall = Walkmesh {
+        in_area: false,
+        position: Vec3::ZERO,
+        use_points: [Vec3::ZERO; 2],
+        vertices: [(-50.0, 0.0), (50.0, 0.0), (50.0, 3.0), (-50.0, 3.0)].map(|(y, z)| Vec3::new(0.0, y, z)).to_vec(),
+        faces: vec![face([0, 1, 2]), face([0, 2, 3])],
+        neighbours: Vec::new(),
+        boxes: Vec::new(),
+        borders: Vec::new(),
+    };
+    content.insert(ResId::new(resref("box"), ResType::PWK), Arc::new(wall));
+    let points = [(4.0, 0.0), (4.0, 55.0), (16.0, 55.0), (16.0, 0.0)].map(|(x, y)| Vec2::new(x, y));
+    let point = |(index, position): (usize, Vec2)| PathPoint {
+        position,
+        leads_to: [index.wrapping_sub(1), index + 1].into_iter().filter(|other| *other < points.len()).collect(),
+    };
+    let points = Pth { points: points.into_iter().enumerate().map(point).collect() };
+    content.insert(ResId::new(resref("area"), ResType::PTH), points);
+    let mut world = shelf.begin("first");
+    let row = |of: i32| format!("{of} f{of} {} 50 50 50 50\n", if of == 0 { 0 } else { 50 });
+    let table = format!("2DA V2.0\n\nlabel f1 f2 f3 f4 f5\n{}", (0..=5).map(row).collect::<String>());
+    world.factions = Factions::read(&TwoDa::read(table.as_bytes()).expect("a table"));
+    let wall = Object::new(Kind::Placeable(Box::<Placeable>::default()), "wall").at(Vec3::new(10.0, 0.0, 0.0));
+    let wall = world.add(wall);
+    area::enter(&mut world, wall, Arrival::New);
+    let raider = raider(&mut world, 14.0);
+    for guard in world.objects.by_tag(b"guard").to_vec() {
+        world.objects.get_mut(guard).expect("he is there").faction = 5;
+    }
+    let leader = world.party.leader();
+    let creature = world.objects.get_mut(raider).and_then(Object::creature_mut).expect("he is there");
+    creature.combat.targets.attacked = leader;
+    let (player, world) = follow_in(shelf, world, "goto 0,0 stop=0.5\nfight optional");
+    assert!(player.lines().iter().all(|line| line.passed), "{:?}", player.lines());
+    let place = world.objects.get(leader).expect("he is there").position();
+    assert!(place.length() < 1.0, "he has gone to {place:?}");
 }

@@ -385,7 +385,10 @@ impl Player {
             Step::Leader { companion } => return company::lead(*companion, sight, hands, elapsed),
             Step::Solo(solo) => return company::go_alone(*solo, sight, hands, elapsed),
             Step::Fight(how) => Box::new(fight::Fighting::new(how.clone(), sight, &mut self.fallen)),
-            Step::Use { tag, holding, nth, timeout } => {
+            Step::Use { tag, optional: true, .. } if sight.world.objects.by_tag(tag.as_bytes()).is_empty() => {
+                return Progress::Done("it is gone".to_owned());
+            }
+            Step::Use { tag, holding, nth, timeout, .. } => {
                 match using::Using::new(tag, holding.as_deref(), *nth, *timeout, sight) {
                     Ok(work) => Box::new(work),
                     Err(problem) => return wait(Err(problem), elapsed, timeout.min(PATIENCE)),

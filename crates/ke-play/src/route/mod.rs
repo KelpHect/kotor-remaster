@@ -55,6 +55,8 @@ pub enum Step {
         holding: Option<String>,
         /// Which of several with the tag: 0 is the nearest.
         nth: usize,
+        /// Whether it may be gone, like a mine that somebody has stepped on.
+        optional: bool,
         /// How long it may take.
         timeout: f32,
     },
@@ -467,6 +469,7 @@ fn step(verb: &str, mut words: Words<'_>) -> Result<Step, String> {
             place: words.need("a tag or a point")?,
         },
         "use" => Step::Use {
+            optional: words.flag("optional"),
             nth: words.option("nth")?.unwrap_or(0),
             timeout: words.option("timeout")?.unwrap_or(90.0),
             tag: words.need("a tag")?,

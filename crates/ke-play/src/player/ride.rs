@@ -3,10 +3,11 @@
 
 use std::collections::BTreeMap;
 
-use ke_frame::{Command, MinigameButton, MinigameRider, MinigameView, ObjectId};
-use ke_game::{Clock, Global, view};
+use ke_frame::{Command, MinigameButton, MinigameView, ObjectId};
+use ke_game::{Clock, Global, movement, view};
 use ke_math::{Vec2, Vec3};
 
+use super::fight::{creatures, is_enemy};
 use super::{Hands, Progress, Sight, Work, wait};
 
 /// From which speed on the next gear can follow, from standing still up to the last one. The scripts of all races have the
@@ -214,12 +215,25 @@ fn steer(ride: &MinigameView, track: &Track, hands: &mut Hands) {
     }
 }
 
+/// Somebody whom a turret can hit.
+#[derive(Clone, Copy, Debug)]
+struct Target {
+    object: ObjectId,
+    /// Where its middle is, and where that goes, in metres per second.
+    place: Vec3,
+    velocity: Vec3,
+    /// How far beside the middle a bullet still hits, in metres.
+    size: f32,
+}
+
 /// A line that lets the player shoot from a turret until the fight is over.
 #[derive(Debug)]
 pub(super) struct Turret {
     timeout: f32,
     /// Where the enemies go, without the trembling of their tracks.
     velocities: BTreeMap<ObjectId, Vec3>,
+    /// Where those who walk on the ground were a step before.
+    places: BTreeMap<ObjectId, Vec3>,
     /// Whether the button is still down.
     has_pressed: bool,
     shots: u32,
@@ -228,17 +242,54 @@ pub(super) struct Turret {
 
 impl Turret {
     pub(super) fn new(timeout: f32) -> Self {
-        Self { timeout, velocities: BTreeMap::new(), has_pressed: false, shots: 0, has_begun: false }
+        Self {
+            timeout,
+            velocities: BTreeMap::new(),
+            places: BTreeMap::new(),
+            has_pressed: false,
+            shots: 0,
+            has_begun: false,
+        }
+    }
+
+    /// Those who walk on the ground and whom one can see from the gun.
+    fn walkers(&mut self, sight: Sight<'_>, gun: Vec3) -> Vec<Target> {
+        let before = std::mem::take(&mut self.places);
+        let Sight { world, content, .. } = sight;
+        let mut walkers = Vec::new();
+        for creature in creatures(sight).filter(|creature| !world.is_dead(creature.id()) && is_enemy(sight, creature)) {
+            let (object, place) = (creature.id(), creature.position());
+            self.places.insert(object, place);
+            let way = place - before.get(&object).copied().unwrap_or(place);
+            let middle = place + Vec3::Z;
+            if movement::sees(world, content, gun, middle, [object, sight.leader()]) {
+                walkers.push(Target {
+                    object,
+                    place: middle,
+                    velocity: way * Clock::STEPS_PER_SECOND as f32,
+                    size: 0.4,
+                });
+            }
+        }
+        walkers
     }
 
     /// Turns to the enemy that is easiest to hit, and fires when the gun points at it.
-    fn shoot(&mut self, ride: &MinigameView, hands: &mut Hands) {
+    fn shoot(&mut self, sight: Sight<'_>, ride: &MinigameView, hands: &mut Hands) {
         let Some(gun) = ride.guns.first() else { return };
+        let riders = ride.others.iter().filter(|enemy| enemy.hit_points > 0);
+        let riders = riders.map(|enemy| Target {
+            object: enemy.object,
+            place: enemy.place.position,
+            velocity: enemy.velocity,
+            size: 4.0,
+        });
+        let targets: Vec<Target> = riders.chain(self.walkers(sight, gun.place.position)).collect();
         let mut best: Option<(f32, Vec2, f32)> = None;
-        for enemy in ride.others.iter().filter(|enemy| enemy.hit_points > 0) {
+        for enemy in targets {
             let velocity = self.velocities.entry(enemy.object).or_insert(enemy.velocity);
             *velocity = velocity.lerp(enemy.velocity, 0.2);
-            let target = meeting(enemy, *velocity, gun.place.position, gun.bullet_speed);
+            let target = meeting(enemy.place, *velocity, gun.place.position, gun.bullet_speed);
             let line = gun.place.turn.inverse() * (target - gun.place.position);
             let distance = line.length();
             // How far the gun has to turn to the left and up, in degrees.
@@ -246,12 +297,12 @@ impl Turret {
             let error = Vec2::new((-line.x).atan2(line.y).to_degrees(), up.to_degrees());
             let score = error.length() + distance * 0.02;
             if best.is_none_or(|(least, ..)| score < least) {
-                best = Some((score, error, distance));
+                best = Some((score, error, (enemy.size / distance).atan().to_degrees()));
             }
         }
-        let Some((_, error, distance)) = best else { return };
+        let Some((_, error, reach)) = best else { return };
         hands.input.mouse = Vec2::new(-error.x, error.y) * 8.0;
-        let is_aimed = error.length() < (4.0 / distance).atan().to_degrees().max(0.5);
+        let is_aimed = error.length() < reach.max(0.5);
         self.has_pressed = is_aimed && gun.cooldown == 0.0 && !self.has_pressed;
         if self.has_pressed {
             self.shots += 1;
@@ -273,16 +324,16 @@ impl Work for Turret {
             let left = ride.others.iter().filter(|enemy| enemy.hit_points > 0).count();
             return Progress::Failed(format!("{left} enemies are left after {} shots", self.shots));
         }
-        self.shoot(&ride, hands);
+        self.shoot(sight, &ride, hands);
         Progress::Going
     }
 }
 
 /// Where a bullet that leaves now meets somebody who keeps going like this.
-fn meeting(enemy: &MinigameRider, velocity: Vec3, from: Vec3, speed: f32) -> Vec3 {
-    let mut point = enemy.place.position;
+fn meeting(place: Vec3, velocity: Vec3, from: Vec3, speed: f32) -> Vec3 {
+    let mut point = place;
     for _ in 0..4 {
-        point = enemy.place.position + velocity * (point.distance(from) / speed);
+        point = place + velocity * (point.distance(from) / speed);
     }
     point
 }

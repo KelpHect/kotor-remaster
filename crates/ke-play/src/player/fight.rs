@@ -70,7 +70,7 @@ impl Fallen {
 }
 
 /// The creatures of the area that don't belong to the party.
-fn creatures(sight: Sight<'_>) -> impl Iterator<Item = &Object> {
+pub(super) fn creatures(sight: Sight<'_>) -> impl Iterator<Item = &Object> {
     let world = sight.world;
     let creatures = world.objects.of_type(ObjectType::Creature).filter(|object| !world.party.contains(object.id()));
     creatures.filter(|object| world.objects.placed().contains(&object.id()))
@@ -216,10 +216,12 @@ impl View {
         })
     }
 
-    /// Doors are only opened to look for enemies, not when they may stay where they are.
-    fn is_within_reach(&mut self, sight: Sight<'_>, enemy: &Object, opens_doors: bool, elapsed: f32) -> bool {
+    /// Only a player who looks for enemies opens doors to them and goes any way there is, as to those on the floor below.
+    fn is_within_reach(&mut self, sight: Sight<'_>, enemy: &Object, looks_for_them: bool, elapsed: f32) -> bool {
         /// After which time the player looks again, in seconds.
         const AGAIN: f32 = 2.0;
+        /// How long a way he goes to somebody he doesn't look for, in metres.
+        const FAR: f32 = 40.0;
         if let Some((_, answer)) = self.known.get(&enemy.id()).filter(|(when, _)| elapsed - when < AGAIN) {
             return *answer;
         }
@@ -227,12 +229,19 @@ impl View {
         let (leader, eyes) = (sight.leader(), Vec3::Z * 1.5);
         let is_seen =
             movement::sees(world, content, sight.place() + eyes, enemy.position() + eyes, [leader, enemy.id()]);
-        let answer = is_seen
-            || opens_doors && door_before(sight, enemy).is_some()
-            || movement::way(world, content, leader, sight.place(), enemy.position()).is_ok();
+        let answer = match movement::way(world, content, leader, sight.place(), enemy.position()) {
+            Ok(way) => looks_for_them || length(sight.place(), &way) <= FAR,
+            Err(_) => is_seen || looks_for_them && door_before(sight, enemy).is_some(),
+        };
         self.known.insert(enemy.id(), (elapsed, answer));
         answer
     }
+}
+
+/// How long a way is, in metres.
+fn length(from: Vec3, way: &[Vec3]) -> f32 {
+    let starts = std::iter::once(&from).chain(way);
+    starts.zip(way).map(|(from, to)| (*to - *from).length()).sum()
 }
 
 /// The closed door that keeps the leader from somebody, if it can be opened.
