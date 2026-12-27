@@ -164,7 +164,8 @@ impl Alpha {
         let row_bytes = (asset.width.div_ceil(asset.format.block_side()) * asset.format.block_bytes()) as usize;
         let rows = data[place].chunks(asset.levels[0].row_pitch as usize).map(|row| &row[..row_bytes.min(row.len())]);
         match asset.format {
-            TextureFormat::Gray8 | TextureFormat::Bc1 => return Self::Full,
+            // The files of our own models say it themselves, so nobody asks for theirs.
+            TextureFormat::Gray8 | TextureFormat::Bc1 | TextureFormat::Bc7 => return Self::Full,
             TextureFormat::Rgba8 => {
                 rows.flat_map(|row| row.as_chunks::<4>().0).step_by(STEP).for_each(|pixel| counts.add(pixel[3]));
             }

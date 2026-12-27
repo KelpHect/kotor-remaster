@@ -1,6 +1,7 @@
 //! Textures: TPC, which nearly all textures are, TGA, and the games' own kind of DDS.
 
 mod blocks;
+mod png;
 mod read;
 #[cfg(test)]
 mod tests;

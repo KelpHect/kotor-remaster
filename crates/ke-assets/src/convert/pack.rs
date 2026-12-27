@@ -35,7 +35,7 @@ impl Data {
     /// Starts a part and says where.
     pub(super) fn part(&mut self) -> u32 {
         self.0.resize(self.0.len().next_multiple_of(16), 0);
-        u32::try_from(self.0.len()).expect("a model whose vertices have numbers of 16 bits is smaller than 4 GiB")
+        u32::try_from(self.0.len()).expect("both readers of models stop long before 4 GiB")
     }
 
     pub(super) fn words<const N: usize>(&mut self, words: [u32; N]) {

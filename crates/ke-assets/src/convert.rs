@@ -1,18 +1,23 @@
 //! Turns what the games' files hold into what the engine uses.
 
+mod gltf;
 mod meshlets;
 mod model;
 mod normal_map;
 mod pack;
+mod packed;
 mod shape;
+mod simplify;
 mod texture;
 
+pub(crate) use gltf::convert as gltf;
 pub(crate) use model::convert as model;
 pub(crate) use shape::convert as shape;
-pub(crate) use texture::convert as texture;
+pub(crate) use texture::{convert as texture, convert_ours as our_picture};
 
 #[cfg(test)]
 mod tests {
+    use ke_formats::gltf::made_up::{Squares, png};
     use ke_formats::model::made_up;
     use ke_formats::{Game, ResType};
     use ke_reflect::hash_bytes;
@@ -35,14 +40,24 @@ mod tests {
             });
             results.fold(0, u64::wrapping_add)
         };
+        let ours = Squares {
+            nodes: vec![("lid", "")],
+            materials: vec![r#""pbrMetallicRoughness":{"baseColorTexture":{"index":0}},"extras":{"kind":"wood"}"#],
+            pictures: vec![png(4, 4, |x, y| [40 * x as u8, 50 * y as u8, 90, 255])],
+        };
+        let textures = [&textures[..], &[vec![(ResType::PNG, ours.pictures[0].clone())]]].concat();
         let results = [
             result(AssetKind::Texture, &textures),
-            result(AssetKind::Model, &models),
+            result(AssetKind::Model, &[&models[..], &[vec![(ResType::GLB, ours.file())]]].concat()),
             result(AssetKind::Rig, &models),
             result(AssetKind::Shape, &models),
         ];
-        let known =
-            [16_025_026_802_618_297_155, 9_076_756_135_017_878_652, 115_091_033_664_854_141, 9_951_928_169_992_226_938];
+        let known = [
+            14_781_778_082_522_395_741,
+            16_539_333_702_653_608_700,
+            115_091_033_664_854_141,
+            9_951_928_169_992_226_938,
+        ];
         assert_eq!(
             results, known,
             "count up the `VERSION` of every kind that changed and enter its new number here; the number alone when only \

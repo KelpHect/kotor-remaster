@@ -37,6 +37,8 @@ pub enum TextureFormat {
     Bc1,
     /// Blocks of 4 by 4 pixels in 16 bytes, with alpha.
     Bc3,
+    /// The same, with finer colours. Pictures of our own models have them.
+    Bc7,
 }
 
 /// Which pictures a texture has. Each is a layer.
@@ -75,7 +77,7 @@ impl TextureFormat {
             Self::Gray8 => 1,
             Self::Rgba8 => 4,
             Self::Bc1 => 8,
-            Self::Bc3 => 16,
+            Self::Bc3 | Self::Bc7 => 16,
         }
     }
 
@@ -83,7 +85,7 @@ impl TextureFormat {
     pub const fn block_side(self) -> u32 {
         match self {
             Self::Gray8 | Self::Rgba8 => 1,
-            Self::Bc1 | Self::Bc3 => 4,
+            Self::Bc1 | Self::Bc3 | Self::Bc7 => 4,
         }
     }
 }

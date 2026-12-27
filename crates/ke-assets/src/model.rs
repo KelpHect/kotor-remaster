@@ -131,6 +131,37 @@ pub struct Material {
     pub dirt: Option<Dirt>,
     /// Whether K2 leaves it out when the model is shown as a hologram.
     pub hidden_in_holograms: bool,
+    /// What the file of a model of ours says. Then its colour is `diffuse`, the light it gives off `self_illumination`, and
+    /// the rest means nothing.
+    pub own: Option<Box<OwnMaterial>>,
+}
+
+/// What a surface of a model of ours is made of. The pictures are told by their numbers in the file of the model
+/// ([`Model::picture_name`]). Numbers and pictures multiply.
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
+pub struct OwnMaterial {
+    /// The kind of surface, by its name.
+    pub kind: Option<Box<str>>,
+    /// The colour, as a screen shows it.
+    pub color_picture: Option<u32>,
+    /// Directions in place of the normal: X along U, Y to the upper end of the picture.
+    pub normal_picture: Option<u32>,
+    /// How rough it is in green, how much of a metal in blue, and in red how much light from all around gets there.
+    pub matter_picture: Option<u32>,
+    /// Whether red means something.
+    pub has_occlusion: bool,
+    /// The light it gives off, as a screen shows it.
+    pub glow_picture: Option<u32>,
+    /// 0 is a mirror.
+    pub roughness: f32,
+    /// 1 is bare metal.
+    pub metalness: f32,
+    /// Where alpha is lower, there is a hole.
+    pub holes: Option<f32>,
+    /// Whether light goes through it as its alpha says.
+    pub is_glass: bool,
+    /// Whether it is seen from behind.
+    pub two_sided: bool,
 }
 
 /// Where the parts of a mesh lie in the data of its model, in bytes from the start.
@@ -230,6 +261,16 @@ pub struct Bounds {
     pub max: Vec3,
     /// How far the farthest point is from the middle of the box.
     pub radius: f32,
+}
+
+impl Model {
+    /// Starts the names of our own models. A model of the games can't have such a name, so none of ours ever covers one.
+    pub const OURS: &str = "own/";
+
+    /// The name of the texture that is a picture in the file of a model of ours.
+    pub fn picture_name(model: &str, number: u32) -> String {
+        format!("{model}#{number}")
+    }
 }
 
 impl Meshlet {

@@ -94,6 +94,7 @@ impl Loader {
                 TextureFormat::Gray8 | TextureFormat::Rgba8 => Format::Rgba8Unorm,
                 TextureFormat::Bc1 => Format::Bc1Unorm,
                 TextureFormat::Bc3 => Format::Bc3Unorm,
+                TextureFormat::Bc7 => Format::Bc7Unorm,
             },
             width: asset.width,
             height: asset.height,

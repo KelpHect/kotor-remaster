@@ -235,6 +235,9 @@ impl Convert for Texture {
     const VERSION: u32 = 1;
 
     fn files(layers: &Layers, name: &str) -> Result<Vec<Found>, String> {
+        if name.starts_with(Model::OURS) {
+            return Ok(vec![layers.find_our_picture(name).ok_or_else(|| format!("picture {name}"))?]);
+        }
         let picture = layers.find_texture(name).ok_or_else(|| format!("{name}.tpc and {name}.tga"))?;
         let settings = layers.find_settings(name, &picture);
         Ok([picture].into_iter().chain(settings).collect())
@@ -243,6 +246,9 @@ impl Convert for Texture {
     fn convert(files: &[FileContent]) -> Result<(Self, Vec<u8>), FormatError> {
         let read = |(kind, bytes): &FileContent| Picture::read(*kind, bytes);
         let picture = read(&files[0])?;
+        if files[0].0 == ResType::PNG {
+            return convert::our_picture(&picture);
+        }
         let beside = match files.get(1) {
             Some((ResType::TXI, text)) => Some(Txi::read(text)),
             Some(covered) => read(covered)?.settings,
@@ -292,18 +298,31 @@ fn once_each(needs: impl Iterator<Item = (AssetKind, Box<str>)>) -> Needs {
 
 impl Convert for Model {
     const KIND: AssetKind = AssetKind::Model;
-    const VERSION: u32 = 1;
+    const VERSION: u32 = 2;
 
     fn files(layers: &Layers, name: &str) -> Result<Vec<Found>, String> {
-        model_files(layers, name)
+        match name.strip_prefix(Self::OURS) {
+            Some(own) => Ok(vec![layers.find_ours(own).ok_or_else(|| format!("{own}.glb"))?]),
+            None => model_files(layers, name),
+        }
     }
 
     fn convert(files: &[FileContent]) -> Result<(Self, Vec<u8>), FormatError> {
+        if let [(ResType::GLB, file)] = files {
+            return convert::gltf(file);
+        }
         Ok(convert::model(&read_model(files)?))
     }
 
     fn needs(&self, name: &str) -> Needs {
         let materials = self.meshes.iter().map(|mesh| &mesh.material);
+        if name.starts_with(Self::OURS) {
+            let own = materials.filter_map(|material| material.own.as_ref());
+            let pictures =
+                own.flat_map(|own| [own.color_picture, own.normal_picture, own.matter_picture, own.glow_picture]);
+            let names = pictures.flatten().map(|number| Self::picture_name(name, number));
+            return once_each(names.map(|name| (AssetKind::Texture, name.into())));
+        }
         let textures = materials.flat_map(|material| [material.texture, material.lightmap]).flatten();
         let rig = (AssetKind::Rig, name.into());
         once_each(named(AssetKind::Texture, textures, "").chain([rig]))

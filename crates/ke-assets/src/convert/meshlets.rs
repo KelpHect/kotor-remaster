@@ -7,7 +7,7 @@ use crate::{Bounds, Meshlet};
 pub(super) struct Cut {
     pub(super) meshlets: Vec<Meshlet>,
     /// For every vertex of every meshlet, its number in the mesh.
-    pub(super) vertices: Vec<u16>,
+    pub(super) vertices: Vec<u32>,
     /// Three vertices each, counted from the first of their meshlet.
     pub(super) triangles: Vec<[u8; 3]>,
 }
@@ -18,7 +18,7 @@ pub(super) struct Cut {
 /// drawn first is seen through the one drawn later. It costs little. In both games a cut that is free to pick its triangles
 /// needs 2.5 per cent fewer meshlets for rigid meshes, because their exporter wrote neighbours one after the other. For
 /// skins it would be a third fewer.
-pub(super) fn cut(triangles: &[[u16; 3]], positions: &[Vec3]) -> Cut {
+pub(super) fn cut(triangles: &[[u32; 3]], positions: &[Vec3]) -> Cut {
     let mut cut = Cut::default();
     cut.triangles.reserve(triangles.len());
     // For every vertex the meshlet that has it, counted from 1, and its number there.
@@ -29,7 +29,7 @@ pub(super) fn cut(triangles: &[[u16; 3]], positions: &[Vec3]) -> Cut {
         let number = cut.meshlets.len() as u32 + 1;
         let is_new = |corner: usize| {
             let vertex = triangle[corner];
-            places[usize::from(vertex)].0 != number && !triangle[..corner].contains(&vertex)
+            places[vertex as usize].0 != number && !triangle[..corner].contains(&vertex)
         };
         let new = (0..3).filter(|corner| is_new(*corner)).count();
         if open.vertices + new > Meshlet::MOST_VERTICES || index - start == Meshlet::MOST_TRIANGLES {
@@ -38,7 +38,7 @@ pub(super) fn cut(triangles: &[[u16; 3]], positions: &[Vec3]) -> Cut {
         }
         let number = cut.meshlets.len() as u32 + 1;
         cut.triangles.push(triangle.map(|vertex| {
-            let place = &mut places[usize::from(vertex)];
+            let place = &mut places[vertex as usize];
             if place.0 != number {
                 *place = (number, open.vertices as u8);
                 open.vertices += 1;
@@ -60,10 +60,10 @@ struct Open {
 }
 
 impl Open {
-    fn close(&mut self, cut: &mut Cut, triangles: &[[u16; 3]], positions: &[Vec3]) {
+    fn close(&mut self, cut: &mut Cut, triangles: &[[u32; 3]], positions: &[Vec3]) {
         let first_vertex = cut.vertices.len() - self.vertices;
         let first_triangle = cut.meshlets.last().map_or(0, |last| last.first_triangle + u32::from(last.triangles));
-        let points = cut.vertices[first_vertex..].iter().map(|vertex| positions[usize::from(*vertex)]);
+        let points = cut.vertices[first_vertex..].iter().map(|vertex| positions[*vertex as usize]);
         let bounds = Bounds::around(points);
         cut.meshlets.push(Meshlet {
             center: bounds.center(),
@@ -79,10 +79,10 @@ impl Open {
 }
 
 /// The mean direction the triangles face, and the sine of the largest angle between it and one of them, in 8 bits each.
-fn cone(triangles: &[[u16; 3]], positions: &[Vec3]) -> [i8; 4] {
+fn cone(triangles: &[[u32; 3]], positions: &[Vec3]) -> [i8; 4] {
     const NEVER: [i8; 4] = [0, 0, 0, 127];
-    let facing = |triangle: &[u16; 3]| {
-        let [a, b, c] = triangle.map(|vertex| positions[usize::from(vertex)]);
+    let facing = |triangle: &[u32; 3]| {
+        let [a, b, c] = triangle.map(|vertex| positions[vertex as usize]);
         // A triangle without an area isn't drawn, so it doesn't matter where it faces.
         (b - a).cross(c - a).try_normalize()
     };
@@ -105,10 +105,10 @@ mod tests {
     use super::*;
 
     /// A sheet of squares, two triangles each, that rises to a ridge in the middle.
-    fn sheet(width: u16, height: u16) -> (Vec<[u16; 3]>, Vec<Vec3>) {
+    fn sheet(width: u32, height: u32) -> (Vec<[u32; 3]>, Vec<Vec3>) {
         let positions = (0..=height)
-            .flat_map(|y| (0..=width).map(move |x| Vec3::new(x.into(), y.into(), f32::from(x.min(width - x)) * 0.5)));
-        let square = move |x: u16, y: u16| {
+            .flat_map(|y| (0..=width).map(move |x| Vec3::new(x as f32, y as f32, x.min(width - x) as f32 * 0.5)));
+        let square = move |x: u32, y: u32| {
             let corner = y * (width + 1) + x;
             let above = corner + width + 1;
             [[corner, corner + 1, above + 1], [corner, above + 1, above]]
@@ -127,9 +127,9 @@ mod tests {
             assert!(usize::from(meshlet.triangles) <= Meshlet::MOST_TRIANGLES);
             let vertices = &cut.vertices[meshlet.first_vertex as usize..][..usize::from(meshlet.vertices)];
             let own = &cut.triangles[meshlet.first_triangle as usize..][..usize::from(meshlet.triangles)];
-            drawn.extend(own.iter().map(|triangle| triangle.map(|vertex| vertices[usize::from(vertex)])));
+            drawn.extend(own.iter().map(|triangle| triangle.map(|vertex| vertices[vertex as usize])));
             for vertex in vertices {
-                let distance = positions[usize::from(*vertex)].distance(meshlet.center);
+                let distance = positions[*vertex as usize].distance(meshlet.center);
                 assert!(distance <= meshlet.radius * 1.000_001, "{distance} from the middle of {meshlet:?}");
             }
         }
@@ -140,14 +140,14 @@ mod tests {
     #[test]
     fn a_meshlet_ends_when_it_is_full() {
         // Triangles around a hub share so many vertices that their own number is the limit.
-        let fan: Vec<[u16; 3]> = (0..200).map(|i| [0, 1 + i % 50, 1 + (i + 1) % 50]).collect();
+        let fan: Vec<[u32; 3]> = (0..200).map(|i| [0, 1 + i % 50, 1 + (i + 1) % 50]).collect();
         let positions: Vec<Vec3> = (0..51_u8).map(|i| Vec3::new(f32::from(i).cos(), f32::from(i).sin(), 0.0)).collect();
         let sizes = |cut: &Cut| -> Vec<_> {
             cut.meshlets.iter().map(|meshlet| (meshlet.vertices, meshlet.triangles)).collect()
         };
         assert_eq!(sizes(&cut(&fan, &positions)), [(51, 126), (51, 74)]);
         // Triangles that share nothing fill 63 vertices.
-        let apart: Vec<[u16; 3]> = (0..30).map(|i| [3 * i, 3 * i + 1, 3 * i + 2]).collect();
+        let apart: Vec<[u32; 3]> = (0..30).map(|i| [3 * i, 3 * i + 1, 3 * i + 2]).collect();
         let positions: Vec<Vec3> = (0..90_u8).map(|i| Vec3::splat(i.into())).collect();
         assert_eq!(sizes(&cut(&apart, &positions)), [(63, 21), (27, 9)]);
         assert!(cut(&[], &[]).meshlets.is_empty());
@@ -171,7 +171,7 @@ mod tests {
             let eye = bounds.center()
                 + (Vec3::new(angle.cos(), angle.sin(), 0.0) * (1.0 - z * z).sqrt() + Vec3::Z * z) * 30.0;
             let is_seen = triangles.iter().any(|triangle| {
-                let [a, b, c] = triangle.map(|vertex| positions[usize::from(vertex)]);
+                let [a, b, c] = triangle.map(|vertex| positions[vertex as usize]);
                 (b - a).cross(c - a).dot(eye - a) > 0.0
             });
             assert!(!(hidden(eye) && is_seen), "from {eye:?}");

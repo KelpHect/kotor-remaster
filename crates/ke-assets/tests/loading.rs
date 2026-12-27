@@ -6,8 +6,9 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::{BLUE, RED, TestInstall, finish, model, small_scene, tga, waiting_assets};
-use ke_assets::{AssetKind, Assets, Handle, Layer, Layers, Model, Priority, Shape, State, Texture};
+use common::{BLUE, RED, TestInstall, assets, finish, model, small_scene, tga, waiting_assets};
+use ke_assets::{AssetKind, Assets, Handle, Layer, Layers, Model, Priority, Shape, State, Texture, TextureFormat};
+use ke_formats::gltf::made_up::{Squares, png};
 use ke_formats::{ResRef, ResType};
 
 /// The first pixel of a loaded texture. Takes its data.
@@ -37,6 +38,45 @@ fn a_model_brings_what_it_needs() {
     assert_eq!(assets.get(assets.handle::<Model>("above")), State::Waiting, "only its rig is needed");
     assert_eq!(assets.get(assets.handle::<Shape>("hero")), State::Waiting, "nobody asked for it");
     assert_eq!((assets.problems(), assets.usage().loaded), (vec![], 5));
+}
+
+#[test]
+fn a_model_of_ours_brings_the_pictures_inside_it() {
+    let install = small_scene("ours");
+    let picture = |color: [u8; 4]| png(8, 8, |_, _| color);
+    let crate_with = |color| Squares {
+        nodes: vec![("lid", ""), ("front", "")],
+        materials: vec![
+            r#""pbrMetallicRoughness":{"baseColorTexture":{"index":0},"metallicFactor":0},"extras":{"kind":"wood"}"#,
+            r#""emissiveTexture":{"index":1},"emissiveFactor":[1,1,1]"#,
+        ],
+        pictures: vec![picture(color), picture([0, 0, 200, 255])],
+    };
+    install.write("ours/dantooine/hero.glb", &crate_with([200, 0, 0, 255]).file());
+    install.write("ours/broken.glb", &crate_with([0; 4]).file()[..300]);
+    let layers = install.layers().with_folder(Layer::Remaster, install.path("ours")).expect("the folder is there");
+    let assets = assets(layers, Some(install.path("store")));
+    let [ours, theirs, broken] = ["own/hero", "hero", "own/broken"].map(|name| assets.handle::<Model>(name));
+    let holds = [ours, theirs, broken].map(|model| assets.hold(model, Priority::Now));
+    finish(&assets);
+    let State::Ready(model) = holds[0].get() else { panic!("{:?}", assets.problems()) };
+    let kinds = model.meshes.iter().map(|mesh| mesh.material.own.as_ref().and_then(|own| own.kind.as_deref()));
+    assert_eq!(kinds.collect::<Vec<_>>(), [Some("wood"), None]);
+    assert!(assets.is_complete(ours));
+    let State::Ready(theirs) = holds[1].get() else { panic!("the model of the game has the same name") };
+    assert!(theirs.meshes.iter().all(|mesh| mesh.material.own.is_none()));
+    assert!(matches!(holds[2].get(), State::StandIn(_)));
+    let problems = assets.problems();
+    assert!(problems.len() == 1 && problems[0].text.starts_with("broken.glb: glTF, byte"), "{problems:?}");
+
+    let color = assets.handle::<Texture>("own/hero#0");
+    let State::Ready(texture) = assets.get(color) else { panic!("it came with the model") };
+    assert_eq!((texture.width, texture.format, texture.levels.len()), (8, TextureFormat::Bc7, 4));
+    let before = assets.take_data(color).expect("nobody took it");
+    install.write("ours/dantooine/hero.glb", &crate_with([20, 200, 0, 255]).file());
+    assets.refresh().expect("the folders can be listed");
+    finish(&assets);
+    assert_ne!(assets.take_data(color).expect("it was loaded again"), before, "somebody has changed the model");
 }
 
 #[test]
@@ -289,7 +329,7 @@ fn layers_are_searched_from_the_top() {
     assert_eq!(places(&all, "new_one"), [place(Layer::Remaster, "deep/new_one.tga")]);
     assert!(all.names(ResType::TGA).contains("new_one"));
 
-    let assets = common::assets(all, None);
+    let assets = assets(all, None);
     let wall = assets.hold(assets.handle::<Texture>("wall"), Priority::Now);
     finish(&assets);
     let State::Ready(texture) = wall.get() else { panic!("{:?}", assets.problems()) };

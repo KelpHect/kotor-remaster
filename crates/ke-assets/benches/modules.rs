@@ -99,7 +99,7 @@ fn contents(assets: &Assets, list: &[Listing]) -> String {
                     continue;
                 };
                 match texture.format {
-                    TextureFormat::Bc1 | TextureFormat::Bc3 => "compressed textures",
+                    TextureFormat::Bc1 | TextureFormat::Bc3 | TextureFormat::Bc7 => "compressed textures",
                     _ if texture.settings.is_bump_map => "bump maps",
                     _ => "other textures",
                 }

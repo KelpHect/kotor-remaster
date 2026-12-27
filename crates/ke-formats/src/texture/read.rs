@@ -4,7 +4,7 @@ use crate::{FormatError, Reader, ResType, Result, Txi};
 const TPC_HEADER: usize = 128;
 
 impl Texture {
-    /// Reads a texture from a file of this type: TPC, TGA or DDS.
+    /// Reads a texture from a file of this type: TPC, TGA, DDS or PNG.
     ///
     /// # Errors
     ///
@@ -14,6 +14,7 @@ impl Texture {
             ResType::TPC => Self::read_tpc(bytes),
             ResType::TGA => Self::read_tga(bytes),
             ResType::DDS => Self::read_dds(bytes),
+            ResType::PNG => Self::read_png(bytes),
             other => Err(FormatError { format: "texture", offset: 0, problem: format!("a {other} file").into() }),
         }
     }
@@ -234,7 +235,7 @@ fn settings(text: &[u8], before: &[u8]) -> Txi {
     Txi::read(&text[if lost { first_line } else { 0 }..])
 }
 
-fn alpha_mean(pixels: &[u8]) -> f32 {
+pub(super) fn alpha_mean(pixels: &[u8]) -> f32 {
     let sum: u64 = pixels.iter().skip(3).step_by(4).map(|alpha| u64::from(*alpha)).sum();
     (sum as f64 / (pixels.len() / 4) as f64 / 255.0) as f32
 }

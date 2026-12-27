@@ -261,6 +261,10 @@ resource_types! {
     BIF = 9998, "bif";
     /// List of the resources in all BIF files.
     KEY = 9999, "key";
+    /// Model of the remaster in the glTF format. The games don't know it.
+    GLB = 60_000, "glb";
+    /// Picture in such a model. The games don't know it.
+    PNG = 60_001, "png";
 }
 
 impl ResType {

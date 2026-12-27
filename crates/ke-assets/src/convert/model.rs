@@ -51,7 +51,8 @@ fn caster(node: usize, mesh: &model::Mesh) -> Option<Caster> {
 }
 
 fn convert_mesh(model: &model::Model, node: usize, mesh: &model::Mesh, data: &mut Data) -> Mesh {
-    let cut = cut(&mesh.triangles, &mesh.positions);
+    let triangles: Vec<[u32; 3]> = mesh.triangles.iter().map(|triangle| triangle.map(u32::from)).collect();
+    let cut = cut(&triangles, &mesh.positions);
     let geometry = write_geometry(mesh, &cut, data);
     let rest = |property| {
         let node = &model.nodes[node];
@@ -92,8 +93,9 @@ fn convert_mesh(model: &model::Model, node: usize, mesh: &model::Mesh, data: &mu
             background: mesh.background,
             dirt: mesh.dirt,
             hidden_in_holograms: mesh.hidden_in_holograms,
+            own: None,
         },
-        bounds: Bounds::around(cut.vertices.iter().map(|vertex| mesh.positions[usize::from(*vertex)])),
+        bounds: Bounds::around(cut.vertices.iter().map(|vertex| mesh.positions[*vertex as usize])),
         geometry,
         levels: vec![DetailLevel {
             first: 0,
@@ -105,7 +107,7 @@ fn convert_mesh(model: &model::Model, node: usize, mesh: &model::Mesh, data: &mu
 }
 
 fn write_geometry(mesh: &model::Mesh, cut: &Cut, data: &mut Data) -> Geometry {
-    let vertices = || cut.vertices.iter().map(|vertex| usize::from(*vertex));
+    let vertices = || cut.vertices.iter().map(|vertex| *vertex as usize);
     let positions = data.part();
     vertices().for_each(|vertex| data.floats(mesh.positions[vertex].to_array()));
     let surfaces = data.part();
@@ -150,11 +152,17 @@ fn write_geometry(mesh: &model::Mesh, cut: &Cut, data: &mut Data) -> Geometry {
         geometry.constraints = Some(data.part());
         vertices().for_each(|vertex| data.floats([cloth.constraints[vertex]]));
     }
-    geometry.meshlets = data.part();
-    cut.meshlets.iter().for_each(|meshlet| data.0.extend(meshlet.to_bytes()));
-    geometry.triangles = data.part();
-    cut.triangles.iter().for_each(|[a, b, c]| data.words([u32::from_le_bytes([*a, *b, *c, 0])]));
+    [geometry.meshlets, geometry.triangles] = write_groups(cut, data);
     geometry
+}
+
+/// Writes the meshlets and their triangles, and says where they are.
+pub(super) fn write_groups(cut: &Cut, data: &mut Data) -> [u32; 2] {
+    let meshlets = data.part();
+    cut.meshlets.iter().for_each(|meshlet| data.0.extend(meshlet.to_bytes()));
+    let triangles = data.part();
+    cut.triangles.iter().for_each(|[a, b, c]| data.words([u32::from_le_bytes([*a, *b, *c, 0])]));
+    [meshlets, triangles]
 }
 
 fn bones(skin: &Skin, positions: &[Vec3]) -> Vec<Bone> {

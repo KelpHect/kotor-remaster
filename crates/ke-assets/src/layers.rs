@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{fs, io};
 
+use ke_formats::gltf::Gltf;
 use ke_formats::{ReadError, ResId, ResRef, ResType, Resource, Resources};
 use ke_reflect::Reflect;
 
@@ -62,6 +63,8 @@ enum Source {
     Game(Resource),
     Own(Arc<Folder>, Box<str>),
     Picture(Arc<[u8]>),
+    /// A picture inside a model of ours, by its number there.
+    Inside(Arc<Folder>, Box<str>, usize),
 }
 
 /// The types a picture can have, the one the games prefer first (K1 0x0070d510).
@@ -141,6 +144,18 @@ impl Layers {
             let resource = self.game.find_texture(ResRef::new(name)?)?;
             Some(Found { kind: resource.id().kind, source: Source::Game(resource) })
         })
+    }
+
+    /// A model of ours: `name.glb` in one of our folders. The games have no such files, so none of theirs is ever covered.
+    pub fn find_ours(&self, name: &str) -> Option<Found> {
+        self.own(name, ResType::GLB).next()
+    }
+
+    /// The picture in a model of ours that [`Model::picture_name`](crate::Model::picture_name) names.
+    pub(crate) fn find_our_picture(&self, name: &str) -> Option<Found> {
+        let (model, number) = name.strip_prefix(crate::Model::OURS)?.split_once('#')?;
+        let Source::Own(folder, model) = self.find_ours(model)?.source else { return None };
+        Some(Found { kind: ResType::PNG, source: Source::Inside(folder, model, number.parse().ok()?) })
     }
 
     /// The file that says how the texture `name` with this picture is used, unless the picture says it itself.
@@ -241,7 +256,7 @@ impl Found {
         match &self.source {
             Source::Game(resource) if resource.is_shipped() => Layer::Game,
             Source::Game(_) => Layer::Mods,
-            Source::Own(folder, _) => folder.layer,
+            Source::Own(folder, _) | Source::Inside(folder, ..) => folder.layer,
             Source::Picture(_) => Layer::Remaster,
         }
     }
@@ -261,6 +276,7 @@ impl Found {
         match &self.source {
             Source::Game(resource) => resource.size(),
             Source::Own(folder, name) => folder.files[&(self.kind, name.clone())].size,
+            Source::Inside(folder, name, _) => folder.files[&(ResType::GLB, name.clone())].size,
             Source::Picture(bytes) => bytes.len() as u64,
         }
     }
@@ -269,7 +285,7 @@ impl Found {
     pub fn place(&self) -> Cow<'_, str> {
         match &self.source {
             Source::Game(resource) => resource.place(),
-            Source::Own(folder, _) => {
+            Source::Own(folder, _) | Source::Inside(folder, ..) => {
                 let path = self.path();
                 let inner = path.strip_prefix(&folder.path).unwrap_or(&path);
                 inner.to_string_lossy().replace('\\', "/").into()
@@ -283,6 +299,7 @@ impl Found {
         match &self.source {
             Source::Game(resource) => resource.file(),
             Source::Own(folder, name) => folder.files[&(self.kind, name.clone())].path.clone(),
+            Source::Inside(folder, name, _) => folder.files[&(ResType::GLB, name.clone())].path.clone(),
             Source::Picture(_) => PathBuf::new(),
         }
     }
@@ -298,6 +315,12 @@ impl Found {
             Source::Own(..) => {
                 let path = self.path();
                 fs::read(&path).map_err(|cause| ReadError::File { path, cause })
+            }
+            Source::Inside(_, _, number) => {
+                let path = self.path();
+                let file = fs::read(&path).map_err(|cause| ReadError::File { path: path.clone(), cause })?;
+                let picture = Gltf::picture(&file, *number).map(<[u8]>::to_vec);
+                picture.map_err(|cause| ReadError::Format { path, cause })
             }
             Source::Picture(bytes) => Ok(bytes.to_vec()),
         }

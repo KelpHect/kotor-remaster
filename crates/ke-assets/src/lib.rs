@@ -30,6 +30,7 @@ pub use desk::AssetDesk;
 pub use layers::{Found, Layer, Layers};
 pub use model::{
     BladeTrail, Bone, Bounds, Caster, CasterFace, DetailLevel, Geometry, Material, Mesh, MeshKind, Meshlet, Model,
+    OwnMaterial,
 };
 pub use module::module_assets;
 pub use rig::Rig;

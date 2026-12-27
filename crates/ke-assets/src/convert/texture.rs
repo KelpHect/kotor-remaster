@@ -1,7 +1,7 @@
 use ke_formats::texture::{self, PixelFormat};
 use ke_formats::{FormatError, Txi};
 
-use super::normal_map;
+use super::{normal_map, packed};
 use crate::{Arrangement, Level, Texture, TextureFormat};
 
 /// Turns a picture and its settings into a texture and its data.
@@ -46,6 +46,66 @@ pub(crate) fn convert(picture: texture::Texture, settings: Txi) -> Result<(Textu
         settings,
     };
     Ok((texture, data))
+}
+
+/// Turns a picture in one of our own models into a texture. All of them are packed alike, whatever they mean.
+///
+/// # Errors
+///
+/// Fails when a side isn't a multiple of 4, which the graphics card needs.
+pub(crate) fn convert_ours(picture: &texture::Texture) -> Result<(Texture, Vec<u8>), FormatError> {
+    let (width, height) = (picture.width, picture.height);
+    if !width.is_multiple_of(4) || !height.is_multiple_of(4) {
+        let problem = format!("{width} by {height} pixels; both have to be multiples of 4").into();
+        return Err(FormatError { format: "texture", offset: 0, problem });
+    }
+    let mut pixels = picture.data.clone();
+    let mut packed =
+        Picture { format: TextureFormat::Bc7, size: [width as usize, height as usize], levels: Vec::new() };
+    let mut size = packed.size;
+    loop {
+        packed.levels.push(packed::pack(&pixels, size[0], size[1]));
+        if size == [1, 1] {
+            break;
+        }
+        pixels = halve_seen(&pixels, size);
+        size = size.map(|side| (side / 2).max(1));
+    }
+    let (levels, layer_bytes) = Texture::lay_out(packed.format, width, height, packed.levels.len() as u32);
+    let mut data = Vec::with_capacity(layer_bytes as usize);
+    packed.lay_down(&levels, 0, &mut data);
+    data.resize(layer_bytes as usize, 0);
+    let texture = Texture {
+        format: packed.format,
+        width,
+        height,
+        arrangement: Arrangement::Single,
+        levels,
+        layer_bytes,
+        alpha_mean: picture.alpha_mean,
+        settings: Txi::default(),
+    };
+    Ok((texture, data))
+}
+
+/// Like [`halve`], but the colour of a pixel counts as much as it is seen. So leaves don't get the colour of what is painted
+/// between them.
+fn halve_seen(pixels: &[u8], [width, height]: [usize; 2]) -> Vec<u8> {
+    let pixels = pixels.as_chunks::<4>().0;
+    let at = |x: usize, y: usize| pixels[y.min(height - 1) * width + x.min(width - 1)].map(u32::from);
+    let mut smaller = Vec::with_capacity((width / 2).max(1) * (height / 2).max(1) * 4);
+    for y in (0..height.max(2) - 1).step_by(2) {
+        for x in (0..width.max(2) - 1).step_by(2) {
+            let four = [at(x, y), at(x + 1, y), at(x, y + 1), at(x + 1, y + 1)];
+            let seen: u32 = four.iter().map(|pixel| pixel[3]).sum();
+            // Where nothing is seen, all count alike.
+            let weight = |pixel: &[u32; 4]| if seen == 0 { 1 } else { pixel[3] };
+            let all = if seen == 0 { 4 } else { seen };
+            let part = |part: usize| (four.iter().map(|it| it[part] * weight(it)).sum::<u32>() + all / 2) / all;
+            smaller.extend([part(0) as u8, part(1) as u8, part(2) as u8, ((seen + 2) / 4) as u8]);
+        }
+    }
+    smaller
 }
 
 impl Texture {
@@ -239,6 +299,17 @@ mod tests {
         assert_eq!(level(&texture, &data, 0, 1), [4, 4, 0, 255, 0, 0, 4, 0], "one row has no second to mix with");
         let (texture, _) = converted(picture(PixelFormat::Rgba8, 5, 3, 1, vec![0; 60]), "");
         assert_eq!((0..3).map(|i| texture.level_size(i)).collect::<Vec<_>>(), [[5, 3], [2, 1], [1, 1]]);
+    }
+
+    #[test]
+    fn pictures_of_our_models_are_packed_with_all_levels() {
+        let leaf = [[90, 160, 40, 255], [0, 0, 0, 0]].concat().repeat(16 * 4);
+        let (texture, data) = convert_ours(&picture(PixelFormat::Rgba8, 16, 8, 1, leaf.clone())).expect("whole blocks");
+        assert_eq!((texture.format, texture.levels.len(), data.len()), (TextureFormat::Bc7, 5, texture.data_bytes()));
+        let half = halve_seen(&leaf, [16, 8]);
+        assert_eq!((half.len(), &half[..4]), (8 * 4 * 4, &[90, 160, 40, 128][..]), "what isn't seen has no colour");
+        assert_eq!(halve_seen(&[10, 20, 30, 255, 20, 30, 40, 255], [2, 1]), [15, 25, 35, 255]);
+        assert!(convert_ours(&picture(PixelFormat::Rgba8, 6, 4, 1, vec![0; 96])).is_err());
     }
 
     #[test]
