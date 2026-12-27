@@ -2,11 +2,16 @@
 # the canyons and the ruins road to the Enclave (danm13), the Zhar talk and the Vandar return (DAN_RUINS_GONE).
 autodialogue first
 idle 2
+# The save has a leader with 7 hit points, and behind the next two ways waits Sherruk with eight others.
+heal below=70
 goto to14ad timeout=300 through
 module danm14ad timeout=30
 idle 2
 goto to14ce timeout=300 through
 module danm14ac timeout=30
+idle 1
+item g_i_adrnaline002
+item g_i_cmbtshot001
 idle 2
 goto to14bw timeout=300 through
 module danm14ab timeout=30
