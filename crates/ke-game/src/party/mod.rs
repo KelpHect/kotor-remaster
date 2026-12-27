@@ -24,6 +24,7 @@ use ke_script::Action;
 
 pub use choice::Choice;
 pub use galaxy::Galaxy;
+pub use people::figure_of_player;
 pub use puppets::Puppet;
 pub(crate) use puppets::attach;
 pub use roster::{Companion, Stored};

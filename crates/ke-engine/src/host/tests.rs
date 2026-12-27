@@ -11,7 +11,7 @@ use ke_frame::{Activity, Command, PlayerAction, StepInput};
 use ke_game::area::Destination;
 use ke_game::party::summary::{News, note};
 use ke_game::save::{Export, Header};
-use ke_game::{Content, view};
+use ke_game::{Content, Global, view};
 use ke_jobs::Background;
 use ke_play::Files;
 use ke_reflect::json::Json;
@@ -120,6 +120,26 @@ fn leave_for(host: &mut Host, to: &str, movies: &[&str]) {
     let name = |name: &str| ResRef::new(name).expect("short");
     let movies = movies.iter().map(|movie| name(movie)).collect();
     host.program.session.world.destination = Some(Destination { movies, ..Destination::entry(name(to)) });
+}
+
+#[test]
+fn the_menu_of_k2_remembers_the_last_game() {
+    let folder = Folder::new("title");
+    let install = folder.with_game(Game::K2);
+    let open = || start(&folder, vec![install.clone()], |wanted| wanted.skips_intro = true);
+    let mut host = open();
+    after(&mut host, 6);
+    assert_eq!((host.program.view().known_music, host.program.view().title.lord), (0, 0));
+    host.enter(ResRef::new("301nar").expect("short"), String::new(), soon()).expect("the module is there");
+    host.program.session.world.globals.declare("GBL_MAIN_SITH_LORD", Global::Number(2));
+    host.program.ask(ProgramCommand::ToMainMenu);
+    after(&mut host, 60);
+    let title = |host: &Host| (host.program.view().known_music, host.program.view().title.lord);
+    assert_eq!(title(&host), (1 << 3, 2));
+    drop(host);
+    let mut host = open();
+    after(&mut host, 6);
+    assert_eq!(title(&host), (1 << 3, 2), "in the next run, too");
 }
 
 #[test]

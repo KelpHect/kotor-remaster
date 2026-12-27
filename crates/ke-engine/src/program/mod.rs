@@ -5,6 +5,7 @@
 
 mod ahead;
 mod hearing;
+mod jukebox;
 mod loading;
 mod playlist;
 mod saving;
@@ -15,31 +16,34 @@ use std::sync::mpsc::SyncSender;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use ke_assets::{Assets, Priority, module_assets};
-use ke_audio::{Echoes, Setting};
-use ke_formats::{Game, Install, ReadError, ResRef, Screen, TextureQuality, TwoDa};
+use ke_audio::{Echoes, Setting, SoundInfo};
+use ke_formats::{Game, Install, ReadError, ResRef, Screen, Stream, TextureQuality, TwoDa};
 use ke_frame::{
     Activity, Command, GraphicsSettings, InterfaceView, LoadingView, MusicChange, Notice, PartyCommand, ProgramCommand,
     ProgramView, Settings, SoundEvent, SoundMode, SoundSettings, StepInput,
 };
 use ke_game::ambience::heard;
+use ke_game::party::figure_of_player;
 use ke_game::save::{Header, LoadError, Save, Slot};
-use ke_game::{module, saves_itself, snapshot, view};
+use ke_game::{Global, module, saves_itself, snapshot, view};
 use ke_graph::Capture;
 use ke_jobs::{Background, Requests};
 use ke_platform::WindowHandle;
 use ke_play::{Files, Journey, PlayError, Session};
+use ke_ui::Track;
 
 use crate::exchange::{Moment, Wishes, WorldNow};
 use crate::failure::Failure;
 use crate::folders::Folders;
 use crate::host::STEP;
 use crate::installs::Places;
-use crate::kept::Keeper;
+use crate::kept::{Hero, Keeper};
 use crate::open_game::OpenGame;
 use crate::original;
 use crate::pace::Pace;
 use crate::speakers::Speakers;
 use hearing::Hearing;
+use jukebox::Jukebox;
 use loading::Hints;
 use playlist::Playlist;
 use saving::{Place, Shelf};
@@ -95,6 +99,7 @@ pub struct Program {
     /// A saved game waits for the picture of the world.
     photo: Option<SyncSender<Capture>>,
     hearing: Hearing,
+    jukebox: Jukebox,
     /// The conversations of the module are decoded while the player already plays, so that none keeps the game waiting when it
     /// begins.
     decoding: Option<Requests<()>>,
@@ -180,6 +185,7 @@ impl Program {
             notices: Vec::new(),
             photo: None,
             hearing: Hearing::default(),
+            jukebox: Jukebox::default(),
             decoding: None,
             ahead: None,
             changing_textures: None,
@@ -246,8 +252,20 @@ impl Program {
 
     /// Does what a sixtieth of a second brings, and gives what can be seen after it.
     pub fn step(&mut self, wishes: Wishes, due: Instant) -> Result<Moment, Failure> {
-        let Wishes { movement, heading, steering, mouse, commands, program, sounds, hum, is_away, is_covered, drawn } =
-            wishes;
+        let Wishes {
+            movement,
+            heading,
+            steering,
+            mouse,
+            commands,
+            program,
+            sounds,
+            hum,
+            track,
+            is_away,
+            is_covered,
+            drawn,
+        } = wishes;
         self.steps += 1;
         self.due = due;
         // Those who asked for it in an earlier step have handed over the picture of the world by now.
@@ -262,6 +280,7 @@ impl Program {
         }
         self.go_on(StepInput { movement, heading, steering, mouse, commands }, drawn)?;
         self.sounds.extend(sounds.iter().map(|sound| SoundEvent::Interface(sound.0)));
+        self.play_music(track);
         self.hearing.set_mode(self.covering_sound(is_away, is_covered), &mut self.sounds);
         self.hearing.set_hum(hum, &mut self.sounds);
         if let Some(speakers) = &self.speakers {
@@ -307,7 +326,10 @@ impl Program {
             ProgramCommand::ChangeSettings(settings) => self.change_settings(*settings),
             ProgramCommand::PlayMovie { name } => self.playlist.add(&name),
             ProgramCommand::EndMovie { number } => self.playlist.end(number),
-            ProgramCommand::Quit => self.is_ending = true,
+            ProgramCommand::Quit => {
+                self.remember_title();
+                self.is_ending = true;
+            }
         }
     }
 
@@ -432,7 +454,7 @@ impl Program {
         let kept = kept.clone();
         self.change_window(&before, &kept.settings.graphics);
         // The sound of the other game ends before a new one begins.
-        (self.speakers, self.hearing) = (None, Hearing::default());
+        (self.speakers, self.hearing, self.jukebox) = (None, Hearing::default(), Jukebox::default());
         if !self.wanted.is_silent && self.pace == Pace::Live {
             let speakers = Speakers::start(&game, &kept.settings.sound)?;
             speakers.audio.set(Setting::Echoes(echoes(&kept.settings.sound, game.game())));
@@ -443,6 +465,7 @@ impl Program {
         self.show(|view| {
             (view.settings, view.seen_movies, view.movies) = (kept.settings, kept.seen_movies, movies);
             view.window_sizes = window_sizes;
+            (view.known_music, view.title) = (kept.known_music, kept.title.view());
         });
         self.shelf = Some(Shelf::new(&game, &self.workers));
         self.game = Some(Arc::new(game));
@@ -473,6 +496,7 @@ impl Program {
             Game::K1 => "mus_theme_cult",
             Game::K2 => "mus_sion",
         };
+        self.remember_title();
         if self.world.take().is_some() {
             self.sounds.push(SoundEvent::LeaveArea);
         }
@@ -480,13 +504,38 @@ impl Program {
         self.hearing.forget_game();
         self.workers.step_back();
         self.sounds.push(SoundEvent::Music(MusicChange::Loading(None)));
-        self.sounds.push(SoundEvent::Music(MusicChange::Menu(ResRef::new(music))));
+        self.jukebox.set_menu(ResRef::new(music), &mut self.sounds);
         ke_log::info!("the main menu is open");
         self.stage = Stage::Menu;
         self.show(|view| (view.activity, view.loading) = (Activity::Menu, None));
         // At the start the list of saved games is on its way, and it begins with that.
         if !is_start {
             self.convert_ahead();
+        }
+    }
+
+    /// Keeps what the scene behind the main menu of K2 shows of the game that is played now (K2 0x007b5f50).
+    fn remember_title(&mut self) {
+        let (Some(Game::K2), Some(now)) = (self.game.as_ref().map(|game| game.game()), &self.world) else { return };
+        let world = &self.session.world;
+        let title = &mut self.keeper.now.k2.title;
+        if let Some(Global::Number(lord)) = world.globals.get("GBL_MAIN_SITH_LORD") {
+            title.lord = u8::try_from(*lord).unwrap_or(0);
+        }
+        if let Some(figure) = figure_of_player(world, &now.content) {
+            title.hero = Some(Hero::of(&figure));
+        }
+        let title = title.view();
+        self.show(|view| view.title = title);
+    }
+
+    /// The player of K2 knows the music of a planet from now on (K2 0x0079fc40).
+    fn learn_music(&mut self, module: ResRef) {
+        let planet = loading::planet(module).filter(|_| module.as_str() != "950cor");
+        if let (Some(planet), Some(Game::K2)) = (planet, self.game.as_ref().map(|game| game.game())) {
+            self.keeper.now.k2.known_music |= 1 << planet;
+            let known = self.keeper.now.k2.known_music;
+            self.show(|view| view.known_music = known);
         }
     }
 
@@ -514,7 +563,7 @@ impl Program {
     fn prepare_creation(&mut self) {
         let (Some(game), Some(name)) = (&self.game, ResRef::new("classsel")) else { return };
         let loading = loading::view(game, name, None);
-        self.sounds.push(SoundEvent::Music(MusicChange::Menu(None)));
+        self.jukebox.set_menu(None, &mut self.sounds);
         self.sounds.push(SoundEvent::Music(MusicChange::Loading(loading::music(game, name))));
         let (files, assets, seed) = (game.files(), game.assets.clone(), self.seed());
         let mut opening = self.workers.requests();
@@ -540,7 +589,7 @@ impl Program {
                     Some(Game::K2) => "mus_sion",
                     _ => "mus_theme_rep",
                 };
-                self.sounds.push(SoundEvent::Music(MusicChange::Menu(ResRef::new(music))));
+                self.jukebox.set_menu(ResRef::new(music), &mut self.sounds);
                 self.commands = for_the_game(&self.view.settings);
                 self.commands.push(Command::NewCharacter);
                 self.stage = Stage::Creating;
@@ -570,6 +619,7 @@ impl Program {
 
     /// Saves the game as it is now. Nothing waits for the disk.
     fn save(&mut self, place: Place, name: &str) {
+        self.remember_title();
         let (Stage::Playing, Some(shelf), Some(now)) = (&self.stage, &mut self.shelf, &self.world) else { return };
         self.photo = Some(shelf.save(place, name, &self.session.world, &now.content));
         self.session.world.campaign.note_save();
@@ -600,10 +650,11 @@ impl Program {
     fn travel(&mut self, module: ResRef, journey: impl FnOnce() -> Result<Journey, PlayError> + Send + 'static) {
         let Some(game) = &self.game else { return };
         ke_log::info!("the party goes to {module}");
-        let hint = self.hints.next(game, self.session.world.visits.modules.contains_key(&module));
+        let is_known = self.session.world.visits.modules.contains_key(&module);
+        let hint = self.hints.next(game, module, is_known);
         let loading = loading::view(game, module, hint);
         self.sounds.push(SoundEvent::LeaveArea);
-        self.sounds.push(SoundEvent::Music(MusicChange::Menu(None)));
+        self.jukebox.set_menu(None, &mut self.sounds);
         self.sounds.push(SoundEvent::Music(MusicChange::Loading(loading::music(game, module))));
         let assets = game.assets.clone();
         let mut opening = self.workers.requests();
@@ -619,6 +670,7 @@ impl Program {
         });
         self.stage = Stage::Travelling(opening);
         self.show(|view| view.loading = Some(loading));
+        self.learn_music(module);
     }
 
     fn arrive(&mut self, journey: Result<Journey, PlayError>) {
@@ -721,6 +773,22 @@ impl Program {
             journey.go_on().map(|()| journey)
         });
         Ok(())
+    }
+
+    /// Plays what a screen wants to be heard in place of the menu's music.
+    fn play_music(&mut self, track: Option<Track>) {
+        let Some(game) = &self.game else { return };
+        let measure = |name| {
+            let (mut length, game) = (self.workers.requests(), game.clone());
+            length.ask(move || {
+                let file = game.install.find_stream(Stream::Music, name)?.read().ok()?;
+                SoundInfo::read(&file).ok().map(|info| info.milliseconds())
+            });
+            length
+        };
+        if let Some(ended) = self.jukebox.play(track, measure, self.pace, &mut self.sounds) {
+            self.show(|view| view.ended_music = Some(ended));
+        }
     }
 
     /// How fast the time of the game goes, where 1 is as fast as the clock.

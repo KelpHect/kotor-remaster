@@ -220,7 +220,7 @@ impl Screens {
         self.list = list;
         wishes.commands.extend(output.commands);
         wishes.program.extend(output.program);
-        (wishes.sounds, wishes.hum) = (output.sounds, output.hum);
+        (wishes.sounds, wishes.hum, wishes.track) = (output.sounds, output.hum, output.track);
         wishes.is_covered = open.interface.covers_world();
         if open.interface.uses_controller() && !self.controls.is_away() {
             // Whoever plays with keys and mouse has the controller lying somewhere.

@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use ke_formats::Game;
-use ke_frame::Settings;
+use ke_formats::{Game, ResRef};
+use ke_frame::{Attachment, FigureView, Settings, TitleView};
 use ke_jobs::{Background, Requests};
 use ke_reflect::{Reflect, json};
 
@@ -34,6 +34,61 @@ pub struct OfGame {
     /// The movies that the player has seen while playing, which the main menu shows again.
     #[reflect(default)]
     pub seen_movies: BTreeSet<String>,
+    /// K2: which pieces of music the player knows. See [`ProgramView::known_music`](ke_frame::ProgramView::known_music).
+    #[reflect(default)]
+    pub known_music: u16,
+    /// K2: who is behind the main menu.
+    #[reflect(default)]
+    pub title: Title,
+}
+
+/// What the scene behind the main menu of K2 takes from the last game (K2 0x007b5f50).
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
+pub struct Title {
+    /// See [`TitleView::lord`].
+    pub lord: u8,
+    pub hero: Option<Hero>,
+}
+
+/// What the character of the player looked like.
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
+pub struct Hero {
+    model: ResRef,
+    texture: Option<ResRef>,
+    head: Option<ResRef>,
+    head_texture: Option<ResRef>,
+}
+
+/// The node on which heads hang.
+const HEAD: &str = "headhook";
+
+impl Title {
+    pub fn view(&self) -> TitleView {
+        TitleView { lord: self.lord, hero: self.hero.as_ref().map(Hero::figure) }
+    }
+}
+
+impl Hero {
+    pub fn of(figure: &FigureView) -> Self {
+        let head = figure.attachments.iter().find(|part| part.node == HEAD);
+        Self {
+            model: figure.model,
+            texture: figure.texture,
+            head: head.map(|head| head.model),
+            head_texture: head.and_then(|head| head.texture),
+        }
+    }
+
+    fn figure(&self) -> FigureView {
+        let head = self.head.map(|model| Attachment {
+            model,
+            node: HEAD,
+            texture: self.head_texture,
+            follows: true,
+            ..Attachment::default()
+        });
+        FigureView { model: self.model, texture: self.texture, attachments: head.into_iter().collect() }
+    }
 }
 
 impl Kept {
@@ -135,6 +190,28 @@ mod tests {
         let folder = env::temp_dir().join(format!("ke-engine-kept-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         folder
+    }
+
+    #[test]
+    fn the_hero_of_the_last_game_keeps_the_head_but_no_mask() {
+        let name = |name: &str| ResRef::new(name).expect("short");
+        let mask = Attachment { model: name("mask"), node: "gogglehook", ..Attachment::default() };
+        let head = Attachment {
+            model: name("head"),
+            node: HEAD,
+            texture: Some(name("pale")),
+            follows: true,
+            attachments: vec![mask],
+            ..Attachment::default()
+        };
+        let mut figure = FigureView { model: name("body"), texture: Some(name("robe")), attachments: vec![head] };
+        let kept = Kept {
+            k2: OfGame { title: Title { lord: 4, hero: Some(Hero::of(&figure)) }, ..OfGame::default() },
+            ..Kept::default()
+        };
+        let again: Kept = json::from_document(&json::to_document(&kept)).expect("it was just written");
+        figure.attachments[0].attachments.clear();
+        assert_eq!(again.k2.title.view(), TitleView { lord: 4, hero: Some(figure) });
     }
 
     #[test]

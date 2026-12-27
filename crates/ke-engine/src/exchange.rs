@@ -13,7 +13,7 @@ use ke_frame::{Command, InterfaceView, Notice, ProgramCommand, ProgramView, Snap
 use ke_game::Content;
 use ke_graph::Capture;
 use ke_math::Vec2;
-use ke_ui::{Hum, Sound};
+use ke_ui::{Hum, Sound, Track};
 
 use crate::front::Front;
 use crate::open_game::OpenGame;
@@ -76,6 +76,8 @@ pub struct Wishes {
     /// Sounds of the screens, and one that is heard all the time.
     pub sounds: Vec<Sound>,
     pub hum: Option<Hum>,
+    /// What a screen plays in place of the menu's music.
+    pub track: Option<Track>,
     /// The player works with another window.
     pub is_away: bool,
     /// A page of the menu covers the world.

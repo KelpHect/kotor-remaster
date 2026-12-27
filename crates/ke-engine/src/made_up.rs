@@ -1,4 +1,4 @@
-//! A small game for tests: the buttons of the main menu, the movies before it, and two modules with an empty area.
+//! A small game for tests: the buttons of the main menu, the movies before it, and three modules with an empty area.
 
 use std::path::{Path, PathBuf};
 use std::{env, fs};
@@ -59,8 +59,8 @@ fn write(folder: &Path, game: Game) {
         fs::write(file, ke_movie::testing::movie(PICTURES)).expect("the folder is new");
     }
     fs::create_dir(folder.join("modules")).expect("the folder is new");
-    // Where a new game of K1 begins, and where it goes on.
-    for name in ["end_m01aa", "end_m01ab"] {
+    // Where a new game of K1 begins, and where it goes on. The names of K2 begin with the number of the planet.
+    for name in ["end_m01aa", "end_m01ab", "301nar"] {
         fs::write(folder.join("modules").join(name).with_extension("rim"), module(name)).expect("the folder is new");
     }
 }

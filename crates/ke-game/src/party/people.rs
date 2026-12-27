@@ -36,6 +36,11 @@ pub(crate) fn view(world: &World, content: &Content) -> Vec<PersonView> {
     people.into_iter().filter_map(|id| person(world, content, id)).collect()
 }
 
+/// What the character of the player looks like without a mask, whoever leads the party.
+pub fn figure_of_player(world: &World, content: &Content) -> Option<FigureView> {
+    figure(world.objects.get(world.party.player)?, content)
+}
+
 /// What somebody looks like on a page. Nobody hides behind a mask there.
 pub(super) fn figure(object: &Object, content: &Content) -> Option<FigureView> {
     let guise = Guise { mask: None, ..Guise::of(object, content)? };
