@@ -1,0 +1,124 @@
+# The Exchange on Telos. What nobody needs is sold for medpacs (202tel), Luxa opens the door (207tel, 203tel), and in the
+# offices the guards, Loppak Slusk and at last Luxa fall (208tel). Chodo Habat thanks for it and names the next task (204tel).
+autodialogue first
+levelup optional
+leader 0
+levelup optional
+leader player
+expect journal ithdip = 10
+expect journal restdroid >= 30
+save
+goto to_203TEL through timeout=120
+module 203tel timeout=60
+idle 3
+goto 36,-4 stop=2 timeout=200
+use Ent081
+module 202tel timeout=60
+idle 3
+goto 30,-13 stop=2 timeout=200
+autodialogue hint dendis:9=1,dendis:0=1,dendis:10=1
+talk Dendis
+sell g_i_trapkit015 3
+sell u_a_over_05
+sell d_device_06
+sell d_device_03
+sell d_armor_01
+idle 2
+buy g_i_medeqpmnt01 30
+closeloot
+autodialogue first
+goto 5,-38 stop=2 timeout=200
+use d_Cantina
+module 207tel timeout=60
+idle 3
+save
+goto 207_Luxa stop=3 timeout=60
+talk 207_Luxa
+idle 60
+expect journal luxa = 30
+goto 5,-34 stop=2 timeout=60
+use d_Cantina_main
+module 202tel timeout=60
+idle 3
+goto 62,5 stop=2 timeout=200
+use d_Suburban
+module 203tel timeout=60
+goto -13.5,-4 stop=2 timeout=200
+save
+talk 203_thugd1
+idle 20
+use Exchange
+module 208tel timeout=60
+idle 5
+save
+goto -15,11 stop=2 timeout=60
+idle 25
+leader 6
+levelup optional
+equip w_melee_06
+leader 0
+equip a_light_x02
+equip a_band_c01
+leader player
+talk Vula
+idle 8
+fight range=25 heal=50 optional timeout=150
+save
+item a_shield_01
+goto -11,14.5 stop=1 timeout=60
+fight range=25 heal=60 powers=yes optional timeout=150
+goto -11,20 stop=2 timeout=60
+fight range=25 heal=60 powers=yes optional timeout=150
+heal below=70
+save
+autodialogue hint 203slusk:2=1
+heal below=85
+leader player
+item a_shield_01
+goto 9.8,18 stop=1.5 timeout=60
+goto 9.8,14 stop=1.5 timeout=60
+fight range=25 heal=60 optional timeout=150
+idle 2
+fight range=25 heal=60 optional timeout=150
+heal below=80
+save
+goto 12,3.6 stop=1.5 timeout=60
+leader 0
+goto 12.3,3.6 stop=0.8 timeout=60
+unlock door_203exes
+opendoor door_203exes must
+leader player
+goto 24.5,14 stop=1.5 timeout=60
+idle 3
+autodialogue hint 203slusk:29=0,203slusk:37=1,203slusk:40=1,203slusk:47=1
+save
+item a_shield_01
+talk GamGuardLuxDoor
+idle 15
+fight range=25 heal=60 optional timeout=150
+idle 3
+fight range=25 heal=60 optional timeout=150
+expect journal ithdip = 25
+levelup optional
+heal below=80
+goto exchange stop=2 timeout=200
+use Exchange
+module 203tel timeout=60
+idle 5
+goto to_204TEL through timeout=200
+module 204tel timeout=60
+idle 3
+save
+goto -57,-26 stop=2 timeout=60
+talk 204_Habat
+idle 100
+expect journal ithdip = 40
+expect journal czerkamain = 10
+save
+expect module 204tel
+expect party kreia
+expect party atton
+expect global 203TEL_Slusk_Dead = 1
+expect journal luxa >= 30
+expect scriptfailures <= 1
+end

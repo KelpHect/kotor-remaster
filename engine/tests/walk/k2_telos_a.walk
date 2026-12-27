@@ -1,0 +1,121 @@
+# The Ebon Hawk flies to Telos (003ebo), where Atris' killers and the soldiers of the station wait (202tel). House arrest in
+# the apartment, calls, a visit in the dream (203tel), and freedom: the ship is gone, and the armory gives the equipment back.
+# The Ithorians ask for help (204tel). In the docks the thugs who want their droid fall, and the droid comes home (201tel).
+autodialogue first
+levelup optional
+save
+talk kreia
+idle 60
+expect global 003EBO_Atton_Talk = 4
+talk atton
+idle 90
+# The map of the galaxy opens by itself.
+galaxy 10 timeout=30
+idle 60
+idle 60
+fight range=20 heal=60 optional timeout=120
+idle 60
+autodialogue hint 203grenn:0=0
+goto 41,-35.5 stop=1.5 timeout=40
+save
+use ComputerPanel
+idle 60
+autodialogue first
+use 203_Bed
+idle 45
+autodialogue hint 203_wallt:3=1
+use ComputerPanel
+idle 30
+autodialogue first
+use 203_Bed
+idle 60
+use Adoor_intro
+idle 3
+goto 53,-32 stop=1 timeout=20
+goto 36,-4 stop=2 timeout=120
+use Ent081
+module 202tel timeout=60
+idle 5
+save
+goto 202_TSFDroid stop=2 timeout=180
+idle 5
+autodialogue hint 202drdt:0=0
+talk 202_TSFDroid
+idle 40
+autodialogue hint 202drdt:0=0,202drdt:1=0
+talk 202_TSFDroid
+idle 25
+goto -23,-27.5 stop=1 timeout=40
+use LockerTSFInv nth=0
+loot
+use LockerTSFInv nth=1
+loot
+use LockerTSFInv nth=2
+loot
+use LockerTSFInv nth=3
+loot
+use LockerTSFInv nth=4
+loot
+equip mineruniform
+equip w_melee_05
+equip 100_belt01
+equip a_shield_01
+leader 0
+leader player
+save
+autodialogue first
+goto 62,5 stop=2 timeout=200
+use d_Suburban
+module 203tel timeout=60
+idle 5
+goto to_204TEL through timeout=200
+module 204tel timeout=60
+idle 5
+save
+goto 204_Ith_Rec stop=2 timeout=100
+idle 5
+talk 204_Ith_Rec
+idle 20
+autodialogue hint 204habat:142=1,204habat:145=1,204habat:147=1,204habat:150=0
+goto -57,-26 stop=2 timeout=60
+talk 204_Habat
+idle 90
+autodialogue first
+expect journal restdroid = 10
+save
+goto to_203TEL through timeout=120
+module 203tel timeout=60
+idle 3
+goto 36,-4 stop=2 timeout=200
+use Ent081
+module 202tel timeout=60
+idle 3
+goto -15,-60 stop=2 timeout=250
+use d_Docks
+module 201tel timeout=60
+idle 5
+save
+goto 201_ith_door stop=2 timeout=100
+talk 201_ith_door
+idle 15
+goto 62,-8 stop=2 timeout=60
+use TermAirlock2
+idle 15
+goto 201_ith_drd stop=3 timeout=100
+save
+talk 201_ith_drd
+idle 30
+fight range=25 heal=50 optional timeout=150
+idle 10
+talk DrdIth
+idle 30
+save
+expect module 204tel
+expect party kreia
+expect party atton
+expect global 202TEL_Ebon_Missing = 2
+expect global 203TEL_Habat = 6
+expect journal ithdip = 10
+expect journal restdroid = 30
+expect scriptfailures = 0
+end
