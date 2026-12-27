@@ -54,7 +54,22 @@ fn recording(calls: &[(Action, usize)], runs: &[&str]) -> String {
 
 fn compare(shelf: &mut Shelf, text: &str) -> Comparison {
     let recording = OriginalRecording::read(text).expect("whole lines");
-    recording.compare(shelf, Path::new("no saves"), 1).expect("the module is there")
+    recording.compare(shelf, Path::new("no saves"), 1, 1).expect("the module is there")
+}
+
+#[test]
+fn what_needs_another_random_number_is_not_the_same_at_once() {
+    let mut shelf = modules();
+    let code = code(&mut shelf);
+    let [get, set] = places(&code);
+    let calls = [(BEAT[0], get), (BEAT[1], set)];
+    let text = recording(&calls, &[r#""object":7,"calls":[0,1]"#, r#""object":7,"calls":[1,0]"#]);
+    let recording = OriginalRecording::read(&text).expect("whole lines");
+    // The second run has its like with no number, so ours plays as often as it may. That adds nothing to the first time.
+    let mut play = |tries| recording.compare(&mut shelf, Path::new("no saves"), 1, tries).expect("the module is there");
+    let (once, often) = (play(1), play(3));
+    assert_eq!((often.runs, often.same, often.at_once), (2, 1, 1));
+    assert_eq!(once.scripts[0].ours, often.scripts[0].ours, "only the first time counts");
 }
 
 #[test]
@@ -145,7 +160,11 @@ fn broken_recordings_are_refused() {
 }
 
 /// How many recorded runs go another way, though no random number was another one before. Lower it with every repair.
-const OPEN: u32 = 22;
+const OPEN: u32 = 18;
+
+/// How many recorded runs ours is like when it plays every module once. Raise it with every repair: more tries hide a fault
+/// that only makes a run rarer.
+const AT_ONCE: u32 = 9791;
 
 /// The recordings of the repository, each from the save that it began with. `KOTOR_SAVES` is the folder with these saves:
 /// `hideout`, `lower_city` and `temple_beach`. They were made with the original and aren't in the repository.
@@ -174,7 +193,8 @@ fn no_more_scripts_go_another_way_than_known() {
         let mut files = files.clone();
         let mut comparisons = Vec::new();
         while let Some(recording) = recordings.get(next.fetch_add(1, Ordering::Relaxed)) {
-            comparisons.push(recording.compare(&mut files, &saves, 0).expect("every module opens"));
+            comparisons
+                .push(recording.compare(&mut files, &saves, 0, OriginalRecording::TRIES).expect("every module opens"));
         }
         comparisons
     };
@@ -189,9 +209,11 @@ fn no_more_scripts_go_another_way_than_known() {
         }
         runs.all += comparison.runs;
         runs.same += comparison.same;
+        runs.at_once += comparison.at_once;
         runs.by_chance += comparison.by_chance;
     }
     let open = runs.all - runs.same - runs.by_chance;
     println!("{runs:?}, {open} open");
+    assert!(runs.at_once >= AT_ONCE, "{} runs are the same at once, {AT_ONCE} were", runs.at_once);
     assert!(open <= OPEN, "{open} runs go another way, {OPEN} are known");
 }

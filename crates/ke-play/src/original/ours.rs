@@ -5,7 +5,7 @@ use ke_formats::{ResRef, ResType};
 use ke_frame::{Command, ObjectId, StepInput};
 use ke_game::area::Destination;
 use ke_game::module::Stage;
-use ke_game::{Clock, Content, Happening, Output, Time, World, step};
+use ke_game::{Clock, Content, Happening, Output, Streams, Time, World, step};
 
 use super::run::{Call, Run, RunKind};
 use super::{OriginalRecording, Recorded, name};
@@ -33,12 +33,20 @@ fn answer(began: Time, world: &World) -> StepInput {
 }
 
 impl Ours {
-    /// Lets our engine do what the original did in a recording.
-    pub fn play(recording: &OriginalRecording, library: &mut impl Library, saves: &Path) -> Result<Self, PlayError> {
+    /// Lets our engine do what the original did in a recording. Another seed gives other random numbers.
+    pub fn play(
+        recording: &OriginalRecording,
+        library: &mut impl Library,
+        saves: &Path,
+        seed: u32,
+    ) -> Result<Self, PlayError> {
         let steps = |milliseconds: u32| u64::from(milliseconds) * Clock::STEPS_PER_SECOND / 1000;
         let last = recording.last();
         let mut output = Output::recording();
-        let mut world = recording.start(saves).world(library, Folders { saves, ..Folders::default() }, 1)?;
+        let mut world = recording.start(saves).world(library, Folders { saves, ..Folders::default() }, seed)?;
+        if seed > 1 {
+            world.random = Streams::new(seed);
+        }
         let stretches = recording.stretches.iter().map(|stretch| (stretch.module, stretch.start));
         let ends = recording.stretches.iter().skip(1).map(|stretch| stretch.start);
         let on_the_way = stretches.zip(ends).map(|((module, start), end)| (module, end - start));
@@ -107,6 +115,14 @@ impl Ours {
                 self.tags.entry(*id).or_insert_with(|| object.tag().to_string());
             }
         }
+    }
+
+    /// Adds what our engine did with another seed.
+    pub fn add(&mut self, other: Self) {
+        for (script, runs) in other.runs {
+            self.runs.entry(script).or_default().extend(runs);
+        }
+        self.tags.extend(other.tags);
     }
 
     /// The name of the script that a recorded run belongs to, and our runs of it. Several names when many scripts fit and

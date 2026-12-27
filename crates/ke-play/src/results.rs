@@ -23,6 +23,8 @@ pub struct Runs {
     pub all: u32,
     /// How many called the same actions as one of ours.
     pub same: u32,
+    /// How many of these did so when ours played the module for the first time.
+    pub at_once: u32,
     /// How many of the others got another random number before they went another way.
     pub by_chance: u32,
 }
@@ -84,6 +86,7 @@ impl Results {
         self.comparisons.iter().fold(Runs::default(), |runs, module| Runs {
             all: runs.all + module.runs,
             same: runs.same + module.same,
+            at_once: runs.at_once + module.at_once,
             by_chance: runs.by_chance + module.by_chance,
         })
     }
@@ -131,17 +134,23 @@ impl Results {
         if self.comparisons.is_empty() {
             return Ok(());
         }
-        let Runs { all, same, by_chance } = self.runs();
+        let Runs { all, same, at_once, by_chance } = self.runs();
         writeln!(page, "\n## Compared with the original: {same} of {all} runs of scripts call the same\n")?;
         writeln!(
             page,
-            "{by_chance} others got another random number before they went another way. {} are open.\n",
+            "{at_once} of them did so when ours played the modules for the first time, the rest when it played them again with other \
+             random numbers, up to {} times in all. {by_chance} others got another random number before they went another way. {} \
+             are open.\n",
+            crate::OriginalRecording::TRIES,
             all - same - by_chance
         )?;
-        writeln!(page, "| module | runs | the same | by chance | began with |\n|---|---|---|---|---|")?;
-        for Comparison { module, runs, same, by_chance, missing_save, .. } in &self.comparisons {
+        writeln!(
+            page,
+            "| module | runs | the same | at the first time | by chance | began with |\n|---|---|---|---|---|---|"
+        )?;
+        for Comparison { module, runs, same, at_once, by_chance, missing_save, .. } in &self.comparisons {
             let start = missing_save.as_ref().map(|save| format!("a new campaign, the save {save} is missing"));
-            writeln!(page, "| {module} | {runs} | {same} | {by_chance} | {} |", start.unwrap_or_default())?;
+            writeln!(page, "| {module} | {runs} | {same} | {at_once} | {by_chance} | {} |", start.unwrap_or_default())?;
         }
         let mut differences: BTreeMap<_, (u32, Vec<&str>)> = BTreeMap::new();
         for module in &self.comparisons {

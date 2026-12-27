@@ -6,7 +6,9 @@
 //!
 //! The original gives its objects turns until the time of a frame is over, and creatures think at random moments, so its
 //! runs come in another order each time. But what one run of a script calls depends only on what the actions answer it.
-//! So each recorded run is compared with the run of the same script in our engine that is most like it.
+//! So each recorded run is compared with the run of the same script in our engine that is most like it. Ours plays a module
+//! several times with other random numbers, because a run after a rare number has no like otherwise. That makes it easier to be
+//! the same, so what is the same at the first time counts apart.
 
 mod ours;
 mod read;
@@ -17,6 +19,7 @@ use std::path::Path;
 
 use ke_formats::{Game, ResRef};
 use ke_frame::ObjectId;
+use ke_game::Content;
 use ke_reflect::Reflect;
 use ke_script::{Action, signatures};
 
@@ -66,6 +69,8 @@ pub struct Comparison {
     pub runs: u32,
     /// How many of them called the same actions as a run of ours.
     pub same: u32,
+    /// How many of these did so when ours played the module for the first time. The rest needed other random numbers.
+    pub at_once: u32,
     /// How many of the others got another random number before they went another way.
     pub by_chance: u32,
     /// The saved game that the recording began with, when it isn't there. Then ours began a new campaign instead, and not every
@@ -83,7 +88,7 @@ pub struct ScriptComparison {
     pub script: String,
     /// How often it ran in the recording.
     pub recorded: u32,
-    /// How often it ran in our engine in the same time.
+    /// How often it ran in our engine in the same time, when it played the module for the first time.
     pub ours: u32,
     /// How many of the recorded runs called the same actions as one of ours.
     pub same: u32,
@@ -111,6 +116,9 @@ pub struct RunDifference {
 }
 
 impl OriginalRecording {
+    /// How often ours plays a recording for the page and for the test.
+    pub const TRIES: u32 = 4;
+
     /// Reads a recording.
     ///
     /// # Errors
@@ -146,25 +154,47 @@ impl OriginalRecording {
     /// Plays the same module and compares the runs of every script. `saves` is the folder with the saved games that
     /// recordings began with. `calls` is how many calls before a difference to list.
     ///
+    /// Ours plays at most `tries` times, each time with other random numbers, until every recorded run has its like: what the
+    /// original does after one of its numbers, ours has to do after the same.
+    ///
     /// # Errors
     ///
     /// Fails when the module or the saved game can't be opened.
-    pub fn compare(&self, library: &mut impl Library, saves: &Path, calls: usize) -> Result<Comparison, PlayError> {
+    pub fn compare(
+        &self,
+        library: &mut impl Library,
+        saves: &Path,
+        calls: usize,
+        tries: u32,
+    ) -> Result<Comparison, PlayError> {
         let stretch = self.last();
         let game = library.module(stretch.module)?.game();
-        let ours = Ours::play(self, library, saves)?;
+        let mut ours = Ours::play(self, library, saves, 1)?;
         let tags = stretch.tags(game);
+        let recorded_runs = || stretch.runs.iter().filter(|recorded| !recorded.run.calls.is_empty());
+        // How many runs of ours each recorded one can be like, and whether it is like one of them.
+        let look = |ours: &Ours, content: &Content| -> Vec<(u32, bool)> {
+            let candidates = recorded_runs().map(|recorded| (recorded, ours.runs_of(recorded, content).1));
+            candidates.map(|(at, runs)| (runs.len() as u32, runs.iter().any(|run| at.run.likeness(run).1))).collect()
+        };
+        let first = look(&ours, library.module(stretch.module)?);
+        let mut now = first.clone();
+        for seed in 2..=tries {
+            if now.iter().all(|(_, is_same)| *is_same) {
+                break;
+            }
+            ours.add(Ours::play(self, library, saves, seed)?);
+            now = look(&ours, library.module(stretch.module)?);
+        }
+        let at_once = first.iter().filter(|(_, is_same)| *is_same).count() as u32;
         let mut scripts: BTreeMap<String, ScriptComparison> = BTreeMap::new();
         let (mut runs, mut same, mut by_chance) = (0, 0, 0);
-        for recorded in &stretch.runs {
-            if recorded.run.calls.is_empty() {
-                continue;
-            }
+        for (recorded, (count, _)) in recorded_runs().zip(first) {
             let (name, candidates) = ours.runs_of(recorded, library.module(stretch.module)?);
             let script = scripts.entry(name.clone()).or_insert_with(|| ScriptComparison {
                 script: name,
                 recorded: 0,
-                ours: candidates.len() as u32,
+                ours: count,
                 same: 0,
                 differences: Vec::new(),
             });
@@ -184,6 +214,7 @@ impl OriginalRecording {
             module: stretch.module,
             runs,
             same,
+            at_once,
             by_chance,
             missing_save: self.missing_save(saves).cloned(),
             scripts: scripts.into_values().collect(),

@@ -143,6 +143,8 @@ struct Checked {
     runs: u32,
     /// How many of them called the same actions as ours.
     same: u32,
+    /// How many of these did so when ours played the modules for the first time, without other random numbers.
+    at_once: u32,
     /// How many of the others got another random number before they went another way.
     by_chance: u32,
 }
@@ -359,7 +361,8 @@ impl Session {
         let recording = OriginalRecording::read(&text).map_err(|error| format!("{recording}: {error}"))?;
         let mut files = Files::open(folder).and_then(Files::with_lengths).map_err(refused)?;
         let saves = recording_saves(saves);
-        let mut comparison = recording.compare(&mut files, &saves, calls as usize).map_err(refused)?;
+        let mut comparison =
+            recording.compare(&mut files, &saves, calls as usize, OriginalRecording::TRIES).map_err(refused)?;
         comparison.scripts.retain(|script| all || !script.differences.is_empty());
         Ok(comparison)
     }
@@ -426,7 +429,11 @@ impl Session {
                 let compared = together::for_each(&files, &recordings, |files, file| {
                     let text = fs::read_to_string(file).map_err(|error| error.to_string())?;
                     let recording = OriginalRecording::read(&text)?;
-                    let compare = || recording.compare(files, &began_with, 3).map_err(|error| error.to_string());
+                    let compare = || {
+                        recording
+                            .compare(files, &began_with, 3, OriginalRecording::TRIES)
+                            .map_err(|error| error.to_string())
+                    };
                     recording.has_scripts().then(compare).transpose()
                 });
                 for compared in compared {
@@ -446,6 +453,7 @@ impl Session {
             without_trouble: count(quiet),
             runs: runs.all,
             same: runs.same,
+            at_once: runs.at_once,
             by_chance: runs.by_chance,
         })
     }
