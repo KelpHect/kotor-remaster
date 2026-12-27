@@ -52,7 +52,10 @@ To start: [crates/README.md](crates/README.md) has the commands and the rules fo
   - cloth and wind for robes and banners
   - animation graphs, blend spaces, additive layers, foot and hand IK
   - facial rigs with better visemes, morph targets for expressions
-- [ ] R4, the remastered world. Starts when K1 can be played from start to finish on the Rust engine.
+- [ ] R4, the remastered world. All scenes of both games are remastered fully, with things that weren't there before; the limits are the lore, the atmosphere of each planet, and that the game plays the same. It no longer waits for K1 to be finished (decided 27 December 2026).
+  - Dantooine first, all eight areas of K1 down to the smallest thing. In work: scene files with the live editor, the sky, the plan of the place (`docs/remaster/dantooine.md`), our own models
+  - a sky from physics: suns as real light sources with their glare, moons and planets as bodies with a surface of their own, clouds, stars, time of day from the game's clock
+  - our own models and textures, made with Blender and Sculta from text sources in this repository
   - open-world streaming: original areas joined into larger places without loading screens
   - geometry with continuous detail, as Nanite does it, for models with many triangles
   - physics: ragdolls, debris, ropes, loose props

@@ -120,7 +120,9 @@ later means converting everything again; the parts themselves are built in stage
 | G5 | screen reader support | every control of every screen has a name and a role |
 | R4 | node graphs for logic, open-world streaming, continuous detail, physics, crowds and wildlife | one remastered place that joins two original areas, played through without a loading screen, with the original's scripts passing their routes |
 
-R4 starts when K1 can be played from start to finish on the Rust engine.
+R4 was to start when K1 can be played from start to finish on the Rust engine. Changed on 27 December 2026: it starts now, beside
+the work on the games, with Dantooine of K1 as the first place. The game's behaviour stays the same in both looks, so the two don't
+wait for each other.
 
 ## Not planned now
 
