@@ -103,9 +103,9 @@ void add_shine(inout Shown shown, Part part, Material material, Look look, float
     const float needed = luminance(to_light(lit + mean * shiny) - to_light(lit));
     const float mirrored = min(needed / max(luminance(light), 1e-4), MOST * shiny);
     // The texture itself is lit as in the original, even where it shows metal.
-    const float before = luminance(shown.surface.albedo);
-    shown.surface.albedo = saturate(shown.surface.albedo + mirrored);
-    shown.surface.metalness = mirrored / max(before + mirrored, 1e-4);
+    shown.surface.has_shine = true;
+    shown.surface.mirrored = mirrored;
+    shown.surface.metalness = 0;
     // The pictures are small; the roughest surfaces show the third size.
     const float3 picture = sample_environment(material, back, look.shiny_roughness * 3);
     shown.glow += to_light(lit + picture * shiny) - to_light(lit);
@@ -147,6 +147,7 @@ Shown show(SurfaceVertex vertex, Part part, Material material, float4 texel)
     shown.surface.mirrored = look.mirrored;
     shown.surface.kind = look.kind & LOOK_KIND;
     shown.surface.has_fog = (part.flags & PART_NO_FOG) == 0;
+    shown.surface.has_shine = false;
     shown.is_lightmap = material.lightmap != NONE;
     shown.glow = glow_of(look, texel.rgb, shown.surface.albedo);
     if (shown.is_lightmap) {

@@ -55,7 +55,7 @@ impl Loaded {
 }
 
 /// Adds the vertices and triangles of a caster to the data of its model, and says where they are. `Face` in
-/// `shadow_volume.ms.hlsl` is one of the triangles.
+/// `shadows/volume.ms.hlsl` is one of the triangles.
 fn write_caster(caster: &Caster, data: &mut Vec<u8>) -> [u32; 2] {
     data.resize(data.len().next_multiple_of(4), 0);
     let positions = data.len() as u32;

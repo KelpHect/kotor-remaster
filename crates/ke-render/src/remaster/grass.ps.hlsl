@@ -18,6 +18,7 @@ Solid main(Vertex vertex)
     surface.mirrored = 0.02;
     surface.kind = KIND_LEAVES;
     surface.has_fog = true;
+    surface.has_shine = false;
 
     Solid solid;
     solid.picture = float4(0, 0, 0, 1);

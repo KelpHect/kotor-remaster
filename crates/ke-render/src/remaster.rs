@@ -24,6 +24,7 @@ mod places;
 mod probes;
 mod rooms;
 mod settings;
+mod shade;
 mod sky;
 mod solid;
 mod survey;
@@ -40,6 +41,7 @@ use crate::effects::{Bent, Effects, GrassPass, Onto, Quads};
 use crate::rows::Copies;
 use crate::scene::{MeshKey, Scene, SceneTables, Tasks};
 use crate::shaders::remaster::{GRASS_EDGES_PS, GRASS_PS, QUADS_PS};
+use crate::shadows::ShadowEdges;
 use crate::water::{Water, WaterFrame};
 use crate::{RenderError, Shot};
 use blended::Blended;
@@ -51,6 +53,7 @@ use lighting::Lighting;
 use mixing::Mixing;
 use pieces::Pieces;
 use probes::{ProbePass, Probes};
+use shade::ShadePass;
 use sky::Sky;
 use solid::Solid;
 use survey::{Knowledge, Survey};
@@ -80,6 +83,9 @@ pub(crate) struct Remaster {
     solid: Solid,
     grass: GrassPass,
     water: Water,
+    shade: ShadePass,
+    /// How shadows look. `None` draws none.
+    shadows: Option<ShadowEdges>,
     lighting: Lighting,
     sky: Sky,
     fog: FogPass,
@@ -135,6 +141,8 @@ impl Remaster {
             solid: Solid::new(device)?,
             grass: GrassPass::new(device, &GRASS_PS, &Targets::SOLID, Targets::DEPTH, BlendMode::Opaque, 1)?,
             water: Water::new(device)?,
+            shade: ShadePass::new(device)?,
+            shadows: Some(ShadowEdges::Hard),
             lighting: Lighting::new(device)?,
             sky: Sky::new(device)?,
             fog: FogPass::new(device)?,
@@ -153,6 +161,11 @@ impl Remaster {
             bloom: Bloom::new(device)?,
             tone: Tone::new(device, output)?,
         })
+    }
+
+    /// Draws shadows like this from the next frame on, or none.
+    pub(crate) fn set_shadows(&mut self, edges: Option<ShadowEdges>) {
+        self.shadows = edges;
     }
 
     /// Whether everything is there that the pictures of an area need besides its models and textures.
@@ -234,28 +247,34 @@ impl Remaster {
         Ok(())
     }
 
-    /// Draws what hides everything behind it, with its light, and the sky. That is all there is in a mirror or a probe. Water
-    /// and grass are for the player's picture alone.
+    /// Draws what hides everything behind it, with its light, and the sky. That is all there is in a mirror or a probe. Water,
+    /// and grass and shadows from `own`, are for the player's picture alone.
     fn add_solid_things<'f>(
         &self,
         frame: &mut Frame<'f>,
         stage: &Stage<'_, 'f>,
         pieces: &Pieces,
         water: Option<&WaterFrame<'f>>,
-        grass: Option<(&mut Effects, &Scene)>,
+        own: Option<(&mut Effects, &Scene)>,
     ) -> Result<(), RenderError> {
         self.solid.add(frame, stage, &pieces.solid)?;
         if let Some(water) = water {
             self.water.wet_ground(frame, stage, water);
         }
-        if let Some((effects, scene)) = grass {
+        let mut shade = None;
+        if let Some((effects, scene)) = own {
             let see = |pass: &mut Pass<'_, 'f>| stage.read_in(pass);
             let targets = stage.targets.solid();
             let onto = Onto { targets: &targets, depth: stage.targets.depth, camera: stage.view.camera(), see: &see };
             effects.add_grass(frame, &self.grass, &onto, scene)?;
+            if let Some(edges) = self.shadows
+                && let Some(shadows) = scene.shadows()
+            {
+                shade = Some(self.shade.add(frame, stage, &shadows, edges)?);
+            }
         }
-        // The place of decals, shadows, and of light that is worked out on the screen.
-        self.lighting.add(frame, stage, water);
+        // The place of decals, and of light that is worked out on the screen.
+        self.lighting.add(frame, stage, water, shade);
         self.sky.add(frame, stage, &pieces.sky)
     }
 

@@ -16,6 +16,7 @@ use ke_math::{Vec3, Vec4};
 use crate::effects::{Bent, Effects, GrassPass, Onto, Quads};
 use crate::scene::{Canvas, Piece, Scene, SceneTables, View};
 use crate::shaders::effects::{QUADS_PS, grass::BLADES_PS};
+use crate::shadows::ShadowEdges;
 use crate::{RenderError, Shot};
 use shadows::Shadows;
 use show::Show;
@@ -40,13 +41,6 @@ pub(crate) struct Classic {
     samples: u8,
     /// How shadows look. `None` draws none.
     edges: Option<ShadowEdges>,
-}
-
-/// How shadows look.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ShadowEdges {
-    Hard,
-    Soft,
 }
 
 impl Classic {
@@ -105,7 +99,7 @@ impl Classic {
         if let Some(edges) = self.edges
             && let Some(shadows) = scene.shadows()
         {
-            self.shadows.add(frame, &canvas, &shadows, edges == ShadowEdges::Soft)?;
+            self.shadows.add(frame, &canvas, &shadows, edges)?;
         }
         self.surfaces.add(frame, "objects", &canvas, &draw(scene, scene.moving_pieces(view.camera.eye)), None)?;
         effects.list(&view.camera);

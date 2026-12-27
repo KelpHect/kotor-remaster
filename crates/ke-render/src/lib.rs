@@ -8,6 +8,7 @@
 //! | `scene` | the GPU scene: models, textures, materials, parts, lights, areas, cameras |
 //! | `classic` | the passes of the Classic frame, which looks like the original |
 //! | `remaster` | the passes of the Remaster frame, which works with light |
+//! | `shadows` | the volumes of darkness behind characters and things, for both looks |
 //! | `surfaces` | what the surfaces of the games are made of, for the Remaster |
 //! | `interface` | the passes that draw the screens and movies, for both looks |
 //! | `effects` | what moves on its own: particles, bolts and the wind |
@@ -35,6 +36,7 @@ mod remaster;
 mod renderer;
 mod rows;
 mod scene;
+mod shadows;
 mod shot;
 pub mod surfaces;
 mod video;

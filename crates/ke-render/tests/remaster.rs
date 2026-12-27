@@ -4,10 +4,10 @@
 #[expect(dead_code, reason = "not every test uses everything")]
 mod common;
 
-use common::model::{Lamp, Sheet, model, model_with};
+use common::model::{Lamp, Sheet, model, model_with, placeable};
 use common::{SIZE, Studio, camera, color, tga};
-use ke_formats::ResRef;
-use ke_frame::{AreaSettings, Fog, Instance, ObjectId, Place, Snapshot};
+use ke_formats::{Game, ResRef};
+use ke_frame::{AreaSettings, Fog, GraphicsSettings, Instance, ObjectId, Place, Snapshot};
 use ke_graph::Picture;
 use ke_math::Vec3;
 use ke_render::Look;
@@ -144,6 +144,43 @@ fn a_lamp_of_the_room_shines_on_things_and_not_again_on_the_floor() {
 }
 
 #[test]
+fn things_throw_shadows_as_dark_as_in_classic() {
+    let white = |texture| (texture, plain([240, 240, 240, 255]));
+    let pictures = [white("stone.tga"), white("lxx_lamp.tga"), ("light.tga", plain([200; 4]))];
+    for (texture, test) in [("stone", "remaster_shade"), ("lxx_lamp", "remaster_shade_on_lamp")] {
+        // A sheet of one metre that nobody sees, halfway between the lamp and the ground, throws a shadow of two.
+        let sheet = Sheet { only_shadow: true, ..Sheet::floor("stone", Vec3::ZERO) };
+        let thing = placeable(&[Sheet { corners: sheet.corners.map(|corner| corner * 0.5), ..sheet }]);
+        let lamp = Lamp { position: Vec3::Z * 4.0, ..LAMP };
+        let mut studio = studio_with(test, (wide(texture, "light"), Some(lamp)), &[("thing", thing)], &pictures);
+        let snapshot =
+            Snapshot { focus: Vec3::new(10.0, 20.0, 0.0), ..with_thing("thing", Vec3::new(10.0, 20.0, 2.0)) };
+        both_looks(&mut studio, &snapshot, above(10.0, 6.0));
+        // Shadows come bit by bit.
+        studio.seconds = 1.0;
+        let [classic, remaster] = both_looks(&mut studio, &snapshot, above(10.0, 6.0));
+        let shown = |picture: &Picture, x: u32| color(picture, MIDDLE + x, MIDDLE);
+        assert!(
+            shown(&classic, 0)[0] < 110 && shown(&classic, 20)[0] > 180,
+            "{:?}",
+            [0, 7, 20].map(|x| shown(&classic, x))
+        );
+        if texture == "stone" {
+            for (x, place) in [(0, "in the middle"), (7, "farther out"), (20, "beside it")] {
+                assert_close(shown(&remaster, x), shown(&classic, x), 6, place);
+            }
+        } else {
+            assert_close(shown(&remaster, 0), shown(&remaster, 20), 6, "a lamp in the ground goes on shining");
+        }
+        let options = GraphicsSettings { shadows: false, ..GraphicsSettings::default() };
+        studio.renderer.set_graphics(&options, Game::K1).expect("the software adapter can do it");
+        let without = studio.picture(&snapshot, &snapshot, 1.0, above(10.0, 6.0));
+        assert_close(shown(&without, 0), shown(&without, 20), 6, "the player can turn them off");
+        studio.assert_clean();
+    }
+}
+
+#[test]
 fn what_lets_something_through_looks_as_in_classic() {
     let over = |texture, x| {
         let corners = Sheet::floor(texture, Vec3::ZERO).corners.map(|corner| corner * 0.3);
@@ -182,7 +219,7 @@ fn what_lets_something_through_looks_as_in_classic() {
 fn shiny_floors_are_as_bright_as_in_classic_in_light_and_in_the_dark() {
     let pictures = |light: u8| {
         [
-            ("tiles.tga", tga(4, 4, |x, _| [110, 110, 110, if x < 2 { 255 } else { 90 }])),
+            ("tiles.tga", tga(4, 4, |x, _| [150, 110, 50, if x < 2 { 255 } else { 90 }])),
             ("tiles.txi", b"envmaptexture mirror".to_vec()),
             ("mirror.tga", plain([70, 70, 70, 255])),
             ("light.tga", plain([light, light, light, 255])),
@@ -198,6 +235,17 @@ fn shiny_floors_are_as_bright_as_in_classic_in_light_and_in_the_dark() {
         }
         studio.assert_clean();
     }
+}
+
+#[test]
+fn bare_metal_is_never_darker_than_in_classic() {
+    let floor = Sheet { lightmap: "light", ..Sheet::floor("lxx_grate", Vec3::ZERO) };
+    let pictures = [("lxx_grate.tga", plain([120, 110, 90, 255])), ("light.tga", plain([220; 4]))];
+    let mut studio = studio("remaster_metal", &[floor], &pictures);
+    // Nothing but the night is above it.
+    let [classic, remaster] = both_looks(&mut studio, &in_room(), above(10.0, 2.0));
+    assert_close(color(&remaster, MIDDLE, MIDDLE), color(&classic, MIDDLE, MIDDLE), 6, "a grate");
+    studio.assert_clean();
 }
 
 #[test]

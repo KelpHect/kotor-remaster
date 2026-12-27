@@ -38,7 +38,8 @@ float2 mirrored_shares(float roughness, float cosine)
 // surface has the colour of its texture. Black stays black, and grass doesn't turn grey.
 Matter matter_of(Surface surface, float3 to_eye)
 {
-    const float3 glaze = min(surface.mirrored, surface.albedo);
+    // What the original adds to the texture isn't in its colours.
+    const float3 glaze = surface.has_shine ? surface.mirrored : min(surface.mirrored, surface.albedo);
     Matter matter;
     matter.normal = surface.normal;
     matter.to_eye = to_eye;
@@ -52,7 +53,7 @@ Matter matter_of(Surface surface, float3 to_eye)
     const float2 in_front = mirrored_shares(surface.roughness, 1);
     const float3 painted = (glaze * in_front.x + saturate(luminance(glaze) * 25) * in_front.y)
         * (1 + glaze * (1 / max(in_front.x + in_front.y, 0.05) - 1));
-    matter.matte = max(surface.albedo - painted, 0) * (1 - surface.metalness);
+    matter.matte = surface.has_shine ? surface.albedo : max(surface.albedo - painted, 0) * (1 - surface.metalness);
     return matter;
 }
 

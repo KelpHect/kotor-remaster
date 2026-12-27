@@ -23,7 +23,7 @@ pub(crate) struct Shadows {
 }
 
 rows! {
-    /// Triangles that throw a shadow: `Caster` in `shadow_volume.ms.hlsl`.
+    /// Triangles that throw a shadow: `Caster` in `shadows/volume.ms.hlsl`.
     pub(crate) struct CasterRow {
         /// From the space of its node to the world.
         world: [Vec4; 3],

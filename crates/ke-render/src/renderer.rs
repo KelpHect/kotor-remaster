@@ -6,12 +6,13 @@ use ke_graph::{Contents, Frame, TextureId};
 use ke_math::{Segment, Vec3};
 use ke_movie::Picture;
 
-use crate::classic::{Classic, ShadowEdges};
+use crate::classic::Classic;
 use crate::effects::Effects;
 use crate::gamma::Gamma;
 use crate::interface::{self, Interface, Pictures};
 use crate::remaster::{Remaster, RemasterSettings};
 use crate::scene::Scene;
+use crate::shadows::ShadowEdges;
 use crate::surfaces::SurfaceBook;
 use crate::video::Video;
 use crate::{RenderError, Shot};
@@ -38,6 +39,8 @@ pub struct Renderer {
 #[derive(Clone, Copy, Debug)]
 struct Choices {
     samples: u8,
+    /// How shadows look. `None` draws none.
+    shadows: Option<ShadowEdges>,
     /// Blur, the look of cameras, and the picture that bends.
     frame_buffer_effects: bool,
     force_speed_blur: bool,
@@ -76,7 +79,12 @@ impl Renderer {
             video: Video::new(device, output)?,
             interface: Interface::new(device, output)?,
             gamma: Gamma::new(device, output)?,
-            choices: Choices { samples: 1, frame_buffer_effects: true, force_speed_blur: true },
+            choices: Choices {
+                samples: 1,
+                shadows: Some(ShadowEdges::Hard),
+                frame_buffer_effects: true,
+                force_speed_blur: true,
+            },
         })
     }
 
@@ -96,9 +104,9 @@ impl Renderer {
         self.effects.show(settings.grass, settings.frame_buffer_effects);
         self.gamma.set(settings.gamma, game);
         let edges = if settings.soft_shadows { ShadowEdges::Soft } else { ShadowEdges::Hard };
-        self.classic.set_shadows(settings.shadows.then_some(edges));
         self.choices = Choices {
             samples,
+            shadows: settings.shadows.then_some(edges),
             frame_buffer_effects: settings.frame_buffer_effects,
             force_speed_blur: settings.force_speed_blur || game == Game::K1,
         };
@@ -162,9 +170,13 @@ impl Renderer {
         let picture = if is_changed { frame.texture("seen", self.output, frame.size_of(output)) } else { output };
         match (look, remaster) {
             (Look::Remaster, Some(remaster)) => {
+                remaster.set_shadows(choices.shadows);
                 remaster.add(frame, scene, tables, effects, shot, remaster_settings, picture)?;
             }
-            _ => classic.add(frame, scene, tables, effects, shot, picture)?,
+            _ => {
+                classic.set_shadows(choices.shadows);
+                classic.add(frame, scene, tables, effects, shot, picture)?;
+            }
         }
         if is_changed {
             video.add(frame, shot, blur, picture, output)?;

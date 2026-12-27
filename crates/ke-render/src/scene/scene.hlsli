@@ -2,6 +2,8 @@
 #ifndef KE_SCENE_HLSLI
 #define KE_SCENE_HLSLI
 
+#include "scene/kinds.hlsli"
+
 static const uint NONE = 0xffffffff;
 
 // What every pass of a frame finds: where the tables are. `FrameConstants` in scene.rs.
@@ -124,10 +126,6 @@ struct Look {
     uint kind;
 };
 
-// The numbers of `SurfaceKind`, for the kinds that shaders treat in their own way.
-static const uint KIND_SKIN = 9;
-static const uint KIND_LEAVES = 12;
-static const uint KIND_HOLOGRAM = 17;
 // Flags above the number.
 static const uint LOOK_KIND = 0xff;
 static const uint LOOK_GLOWS_IN_COLOR = 1 << 8;

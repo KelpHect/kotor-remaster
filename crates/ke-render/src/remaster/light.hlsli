@@ -200,8 +200,12 @@ float3 light_surface(
         const float3 of_game = to_light(min(to_stored(baked * LEAST_OF_GAME) + lamps.stored_of_baked, 1));
         even = around.has_lamps ? max(even, of_game) : even + of_game;
     }
+    // The original lights bare metal like everything else, and its textures were painted for that. So it never gets darker, even
+    // when only a dark corner is mirrored in it.
+    const float3 least = surface.has_shine ? 0 : even * surface.albedo * surface.metalness;
+    float3 mirrored = max(around.mirrored * matter.mirrored_of_all, least);
     // Where the original mirrors a picture, what is really around shows only when it is brighter.
-    const float3 mirrored = max(around.mirrored * matter.mirrored_of_all - glow, 0);
+    mirrored *= saturate(1 - luminance(glow) / max(luminance(mirrored), 1e-5));
     float3 color = (even * matter.matte + mirrored) * surface.occlusion + lamps.color;
     if (is_lightmap) {
         // Only the mirror image of the sun is missing there.
