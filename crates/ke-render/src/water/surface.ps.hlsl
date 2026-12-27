@@ -31,16 +31,15 @@ float off_rim(float2 uv)
 }
 
 // What the picture shows in a direction, and in alpha how surely. It knows only what the camera sees, too.
-float4 near_at(float3 at, float3 way, float dither)
+float4 near_at(float3 at, float3 way, float dither, uint steps)
 {
-    const uint STEPS = 14;
     const float REACH = 70;
     Texture2D<float> depths = ResourceDescriptorHeap[water.behind_depth];
     Texture2D<float4> picture = ResourceDescriptorHeap[water.behind];
     SamplerState ends = SamplerDescriptorHeap[water.ends];
     float before = 0;
-    for (uint i = 0; i < STEPS; ++i) {
-        const float along = pow((i + dither) / STEPS, 2) * REACH + 0.15;
+    for (uint i = 0; i < steps; ++i) {
+        const float along = pow((i + dither) / steps, 2) * REACH + 0.15;
         const float3 place = screen_at(at + way * along);
         if (any(place.xy != saturate(place.xy)) || place.z <= 0) {
             break;
@@ -73,7 +72,7 @@ float4 near_at(float3 at, float3 way, float dither)
 
 // What is mirrored in the direction `way`, and in alpha how freely one sees the sky there. The pictures show the fog between
 // the eye and the surface, too, which the surface gets in the end.
-float4 reflection(float3 at, float3 normal, float3 way, float rough, float2 pixel, float fog)
+float4 reflection(float3 at, float3 normal, float3 way, float rough, float2 pixel, float fog, uint steps)
 {
     way.z = max(way.z, 0.02);
     way = normalize(way);
@@ -82,7 +81,7 @@ float4 reflection(float3 at, float3 normal, float3 way, float rough, float2 pixe
     const float3 far =
         light_back(water.light, water.view, water.sky, water.ends, to, way, rough, uint2(pixel));
     if (water.mirror_body != push.body) {
-        const float4 near = near_at(at, way, hash(pixel));
+        const float4 near = near_at(at, way, hash(pixel), steps);
         return float4(lerp(far, before_fog(water.light, fog, near.rgb), near.a), 1 - near.a);
     }
     Texture2D<float4> mirror = ResourceDescriptorHeap[water.mirror];
@@ -272,7 +271,9 @@ Pixel main(Vertex vertex)
     color += body.scattering / (body.scattering + body.absorption) * sun_on(body) * toward * thin * 0.5;
 
     const float share_back = mirrored(max(dot(normal, -way), 0.02), rough);
-    const float4 mirror = reflection(at, normal, reflect(way, normal), rough, vertex.position.xy, fog);
+    // Where one looks down into the water it mirrors so little that a rough search does.
+    const uint steps = share_back < 0.04 ? 6 : 14;
+    const float4 mirror = reflection(at, normal, reflect(way, normal), rough, vertex.position.xy, fog, steps);
     color = lerp(color, mirror.rgb, share_back);
     // What the water mirrors there would stand before the sun.
     color += glint(body, normal, -way, clamp(rough * 2, 0.0004, 1)) * mirror.a;

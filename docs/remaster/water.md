@@ -78,9 +78,16 @@ The program draws the Remaster when it is started with `--remaster`.
 
 ## How long it takes
 
-On an RX 9070 XT at 1920x1080, before the last changes: the open sea of the Unknown World 0.9 ms, of which the surfaces are
-0.61 ms; Ahto with its channels, fountain and mirror image 0.5 ms. The budget is 1.5 ms at 2560x1440, which is still to be
-measured. An area without water costs nothing.
+On an RX 9070 XT at 2560x1440, everything counted that is there for the water, with its copies and its mirror image:
+
+| Where | All | Surfaces alone |
+| --- | --- | --- |
+| The open sea of the Unknown World (m41aa), which fills most of the picture | 1.38 ms | 1.20 ms |
+| The stream on Dantooine (m14ab) | 0.60 ms | 0.39 ms |
+| Ahto with its channels and its mirror image (m26ac) | 0.58 ms | 0.16 ms |
+| The pool in m16aa, with its mirror image | 0.44 ms | 0.03 ms |
+
+The budget is 1.5 ms. An area without water costs nothing.
 
 ## Not there yet
 
