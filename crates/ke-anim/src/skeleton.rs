@@ -201,7 +201,7 @@ impl<'a> BoundClip<'a> {
     }
 
     pub(crate) fn track(&self, node: usize, property: Property) -> Option<Track<'a>> {
-        self.tracks(node).find(|track| track.property == property)
+        self.animation.node_track(&self.animation.nodes[self.nodes.get(node)?], property)
     }
 
     /// The value of a track of this clip. Positions are steps away from the one at rest, made for the clip's own model.

@@ -36,6 +36,9 @@ impl Head {
         skeleton: &Skeleton,
         pose: impl Fn(u64) -> Pose<'a>,
     ) -> Option<Self> {
+        if head.is_none() && gaze.is_none() {
+            return None;
+        }
         let neck = skeleton.find_node(NECK)?;
         let mut head = match (head, gaze) {
             (Some(head), _) => head,

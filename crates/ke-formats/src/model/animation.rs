@@ -68,4 +68,9 @@ impl Animation {
     pub fn node_tracks(&self, node: &AnimationNode) -> impl Iterator<Item = Track<'_>> {
         self.tracks.span(node.tracks)
     }
+
+    /// The key frames of one property of a node.
+    pub fn node_track(&self, node: &AnimationNode, property: super::Property) -> Option<Track<'_>> {
+        self.tracks.find(node.tracks, property)
+    }
 }

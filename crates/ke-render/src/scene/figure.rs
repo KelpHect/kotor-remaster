@@ -361,16 +361,25 @@ impl Figure {
         self.children.iter().filter(|child| child.node.is_some()).for_each(|child| child.figure.each(visit));
     }
 
+    /// Calls `visit` with it and everything that hangs on it and is loaded so far that it has a place: those that
+    /// [`each_in`](Self::each_in) tells about.
+    pub(crate) fn each_placed<'a>(&'a self, visit: &mut impl FnMut(&'a Self)) {
+        visit(self);
+        if self.body.is_some() {
+            let children = self.children.iter().filter(|child| child.node.is_some());
+            children.for_each(|child| child.figure.each_placed(visit));
+        }
+    }
+
     /// Calls `visit` with it and everything that hangs on it, and where each of them is in a whole step of the game. It is
     /// itself at `place` then.
     pub(crate) fn each_in<'a>(&'a self, step: u64, place: Affine3, visit: &mut impl FnMut(&'a Self, Affine3)) {
         visit(self, place);
         let Some(body) = self.body.as_ref().filter(|_| !self.children.is_empty()) else { return };
-        let mut nodes = vec![Affine3::IDENTITY; body.nodes().len()];
-        Pose::new(body.skeleton(), body.plays(), None, Moment { step, fraction: 0.0 }).places(&mut nodes);
+        let pose = Pose::new(body.skeleton(), body.plays(), None, Moment { step, fraction: 0.0 });
         for child in &self.children {
             let Some(node) = child.node else { continue };
-            child.figure.each_in(step, attach(&(place * nodes[node])), visit);
+            child.figure.each_in(step, attach(&(place * pose.place(node))), visit);
         }
     }
 

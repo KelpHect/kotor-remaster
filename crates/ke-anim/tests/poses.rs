@@ -426,6 +426,25 @@ fn moments_between_two_steps_lie_between_their_poses() {
 }
 
 #[test]
+fn a_node_alone_is_where_it_is_among_all() {
+    let skeleton = figure();
+    let plays = ["walk", "sit"].map(|name| Play { since: 10, ..skeleton.play(find(&skeleton, name), 0) });
+    for fraction in [0.0, 0.4] {
+        let moment = Moment { step: 17, fraction };
+        let pose = Pose::new(&skeleton, &plays, None, moment).with_look(Look::new(
+            &Pose::new(&skeleton, &[], None, moment),
+            NECK,
+            1.0,
+            1.0,
+        ));
+        let mut all = vec![Affine3::IDENTITY; skeleton.model().nodes.len()];
+        pose.places(&mut all);
+        let alone: Vec<Affine3> = (0..all.len()).map(|node| pose.place(node)).collect();
+        assert_eq!(alone, all, "to the last bit, {fraction} after the step");
+    }
+}
+
+#[test]
 fn a_clip_that_ends_leaves_the_model_as_it_is() {
     let skeleton = figure();
     let sit = Play { blend: 0.1, ..skeleton.play(find(&skeleton, "sit"), 0) };

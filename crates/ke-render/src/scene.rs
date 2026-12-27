@@ -398,7 +398,17 @@ impl Scene {
         &self.stock.textures
     }
 
-    /// Everything in the area, what hangs on other things, too, and where it is in a whole step of the game: the one before
+    /// Everything in the area, what hangs on other things, too.
+    pub(crate) fn figures(&self) -> Vec<&Figure> {
+        let mut figures = Vec::new();
+        let mut add = |figure| figures.push(figure);
+        let objects = self.objects.values().map(|object| &object.figure);
+        let all = self.area.rooms().chain(objects).chain(self.guests.figures());
+        all.for_each(|figure| figure.each_placed(&mut add));
+        figures
+    }
+
+    /// The same, and where each of them is in a whole step of the game: the one before
     /// or after the frame.
     pub(crate) fn figures_in(&self, step: u64) -> Vec<(&Figure, Affine3)> {
         let mut figures = Vec::new();

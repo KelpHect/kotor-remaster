@@ -40,6 +40,21 @@ struct Running<'a> {
     clip: BoundClip<'a>,
     course: Course,
     lip: Option<&'a Lip>,
+    /// Its part in the moment to draw.
+    part: Part,
+    /// The time in the clip at that moment.
+    time: f32,
+}
+
+/// What a play has to say in a moment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    /// Nothing of what was before it is left.
+    All,
+    /// It is mixed with others.
+    Some,
+    /// It does nothing in the steps before and after the moment.
+    None,
 }
 
 impl<'a> Pose<'a> {
@@ -50,12 +65,12 @@ impl<'a> Pose<'a> {
         let speech = speech.zip(skeleton.talk).map(|(speech, talk)| {
             // The one clip whose steps the original doesn't stretch to the size of the model (K1 0x004818c0).
             let clip = BoundClip { scale: 1.0, ..skeleton.bound(talk) };
-            Running { clip, course: Course::of_speech(&speech, clip.animation), lip: Some(speech.lip) }
+            Running::new(clip, Course::of_speech(&speech, clip.animation), Some(speech.lip), moment)
         });
         let plays = &plays[plays.len().saturating_sub(MOST_PLAYS)..];
         let clips = plays.iter().map(|play| {
             let clip = skeleton.bound(play.clip);
-            Running { clip, course: Course::new(play, clip.animation), lip: None }
+            Running::new(clip, Course::new(play, clip.animation), None, moment)
         });
         running.iter_mut().zip(clips.chain(speech)).for_each(|(slot, one)| *slot = Some(one));
         Self { skeleton, moment, running, look: None }
@@ -69,13 +84,27 @@ impl<'a> Pose<'a> {
     pub fn places(&self, places: &mut [Affine3]) {
         assert_eq!(places.len(), self.skeleton.bones.len(), "one place for every node");
         for (node, bone) in self.skeleton.bones.iter().enumerate() {
-            let local = Affine3::from_scale_rotation_translation(
-                Vec3::splat(self.value(node, Property::SCALE, bone.scale)),
-                self.turn(node),
-                self.value(node, Property::POSITION, bone.position),
-            );
+            let local = self.local(node);
             places[node] = bone.parent.map_or(local, |parent| places[usize::from(parent)] * local);
         }
+    }
+
+    /// The place of one node in the space of the model, to the last bit the one that [`places`](Self::places) gives. That
+    /// is quicker for whoever needs only a few.
+    pub fn place(&self, node: usize) -> Affine3 {
+        let local = self.local(node);
+        let parent = self.skeleton.bones[node].parent;
+        parent.map_or(local, |parent| self.place(usize::from(parent)) * local)
+    }
+
+    /// The place of a node in the space of its parent.
+    fn local(&self, node: usize) -> Affine3 {
+        let bone = &self.skeleton.bones[node];
+        Affine3::from_scale_rotation_translation(
+            Vec3::splat(self.value(node, Property::SCALE, bone.scale)),
+            self.turn(node),
+            self.value(node, Property::POSITION, bone.position),
+        )
     }
 
     /// Whether anything that plays has a say in a node. Of all others the values are those at rest.
@@ -105,12 +134,11 @@ impl<'a> Pose<'a> {
         let mut moved = false;
         for running in self.running.iter().rev().flatten() {
             let Some(track) = running.clip.track(node, property) else { continue };
-            let course = &running.course;
-            if if fraction > 0.0 { course.holds(step) } else { course.weight(step) >= 1.0 } {
-                return running.sample(&track, step, fraction, rest);
+            if running.part == Part::All {
+                return running.at(&track, running.time, rest);
             }
             moved = true;
-            if course.weight(step) > 0.0 || course.weight(step + 1) > 0.0 {
+            if running.part == Part::Some {
                 break;
             }
         }
@@ -129,9 +157,26 @@ impl<'a> Pose<'a> {
     }
 }
 
-impl Running<'_> {
-    fn sample<V: Value>(&self, track: &Track<'_>, step: u64, fraction: f32, rest: V) -> V {
-        let time = self.course.time(step.saturating_sub(self.course.since) as f64 + f64::from(fraction));
+impl<'a> Running<'a> {
+    fn new(clip: BoundClip<'a>, course: Course, lip: Option<&'a Lip>, Moment { step, fraction }: Moment) -> Self {
+        let part = if if fraction > 0.0 { course.holds(step) } else { course.weight(step) >= 1.0 } {
+            Part::All
+        } else if course.weight(step) > 0.0 || course.weight(step + 1) > 0.0 {
+            Part::Some
+        } else {
+            Part::None
+        };
+        let time = course.time(step.saturating_sub(course.since) as f64 + f64::from(fraction));
+        Self { clip, course, lip, part, time }
+    }
+
+    /// Its value right after a step.
+    fn sample<V: Value>(&self, track: &Track<'_>, step: u64, rest: V) -> V {
+        self.at(track, self.course.time(step.saturating_sub(self.course.since) as f64), rest)
+    }
+
+    /// Its value at a time in the clip.
+    fn at<V: Value>(&self, track: &Track<'_>, time: f32, rest: V) -> V {
         let value = |time| self.clip.value(track, time, rest).unwrap_or(rest);
         let Some(lip) = self.lip else { return value(time) };
         // Every shape of the mouth is a moment of the clip (K1 0x00616310).
@@ -167,7 +212,7 @@ impl<V: Value> Channel<'_, '_, V> {
             (weight > 0.0).then_some((index, running, track, weight))
         });
         if let Some((index, running, track, weight)) = active.next() {
-            let value = running.sample(track, step, 0.0, self.rest);
+            let value = running.sample(track, step, self.rest);
             let left = share * (1.0 - weight);
             // Between two that pull it, a turn stays on the side on which it began, however small that share is by now.
             // Only one alone makes everything before it go away.
@@ -183,7 +228,7 @@ impl<V: Value> Channel<'_, '_, V> {
     fn step(&self, before: V, step: u64) -> V {
         self.movers.iter().flatten().fold(before, |value, (running, track)| {
             let weight = running.course.weight(step);
-            if weight > 0.0 { value.blend(running.sample(track, step, 0.0, self.rest), weight) } else { value }
+            if weight > 0.0 { value.blend(running.sample(track, step, self.rest), weight) } else { value }
         })
     }
 }

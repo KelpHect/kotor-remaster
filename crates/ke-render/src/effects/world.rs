@@ -104,7 +104,7 @@ impl Effects {
             step if step == now => (Moment { step, fraction: 0.0 }, 1.0),
             step => (Moment { step, fraction: shot.fraction }, shot.fraction),
         };
-        self.carriers.take_over(&scene.figures_in(now), moment, &self.assets, |figure| scene.shows(figure));
+        self.carriers.take_over(&scene.figures(), moment, &self.assets, |figure| scene.shows(figure));
         self.load_shapes(scene);
         let camera = shot.moment_camera();
         let sight = scene::View { camera, aspect, fog: None }.sides();
@@ -131,7 +131,7 @@ impl Effects {
             // The moment lies between its step and the next.
             let moment = shown.moment();
             let now = moment.step + 1;
-            stage.take_over(&shown.figures_in(now), moment, &self.assets, |_| true);
+            stage.take_over(&shown.figures(), moment, &self.assets, |_| true);
             for step in stage.go_to(now, moment.fraction) {
                 for (figure, place) in shown.figures_in(step) {
                     let Some(carrier) = stage.all.get_mut(&figure.id()) else { continue };

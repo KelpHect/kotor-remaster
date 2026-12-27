@@ -114,15 +114,21 @@ fn shares(cosine: f64, share: f64) -> [f64; 2] {
         factors
     };
     let factors = if cosine > 0.8 { &FACTORS[..8] } else { &FACTORS };
-    [1.0 - share, share].map(|share| {
-        let (mut term, mut sum, mut n) = (share, share, 1.0);
-        for factor in factors {
-            term *= (cosine - 1.0) * (share * share - n * n) * factor;
-            sum += term;
-            n += 1.0;
+    let mut term = [1.0 - share, share];
+    let squares = term.map(|share| share * share);
+    let (mut sum, mut n) = (term, 1.0);
+    for factor in factors {
+        for (term, square) in term.iter_mut().zip(squares) {
+            *term *= (cosine - 1.0) * (square - n * n) * factor;
         }
-        sum
-    })
+        let next = [sum[0] + term[0], sum[1] + term[1]];
+        // Every term has at most half the size of the one before, so the others change nothing either.
+        if next == sum {
+            break;
+        }
+        (sum, n) = (next, n + 1.0);
+    }
+    sum
 }
 
 /// Finds the keys around a time (K1 0x00482b70) and takes the value of one or of the way between both.

@@ -43,6 +43,8 @@ pub(super) struct Carrier {
     opacity: f32,
     /// Whether the room it stands in isn't hidden.
     is_shown: bool,
+    /// Whether its figure is in the picture's list. The others go.
+    is_there: bool,
 }
 
 /// A light with flares.
@@ -83,21 +85,24 @@ impl Carriers {
     /// seen.
     pub(super) fn take_over(
         &mut self,
-        figures: &[(&Figure, Affine3)],
+        figures: &[&Figure],
         moment: Moment,
         assets: &Assets,
         shows: impl Fn(&Figure) -> bool,
     ) {
-        let mut there = BTreeMap::new();
-        for (figure, _) in figures {
-            let (id, Some(skeleton)) = (figure.id(), figure.skeleton()) else { continue };
-            let known = self.all.remove(&id).filter(|carrier| Arc::ptr_eq(&carrier.skeleton, skeleton));
-            let mut carrier = known.unwrap_or_else(|| Carrier::new(figure, skeleton, assets));
+        self.all.values_mut().for_each(|carrier| carrier.is_there = false);
+        for figure in figures {
+            let Some(skeleton) = figure.skeleton() else { continue };
+            let new = || Carrier::new(figure, skeleton, assets);
+            let carrier = self.all.entry(figure.id()).or_insert_with(new);
+            if !Arc::ptr_eq(&carrier.skeleton, skeleton) {
+                *carrier = new();
+            }
             carrier.follow(figure, moment);
             carrier.is_shown = shows(figure);
-            there.insert(id, carrier);
+            carrier.is_there = true;
         }
-        self.all = there;
+        self.all.retain(|_, carrier| carrier.is_there);
     }
 
     /// The steps that have to go by up to the one after the frame, `now`. The frame is at `share` of the way there.
@@ -220,6 +225,7 @@ impl Carrier {
             scale: 1.0,
             opacity: 1.0,
             is_shown: true,
+            is_there: true,
         }
     }
 

@@ -251,6 +251,16 @@ impl Tracks {
         self.entries[span.first as usize..][..span.count as usize].iter().map(|entry| self.view(entry))
     }
 
+    /// The track of one property of a node.
+    ///
+    /// # Panics
+    ///
+    /// As [`span`](Self::span).
+    pub fn find(&self, span: TrackSpan, property: Property) -> Option<Track<'_>> {
+        let entries = &self.entries[span.first as usize..][..span.count as usize];
+        entries.iter().find(|entry| entry.property == property).map(|entry| self.view(entry))
+    }
+
     /// Every track of every node.
     pub fn iter(&self) -> impl Iterator<Item = Track<'_>> {
         self.entries.iter().map(|entry| self.view(entry))

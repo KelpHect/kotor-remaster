@@ -59,8 +59,10 @@ impl Model {
     /// but without what rounding left of a turn, and that decides which way round a node goes that a clip turns by half a
     /// circle.
     pub fn at_rest<V: Value>(&self, node: &Node, property: Property) -> Option<V> {
-        let track = self.rest_tracks(node).find(|track| track.property == property);
-        track.and_then(|track| V::sample(&track, 0.0)).or_else(|| V::of_node(node, property))
+        self.rest
+            .find(node.tracks, property)
+            .and_then(|track| V::sample(&track, 0.0))
+            .or_else(|| V::of_node(node, property))
     }
 
     /// Joins a clip of the model itself to it.
@@ -85,7 +87,7 @@ impl Joined<'_> {
     /// `None` when the clip leaves it alone.
     pub fn value<V: Value>(&self, node: usize, property: Property, time: f32) -> Option<V> {
         let partner = &self.clip.nodes[self.joints.get(node)?];
-        let track = self.clip.node_tracks(partner).find(|track| track.property == property)?;
+        let track = self.clip.node_track(partner, property)?;
         let value = V::sample(&track, time)?;
         if track.additive {
             return Some(self.model.at_rest::<V>(&self.model.nodes[node], property)?.plus(value, 1.0));

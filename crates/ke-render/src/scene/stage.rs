@@ -116,6 +116,13 @@ impl Stage {
         self.moment
     }
 
+    /// Everything on it.
+    pub(crate) fn figures(&self) -> Vec<&Figure> {
+        let mut figures = Vec::new();
+        self.figures.iter().for_each(|figure| figure.each_placed(&mut |figure| figures.push(figure)));
+        figures
+    }
+
     /// Everything on it, and where that is in a whole step.
     pub(crate) fn figures_in(&self, step: u64) -> Vec<(&Figure, Affine3)> {
         let mut figures = Vec::new();
