@@ -517,18 +517,30 @@ fn a_door_to_another_module_is_entered_when_it_is_open_and_opened_when_it_is_not
     assert!(goes_through(false).0, "it asks for the door to be opened");
 }
 
-#[test]
-fn who_is_thrown_against_a_corner_stops_before_he_is_on_it() {
+/// Where a creature lands that the Force throws along the x axis from 0, when a door is 3 m behind it whose middle is
+/// `beside` metres beside the way.
+fn thrown_at_a_door(half: f32, beside: f32) -> Vec3 {
     let mut play = play();
     let creature = play.creature("creature", 0.0);
-    let door = door(&mut play, -3.0, 1.0);
-    // It stands beside the way and ends 0.1 m from its middle.
-    play.world.objects.set_position(door, Vec3::new(-3.0, 1.1, 0.0));
+    let door = door(&mut play, -3.0, half);
+    play.world.objects.set_position(door, Vec3::new(-3.0, beside, 0.0));
     let from = Code::new().int(0).float(0.0).float(4.0).float(0.0).float(0.0).call(Action::Location);
     let push = from.call(Action::EffectForcePushTargeted);
     let code = Code::new().float(0.1).object(0).with_call(push).int(1).call(Action::ApplyEffectToObject);
     play.printed(creature, code);
     (0..60).for_each(|_| drop(play.step()));
-    let place = position(&play, creature);
+    position(&play, creature)
+}
+
+#[test]
+fn who_is_thrown_against_a_corner_stops_before_he_is_on_it() {
+    // The door ends 0.1 m from the middle of the way.
+    let place = thrown_at_a_door(1.0, 1.1);
     assert!((place.x + 2.701).abs() < 1e-3 && place.y == 0.0, "its body is 0.3 m wide: {place:?}");
+}
+
+#[test]
+fn who_is_thrown_against_a_wall_stops_on_his_way_and_not_at_the_end_of_the_wall() {
+    let place = thrown_at_a_door(5.0, 1.0);
+    assert!((place.x + 2.67).abs() < 1e-3 && place.y.abs() < 1e-3, "three centimetres before the wall: {place:?}");
 }

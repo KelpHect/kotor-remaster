@@ -24,8 +24,8 @@ pub(super) struct Sweep {
 /// How something stops a body, seen from above.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Contact {
-    /// Along a wall. The middle of the body may be at `place`, and nowhere beyond that against `normal`, which has the
-    /// length 1.
+    /// Along a wall. The middle of the body gets to `place` on its way, and nowhere beyond that against `normal`, which has
+    /// the length 1.
     Wall { place: Vec2, normal: Vec2 },
     /// With a corner, which is here.
     Corner(Vec2),
@@ -140,13 +140,16 @@ impl Sweep {
         if face.is_under(self.from) { Some((f32::NEG_INFINITY, Contact::Inside)) } else { first }
     }
 
-    /// The contact with a wall between two points. Three centimetres of the way are left between the two.
+    /// The contact with a wall between two points, with the place on the way of the body. Three centimetres of the way are
+    /// left between the two (K1 0x005972b0).
     fn contact_with_line(&self, start: Vec2, end: Vec2) -> Contact {
         let Some(line) = (end - start).try_normalize() else { return Contact::Corner(start) };
         // Towards the side from which the body comes.
         let normal = if line.perp_dot(self.direction) > 0.0 { -line.perp() } else { line.perp() };
         let gap = self.radius + 0.03 * self.direction.dot(normal).abs();
-        Contact::Wall { place: start + normal * gap, normal }
+        let approach = self.direction.dot(normal);
+        let along = if approach == 0.0 { 0.0 } else { ((start - self.from).dot(normal) + gap) / approach };
+        Contact::Wall { place: self.from + self.direction * along, normal }
     }
 }
 
