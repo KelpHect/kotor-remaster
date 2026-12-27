@@ -277,7 +277,7 @@ pub(crate) fn command_use(ctx: &mut Ctx<'_>, id: ObjectId, target: ObjectId) {
 }
 
 /// The leader uses an item of the inventory on himself, at once and without a clip. In a fight he can do that once in three
-/// seconds (K1 0x004efe30, 0x006b25e0).
+/// seconds (K1 0x004efe30, 0x006b25e0, K2 0x0058b360, 0x008a8480).
 pub(super) fn use_now(ctx: &mut Ctx<'_>, id: ObjectId) {
     const PAUSE: u64 = 3000;
     let (world, content, who) = (&*ctx.world, ctx.content, ctx.world.party.leader());
@@ -289,6 +289,9 @@ pub(super) fn use_now(ctx: &mut Ctx<'_>, id: ObjectId) {
     let Some(number) = item(world, id).and_then(|part| part.properties.iter().position(is_power)) else { return };
     let place = world.objects.get(who).map(Object::position).unwrap_or_default();
     let Some(cast) = cast(ctx, who, &Usage::new(id, number as u32, who, place)) else { return };
+    if let Some(state) = combat::state_mut(&mut ctx.world.objects, who) {
+        state.targets.powered = who;
+    }
     power::release(ctx, who, &cast);
     forfeit(ctx, who, id);
     spend(ctx.world, ctx.content, id, number);
@@ -380,6 +383,10 @@ fn begin(ctx: &mut Ctx<'_>, who: ObjectId, usage: &mut Usage, cast: &Cast) -> Pr
         return rest(ctx, who);
     }
     let Some(manner) = manner(ctx, who, usage, cast) else { return Progress::Over };
+    // The scripts of K2's medicine ask for this (K1 0x0050f170, K2 0x005b8000).
+    if let Some(state) = combat::state_mut(&mut ctx.world.objects, who) {
+        state.targets.powered = cast.target;
+    }
     let is_thrown = is_thrown(ctx, usage.item);
     combat::begin_use(ctx, who, usage.target, manner.lasts as i32, is_thrown);
     if flag(ctx.content, cast.power, "hostilesetting") {

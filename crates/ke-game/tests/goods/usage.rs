@@ -225,6 +225,20 @@ fn the_leader_of_k2_has_medicine_for_everybody() {
 }
 
 #[test]
+fn a_script_can_ask_the_user_of_an_item_whom_it_is_for() {
+    let (mut play, hero) = play_in(Game::K2);
+    let friend = play.fighter("friend", 1.0);
+    let medpac = play.give(hero, "medpac", 2);
+    let whom = Code::new().object(0).call(Action::GetSpellTarget).call(Action::GetTag).call(Action::PrintString);
+    play.script("sp_hea", whom.end());
+    play.object(hero).hit_points = 3;
+    play.command(ItemCommand::Use(medpac));
+    assert_eq!(play.output.printed, ["player"]);
+    play.act(|ctx| assert!(item::order_use(ctx, hero, medpac, 0, friend, Vec3::ZERO)));
+    assert_eq!(until_it_works(&mut play).1, ["friend"]);
+}
+
+#[test]
 fn medicine_for_a_friend_reaches_him_only_in_k2() {
     for (game, whom, place) in [(Game::K1, "", "3"), (Game::K2, "player", "0")] {
         let (mut play, hero) = play_in(game);
