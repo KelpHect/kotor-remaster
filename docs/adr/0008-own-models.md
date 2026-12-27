@@ -16,8 +16,8 @@ others' libraries.
    | What | Source | Made by |
    |---|---|---|
    | moons and planets | `content/worlds/<name>.json` | `ke-worlds`, our own generator |
-   | what is built: walls, lamps, machines | `models/<place>/<name>.sculta` | Sculta |
-   | what grows or weathers, and textures | `models/<place>/<name>.py`, shared parts in `models/kit` | Blender |
+   | everything else | `models/<place>/<name>.py`, shared parts in `models/kit` | Blender |
+   | the shape of what is built: walls, lamps, machines | `models/<place>/<name>.sculta`, taken up by the script beside it | Sculta |
 
 2. **One command builds what has changed:** `cargo xtask models [WORD]`. It writes to `KE_MODELS`, or `.cache/models`. Beside
    every result lies the hash of all files that it was made from, so nothing is made twice.
@@ -35,10 +35,16 @@ others' libraries.
 7. **Without results the engine shows its stand-in** or the original's model. A release ships them.
 8. **Programs.** Blender (GPL) and Sculta (GPL) are tools like a compiler. What they make is ours; none of their code
    enters the repository. Nothing is downloaded: no textures, models or skies of others, free ones neither.
-9. **Every piece is looked at** beside the original's model before it is used: lit, as a wireframe, each map, with a
+9. **A second road, for things of the original that deserve to be kept and made better,** is planned and not built yet
+   (TODO.md, R4): its loose pieces become one closed mesh, get new UVs, carry the old texture over and have it painted
+   anew. Such a thing has a folder `models/reworked/<name>` with the steps as text: what goes in by its resource name, the
+   parameters of every step, and what comes back by its hash. What goes in and what comes back stems from the original's
+   art, so it never lies in the repository but beside the other results, under `KE_MODELS/reworked/<name>`. A step that
+   needs a service outside this machine is never run by the build; its result is kept and checked by its hash.
+10. **Every piece is looked at** beside the original's model before it is used: lit, as a wireframe, each map, with a
    person as the measure.
 
 ## Consequences
 
 - Whoever changes models needs Blender and Sculta; whoever builds the engine doesn't.
-- A new version of Blender or of the generator changes results. The versions in use are named in `xtask/src/models.rs`.
+- A new version of Blender or of the generator changes results. The versions in use are named in `xtask/src/models.rs` and `models/kit`.
