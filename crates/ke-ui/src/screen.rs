@@ -965,17 +965,15 @@ impl Ui<'_> {
 
     /// Shows one of several values on a button, with another button at each side to go through them. Returns the number of
     /// the new value when the player chooses one. The button for a direction hides at the end of the values.
-    pub fn choice(&mut self, [left, middle, right]: [&str; 3], names: &[Both<u32>], value: usize) -> Option<usize> {
+    pub fn choice(&mut self, [left, middle, right]: [&str; 3], names: &[Arc<str>], value: usize) -> Option<usize> {
         if let Some(name) = names.get(value) {
-            let name = self.string(*name);
-            self.text(middle, name);
+            self.text(middle, name.clone());
         }
         for (arrow, other) in [(left, value.checked_sub(1)), (right, value.checked_add(1))] {
             match other.and_then(|other| names.get(other)) {
                 // Whoever can't see the arrow hears the value it leads to.
                 Some(name) => {
-                    let name = self.string(*name);
-                    self.name(arrow, name);
+                    self.name(arrow, name.clone());
                 }
                 None => self.hide(arrow),
             }

@@ -58,6 +58,14 @@ impl Painter {
         self.graph.times().iter().map(|pass| pass.start + pass.gpu).max().unwrap_or_default()
     }
 
+    /// Lets the size of the next drawings go by how long the graphics card has needed for the last one.
+    pub fn keep_pace(&mut self) {
+        let time = self.drawing_time();
+        if let Some((_, renderer)) = &mut self.renderer {
+            renderer.learn_time(time);
+        }
+    }
+
     /// Draws into `image`. On demand it also hands out a copy of the picture.
     pub fn paint(
         &mut self,
@@ -72,7 +80,9 @@ impl Painter {
             renderer.set_graphics(seen.graphics, game.game())?;
             renderer.remaster_settings_mut().clone_from(remaster);
         }
-        let mut frame = self.graph.begin(Extent::new(image.width(), image.height()))?;
+        let display = Extent::new(image.width(), image.height());
+        let size = self.renderer().map_or(display.into(), |renderer| renderer.frame_size(display));
+        let mut frame = self.graph.begin(size)?;
         let display = frame.output(image);
         let output = self.renderer.as_ref().map_or(display, |(_, renderer)| renderer.canvas(&mut frame, display));
         match (&mut self.renderer, seen.movie) {
@@ -112,7 +122,7 @@ impl Painter {
             usage: TextureUsage::RENDER_TARGET,
             ..Default::default()
         })?;
-        let mut frame = self.graph.begin(Extent::new(width, height))?;
+        let mut frame = self.graph.begin(renderer.frame_size(Extent::new(width, height)))?;
         let output = frame.output(&image);
         renderer.draw(&mut frame, shot, output)?;
         let copy = frame.capture(output)?;
@@ -134,6 +144,7 @@ impl Painter {
                 let mut renderer = Renderer::new(&self.device, game.assets.clone(), self.format)?;
                 if let Some(own) = &game.own {
                     renderer.set_surfaces(own.surfaces.clone());
+                    renderer.set_fsr(own.fsr());
                 }
                 (self.renderer, self.look) = (Some((game.clone(), renderer)), Look::Classic);
                 self.save_pipelines();

@@ -72,12 +72,24 @@ shown something else, because the camera has jumped, the area, the display or th
 
 ## Smooth edges and FSR
 
-`RemasterSettings::antialiasing` chooses. **Temporal** is our own filter for every card: it finds each pixel of the display in the
-last picture by the motion of what is nearest around it, brings what it finds there back to the colours around the pixel in the
-new frame, and mixes the two. The more samples a place has gathered, the less a new one counts. **Fsr** is AMD's upscaler,
-version 4 on cards that can run it and 3.1 on others, from AMD's signed libraries. They aren't in the repository:
-`cargo xtask fsr` fetches them, and [`fsr-sys`](../fsr-sys/README.md) has their licence. Without them our own filter takes its
-place, and the log says so. Both get the same things and give the same: light, as large as the display.
+Each pixel of the display is looked for in the last picture, by the motion of what is nearest around it. There are two ways:
+
+- **Temporal**, our own filter for every card. What it finds is brought back to the colours around the pixel in the new frame,
+  and the two are mixed. The more samples a place has gathered, the less a new one counts. 0.33 ms at 2560x1440 on a Radeon
+  RX 9070 XT.
+- **FSR**, AMD's upscaler, version 4 on cards that can run it and 3.1 on others, from AMD's signed libraries. They aren't in the
+  repository: `cargo xtask fsr` fetches them, and [`fsr-sys`](../fsr-sys/README.md) has their licence. Without them our own
+  filter takes its place, and the log says so. 1.3 ms at the same size.
+
+Both get the same things and give the same: light, as large as the display. At full size they look alike, so
+`Antialiasing::Best` takes ours there and FSR when the drawing is smaller. Measured against pictures drawn with 16 times the
+pixels, both are closer to them than Classic or no filter, also when they get only a quarter of the pixels. To measure a change,
+draw the same view with `--size 5120x2880` and `--set antialiasing="Off"` and make it smaller.
+
+**How large the world is drawn** is up to the player (`GraphicsSettings::drawing_size`, `Renderer::set_drawing_size`).
+`DrawingSize::Automatic` goes by the time that the card needed for the last frames (`remaster/drawing.rs`), in steps of a tenth,
+for `RemasterSettings::frame_rate` pictures a second. A target of the last frame may therefore have another size: sample it by
+shares of the picture and never by pixels.
 
 ## Where light comes from
 
@@ -126,7 +138,8 @@ see it by itself. What belongs to an area goes into `AreaLight` (`remaster/area_
 
 **Look at it.** `cargo run --release -p ke-render --example picture -- --module danm13 --look remaster --out a.png`, with
 `--set exposure=0.5`, `--buffer albedo` for any texture of the frame, `--raw picture` for its numbers, `--times` for the time of
-each pass, `--validate` for every check of Direct3D. On the graphics card (`--card`) only what ran with `--validate` before.
+each pass, `--drawing performance` for a smaller drawing, `--frames 32` for smooth edges, `--validate` for every check of
+Direct3D. On the graphics card (`--card`) only what ran with `--validate` before.
 Then lay it beside Classic, region by region at full size, and write down first what looks worse.
 
 **Test it.** `tests/remaster.rs` makes rooms of a few sheets in code and compares pixels, mostly with Classic: matte surfaces,

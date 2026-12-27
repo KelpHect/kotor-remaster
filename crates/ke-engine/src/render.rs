@@ -224,6 +224,7 @@ impl<'a> Loop<'a> {
             }
         }
         let wants_picture = self.front.wants_picture.take();
+        self.painter.keep_pace();
         let copy = self.painter.paint(
             &self.front.screens.seen(),
             &self.front.remaster,

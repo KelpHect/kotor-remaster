@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use ke_formats::Game;
 use ke_frame::{Activity, MouseSettings, ProgramCommand, Settings};
 
@@ -87,6 +89,16 @@ const INTERFACE_SIZE: &str = "Interface Size";
 const SIZE_HELP: &str = "How large everything on the display is.\n\n100% is the usual size. A display shows no more than fits \
                          on it, and no letters that are too small to read.";
 
+/// The row for the samples of an edge. In the Remaster it is about the size of the drawing.
+const SAMPLES: [&str; 3] = ["BTN_ANTIALIASLEFT", "BTN_ANTIALIAS", "BTN_ANTIALIASRIGHT"];
+const SAMPLES_HELP: Text = Both(47971, 48713);
+/// In the order of the numbers in the setting.
+const DRAWING_SIZES: [&str; 5] = ["Automatic Size", "Full Size", "Quality", "Balanced", "Performance"];
+const DRAWING_SIZE_HELP: &str = "How large the Remaster draws the world before it fills the display.\n\n\
+    Automatic Size: as large as the graphics card manages at 60 pictures a second\n\n\
+    Full Size: as large as the display\n\nQuality: two thirds of its width and height\n\n\
+    Balanced: a little more than half\n\nPerformance: half";
+
 impl Options {
     /// The page that leads to the others.
     pub fn main() -> Self {
@@ -166,10 +178,19 @@ impl Screen for Options {
             let setting = setting(&mut new);
             *setting = ui.slider(tag, i32::from(*setting)).map_or(*setting, |value| value as u8);
         }
+        let is_remaster = ui.program.has_remaster && new.graphics.remaster;
         for Choice { tags, values, setting } in page.choices {
+            if is_remaster && *tags == SAMPLES {
+                // The Remaster smooths its edges in another way.
+                let size = &mut new.graphics.drawing_size;
+                let names = DRAWING_SIZES.map(Arc::from);
+                let value = ui.choice(*tags, &names, usize::from(*size));
+                *size = value.map_or(*size, |value| value as u8);
+                continue;
+            }
             let setting = setting(&mut new);
             let value = values.iter().position(|(value, _)| value == setting).unwrap_or(0);
-            let names: Vec<Text> = values.iter().map(|(_, name)| *name).collect();
+            let names: Vec<Arc<str>> = values.iter().map(|(_, name)| ui.string(*name)).collect();
             if let Some(value) = ui.choice(*tags, &names, value) {
                 *setting = values[value].0;
             }
@@ -200,7 +221,8 @@ impl Screen for Options {
             FORCE_SPEED => FORCE_SPEED_HELP.into(),
             REMASTER => REMASTER_HELP.into(),
             SIZE => SIZE_HELP.into(),
-            help => ui.string(help),
+            SAMPLES_HELP if is_remaster => DRAWING_SIZE_HELP.into(),
+            text => ui.string(text),
         };
         ui.description(page.help_list, &*help);
         for tag in ui.of_game(Both(&[][..], page.unused_in_k2)) {
@@ -435,9 +457,9 @@ static GRAPHICS_ADVANCED: Page = Page {
         ..NOTHING.look
     },
     help: &[
-        ("BTN_ANTIALIAS", Both(47971, 48713)),
-        ("BTN_ANTIALIASLEFT", Both(47971, 48713)),
-        ("BTN_ANTIALIASRIGHT", Both(47971, 48713)),
+        ("BTN_ANTIALIAS", SAMPLES_HELP),
+        ("BTN_ANTIALIASLEFT", SAMPLES_HELP),
+        ("BTN_ANTIALIASRIGHT", SAMPLES_HELP),
         ("BTN_TEXQUAL", Both(47965, 48712)),
         ("BTN_TEXQUALLEFT", Both(47965, 48712)),
         ("BTN_TEXQUALRIGHT", Both(47965, 48712)),
@@ -455,7 +477,7 @@ static GRAPHICS_ADVANCED: Page = Page {
     ],
     choices: &[
         Choice {
-            tags: ["BTN_ANTIALIASLEFT", "BTN_ANTIALIAS", "BTN_ANTIALIASRIGHT"],
+            tags: SAMPLES,
             values: &[
                 (0, Both(47996, 48738)),
                 (2, Both(47997, 48739)),
@@ -489,6 +511,7 @@ static GRAPHICS_ADVANCED: Page = Page {
         graphics.frame_buffer_effects = first.frame_buffer_effects;
         graphics.soft_shadows = true;
         graphics.vertical_sync = Both(false, true).of(game);
+        graphics.drawing_size = first.drawing_size;
         (graphics.antialiasing, graphics.anisotropy, graphics.texture_quality) = Both((0, 1, 0), (4, 4, 2)).of(game);
     },
     is_draft: true,

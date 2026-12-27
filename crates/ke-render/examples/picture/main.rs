@@ -21,7 +21,7 @@ use ke_jobs::{Background, Workers};
 use ke_math::Vec3;
 use ke_reflect::json::Json;
 use ke_render::surfaces::SurfaceBook;
-use ke_render::{Look, Renderer, Shot};
+use ke_render::{DrawingSize, Look, Renderer, Shot};
 
 const USAGE: &str = "\
 Draws pictures of modules without a window.
@@ -38,6 +38,7 @@ Draws pictures of modules without a window.
   --live                  the game makes a step before each of those frames
   --look <look>           classic or remaster; classic when left out
   --set <field>=<json>    changes a setting of the Remaster, such as exposure=0.5; as often as wanted
+  --drawing <size>        how large the Remaster draws: native, quality, balanced or performance; native when left out
   --buffer <name>         shows another texture of the frame, such as depth
   --raw <name>            writes the texels of a texture as they are stored, beside the picture as <file>.<name>.raw
   --without-player        leaves the player's character out
@@ -46,6 +47,7 @@ Draws pictures of modules without a window.
   --fsr <folder>          where AMD's libraries are, for the anti-aliasing Fsr
   --card                  use the graphics card instead of the software adapter
   --validate              check everything that Direct3D can check
+  --validate-calls        check only the calls, which takes far less time
   --times                 say how long each pass took";
 
 struct Options {
@@ -62,9 +64,10 @@ struct Options {
     without_player: bool,
     install: PathBuf,
     store: Option<PathBuf>,
+    drawing: DrawingSize,
     fsr: Option<PathBuf>,
     card: bool,
-    validate: bool,
+    validate: Validation,
     times: bool,
 }
 
@@ -98,9 +101,10 @@ impl Options {
             without_player: false,
             install: std::env::var_os("KOTOR_INSTALL").unwrap_or_default().into(),
             store: None,
+            drawing: DrawingSize::Native,
             fsr: None,
             card: false,
-            validate: false,
+            validate: Validation::Off,
             times: false,
         };
         let (mut module, mut camera, mut out) = (String::new(), String::from("entry"), String::new());
@@ -146,9 +150,19 @@ impl Options {
                 "--without-player" => options.without_player = true,
                 "--install" => options.install = value()?.into(),
                 "--store" => options.store = Some(value()?.into()),
+                "--drawing" => {
+                    options.drawing = match value()?.as_str() {
+                        "native" => DrawingSize::Native,
+                        "quality" => DrawingSize::Quality,
+                        "balanced" => DrawingSize::Balanced,
+                        "performance" => DrawingSize::Performance,
+                        other => return Err(format!("there is no size {other}").into()),
+                    }
+                }
                 "--fsr" => options.fsr = Some(value()?.into()),
                 "--card" => options.card = true,
-                "--validate" => options.validate = true,
+                "--validate" => options.validate = Validation::CallsAndShaders,
+                "--validate-calls" => options.validate = Validation::Calls,
                 "--times" => options.times = true,
                 "--help" => return Err(USAGE.into()),
                 _ => return Err(format!("there is no option {name}\n\n{USAGE}").into()),
@@ -232,6 +246,7 @@ impl Studio {
         };
         let mut renderer = Renderer::new(&device, assets.clone(), Format::Rgba8Unorm)?;
         renderer.set_look(options.look)?;
+        renderer.set_drawing_size(options.drawing);
         if let Some(folder) = &options.fsr {
             renderer.set_fsr(folder.clone());
         }
@@ -400,7 +415,7 @@ fn open_device(options: &Options) -> Result<Device, Box<dyn Error>> {
     let warp = sdk.join("microsoft.direct3d.warp/build/native/bin/x64/d3d10warp.dll");
     Ok(Device::new(&DeviceDesc {
         adapter: if options.card { AdapterChoice::Fastest } else { AdapterChoice::Software(Some(warp)) },
-        validation: if options.validate { Validation::CallsAndShaders } else { Validation::Off },
+        validation: options.validate,
         agility: Some(sdk.join("microsoft.direct3d.d3d12/build/native/bin/x64")),
         ..Default::default()
     })?)

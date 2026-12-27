@@ -102,6 +102,10 @@ pub struct GraphicsSettings {
     /// Draw the games in the look of the Remaster instead of their own.
     #[reflect(default)]
     pub remaster: bool,
+    /// How large the Remaster draws the world before it brings it to the size of the display: 0 is as large as the graphics
+    /// card manages, 1 as the display, 2 two thirds of its width and height, 3 ten seventeenths and 4 half of them.
+    #[reflect(default, range = 0..=4)]
+    pub drawing_size: u8,
     /// Creatures cast shadows.
     pub shadows: bool,
     /// Grass grows where an area has it.
@@ -223,6 +227,7 @@ impl Default for GraphicsSettings {
         Self {
             gamma: 57,
             remaster: false,
+            drawing_size: 0,
             shadows: true,
             grass: true,
             frame_buffer_effects: true,

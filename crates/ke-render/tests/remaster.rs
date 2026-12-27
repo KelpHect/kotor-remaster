@@ -453,17 +453,17 @@ fn assert_smooth(test: &str, antialiasing: Antialiasing, drawing: DrawingSize) {
         studio.renderer.set_fsr(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.cache/fsr"));
     }
     let snapshot = in_room();
-    let mut settle = |antialiasing, drawing| {
-        let settings = studio.renderer.remaster_settings_mut();
-        (settings.antialiasing, settings.drawing) = (antialiasing, drawing);
-        for step in 0..31 {
+    let mut settle = |antialiasing, drawing, frames| {
+        studio.renderer.remaster_settings_mut().antialiasing = antialiasing;
+        studio.renderer.set_drawing_size(drawing);
+        for step in 1..frames {
             studio.seconds = step as f32 / 60.0;
             studio.picture(&snapshot, &snapshot, 1.0, above(10.0, 4.0));
         }
         studio.picture(&snapshot, &snapshot, 1.0, above(10.0, 4.0))
     };
-    let steps = settle(Antialiasing::Off, DrawingSize::Native);
-    let smooth = settle(antialiasing, drawing);
+    let steps = settle(Antialiasing::Off, DrawingSize::Native, 1);
+    let smooth = settle(antialiasing, drawing, 16);
     assert_eq!((smooth.size.width, smooth.size.height), (SIZE, SIZE));
     let [mut between, mut far_off] = [0, 0];
     for y in 4..SIZE - 4 {

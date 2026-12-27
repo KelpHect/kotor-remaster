@@ -114,6 +114,12 @@ impl OpenGame {
 }
 
 impl OwnContent {
+    /// The folder of AMD's upscaler: beside the content, or where `cargo xtask fsr` puts it in a checkout. It may be missing.
+    pub fn fsr(&self) -> PathBuf {
+        let beside = self.folder.with_file_name("fsr");
+        if beside.is_dir() { beside } else { self.folder.with_file_name(".cache").join("fsr") }
+    }
+
     /// Looks for the folder beside the program, and in a checkout above it.
     fn find(program: &Path) -> Option<Self> {
         let folders = program.ancestors().skip(1).map(|folder| folder.join("content"));

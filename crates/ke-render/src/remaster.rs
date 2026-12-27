@@ -13,6 +13,7 @@ mod area_light;
 mod behind;
 mod blended;
 mod bloom;
+mod drawing;
 mod fog;
 mod fsr;
 mod grid;
@@ -68,8 +69,10 @@ use view::Cameras;
 
 pub use area_light::{AreaLight, Sun};
 pub(crate) use behind::Behind;
+pub use drawing::DrawingSize;
+pub(crate) use drawing::Measured;
 pub(crate) use light::{Light, LightConstants, to_light};
-pub use settings::{Antialiasing, DrawingSize, RemasterSettings};
+pub use settings::{Antialiasing, RemasterSettings};
 pub(crate) use targets::Targets;
 pub(crate) use view::{FrameView, ViewConstants};
 
@@ -170,7 +173,7 @@ impl Remaster {
             quads: Quads::new(device, &QUADS_PS, &[Targets::PICTURE, Targets::MASK], Targets::DEPTH, 1)?,
             bent: Bent::new(device, Targets::PICTURE, Targets::DEPTH, 1)?,
             temporal: Temporal::new(device, ends)?,
-            fsr: Fsr::new(device),
+            fsr: Fsr::new(device)?,
             bloom: Bloom::new(device)?,
             tone: Tone::new(device, output)?,
         })
@@ -188,7 +191,7 @@ impl Remaster {
 
     /// Whether everything is there that the pictures of an area need besides its models and textures.
     pub(crate) fn is_complete(&self) -> bool {
-        self.survey.is_complete() && self.probes.is_complete()
+        self.survey.is_complete() && self.probes.is_complete() && self.fsr.is_complete()
     }
 
     /// Adds the passes that draw a shot into `output`.
@@ -219,10 +222,18 @@ impl Remaster {
         let probes = self.probes.finished(frame);
 
         let size = FrameSize { drawing: frame.drawing(), display: frame.display() };
-        if settings.antialiasing != Antialiasing::Fsr {
+        let wants_fsr = match settings.antialiasing {
+            Antialiasing::Off | Antialiasing::Temporal => {
+                self.fsr.forget();
+                false
+            }
+            Antialiasing::Fsr => true,
+            Antialiasing::Best => size.drawing != size.display,
+        };
+        let has_fsr = wants_fsr && self.fsr.is_ready(size.display);
+        if !has_fsr {
             self.fsr.rest();
         }
-        let has_fsr = settings.antialiasing == Antialiasing::Fsr && self.fsr.is_ready(size.display);
         let gathers = settings.antialiasing != Antialiasing::Off;
         let (view, past) = self.cameras.next(shot, size, gathers);
         let targets = Targets::new(frame, size.drawing, &mut self.depths, past)?;

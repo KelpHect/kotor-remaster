@@ -627,6 +627,13 @@ pub fn the_player_chooses_the_look(mut player: Player) {
     assert_eq!(player.nodes().iter().find(overlaps).map(|node| node.tag.clone()), None);
     player.press("CB_REMASTER");
     assert!(player.view.settings.graphics.remaster);
+    // Its edges are smooth in any case, so the row for that is about the size of the drawing.
+    player.press("BTN_ADVANCED");
+    player.press("BTN_ANTIALIASRIGHT");
+    assert_eq!(player.find("BTN_ANTIALIAS").map(|button| button.name), Some("Full Size".into()));
+    player.press("BTN_BACK");
+    let graphics = &player.view.settings.graphics;
+    assert_eq!((graphics.drawing_size, graphics.antialiasing), (1, 0));
     player.press("BTN_DEFAULT");
     assert!(!player.view.settings.graphics.remaster);
     player.view.has_remaster = false;

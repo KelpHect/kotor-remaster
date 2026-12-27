@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
 use ke_assets::{Assets, Handle, Texture};
 use ke_formats::Game;
@@ -12,7 +13,7 @@ use crate::classic::Classic;
 use crate::effects::Effects;
 use crate::gamma::Gamma;
 use crate::interface::{self, Interface, Pictures};
-use crate::remaster::{Remaster, RemasterSettings};
+use crate::remaster::{DrawingSize, Measured, Remaster, RemasterSettings};
 use crate::scene::Scene;
 use crate::shadows::ShadowEdges;
 use crate::surfaces::SurfaceBook;
@@ -33,6 +34,8 @@ pub struct Renderer {
     remaster_settings: RemasterSettings,
     /// Where AMD's FSR is.
     fsr: Option<PathBuf>,
+    drawing_size: DrawingSize,
+    measured: Measured,
     video: Video,
     interface: Interface,
     gamma: Gamma,
@@ -81,6 +84,8 @@ impl Renderer {
             remaster: None,
             remaster_settings: RemasterSettings::default(),
             fsr: None,
+            drawing_size: DrawingSize::Native,
+            measured: Measured::default(),
             video: Video::new(device, output)?,
             interface: Interface::new(device, output)?,
             gamma: Gamma::new(device, output)?,
@@ -106,6 +111,7 @@ impl Renderer {
             self.classic = Classic::new(&self.device, self.output, samples)?;
         }
         self.device.set_anisotropy(settings.anisotropy)?;
+        self.set_drawing_size(DrawingSize::of_setting(settings.drawing_size));
         self.effects.show(settings.grass, settings.frame_buffer_effects);
         self.gamma.set(settings.gamma, game);
         let edges = if settings.soft_shadows { ShadowEdges::Soft } else { ShadowEdges::Hard };
@@ -160,11 +166,24 @@ impl Renderer {
         &mut self.remaster_settings
     }
 
+    /// Draws the world of the Remaster at this size from the next frame on. At first it is [`DrawingSize::Native`].
+    pub fn set_drawing_size(&mut self, size: DrawingSize) {
+        self.drawing_size = size;
+    }
+
+    /// Learns how long the graphics card has worked on the last frame that it has finished, for [`DrawingSize::Automatic`].
+    /// Whoever wants the same picture every time doesn't tell.
+    pub fn learn_time(&mut self, time: Duration) {
+        if self.look == Look::Remaster && self.drawing_size == DrawingSize::Automatic {
+            self.measured.learn(time, Duration::from_secs_f32(1.0 / self.remaster_settings.frame_rate));
+        }
+    }
+
     /// The size at which to begin a frame for a display of this size: that of the drawing is up to the look.
     pub fn frame_size(&self, display: Extent) -> FrameSize {
         let drawing = match self.look {
             Look::Classic => display,
-            Look::Remaster => self.remaster_settings.drawing.of(display),
+            Look::Remaster => self.drawing_size.of(display, &self.measured),
         };
         FrameSize { drawing, display }
     }
