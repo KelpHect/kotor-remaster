@@ -96,7 +96,10 @@ impl Applying {
     /// Uses an item of the party on the leader or on the nearest object with a tag.
     pub(super) fn new(template: &str, tag: Option<&str>, sight: Sight<'_>) -> Result<Self, String> {
         let objects = &sight.world.objects;
-        let item = find(sight, sight.leader(), template).ok_or_else(|| format!("the party has no {template}"))?;
+        // Shields only work for who wears them, and what somebody wears comes last.
+        let all = item::belongings(sight.world, sight.leader());
+        let item = all.filter(|id| objects.get(*id).is_some_and(|item| is_item(item, template))).last();
+        let item = item.ok_or_else(|| format!("the party has no {template}"))?;
         let before = objects.get(item).and_then(Object::item).cloned().unwrap_or_default();
         let nearest = |tag: &str| {
             let all = objects.by_tag(tag.as_bytes()).iter().filter_map(|id| objects.get(*id));

@@ -472,3 +472,32 @@ fn a_fight_counts_who_fell_before_it_and_who_gives_up() {
     let expected = [(true, ""), (true, "2 fell, 1 gave up, 0 are left"), (false, "0 fell, 0 gave up, 0 are left")];
     assert_eq!(lines, expected);
 }
+
+#[test]
+fn a_player_who_has_walked_away_from_a_fight_attacks_again() {
+    let mut shelf = Shelf::default();
+    shelf.add("first", Code::default());
+    let mut world = shelf.begin("first");
+    let row = |of: i32| format!("{of} f{of} {} 50 50 50 50\n", if of == 0 { 0 } else { 50 });
+    let table = format!("2DA V2.0\n\nlabel f1 f2 f3 f4 f5\n{}", (0..=5).map(row).collect::<String>());
+    world.factions = Factions::read(&TwoDa::read(table.as_bytes()).expect("a table"));
+    let mut output = Output::default();
+    // The second of the two orders at the end of the first fight is still open when he walks away.
+    let route = "key r\nidle 2\nkey r\nkey r\ngoto -4,0 stop=0.5\nfight timeout=5";
+    let mut player = Player::new(Route::read(route).expect("a route"));
+    let mut idle_steps = 0;
+    while let Some(input) = {
+        let content = shelf.module(world.module.name).expect("the module is there");
+        player.act(Sight { world: &world, content, output: &output })
+    } {
+        make_step(&mut world, &mut shelf, &input, &mut output).expect("the module is there");
+        if player.lines().len() == 5 {
+            let leader = world.objects.get(world.party.leader()).expect("he is there");
+            assert!(player.lines().iter().all(|line| line.passed), "{:?}", player.lines());
+            if leader.tasks.waiting().next().is_none() {
+                idle_steps += 1;
+            }
+        }
+    }
+    assert!(idle_steps < 60, "the leader stands about for {idle_steps} steps");
+}

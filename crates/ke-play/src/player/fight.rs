@@ -310,7 +310,9 @@ impl Work for Fighting {
             }
             self.door = None;
         }
-        let leader = world.objects.get(sight.leader()).and_then(Object::creature);
+        // What he was to do stays on his list when he has walked away from it, but he only goes on with it when he is asked.
+        let is_at_it = |leader: &&Object| leader.tasks.waiting().next().is_some();
+        let leader = world.objects.get(sight.leader()).filter(is_at_it).and_then(Object::creature);
         let has_orders = leader.is_some_and(|leader| leader.combat.list().len() > 0);
         if !is_busy && !has_orders && elapsed - self.last_order >= PAUSE {
             self.last_order = elapsed;
