@@ -236,7 +236,8 @@ fn without_frame_buffer_effects_nothing_blurs_and_who_hides_is_transparent() {
             lasts: true,
         };
         let follow = Some(Follow { object: somebody, height: 0.0 });
-        Snapshot { step, instances: vec![there], effects: vec![effect], follow, ..Snapshot::default() }
+        let blur = (row == 2031).then_some(0.75);
+        Snapshot { step, instances: vec![there], effects: vec![effect], follow, blur, ..Snapshot::default() }
     };
     let above = camera(Vec3::new(0.0, 0.0, 4.0), Vec3::ZERO);
     let mut step = 1;

@@ -53,9 +53,6 @@ pub enum Look {
     Remaster,
 }
 
-/// How much of each picture is left in the next one while the leader moves as fast as the Force lets him (K1 0x006a14e0).
-const FORCE_SPEED_BLUR: f32 = 0.75;
-
 impl Renderer {
     /// The bytes that the frames on their way send to the graphics card together, at most: for
     /// [`Graph::new`](ke_graph::Graph::new).
@@ -157,10 +154,10 @@ impl Renderer {
         self.effects.update(&self.scene, shot, size.width as f32 / size.height as f32);
         let tables = self.scene.send(frame, shot.seconds, Some(self.effects.wind()))?;
         let Self { scene, effects, look, classic, remaster, remaster_settings, video, .. } = self;
-        let is_fast =
-            choices.force_speed_blur && shot.after.follow.is_some_and(|follow| extras.fast.contains(&follow.object));
-        let blur = shot.after.blur.or(is_fast.then_some(FORCE_SPEED_BLUR));
-        let blur = blur.filter(|_| choices.frame_buffer_effects);
+        // The blur of a race stays when the player doesn't want that of Force Speed.
+        let is_fast = shot.after.follow.is_some_and(|follow| extras.fast.contains(&follow.object));
+        let may_blur = choices.frame_buffer_effects && (choices.force_speed_blur || !is_fast);
+        let blur = shot.after.blur.filter(|_| may_blur);
         let is_changed = choices.frame_buffer_effects && Video::changes(shot, blur);
         let picture = if is_changed { frame.texture("seen", self.output, frame.size_of(output)) } else { output };
         match (look, remaster) {

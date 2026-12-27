@@ -33,7 +33,8 @@ const PLANES: [usize; 2] = [0, 88];
 /// How many strips a trail has. Each stands for a thousandth of a second out of 10, and the last one isn't reached.
 const STRIPS: usize = 9;
 
-/// A blade that has moved farther than this, in metres, begins a new trail.
+/// A blade that has moved farther than this between two pictures, in metres, begins a new trail (K1 0x00481ae0). Nothing else
+/// limits it: in a leap of the Force it is a sheet as wide as the way of two pictures.
 const FARTHEST: f32 = 1.0;
 
 /// One row of vertices with its places on the texture.
