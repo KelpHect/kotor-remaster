@@ -25,11 +25,12 @@ use ke_script::Action;
 pub use choice::Choice;
 pub use galaxy::Galaxy;
 pub use puppets::Puppet;
+pub(crate) use puppets::attach;
 pub use roster::{Companion, Stored};
-pub(crate) use roster::{bring_all, send_back};
+pub(crate) use roster::{bring_all, meet, send_back};
 pub use summary::Summary;
 
-pub(crate) use alignment::follow_player;
+pub(crate) use alignment::{follow_player, note_alignment};
 pub use lead::{lead, lead_next, lead_next_living, lead_own, set_solo};
 pub(crate) use lead::{order_solo, release};
 pub(crate) use orders::obey;

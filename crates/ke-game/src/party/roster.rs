@@ -189,6 +189,17 @@ fn make_available_from_template(world: &mut World, content: &Content, companion:
     done
 }
 
+/// The same for a story that began long ago: the companion has the levels that the player has seen it take.
+pub(crate) fn meet(world: &mut World, content: &Content, companion: u8, name: ResRef) -> bool {
+    let done = make_available_from_template(world, content, companion, name);
+    let id = bring(world, companion);
+    growth::level_up_by_itself(world, content, id);
+    store(world, companion);
+    take_out(world, id);
+    world.party.companions[usize::from(companion)].object = ObjectId::INVALID;
+    done
+}
+
 /// The creature of a companion who is available. When none is in the world, it is made from what was stored, and gets up if
 /// it had fallen (K1 0x00564700).
 pub(super) fn bring(world: &mut World, companion: u8) -> ObjectId {

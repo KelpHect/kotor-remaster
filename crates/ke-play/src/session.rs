@@ -449,6 +449,9 @@ fn start_from(text: String, folders: Folders<'_>) -> Start {
     if folders.has_end(&text) {
         return Start::After(text);
     }
+    if let Some(midway) = Start::midway(&text) {
+        return midway;
+    }
     ResRef::new(&text).filter(|_| !Path::new(&text).is_dir()).map_or(Start::Save(text), Start::Campaign)
 }
 

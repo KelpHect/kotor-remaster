@@ -15,11 +15,13 @@ use super::{
     Coin, Craft, Item, News, Screen, Workbench, base, choice, cost, kind, purse, purse_mut, screen, store, wear,
 };
 use crate::area::{self, Arrival};
+use crate::content::Content;
 use crate::movement::{Gait, Walk};
 use crate::object::{Object, ObjectType};
 use crate::party::summary::{News as Gain, note};
 use crate::script::{Ctx, Table};
 use crate::task::Task;
+use crate::world::World;
 
 pub(crate) fn register(table: &mut Table) {
     table.add(Action::GetItemPossessor, |ctx: &mut Ctx<'_>, id: ObjectId| of(ctx, id).map(|item| item.holder));
@@ -339,6 +341,28 @@ fn count_coins(ctx: &mut Ctx<'_>, who: ObjectId, coin: Coin) -> i32 {
 }
 
 /// K1 0x0053e690.
+/// Gives somebody new items of a kind, in as many stacks as it takes, without a word to the player.
+pub(crate) fn give(world: &mut World, content: &Content, who: ObjectId, template: ResRef, count: i32) -> bool {
+    let mut left = count;
+    while left > 0 {
+        let Some(id) = make(world, content, &Source::Template(template)) else { return false };
+        let Some(most) = item(world, id).map(|item| most_in_stack(content, item).max(1)) else { return false };
+        if let Some(item) = item_mut(world, id) {
+            item.count = left.min(most);
+        }
+        left -= most;
+        hand_over(world, content, id, ObjectId::INVALID, who, false);
+    }
+    true
+}
+
+/// Gives somebody money without a word to the player.
+pub(crate) fn give_credits(world: &mut World, who: ObjectId, amount: i32) {
+    if let Some(purse) = purse_mut(world, who) {
+        purse.add(Coin::Credits, amount);
+    }
+}
+
 fn give_gold_to_creature(ctx: &mut Ctx<'_>, creature: ObjectId, amount: i32) {
     if let Some(purse) = purse_mut(ctx.world, creature).filter(|_| amount > 0) {
         purse.add(Coin::Credits, amount);

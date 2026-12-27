@@ -147,6 +147,8 @@ pub enum PlayError {
     Save(LoadError),
     /// The route after which another one begins has left no end.
     NotPlayed(String),
+    /// Something that a start in the middle of a story needs, and that isn't there.
+    NotInTheGame(String),
 }
 
 impl fmt::Display for PlayError {
@@ -156,6 +158,7 @@ impl fmt::Display for PlayError {
             Self::Module { module, cause } => write!(f, "{module}: {cause}"),
             Self::Save(error) => error.fmt(f),
             Self::NotPlayed(route) => write!(f, "it begins where {route} ends, which has to be played first"),
+            Self::NotInTheGame(what) => write!(f, "there is no such thing in the game: {what}"),
         }
     }
 }
@@ -166,7 +169,7 @@ impl std::error::Error for PlayError {
             Self::Files(error) => Some(error),
             Self::Module { cause, .. } => Some(cause),
             Self::Save(error) => Some(error),
-            Self::NotPlayed(_) => None,
+            Self::NotPlayed(_) | Self::NotInTheGame(_) => None,
         }
     }
 }

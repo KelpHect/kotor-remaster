@@ -33,7 +33,7 @@ use ke_rules::{BaseItem, BaseItemId, ItemKey, RawProperty, Rules, Slot, item_pri
 
 pub use craft::Craft;
 pub(crate) use furnish::{Furnish, supply};
-pub(crate) use handlers::{ACTIVATED, activated, register};
+pub(crate) use handlers::{ACTIVATED, activated, give, give_credits, register};
 pub use inventory::{Inventory, hand_over};
 pub use loot::Contents;
 pub(crate) use loot::let_go;

@@ -1,0 +1,58 @@
+{
+  "module": "950cor",
+  "waypoint": "from_262tel",
+  "class": 3,
+  "experience": 66000,
+  "alignment": 75,
+  "credits": 5000,
+  "globals": [
+    {"name": "000_PLAYER_GENDER", "value": {"Boolean": true}, "from": "001ebo a_bet3m4, 101per a_hatchopen: a man"},
+    {"name": "101PER_Sion_Arrives", "value": {"Number": 1}, "from": "101per tr_sion_arrives"},
+    {"name": "101PER_Kreia_Joined", "value": {"Number": 1}, "from": "101per 101kreia.dlg, 103per a_addkreia"},
+    {"name": "101PER_Talk_Kreia", "value": {"Number": 1}, "from": "103per a_tlkkre"},
+    {"name": "101PER_Talk_Atton", "value": {"Number": 1}, "from": "101per a_tlkatt"},
+    {"name": "103PER_Talk_HK50", "value": {"Number": 1}, "from": "103per a_tlkhk50"},
+    {"name": "105PER_T3_End", "value": {"Number": 2}, "from": "101per a_hatchopen"},
+    {"name": "151HAR_Kreia_Mission", "value": {"Number": 2}, "from": "global a_setkremis2, when Kreia has said what she stays behind for"},
+    {"name": "152HAR_Atton_Fuel", "value": {"Number": 1}, "from": "153har a_attfueldlg"},
+    {"name": "003EBO_Atton_Talk", "value": {"Number": 5}, "from": "003ebo 003atton.dlg entry 79, the second scene on the way to Telos; a_galaxymap asks for more than 4"},
+    {"name": "CUT_FIRST_ATTON", "value": {"Boolean": true}, "from": "003ebo k_003ebo_enter, scene 91"},
+    {"name": "CUT_SECOND_ATTON", "value": {"Boolean": true}, "from": "003ebo k_003ebo_enter, scene 92"},
+    {"name": "201_First_Enter", "value": {"Boolean": true}, "from": "201tel k_201tel_enter"},
+    {"name": "200TEL_Fuel", "value": {"Number": 1}, "from": "202tel 202grenn.dlg entry 59"},
+    {"name": "262TEL_CNPC_Freed", "value": {"Number": 1}, "from": "262tel a_set262freecnpc"},
+    {"name": "262TEL_Atton_Echani", "value": {"Number": 1}, "from": "262tel a_setattonechani"},
+    {"name": "262TEL_Atton_Inter", "value": {"Number": 2}, "from": "262tel 262atton.dlg"},
+    {"name": "262TEL_Atton_Mind", "value": {"Number": 2}, "from": "262tel 262atton.dlg"},
+    {"name": "003EBO_BACKGROUND", "value": {"Number": 8}, "from": "262tel a_setup_ebo2"},
+    {"name": "003EBO_RETURN_DEST", "value": {"Number": 8}, "from": "262tel a_setup_ebo2"}
+  ],
+  "companions": [
+    {"number": 6, "template": "p_kreia", "influence": 55, "from": "103per a_addkreia"},
+    {"number": 0, "template": "p_atton", "influence": 55, "from": "global a_addatton, from 103per on"},
+    {"number": 8, "template": "p_t3m4", "influence": 55, "from": "101per a_106perjump"},
+    {"number": 1, "template": "p_baodur", "influence": 55, "from": "231tel a_baodur_join"}
+  ],
+  "puppets": [
+    {"number": 0, "template": "p_remote", "owner": 1, "from": "231tel a_baodur_join"}
+  ],
+  "items": [
+    {"item": "w_melee_05", "count": 1, "from": "101per, 153har: in boxes"},
+    {"item": "a_belt_03", "count": 1, "from": "101per: in a box"},
+    {"item": "a_gloves_01", "count": 1, "from": "105per: in a box"},
+    {"item": "g_i_medeqpmnt01", "count": 20, "from": "101per to 232tel: in boxes"},
+    {"item": "g_i_medeqpmnt02", "count": 10, "from": "231tel: in boxes"},
+    {"item": "g_i_medeqpmnt03", "count": 5, "from": "231tel: in boxes"},
+    {"item": "g_i_drdrepeqp001", "count": 5, "from": "103per, 106per: in boxes"},
+    {"item": "g_i_parts01", "count": 20, "from": "101per to 232tel: in boxes"},
+    {"item": "g_i_progspike01", "count": 10, "from": "102per to 153har: in boxes"},
+    {"item": "g_i_secspike01", "count": 5, "from": "101per, 102per: in boxes"},
+    {"item": "g_w_fraggren01", "count": 5, "from": "232tel: in a box"}
+  ],
+  "quests": [
+    {"tag": "LostJedi", "state": 20, "from": "262tel atris.dlg entry 62"},
+    {"tag": "ehind", "state": 20, "from": "203tel 203atton.dlg entry 25"},
+    {"tag": "fuel", "state": 10, "from": "202tel 202grenn.dlg entry 59"},
+    {"tag": "GalacticHistory", "state": 10, "from": "003ebo 003atton.dlg entry 23"}
+  ]
+}

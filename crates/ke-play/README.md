@@ -40,6 +40,11 @@ target\debug\ke --time-limit 600 play first.walk folder=C:\Games\swkotor2 from=0
 target\debug\ke --time-limit 600 play second.walk folder=C:\Games\swkotor2 from=first ends=C:\Temp\ends
 ```
 
+A later part of the story doesn't have to wait until all parts before it can be played. A route can begin in the middle
+(`"Midway"`), with a file in `midway/` that says what those parts have left behind: levels, companions, items, quests, global
+variables, and for each of them the script that it was read from. Once the parts before it can be played, only its beginning in
+`routes.json` changes. `from=` takes the name of such a file, too.
+
 `check` needs `ends=` for such routes, too, and plays them in the order of the list. The files belong to the program that wrote
 them: when the world has got another shape since, the first route has to be played again. They hold texts of the game, so they
 don't belong into the repository.

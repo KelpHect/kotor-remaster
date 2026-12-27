@@ -11,6 +11,7 @@ mod following;
 mod frame;
 mod growth;
 mod looks;
+mod midway;
 mod pages;
 mod party;
 mod people;

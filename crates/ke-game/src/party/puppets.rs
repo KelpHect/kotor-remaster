@@ -80,6 +80,14 @@ fn make_available_from_template(world: &mut World, content: &Content, number: i3
     done
 }
 
+/// Gives the party a puppet that belongs to a companion who isn't in the world.
+pub(crate) fn attach(world: &mut World, content: &Content, number: u8, name: ResRef, companion: u8) -> bool {
+    let owner = world.party.companions.get_mut(usize::from(companion)).and_then(|owner| owner.stored.as_mut());
+    let Some(owner) = owner.and_then(|owner| owner.creature.creature_mut()) else { return false };
+    owner.membership.puppet = Some(number);
+    make_available_from_template(world, content, number.into(), name)
+}
+
 /// Brings a puppet into the area, at a place or where it was last (K2 0x005fd810).
 fn spawn(world: &mut World, content: &Content, slot: usize, place: Option<Location>) -> ObjectId {
     let puppet = &mut world.party.puppets[slot];

@@ -123,6 +123,11 @@ fn shift_k2(world: &mut World, content: &Content, id: ObjectId, shift: i32, is_a
     }
 }
 
+/// Notes where the player's character of K2 stands, for the companions who follow it.
+pub(crate) fn note_alignment(world: &mut World, alignment: u8) {
+    world.globals.set(PLAYER, Global::Number(alignment as i8));
+}
+
 fn number(world: &World, name: &str) -> i32 {
     if let Some(Global::Number(number)) = world.globals.get(name) { i32::from(*number) } else { 0 }
 }

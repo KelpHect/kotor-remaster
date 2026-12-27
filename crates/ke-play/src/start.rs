@@ -7,7 +7,7 @@ use ke_game::area::Destination;
 use ke_game::module;
 use ke_game::object::{Creature, Kind, Object};
 use ke_game::save::{LoadError, OriginalSave};
-use ke_game::{NewCharacter, World};
+use ke_game::{Content, Midway, NewCharacter, World};
 use ke_reflect::{Reflect, json};
 use ke_rules::ClassId;
 
@@ -40,6 +40,9 @@ pub enum Start {
     Save(String),
     /// Where another route of the list has ended. That one has to be played first.
     After(String),
+    /// The middle of a story that nobody has played up to there yet: the name of a file in the folder `midway`, which says what
+    /// the parts before leave behind. Once there is a route through them, `After` takes its place.
+    Midway(String),
 }
 
 /// The folders outside of the repository from which routes begin.
@@ -126,7 +129,7 @@ impl Routes {
                 Start::After(before) => {
                     groups.iter_mut().find(|group| group.iter().any(|other| other.route == *before))
                 }
-                Start::Campaign(_) | Start::Save(_) => None,
+                Start::Campaign(_) | Start::Save(_) | Start::Midway(_) => None,
             };
             match before {
                 Some(group) => group.push(route),
@@ -138,6 +141,11 @@ impl Routes {
 }
 
 impl Start {
+    /// The middle of a story with this name, if there is one.
+    pub(crate) fn midway(name: &str) -> Option<Self> {
+        midway(name).ok().map(|_| Self::Midway(name.to_owned()))
+    }
+
     /// Makes the world. The same seed gives the same campaign.
     ///
     /// # Errors
@@ -155,23 +163,46 @@ impl Start {
                 Ok(save.world(library.module(save.module())?)?)
             }
             Self::Campaign(name) => {
-                let mut world = World::new(seed);
-                let content = library.module(*name)?;
-                module::begin(&mut world, content);
-                let class = match content.game() {
-                    Game::K1 => ClassId::SCOUNDREL,
-                    Game::K2 => ClassId::JEDI_GUARDIAN,
-                };
-                let character = NewCharacter::quick(content, class, Gender::Male);
-                // Without the tables of a game he can do nothing but walk.
-                let nobody = || Object::new(Kind::Creature(Box::<Creature>::default()), "player");
-                let character = character.and_then(|character| character.into_object(content)).unwrap_or_else(nobody);
-                module::add_player(&mut world, character);
+                let mut world = campaign(library.module(*name)?, None, seed);
                 open_module(&mut world, library, &Destination::entry(*name))?;
+                Ok(world)
+            }
+            Self::Midway(name) => {
+                let midway = midway(name)?;
+                let content = library.module(midway.module)?;
+                let mut world = campaign(content, Some(midway.class), seed);
+                midway.prepare(&mut world, content).map_err(PlayError::NotInTheGame)?;
+                let waypoint = midway.waypoint.as_str().into();
+                open_module(&mut world, library, &Destination { waypoint, ..Destination::entry(midway.module) })?;
                 Ok(world)
             }
         }
     }
+}
+
+/// A new campaign with a character for whom the game makes every choice, before its first module opens.
+fn campaign(content: &Content, class: Option<ClassId>, seed: u32) -> World {
+    let mut world = World::new(seed);
+    module::begin(&mut world, content);
+    let class = class.unwrap_or(match content.game() {
+        Game::K1 => ClassId::SCOUNDREL,
+        Game::K2 => ClassId::JEDI_GUARDIAN,
+    });
+    let character = NewCharacter::quick(content, class, Gender::Male);
+    // Without the tables of a game he can do nothing but walk.
+    let nobody = || Object::new(Kind::Creature(Box::<Creature>::default()), "player");
+    let character = character.and_then(|character| character.into_object(content)).unwrap_or_else(nobody);
+    module::add_player(&mut world, character);
+    world
+}
+
+/// What the story has left behind where it is entered in its middle.
+fn midway(name: &str) -> Result<Midway, PlayError> {
+    let text = match name {
+        "k2_after_telos" => include_str!("../midway/k2_after_telos.json"),
+        _ => return Err(PlayError::NotInTheGame(format!("the middle of a story called {name}"))),
+    };
+    json::from_text(text).map_err(|problem| PlayError::NotInTheGame(format!("{name}: {problem}")))
 }
 
 #[cfg(test)]
@@ -184,6 +215,17 @@ mod tests {
         for RouteStart { route, .. } in Routes::of_the_repository().iter() {
             assert!(folder.join(format!("{route}.walk")).exists(), "{route}");
         }
+    }
+
+    #[test]
+    fn every_story_that_is_entered_midway_can_be_read() {
+        for route in Routes::of_the_repository().iter() {
+            if let Start::Midway(name) = &route.start {
+                midway(name).unwrap_or_else(|problem| panic!("{}: {problem}", route.route));
+            }
+        }
+        assert!(midway("k2_after_telos").is_ok());
+        assert!(matches!(midway("nowhere"), Err(PlayError::NotInTheGame(_))));
     }
 
     #[test]
