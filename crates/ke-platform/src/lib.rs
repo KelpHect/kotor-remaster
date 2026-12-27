@@ -24,7 +24,7 @@ pub use audio::{SoundOutput, SoundTarget};
 pub use cursor::{Cursor, CursorImage};
 pub use error::Error;
 pub use fault::{Fault, provoke_fault, watch_faults};
-pub use file::FileStamp;
+pub use file::{FileStamp, free_space};
 pub use input::{Key, MouseButton};
 pub use message::show_error;
 pub use pad::{Pad, PadKey, Pads};

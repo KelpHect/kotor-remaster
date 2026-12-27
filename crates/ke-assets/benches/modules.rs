@@ -66,7 +66,7 @@ struct Start {
 
 impl Start {
     fn new(game: &Resources, background: &Background, store: &Path) -> Self {
-        let options = Options { store: Some(store.into()), budget: 1 << 34 };
+        let options = Options { store: Some(store.into()), store_budget: 1 << 34, budget: 1 << 34 };
         let start = Instant::now();
         let assets = Assets::new(Layers::new(game.clone()), background, &options);
         let names = module_assets(game).expect("the module is whole");

@@ -1,6 +1,7 @@
 use std::fmt;
 
 use ke_formats::ResType;
+use ke_jobs::quietly;
 
 use crate::asset::{AnyAsset, AssetKind, Converter, Entry, FileContent, Needs};
 use crate::assets::Origin;
@@ -54,7 +55,7 @@ pub(crate) fn load(
     }
     // What the program has made is soon out of date.
     let store = store.filter(|_| sources.files.iter().all(Found::is_file));
-    let _claim = store.map(|store| store.claim(key));
+    let _claim = store.and_then(|store| store.claim_soon(key));
     let mut places: Vec<String> = sources.files.iter().map(|file| file.place().into_owned()).collect();
     places.dedup();
     let origin = Origin { layer: sources.files[0].layer(), places };
@@ -72,21 +73,36 @@ pub(crate) fn load(
             }
         }
     }
-    let entry = sources.convert(converter, key, kind, name, store)?;
+    let entry = sources.make(converter)?;
+    if let Some(store) = store {
+        store.write(key, kind, name, &entry);
+    }
     // What is shown always comes out of the stored form, so it is the same whether it was converted just now or not.
     let asset = (converter.read)(name, &entry.info).map_err(|error| Fault::Broken(error.to_string()))?;
     Ok(ready(entry, asset, true))
 }
 
-/// Puts an asset into the store when it isn't there yet. Says whether it was converted.
-pub(crate) fn prepare(layers: &Layers, kind: AssetKind, name: &str, store: &Store) -> Result<bool, Fault> {
+/// Puts an asset into the store when it isn't there yet. Says whether it was converted, and what it needs when the caller
+/// `wants_needs`.
+pub(crate) fn prepare(
+    layers: &Layers,
+    kind: AssetKind,
+    name: &str,
+    store: &Store,
+    wants_needs: bool,
+) -> Result<(bool, Needs), Fault> {
+    let converter = Converter::for_kind(kind);
+    let needs = |info: &[u8]| (converter.read)(name, info).map(|(_, needs)| needs).unwrap_or_default();
     let sources = Sources::find(layers, kind, name, Some(store))?;
     let key = sources.key(kind);
     let _claim = store.claim(key);
     if store.has(key) {
-        return Ok(false);
+        let info = if wants_needs { store.read_info(key) } else { None };
+        return Ok((false, info.map(|info| needs(&info)).unwrap_or_default()));
     }
-    sources.convert(Converter::for_kind(kind), key, kind, name, Some(store)).map(|_| true)
+    let entry = quietly(|| sources.make(converter))?;
+    store.write(key, kind, name, &entry);
+    Ok((true, if wants_needs { needs(&entry.info) } else { Needs::new() }))
 }
 
 /// The files an asset is made of. They are only read when their hashes aren't known yet, or when it has to be converted.
@@ -125,15 +141,8 @@ impl Sources {
         Key::new(kind, &self.hashes)
     }
 
-    /// Reads the files that weren't read yet, converts them and stores the result.
-    fn convert(
-        self,
-        converter: &Converter,
-        key: Key,
-        kind: AssetKind,
-        name: &str,
-        store: Option<&Store>,
-    ) -> Result<Entry, Fault> {
+    /// Reads the files that weren't read yet and converts them.
+    fn make(self, converter: &Converter) -> Result<Entry, Fault> {
         let place = self.files[0].place().into_owned();
         let contents = self
             .files
@@ -141,11 +150,7 @@ impl Sources {
             .zip(self.contents)
             .map(|(file, content)| Ok((file.kind(), content.map_or_else(|| read(file), Ok)?)));
         let contents = contents.collect::<Result<Vec<FileContent>, Fault>>()?;
-        let entry = (converter.convert)(&contents).map_err(|error| Fault::Broken(format!("{place}: {error}")))?;
-        if let Some(store) = store {
-            store.write(key, kind, name, &entry);
-        }
-        Ok(entry)
+        (converter.convert)(&contents).map_err(|error| Fault::Broken(format!("{place}: {error}")))
     }
 }
 

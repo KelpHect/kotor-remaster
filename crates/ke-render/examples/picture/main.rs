@@ -207,7 +207,7 @@ impl Studio {
         let assets = Assets::new(
             layers(options, resources)?,
             &Background::for_this_machine()?,
-            &ke_assets::Options { store: options.store.clone(), budget: 4 << 30 },
+            &ke_assets::Options { store: options.store.clone(), store_budget: 4 << 30, budget: 4 << 30 },
         );
         let target = |name, size: Extent| {
             device.create_texture(&TextureDesc {

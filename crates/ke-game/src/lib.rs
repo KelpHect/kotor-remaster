@@ -56,7 +56,7 @@ mod world;
 pub use campaign::{Campaign, saves_itself};
 pub use clock::{Clock, Time, TimeOfDay};
 pub use content::{Content, Resource};
-pub use creation::NewCharacter;
+pub use creation::{NewCharacter, first_module};
 pub use frame::{snapshot, view};
 pub use globals::{Global, Globals};
 pub use lengths::Lengths;

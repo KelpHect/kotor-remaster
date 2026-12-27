@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use ke_jobs::{Background, Requests, Workers};
+use ke_jobs::{Background, Requests, Workers, promptly, quietly};
 
 /// Long enough for any machine; only a failing test waits for it.
 const SOON: Duration = Duration::from_secs(300);
@@ -231,4 +231,17 @@ fn the_frame_goes_before_the_background_unless_that_hurries() {
     assert_eq!(theirs(), Some(0));
     threads.step_back();
     assert_eq!(theirs(), Some(-1));
+
+    let mut requests = threads.requests();
+    requests.ask(move || [quietly(priority), priority(), promptly(priority), priority()]);
+    assert_eq!(requests.wait(), Some([-2, -1, 2, -1]));
+    let mut requests = threads.requests();
+    // Whoever is in a hurry doesn't wait for such work, and it doesn't take the priority back.
+    let hurrying = threads.clone();
+    let meanwhile = move || {
+        hurrying.hurry();
+        priority()
+    };
+    requests.ask(move || (quietly(meanwhile), priority()));
+    assert_eq!(requests.wait(), Some((0, 0)));
 }

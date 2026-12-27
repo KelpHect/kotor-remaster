@@ -3,6 +3,7 @@
 //! It runs on the thread of the game, or wherever a test or a tool calls it. It never waits for the disk: files are read and
 //! written by background threads, and what they bring is taken in at the start of a step.
 
+mod ahead;
 mod hearing;
 mod loading;
 mod playlist;
@@ -97,6 +98,8 @@ pub struct Program {
     /// The conversations of the module are decoded while the player already plays, so that none keeps the game waiting when it
     /// begins.
     decoding: Option<Requests<()>>,
+    /// What the player comes to next is converted.
+    ahead: Option<Requests<()>>,
     /// Another texture pack is opened.
     changing_textures: Option<Requests<()>>,
     /// What the next step tells the speakers.
@@ -178,6 +181,7 @@ impl Program {
             photo: None,
             hearing: Hearing::default(),
             decoding: None,
+            ahead: None,
             changing_textures: None,
             sounds: Vec::new(),
             is_ending: false,
@@ -249,6 +253,9 @@ impl Program {
         // Those who asked for it in an earlier step have handed over the picture of the world by now.
         if let Some(list) = self.shelf.as_mut().and_then(|shelf| shelf.take_list(self.pace)) {
             self.show(|view| view.saves = list);
+            if matches!(self.stage, Stage::Menu) {
+                self.convert_ahead();
+            }
         }
         for command in std::mem::take(&mut self.asked).into_iter().chain(program) {
             self.obey(command);
@@ -477,6 +484,21 @@ impl Program {
         ke_log::info!("the main menu is open");
         self.stage = Stage::Menu;
         self.show(|view| (view.activity, view.loading) = (Activity::Menu, None));
+        // At the start the list of saved games is on its way, and it begins with that.
+        if !is_start {
+            self.convert_ahead();
+        }
+    }
+
+    /// Has textures and models converted while nobody waits for anything. Tools and tests are left alone: they shall do the
+    /// same in every run.
+    fn convert_ahead(&mut self) {
+        let (Some(game), Pace::Live) = (&self.game, self.pace) else { return };
+        match self.stage {
+            Stage::Menu => self.ahead = Some(ahead::from_menu(game, &self.view.saves, &self.workers)),
+            Stage::Playing => self.ahead = Some(ahead::from_module(game, &self.session.world, &self.workers)),
+            _ => {}
+        }
     }
 
     /// Leaves whatever runs for the main menu.
@@ -589,10 +611,7 @@ impl Program {
         self.workers.hurry();
         opening.ask(move || {
             // Models and textures load while the rest of the module is read.
-            let mut resources = assets.layers().game().clone();
-            // The faces for making a character are only for that.
-            resources.mount_screen(Screen::MainMenu)?;
-            resources.mount_module(module, None)?;
+            let resources = ahead::with_module(assets.layers().game(), module)?;
             let wanted = module_assets(&resources).unwrap_or_default();
             assets.change_layers(|layers| layers.set_game(resources));
             assets.ask_all(&wanted, Priority::Soon);
@@ -651,6 +670,7 @@ impl Program {
             self.stage = Stage::Playing;
             self.show(|view| view.loading = None);
             self.commands = for_the_game(&self.view.settings);
+            self.convert_ahead();
         }
         Ok(())
     }

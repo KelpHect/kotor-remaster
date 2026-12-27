@@ -6,7 +6,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard, Weak};
 use std::time::{Duration, Instant};
 
 use ke_formats::{ReadError, ResType, model};
-use ke_jobs::{Background, Requests};
+use ke_jobs::{Background, Requests, promptly};
 use ke_platform::FolderWatch;
 use ke_reflect::Reflect;
 
@@ -41,6 +41,9 @@ pub struct Options {
     /// The folder for converted assets, which grows to a few GB with a whole game. Without one everything is converted anew
     /// in every run.
     pub store: Option<PathBuf>,
+    /// How many bytes the folder may take. What is converted ahead of its use leaves an eighth of them to the rest, and 2 GB
+    /// of the disk to other programs.
+    pub store_budget: u64,
     /// How many bytes may be loaded before assets that nobody holds are dropped.
     pub budget: u64,
 }
@@ -157,7 +160,8 @@ struct Shared {
 }
 
 enum Storage {
-    Unopened(PathBuf),
+    /// Its folder, and how many bytes that may take.
+    Unopened(PathBuf, u64),
     Open(Box<Store>),
     None,
 }
@@ -168,7 +172,10 @@ impl Assets {
         let shared = Shared {
             shelf: Mutex::new(Shelf::new(layers, background.threads(), options.budget)),
             job_ended: Condvar::new(),
-            store: RwLock::new(options.store.clone().map_or(Storage::None, Storage::Unopened)),
+            store: RwLock::new(match &options.store {
+                Some(folder) => Storage::Unopened(folder.clone(), options.store_budget),
+                None => Storage::None,
+            }),
             requests: Mutex::new(background.requests()),
         };
         let this = Self(Arc::new(Owner(Arc::new(shared))));
@@ -330,8 +337,31 @@ impl Assets {
         let (textures, models) = (layers.textures(), layers.names(ResType::MDL));
         let kinds = [AssetKind::Model, AssetKind::Rig, AssetKind::Shape];
         let models = models.iter().flat_map(|name| kinds.map(|kind| (kind, Arc::from(&**name))));
-        let all = models.chain(textures.iter().map(|name| (AssetKind::Texture, Arc::from(&**name))));
+        let all = models.chain(textures.iter().map(|name| (AssetKind::Texture, Arc::from(&**name)))).collect();
         self.change(|shelf| shelf.convert_ahead(all));
+    }
+
+    /// Converts the assets of these modules, and what they need, before all others that
+    /// [`convert_all`](Self::convert_all) has listed. It takes the place of what was asked for in this way before.
+    ///
+    /// The names are those of [`module_assets`](crate::module_assets), and the layers those in which they will be found when
+    /// somebody goes there.
+    pub fn convert_next(&self, modules: impl IntoIterator<Item = (Layers, BTreeSet<(AssetKind, Box<str>)>)>) {
+        const OF_MODELS: [AssetKind; 3] = [AssetKind::Model, AssetKind::Rig, AssetKind::Shape];
+        let mut all = Vec::new();
+        for (layers, assets) in modules {
+            let layers = Arc::new(layers);
+            for (kind, name) in &assets {
+                let kinds = if *kind == AssetKind::Model { &OF_MODELS[..] } else { std::slice::from_ref(kind) };
+                all.extend(kinds.iter().map(|kind| (*kind, Arc::from(&**name), layers.clone())));
+            }
+        }
+        self.change(|shelf| shelf.convert_next(all));
+    }
+
+    /// How many threads may convert assets ahead of their use at once: at least one, and one less than there are.
+    pub fn set_converters(&self, count: usize) {
+        self.change(|shelf| shelf.set_converters(count));
     }
 
     /// Everything that turned out to be missing or broken, in the order of the names.
@@ -463,27 +493,30 @@ impl Shared {
         // Gone with the last `Assets`: nobody wants the rest.
         let Some(this) = shared.upgrade() else { return };
         let storage = this.open_storage();
-        let Some(job) = this.lock().next_job() else { return };
+        let Some(job) = promptly(|| this.lock().next_job()) else { return };
         let store = if let Storage::Open(store) = &*storage { Some(&**store) } else { None };
         // A panic is a fault of the converter. It costs this asset, not the game.
         let outcome = catch_unwind(AssertUnwindSafe(|| Self::run(&job, store)));
         drop(storage);
         let fault = || Outcome::Faulty(Fault::Broken("the converter failed; the log says where".into()));
-        this.lock().finish(job, outcome.unwrap_or_else(|_| fault()));
+        let outcome = outcome.unwrap_or_else(|_| fault());
+        promptly(|| {
+            this.lock().finish(job, outcome);
+            Self::call_threads(&this);
+        });
         this.job_ended.notify_all();
-        Self::call_threads(&this);
     }
 
     fn open_storage(&self) -> RwLockReadGuard<'_, Storage> {
         let storage = self.store.read().expect(UNPOISONED);
-        if !matches!(*storage, Storage::Unopened(_)) {
+        if !matches!(*storage, Storage::Unopened(..)) {
             return storage;
         }
         drop(storage);
         let mut storage = self.store.write().expect(UNPOISONED);
         // Another thread may have been quicker.
-        if let Storage::Unopened(folder) = &*storage {
-            *storage = match Store::open(folder) {
+        if let Storage::Unopened(folder, budget) = &*storage {
+            *storage = match Store::open(folder, *budget) {
                 Ok(store) => Storage::Open(Box::new(store)),
                 Err(error) => {
                     ke_log::error!("converted assets aren't stored in {}: {error}", folder.display());
@@ -506,9 +539,10 @@ impl Shared {
                 Ok(Some(loaded)) => Outcome::Loaded(Box::new(loaded)),
                 Err(fault) => Outcome::Faulty(fault),
             },
-            Job::Prepare { kind, name, layers, .. } => {
-                match store.map_or(Ok(false), |store| prepare(layers, *kind, name, store)) {
-                    Ok(is_new) => Outcome::Prepared { is_new },
+            Job::Prepare { kind, name, layers, is_next, .. } => {
+                let Some(store) = store.filter(|store| store.has_room_ahead()) else { return Outcome::Full };
+                match prepare(layers, *kind, name, store, *is_next) {
+                    Ok((is_new, needs)) => Outcome::Prepared { is_new, needs },
                     Err(fault) => Outcome::Faulty(fault),
                 }
             }

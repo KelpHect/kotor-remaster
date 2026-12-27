@@ -1,4 +1,5 @@
 use std::fs::File;
+use std::os::windows::ffi::OsStrExt as _;
 use std::os::windows::fs::OpenOptionsExt as _;
 use std::os::windows::io::AsRawHandle as _;
 use std::path::Path;
@@ -7,8 +8,9 @@ use std::time::{Duration, SystemTime};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Storage::FileSystem::{
     FILE_BASIC_INFO, FILE_ID_INFO, FILE_INFO_BY_HANDLE_CLASS, FILE_READ_ATTRIBUTES, FileBasicInfo, FileIdInfo,
-    GetFileInformationByHandleEx,
+    GetDiskFreeSpaceExW, GetFileInformationByHandleEx,
 };
+use windows::core::PCWSTR;
 
 /// Proves that a file is still the same without reading it: as long as it is, it has the same stamp.
 ///
@@ -70,6 +72,15 @@ unsafe fn details<T: Default>(file: &File, class: FILE_INFO_BY_HANDLE_CLASS) -> 
     unsafe { GetFileInformationByHandleEx(HANDLE(file.as_raw_handle()), class, (&raw mut details).cast(), size) }
         .ok()?;
     Some(details)
+}
+
+/// How many bytes the user can still write on the disk with this folder. `None` when Windows doesn't say.
+pub fn free_space(folder: &Path) -> Option<u64> {
+    let folder: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
+    let mut free = 0;
+    // SAFETY: the name ends with a zero, and `free` is valid for the call.
+    unsafe { GetDiskFreeSpaceExW(PCWSTR(folder.as_ptr()), Some(&mut free), None, None) }.ok()?;
+    Some(free)
 }
 
 #[cfg(test)]
@@ -136,6 +147,13 @@ mod tests {
         let now = fs::metadata(&file).expect("the file is there");
         assert_eq!((now.len(), now.modified().ok(), now.created().ok()), (3, Some(modified), Some(created)));
         assert_ne!(stamp(&file), before);
+    }
+
+    #[test]
+    fn a_disk_says_how_much_is_free() {
+        let folder = Folder::new("free");
+        assert!(free_space(&folder.0).is_some_and(|free| free > 0));
+        assert_eq!(free_space(&folder.0.join("missing")), None);
     }
 
     #[test]

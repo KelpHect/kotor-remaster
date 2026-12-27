@@ -55,6 +55,10 @@ pub struct InterfaceFiles {
 /// How many bytes textures and models may take before those are dropped that nobody shows any more.
 const BUDGET: u64 = 2 << 30;
 
+/// How many bytes the folder with converted textures and models may take. K1 and K2 take 3 GB together, so there is as much
+/// again for mods.
+const STORE_BUDGET: u64 = 6 << 30;
+
 impl OpenGame {
     /// The files for a running game.
     pub fn files(&self) -> Files {
@@ -78,7 +82,7 @@ impl OpenGame {
         let (layouts, tables) = (read(ResType::GUI)?, read(ResType::TWO_DA)?);
         let pictures = Catalogue::load(&resources, &named_in(&layouts), &folders.catalogue(install.game()));
         let sounds = ke_audio::Tables::read(&resources, install.game(), &texts)?;
-        let options = Options { store: Some(folders.assets()), budget: BUDGET };
+        let options = Options { store: Some(folders.assets()), store_budget: STORE_BUDGET, budget: BUDGET };
         let mut movies: Vec<String> =
             resources.names(ResType::BIK).into_iter().map(|name| name.as_str().to_owned()).collect();
         movies.sort_unstable();

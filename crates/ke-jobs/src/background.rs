@@ -204,9 +204,58 @@ impl std::fmt::Debug for Waiting {
     }
 }
 
-/// Priorities of threads as Windows counts them: that of ordinary ones, and the next lower one.
+/// Does work that can wait with the lowest priority: only on processors that nobody else wants.
+///
+/// Don't take a lock in it that others need. Whoever waits for it would wait for all other programs, too.
+pub fn quietly<T>(work: impl FnOnce() -> T) -> T {
+    with_priority(LOWEST, work)
+}
+
+/// Does a little work before all other programs: what happens under a lock that a thread of the frame may want at any time.
+/// Otherwise a busy machine could stop this thread while it has the lock, and the frame would wait for both.
+pub fn promptly<T>(work: impl FnOnce() -> T) -> T {
+    with_priority(HIGHEST, work)
+}
+
+fn with_priority<T>(own: i32, work: impl FnOnce() -> T) -> T {
+    struct Before {
+        priority: i32,
+        own: i32,
+    }
+    impl Drop for Before {
+        fn drop(&mut self) {
+            // Otherwise somebody has given the thread another priority meanwhile, which counts from now on.
+            if priority() == self.own {
+                set_priority(this_thread(), self.priority);
+            }
+        }
+    }
+    let _before = Before { priority: priority(), own };
+    set_priority(this_thread(), own);
+    work()
+}
+
+/// Priorities of threads as Windows counts them, from the highest of ordinary programs to the lowest.
+const HIGHEST: i32 = 2;
 const NORMAL: i32 = 0;
 const BELOW_NORMAL: i32 = -1;
+const LOWEST: i32 = -2;
+
+/// What Windows takes for the thread that asks.
+fn this_thread() -> RawHandle {
+    const CURRENT: isize = -2;
+    CURRENT as RawHandle
+}
+
+/// The priority of the thread that asks.
+fn priority() -> i32 {
+    // SAFETY: this is the signature in the Windows headers. The function touches no memory of the caller.
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        safe fn GetThreadPriority(thread: *mut c_void) -> i32;
+    }
+    if cfg!(miri) { NORMAL } else { GetThreadPriority(this_thread()) }
+}
 
 fn set_priority(thread: RawHandle, priority: i32) {
     // SAFETY: this is the signature in the Windows headers. The function touches no memory of the caller, and a wrong handle

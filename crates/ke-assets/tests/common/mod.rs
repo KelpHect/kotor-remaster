@@ -65,7 +65,11 @@ impl TestInstall {
 
 /// Assets loaded by two threads.
 pub fn assets(layers: Layers, store: Option<PathBuf>) -> Assets {
-    Assets::new(layers, &Background::new(2).expect("threads start"), &Options { store, budget: PLENTY })
+    Assets::new(
+        layers,
+        &Background::new(2).expect("threads start"),
+        &Options { store, store_budget: PLENTY, budget: PLENTY },
+    )
 }
 
 /// Assets loaded by one thread, which starts when the sender is dropped. Until then a test can ask for things in any order.
@@ -81,7 +85,7 @@ pub fn waiting_assets(layers: Layers) -> (Assets, Sender<()>) {
     });
     // Requests that are dropped before their work has begun skip it.
     busy.recv().expect("the thread runs");
-    (Assets::new(layers, &background, &Options { store: None, budget: PLENTY }), release)
+    (Assets::new(layers, &background, &Options { store: None, store_budget: 0, budget: PLENTY }), release)
 }
 
 /// A TGA picture of one colour.

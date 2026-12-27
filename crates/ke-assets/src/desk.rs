@@ -29,6 +29,9 @@ const CLOSED: &str = "no content is open; `open_assets` opens that of an install
 /// How many bytes stay loaded that nobody looks at right now.
 const BUDGET: u64 = 1 << 30;
 
+/// How many bytes the folder with converted assets may take.
+const STORE_BUDGET: u64 = 6 << 30;
+
 /// The content that was opened.
 #[derive(Reflect)]
 struct Opened {
@@ -103,7 +106,11 @@ impl AssetDesk {
         let background = Background::for_this_machine().map_err(refused)?;
         // Only one can write to the store at a time.
         self.open = None;
-        let assets = Assets::new(layers, &background, &Options { store: self.store.clone(), budget: BUDGET });
+        let assets = Assets::new(
+            layers,
+            &background,
+            &Options { store: self.store.clone(), store_budget: STORE_BUDGET, budget: BUDGET },
+        );
         self.open = Some(Open { assets, module });
         Ok(opened)
     }

@@ -1,8 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use crate::AnyHandle;
-use crate::asset::{AnyAsset, AssetKind, Converter};
+use crate::asset::{AnyAsset, AssetKind, Converter, Needs};
 use crate::assets::{Listing, Origin, Priority, Problem, Progress, Usage};
 use crate::layers::Layers;
 use crate::load::{Fault, Loaded};
@@ -23,8 +23,13 @@ pub(crate) struct Shelf {
     queues: [VecDeque<u32>; 3],
     /// What is converted ahead of its use.
     ahead: VecDeque<(AssetKind, Arc<str>)>,
-    /// How many of these are being converted.
+    /// What is converted before that, because it is needed next, with the layers in which it will be found then.
+    next: VecDeque<(AssetKind, Arc<str>, Arc<Layers>)>,
+    /// Everything that has been in `next` since it was filled.
+    listed: HashSet<(AssetKind, Arc<str>)>,
+    /// How many of all these are being converted, and how many may be at once.
     preparing: usize,
+    converters: usize,
     /// Whether a thread should open the store.
     opens_store: bool,
     threads: usize,
@@ -87,8 +92,8 @@ pub(crate) enum Job {
         layers: Arc<Layers>,
         epoch: u32,
     },
-    /// Convert an asset ahead of its use.
-    Prepare { kind: AssetKind, name: Arc<str>, layers: Arc<Layers>, epoch: u32 },
+    /// Convert an asset ahead of its use. When it is needed next, so is what it needs.
+    Prepare { kind: AssetKind, name: Arc<str>, layers: Arc<Layers>, epoch: u32, is_next: bool },
     /// Nothing, but the first job opens the store.
     OpenStore,
 }
@@ -101,7 +106,11 @@ pub(crate) enum Outcome {
     Prepared {
         /// Whether it was converted. Otherwise it was in the store.
         is_new: bool,
+        /// What it needs, when somebody wants to know.
+        needs: Needs,
     },
+    /// The store takes nothing more ahead of its use.
+    Full,
     Faulty(Fault),
 }
 
@@ -126,7 +135,11 @@ impl Shelf {
             revision: 0,
             queues: Default::default(),
             ahead: VecDeque::new(),
+            next: VecDeque::new(),
+            listed: HashSet::new(),
             preparing: 0,
+            // One thread always stays free for what is urgent.
+            converters: threads.saturating_sub(1).max(1),
             opens_store: false,
             threads,
             helpers: 0,
@@ -339,9 +352,29 @@ impl Shelf {
         }
     }
 
-    pub(crate) fn convert_ahead(&mut self, assets: impl Iterator<Item = (AssetKind, Arc<str>)>) {
-        self.ahead = assets.collect();
-        self.usage.to_convert = (self.ahead.len() + self.preparing) as u32;
+    pub(crate) fn convert_ahead(&mut self, assets: VecDeque<(AssetKind, Arc<str>)>) {
+        self.ahead = assets;
+        self.count_conversions();
+    }
+
+    pub(crate) fn convert_next(&mut self, assets: Vec<(AssetKind, Arc<str>, Arc<Layers>)>) {
+        (self.next, self.listed) = Default::default();
+        assets.into_iter().for_each(|asset| self.add_next(asset));
+        self.count_conversions();
+    }
+
+    fn add_next(&mut self, asset: (AssetKind, Arc<str>, Arc<Layers>)) {
+        if self.listed.insert((asset.0, asset.1.clone())) {
+            self.next.push_back(asset);
+        }
+    }
+
+    pub(crate) fn set_converters(&mut self, count: usize) {
+        self.converters = count.min(self.threads.saturating_sub(1)).max(1);
+    }
+
+    fn count_conversions(&mut self) {
+        self.usage.to_convert = (self.next.len() + self.ahead.len() + self.preparing) as u32;
     }
 
     pub(crate) fn open_store(&mut self) {
@@ -350,8 +383,11 @@ impl Shelf {
 
     /// Says how many more threads to call. They have to come and ask for the [`next_job`](Self::next_job).
     pub(crate) fn take_helpers(&mut self) -> usize {
-        let jobs =
-            self.queues.iter().map(VecDeque::len).sum::<usize>() + self.ahead.len() + usize::from(self.opens_store);
+        let conversions = (self.next.len() + self.ahead.len()).min(self.converters.saturating_sub(self.preparing));
+        let jobs = self.queues.iter().map(VecDeque::len).sum::<usize>()
+            + conversions
+            + self.preparing
+            + usize::from(self.opens_store);
         let more = self.threads.min(jobs).saturating_sub(self.helpers);
         self.helpers += more;
         more
@@ -360,7 +396,7 @@ impl Shelf {
     /// Forgets what is to be done.
     pub(crate) fn close(&mut self) {
         self.queues = Default::default();
-        self.ahead = VecDeque::new();
+        (self.next, self.ahead) = Default::default();
     }
 
     pub(crate) fn next_job(&mut self) -> Option<Job> {
@@ -378,12 +414,14 @@ impl Shelf {
             let (kind, name, layers) = (slot.kind, slot.name.clone(), self.layers.clone());
             return Some(Job::Load { slot: index, kind, name, known, priority, layers, epoch: self.epoch });
         }
-        // One thread always stays free for what is urgent.
-        if self.preparing < self.threads.saturating_sub(1).max(1)
-            && let Some((kind, name)) = self.ahead.pop_front()
-        {
-            self.preparing += 1;
-            return Some(Job::Prepare { kind, name, layers: self.layers.clone(), epoch: self.epoch });
+        if self.preparing < self.converters {
+            let next = self.next.pop_front();
+            let is_next = next.is_some();
+            let ahead = || self.ahead.pop_front().map(|(kind, name)| (kind, name, self.layers.clone()));
+            if let Some((kind, name, layers)) = next.or_else(ahead) {
+                self.preparing += 1;
+                return Some(Job::Prepare { kind, name, layers, epoch: self.epoch, is_next });
+            }
         }
         if std::mem::take(&mut self.opens_store) {
             return Some(Job::OpenStore);
@@ -396,14 +434,21 @@ impl Shelf {
         self.helpers -= 1;
         match (&job, &outcome) {
             (_, Outcome::Loaded(loaded)) if !loaded.is_new => self.usage.from_store += 1,
-            (_, Outcome::Loaded(_) | Outcome::Prepared { is_new: true }) => self.usage.converted += 1,
+            (_, Outcome::Loaded(_) | Outcome::Prepared { is_new: true, .. }) => self.usage.converted += 1,
             _ => {}
         }
         match job {
             Job::OpenStore => {}
-            Job::Prepare { kind, name, .. } => {
+            Job::Prepare { kind, name, layers, .. } => {
                 self.preparing -= 1;
-                self.usage.to_convert = (self.ahead.len() + self.preparing) as u32;
+                match &outcome {
+                    Outcome::Full => (self.next, self.ahead) = Default::default(),
+                    Outcome::Prepared { needs, .. } => {
+                        needs.iter().for_each(|(kind, name)| self.add_next((*kind, (**name).into(), layers.clone())));
+                    }
+                    _ => {}
+                }
+                self.count_conversions();
                 self.note_problem((kind, name), &outcome);
             }
             Job::Load { slot, kind, name, priority, epoch, .. } => {
@@ -451,7 +496,7 @@ impl Shelf {
                 let data = Some(data).filter(|data| !data.is_empty());
                 self.set_content(index, Content { value, data, bytes, needs: Vec::new(), source: None }, priority);
             }
-            Outcome::Unchanged | Outcome::Prepared { .. } => {
+            Outcome::Unchanged | Outcome::Prepared { .. } | Outcome::Full => {
                 if !slot.shown {
                     self.note_change(index);
                 }

@@ -49,7 +49,7 @@ impl Studio {
         let assets = Assets::new(
             Layers::new(install.resources().clone()),
             &background,
-            &ke_assets::Options { store: None, budget: 1 << 30 },
+            &ke_assets::Options { store: None, store_budget: 0, budget: 1 << 30 },
         );
         let device = open_device(validation);
         let mut graph = Graph::new(&device, Renderer::UPLOAD_BYTES).expect("a graph");

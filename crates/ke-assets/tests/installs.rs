@@ -32,7 +32,7 @@ fn everything_converts(variable: &str, names: u32) {
     let _ = fs::remove_dir_all(&store);
     let background = Background::for_this_machine().expect("threads start");
     let open = || {
-        let options = Options { store: Some(store.clone()), budget: 1 << 30 };
+        let options = Options { store: Some(store.clone()), store_budget: 1 << 34, budget: 1 << 30 };
         Assets::new(Layers::new(install.resources().clone()), &background, &options)
     };
     let start = Instant::now();
@@ -217,7 +217,7 @@ fn check_mesh(name: ResRef, mesh: &Mesh, file: &model::Mesh, data: &Data<'_>, wo
 fn nothing_moves(variable: &str) {
     let install = install(variable);
     let resources = install.resources();
-    let options = Options { store: None, budget: 0 };
+    let options = Options { store: None, store_budget: 0, budget: 0 };
     let background = Background::for_this_machine().expect("threads start");
     let assets = Assets::new(Layers::new(resources.clone()), &background, &options);
     let mut worst = Worst::default();

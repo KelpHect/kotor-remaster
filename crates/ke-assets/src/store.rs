@@ -19,9 +19,10 @@ use std::os::windows::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::Duration;
 
 use ke_formats::{ResType, Sha256};
-use ke_platform::FileStamp;
+use ke_platform::{FileStamp, free_space};
 use ke_reflect::{Reflect, binary, hash_bytes};
 
 use crate::asset::{AssetKind, Converter, Entry};
@@ -98,6 +99,8 @@ enum Record {
 
 pub(crate) struct Store {
     folder: PathBuf,
+    /// How many bytes the packs may have together.
+    budget: u64,
     /// Locked as long as this program may add to the store. Another one then only reads.
     _lock: Option<File>,
     /// Off once a write has failed, so that a full disk is reported once.
@@ -126,6 +129,8 @@ struct Contents {
     /// The pack that is being filled, and where its next block goes.
     open: u32,
     end: u64,
+    /// How many bytes the other packs have.
+    closed: u64,
     /// Free places before the end, from their start to theirs. Small blocks go there.
     gaps: Vec<(u64, u64)>,
     files: HashMap<Box<str>, KnownFile>,
@@ -156,6 +161,9 @@ struct Pack {
 
 /// A pack is closed when it has this size.
 const PACK_SIZE: u64 = 256 << 20;
+
+/// Nothing is converted ahead of its use on a disk that has less than this left.
+const LEFT_TO_OTHERS: u64 = 2 << 30;
 
 /// Less waste isn't worth converting the rest of a pack again.
 const WASTE_THAT_COUNTS: u64 = 32 << 20;
@@ -197,7 +205,7 @@ impl Store {
     /// Opens the store in a folder, which is made when there is none.
     ///
     /// Whatever can't be read is left out and converted again.
-    pub(crate) fn open(folder: &Path) -> io::Result<Self> {
+    pub(crate) fn open(folder: &Path, budget: u64) -> io::Result<Self> {
         fs::create_dir_all(folder)?;
         let lock = File::options().create(true).truncate(false).write(true).open(folder.join("lock"))?;
         let lock = lock.try_lock().is_ok().then_some(lock);
@@ -205,12 +213,13 @@ impl Store {
         let is_intact = contents.read(folder);
         let unused = contents.find_packs(folder)?;
         if lock.is_some() {
-            contents.tidy(folder, &unused, is_intact)?;
+            contents.tidy(folder, &unused, is_intact, budget)?;
         } else {
             ke_log::info!("another program uses {}; what this one converts is not stored", folder.display());
         }
         Ok(Self {
             folder: folder.into(),
+            budget,
             writes: AtomicBool::new(lock.is_some()),
             _lock: lock,
             contents: Mutex::new(contents),
@@ -229,8 +238,35 @@ impl Store {
         Claim { store: self, key }
     }
 
+    /// The same for somebody who can't wait long. `None` when the other thread takes its time: it may be one that runs only
+    /// when no other program wants its processor.
+    pub(crate) fn claim_soon(&self, key: Key) -> Option<Claim<'_>> {
+        const LONGEST: Duration = Duration::from_millis(50);
+        let claimed = self.claimed.lock().expect(UNPOISONED);
+        let (mut claimed, _) =
+            self.claim_ended.wait_timeout_while(claimed, LONGEST, |claimed| claimed.contains(&key)).expect(UNPOISONED);
+        claimed.insert(key).then(|| Claim { store: self, key })
+    }
+
     pub(crate) fn has(&self, key: Key) -> bool {
         self.lock().entries.contains_key(&key)
+    }
+
+    /// Whether there is still room for assets that nobody has asked for yet.
+    pub(crate) fn has_room_ahead(&self) -> bool {
+        self.writes.load(Ordering::Relaxed)
+            && self.lock().size() < ahead_of(self.budget)
+            && free_space(&self.folder).is_none_or(|free| free > LEFT_TO_OTHERS)
+    }
+
+    /// Reads what the processor needs of an asset. `None` when it isn't stored or damaged.
+    pub(crate) fn read_info(&self, key: Key) -> Option<Vec<u8>> {
+        let (pack, block) = {
+            let contents = self.lock();
+            let place = contents.entries.get(&key)?.place;
+            (contents.packs.get(&place.pack)?.clone(), place.info)
+        };
+        pack.read(block).ok().filter(|bytes| hash_bytes(bytes) == block.check)
     }
 
     /// Reads an asset. `None` when it isn't stored or damaged; then it is forgotten.
@@ -271,6 +307,9 @@ impl Store {
     fn try_write(&self, key: Key, kind: AssetKind, name: &str, entry: &Entry) -> io::Result<()> {
         let (pack, number, [info, data]) = {
             let mut contents = self.lock();
+            if contents.size() + (entry.info.len() + entry.data.len()) as u64 > self.budget {
+                return Ok(());
+            }
             contents.make_room(&self.folder, entry.data.len() as u64)?;
             let places = [&entry.info, &entry.data].map(|bytes| contents.place(bytes.len() as u64));
             (contents.packs[&contents.open].clone(), contents.open, places)
@@ -461,11 +500,12 @@ impl Contents {
     }
 
     /// Deletes files that hold nothing of use, and gets ready to add assets.
-    fn tidy(&mut self, folder: &Path, unused: &[PathBuf], is_intact: bool) -> io::Result<()> {
+    fn tidy(&mut self, folder: &Path, unused: &[PathBuf], is_intact: bool, budget: u64) -> io::Result<()> {
         for path in unused {
             ke_log::info!("{} is mostly waste and goes", path.display());
             fs::remove_file(path)?;
         }
+        self.drop_oldest(budget)?;
         let before = self.entries.len();
         self.entries.retain(|_, entry| self.packs.contains_key(&entry.place.pack));
         self.newest.retain(|_, key| self.entries.contains_key(key));
@@ -475,10 +515,36 @@ impl Contents {
         let blocks = self.entries.values().filter(|entry| entry.place.pack == self.open);
         let blocks = blocks.flat_map(|entry| [entry.place.info, entry.place.data]);
         self.end = blocks.map(|block| (block.offset + block.size).next_multiple_of(SECTOR)).max().unwrap_or(0);
+        let closed = self.packs.iter().filter(|(number, _)| **number != self.open);
+        self.closed = closed.map(|(_, pack)| pack.size()).sum::<io::Result<u64>>()?;
         if !is_intact || before != self.entries.len() {
             self.rewrite(folder)?;
         }
         self.index = Some(File::options().append(true).open(folder.join("index"))?);
+        Ok(())
+    }
+
+    /// Makes room for what will be asked for: when the packs have nearly used up what they may, the oldest ones go.
+    fn drop_oldest(&mut self, budget: u64) -> io::Result<()> {
+        let mut size = self.packs.values().map(|pack| pack.size()).sum::<io::Result<u64>>()?;
+        if size <= budget - budget / 16 {
+            return Ok(());
+        }
+        let mut numbers: Vec<u32> = self.packs.keys().copied().collect();
+        numbers.sort_unstable();
+        for number in numbers {
+            if size <= ahead_of(budget) {
+                break;
+            }
+            if let Some(pack) = self.packs.remove(&number) {
+                ke_log::info!(
+                    "{} is the oldest and goes, because converted assets take too much room",
+                    pack.path.display()
+                );
+                size -= pack.size()?;
+                fs::remove_file(&pack.path)?;
+            }
+        }
         Ok(())
     }
 
@@ -519,10 +585,16 @@ impl Contents {
         index.write_all(&bytes)
     }
 
+    /// How many bytes all packs have.
+    fn size(&self) -> u64 {
+        self.closed + self.end
+    }
+
     /// Starts a new pack when the open one is full.
     fn make_room(&mut self, folder: &Path, size: u64) -> io::Result<()> {
         if self.end > 0 && self.end + size > PACK_SIZE {
             if self.packs.contains_key(&self.open) {
+                self.closed += self.end;
                 self.open += 1;
             }
             (self.end, self.gaps) = (0, Vec::new());
@@ -562,9 +634,18 @@ fn push(index: &mut Vec<u8>, record: &Record) {
     index.extend(bytes);
 }
 
+/// How much of what the packs may have is for assets that nobody has asked for yet. The rest is for those that somebody has.
+fn ahead_of(budget: u64) -> u64 {
+    budget - budget / 8
+}
+
 impl Pack {
     fn new(path: PathBuf) -> Self {
         Self { path, handles: Mutex::default() }
+    }
+
+    fn size(&self) -> io::Result<u64> {
+        Ok(fs::metadata(&self.path)?.len())
     }
 
     fn read(&self, block: Block) -> io::Result<Vec<u8>> {
@@ -631,7 +712,11 @@ mod tests {
         }
 
         fn open(&self) -> Store {
-            Store::open(&self.0).expect("the temporary folder can be written")
+            self.open_with(1 << 40)
+        }
+
+        fn open_with(&self, budget: u64) -> Store {
+            Store::open(&self.0, budget).expect("the temporary folder can be written")
         }
 
         fn packs(&self) -> usize {
@@ -748,6 +833,40 @@ mod tests {
         });
         result.expect("nothing fails");
         assert_eq!(known(&store, &other, ResType::TGA), None, "it changed while it was read");
+    }
+
+    #[test]
+    fn the_packs_never_take_more_than_they_may() {
+        const BUDGET: u64 = 1 << 20;
+        let folder = Folder::new("budget");
+        let store = folder.open_with(BUDGET);
+        let write = |store: &Store, number| {
+            store.write(key(number), AssetKind::Texture, &number.to_string(), &entry(number, 0, 64 << 10));
+        };
+        assert!(store.has_room_ahead());
+        (1..=14).for_each(|number| write(&store, number));
+        assert!(!store.has_room_ahead(), "the rest is for what somebody needs");
+        (15..=20).for_each(|number| write(&store, number));
+        assert_eq!((1..=20).filter(|number| store.has(key(*number))).count(), 16);
+        drop(store);
+        // The only pack is the oldest one, too.
+        let store = folder.open_with(BUDGET);
+        assert_eq!(folder.packs(), 0);
+        assert!(!store.has(key(1)) && store.has_room_ahead());
+        write(&store, 1);
+        drop(store);
+        assert!(folder.open_with(BUDGET).has(key(1)), "there is room for it now");
+    }
+
+    #[test]
+    fn who_is_in_a_hurry_does_not_wait_for_a_slow_thread() {
+        let folder = Folder::new("hurry");
+        let store = folder.open();
+        let slow = store.claim(key(1));
+        assert!(store.claim_soon(key(1)).is_none());
+        drop(slow);
+        let quick = store.claim_soon(key(1));
+        assert!(quick.is_some() && store.claim_soon(key(1)).is_none());
     }
 
     #[test]

@@ -2,11 +2,14 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 use common::{BLUE, RED, TestInstall, finish, plain_model, small_scene, tga};
-use ke_assets::{Assets, Hold, Model, Priority, Rig, Shape, State, Texture, Usage};
+use ke_assets::{AssetKind, Assets, Hold, Layer, Model, Options, Priority, Rig, Shape, State, Texture, Usage};
+use ke_jobs::Background;
 
 /// Everything there is in the small scene.
 struct Scene {
@@ -187,7 +190,7 @@ fn all_content_is_converted_while_nothing_else_is_to_be_done() {
     let assets = install.stored_assets();
     assets.convert_all();
     let held = hold(&assets);
-    assert!(assets.wait_for_conversion(std::time::Duration::from_secs(30)), "{assets:?}");
+    assert!(assets.wait_for_conversion(Duration::from_secs(30)), "{assets:?}");
     let usage = assets.usage();
     // Three parts of two models and four textures, of which one is broken.
     assert_eq!((usage.converted, usage.to_convert), (9, 0));
@@ -199,4 +202,34 @@ fn all_content_is_converted_while_nothing_else_is_to_be_done() {
     finish(&assets);
     assert!(matches!(unused.get(), State::Ready(_)));
     assert_eq!(counts(&assets), (0, 1));
+}
+
+#[test]
+fn what_is_needed_next_is_converted_with_all_that_it_needs() {
+    let install = small_scene("next");
+    install.write("Override/unused.tga", &tga(4, RED));
+    // Only where the party goes there are these.
+    install.write("beyond/shine.tga", &tga(8, RED));
+    let assets = install.stored_assets();
+    let beyond = install.layers().with_folder(Layer::Remaster, install.path("beyond")).expect("it was just written");
+    assets.convert_next([(beyond.clone(), BTreeSet::from([(AssetKind::Model, "hero".into())]))]);
+    assert!(assets.wait_for_conversion(Duration::from_secs(30)), "{assets:?}");
+    let usage = assets.usage();
+    assert_eq!((usage.converted, usage.to_convert, usage.loaded), (ALL, 0, 0), "nothing else, and none of it is kept");
+    drop(assets);
+    let assets = common::assets(beyond, Some(install.path("store")));
+    let _held = hold(&assets);
+    assert_eq!(counts(&assets), (0, ALL));
+}
+
+#[test]
+fn nothing_is_converted_ahead_that_has_no_room() {
+    let install = small_scene("no room");
+    let options = Options { store: Some(install.path("store")), store_budget: 1, budget: common::PLENTY };
+    let assets = Assets::new(install.layers(), &Background::new(2).expect("threads start"), &options);
+    assets.convert_all();
+    assert!(assets.wait_for_conversion(Duration::from_secs(30)), "{assets:?}");
+    assert!(assets.usage().converted < 9, "it stops as soon as there is too much");
+    let _held = hold(&assets);
+    assert_eq!(assets.usage().loaded, ALL, "what somebody needs is still there");
 }

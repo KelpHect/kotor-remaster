@@ -24,6 +24,14 @@ pub unsafe fn FindNextChangeNotification(hchangehandle: super::super::Foundation
     unsafe { FindNextChangeNotification(hchangehandle) }.ok()
 }
 #[inline]
+pub unsafe fn GetDiskFreeSpaceExW<P0>(lpdirectoryname: P0, lpfreebytesavailabletocaller: Option<*mut u64>, lptotalnumberofbytes: Option<*mut u64>, lptotalnumberoffreebytes: Option<*mut u64>) -> windows_core::Result<()>
+where
+    P0: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::import!("kernel32.dll" "system" fn GetDiskFreeSpaceExW(_: windows_core::PCWSTR, _: *mut u64, _: *mut u64, _: *mut u64) -> windows_core::BOOL);
+    unsafe { GetDiskFreeSpaceExW(lpdirectoryname.abi(), lpfreebytesavailabletocaller.unwrap_or_default(), lptotalnumberofbytes.unwrap_or_default(), lptotalnumberoffreebytes.unwrap_or_default()) }.ok()
+}
+#[inline]
 pub unsafe fn GetFileInformationByHandleEx(hfile: super::super::Foundation::HANDLE, fileinformationclass: FILE_INFO_BY_HANDLE_CLASS, lpfileinformation: *mut core::ffi::c_void, dwbuffersize: u32) -> windows_core::Result<()> {
     windows_core::import!("kernel32.dll" "system" fn GetFileInformationByHandleEx(_: super::super::Foundation::HANDLE, _: FILE_INFO_BY_HANDLE_CLASS, _: *mut core::ffi::c_void, _: u32) -> windows_core::BOOL);
     unsafe { GetFileInformationByHandleEx(hfile, fileinformationclass, lpfileinformation, dwbuffersize) }.ok()

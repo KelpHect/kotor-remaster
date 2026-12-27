@@ -179,7 +179,7 @@ fn finish(ctx: &mut Ctx<'_>, draft: &Draft) {
             let character = draft.character(ctx.content).and_then(|character| character.into_object(ctx.content));
             if let Some(character) = character {
                 module::add_player(ctx.world, character);
-                ctx.world.destination = Some(first_module(ctx.content.game()));
+                ctx.world.destination = Some(Destination::entry(first_module(ctx.content.game())));
             }
         }
         Subject::Creature(id) => {
@@ -193,10 +193,10 @@ fn finish(ctx: &mut Ctx<'_>, draft: &Draft) {
 }
 
 /// Where a new game begins (K1 0x0067afb0, K2 0x00882230).
-fn first_module(game: Game) -> Destination {
+pub fn first_module(game: Game) -> ResRef {
     let name = match game {
         Game::K1 => "end_m01aa",
         Game::K2 => "001ebo",
     };
-    Destination::entry(ResRef::new(name).unwrap_or_default())
+    ResRef::new(name).unwrap_or_default()
 }

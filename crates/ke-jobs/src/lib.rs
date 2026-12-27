@@ -9,7 +9,7 @@ mod background;
 mod team;
 mod workers;
 
-pub use background::{Background, Requests};
+pub use background::{Background, Requests, promptly, quietly};
 pub use workers::{Scope, Workers};
 
 /// How many threads the machine runs at once.
