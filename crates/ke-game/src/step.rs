@@ -88,7 +88,7 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
                 ctx.world.party.lessons.push(*lesson);
             }
         }
-        Command::ChooseReply { index } => crate::dialogue::answer(ctx.world, *index),
+        Command::ChooseReply { index } => crate::dialogue::answer(ctx, *index),
         Command::SkipLine => crate::dialogue::skip(ctx.world),
         Command::SkipMovie => crate::cinema::skip(ctx),
         Command::RunScript { script, object } => {

@@ -363,7 +363,6 @@ fn an_actor_has_empty_hands_a_bare_head_a_moving_mouth_and_the_clips_of_another_
 
     scene.wait();
     scene.choose(0);
-    scene.play.step();
     let step = scene.play.world.clock.step();
     let Instance { clips_of, speech, motions, .. } = scene.play.picture(guard);
     assert_eq!((hangs(&scene), clips_of, speech), (armed.to_vec(), None, None));

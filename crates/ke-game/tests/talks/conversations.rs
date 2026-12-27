@@ -4,7 +4,7 @@ use crate::common::talks::{Scene, Shown, asks, dlg, line, only_if, says, to};
 use crate::common::{Code, ran, resref};
 use ke_formats::dlg::{Dlg, DlgLink, DlgNode};
 use ke_formats::gff::LocString;
-use ke_formats::{Game, TwoDa};
+use ke_formats::{Game, ResId, ResType, TwoDa};
 use ke_frame::{Command, ObjectId, PlayerAction, SoundEvent, StepInput};
 use ke_game::object::{Hook, Kind, Object};
 use ke_game::party::summary::{self, News};
@@ -324,9 +324,32 @@ fn the_script_for_a_bad_end_runs_after_the_last_choice_too() {
     scene.start();
     scene.wait();
     scene.play.step();
-    assert_eq!(scene.choose(0), [ran("on_end", scene.guard)]);
-    assert_eq!(scene.play.step(), [ran("on_end", scene.guard)]);
+    assert_eq!(scene.choose(0), [ran("on_end", scene.guard), ran("on_end", scene.guard)]);
     assert_eq!(scene.play.step(), []);
+}
+
+/// As with Kreia, who wakes up on Peragus (101kreia of K2).
+#[test]
+fn somebody_whom_the_last_reply_tells_to_talk_begins_at_once() {
+    let mut bye = line("Bye.");
+    bye.script.script = resref("next");
+    let mut scene =
+        Scene::with(Game::K1, dlg(vec![to(0)], vec![DlgNode { links: vec![to(0)], ..line("Hm.") }], vec![bye]));
+    let other = dlg(vec![to(0)], vec![DlgNode { links: vec![to(0)], ..line("Now me.") }], vec![line("What?")]);
+    scene.play.content.insert(ResId::new(resref("other"), ResType::DLG), other);
+    scene.play.creature("friend", 2.0);
+    let mut talk = Code::new().int(0);
+    for _ in 0..6 {
+        talk = talk.string("");
+    }
+    let talk = talk.int(0).int(0).int(0).string("other").call(Action::GetFirstPC);
+    let friend = Code::new().int(0).string("friend").call(Action::GetObjectByTag);
+    let next = Code::new().piece(talk.call(Action::ActionStartConversation)).with_call(friend);
+    scene.play.script("next", next.call(Action::AssignCommand).end());
+    scene.start();
+    scene.wait();
+    scene.choose(0);
+    assert_eq!(scene.shown(), says("Now me."));
 }
 
 #[test]

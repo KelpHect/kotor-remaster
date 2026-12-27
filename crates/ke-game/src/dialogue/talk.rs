@@ -72,8 +72,6 @@ pub struct Talk {
     is_skipped: bool,
     /// The replies that the player can see.
     offers: Vec<Offer>,
-    /// The one that the player has chosen in this step.
-    choice: Option<u8>,
     /// Since when it waits for somebody who plays a part in the next line and isn't there.
     missed: Option<Time>,
     /// Chooses among the recordings of aliens, and which one each line got.
@@ -167,7 +165,6 @@ impl Talk {
             is_paused: false,
             is_skipped: false,
             offers: Vec::new(),
-            choice: None,
             missed: None,
             takes: (Walk::new(game, file), BTreeMap::new()),
             is_complete: false,
@@ -315,11 +312,7 @@ pub(crate) fn update(ctx: &mut Ctx<'_>) {
         go_on(ctx, file);
     }
     if talk(ctx).is_some_and(|talk| talk.is_over) {
-        return dismiss(ctx);
-    }
-    // What the player chooses comes behind everything else.
-    if let Some(choice) = talk(ctx).and_then(|talk| talk.choice.take()) {
-        choose(ctx, file, choice);
+        dismiss(ctx);
     }
 }
 
@@ -622,21 +615,17 @@ fn offer(ctx: &mut Ctx<'_>, file: &Dlg) {
     }
 }
 
-/// The player chooses the reply with this place in the list. It is given at the end of the step.
-pub(crate) fn answer(world: &mut World, index: u8) {
-    if let Some(talk) = &mut world.dialogue.talk {
-        talk.choice = Some(index);
-    }
-}
-
-fn choose(ctx: &mut Ctx<'_>, file: &Dlg, choice: u8) {
+/// The player chooses the reply with this place in the list. Its scripts run at once, and the conversation goes on or ends
+/// before anybody has a turn (K1 0x006a7110, 0x006339c0). So whoever is told by them to begin the next conversation can.
+pub(crate) fn answer(ctx: &mut Ctx<'_>, index: u8) {
+    let Some(name) = talk(ctx).map(|talk| talk.file) else { return };
+    let Some(file) = file(ctx.content, name) else { return };
     let Some(talk) = talk(ctx) else { return };
-    let Some(offer) = talk.offers.get(usize::from(choice)).filter(|offer| offer.is_open) else { return };
+    let Some(offer) = talk.offers.get(usize::from(index)).filter(|offer| offer.is_open) else { return };
     let (link, words, partner) = (offer.link, offer.text.clone(), talk.partner);
     talk.offers.clear();
     super::note(ctx.world, ctx.content, partner, &words);
     take(ctx, file, link, Taken::ByPlayer);
-    go_on(ctx, file);
 }
 
 /// The player doesn't want to hear the rest of the line (K1 0x004b1f90).
