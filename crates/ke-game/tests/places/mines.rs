@@ -480,6 +480,31 @@ fn in_a_fight_a_mine_can_go_wrong() {
 }
 
 #[test]
+fn in_k2_the_game_makes_mines_harder_to_lay_and_the_module_hears_of_it() {
+    // It takes 15 on its own, and he gets a 20, but nothing on top of his rank.
+    let laid = |rank: i8, difficulty: u8, others: usize| {
+        let (mut play, player) = play(Game::K2, rank, 0);
+        play.world.combat.difficulty = difficulty;
+        play.uti("kit", common::goods::MEDPAC, &[("PropertiesList", Value::List(vec![property(46, 0, 0, 0)]))]);
+        let kit = play.give(player, "kit", 2);
+        for _ in 0..others {
+            play.act(|ctx| {
+                trap::lay(ctx, 0, player, Vec3::new(50.0, 0.0, 0.0), 30);
+            });
+        }
+        play.obey(Command::Act { action: PlayerAction::Item(kit), target: player });
+        let is_told = !play.output.notices.is_empty();
+        (0..200).for_each(|_| drop(play.step()));
+        let new = play.world.area.regions.iter().filter_map(|region| trap::of(&play.world, region.object)).nth(others);
+        (new.map(|mine| mine.detect_dc), play.world.module.news.lost == kit, is_told)
+    };
+    assert_eq!(laid(5, 1, 0), (Some(45), true, false));
+    assert_eq!(laid(1, 2, 0), (Some(41), true, false));
+    assert!(!laid(5, 1, 14).2);
+    assert_eq!(laid(5, 1, 15), (None, false, true), "a box says that there are too many");
+}
+
+#[test]
 fn the_party_takes_its_own_mines_away_without_a_roll() {
     let (mut play, player) = play(Game::K1, 1, 0);
     let mine = mine(&mut play, 2.0, 100, 100);

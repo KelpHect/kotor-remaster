@@ -250,7 +250,7 @@ pub fn order_use(ctx: &mut Ctx<'_>, who: ObjectId, id: ObjectId, number: u32, ta
             handling::order(ctx, who, Deed::Unlock { tool: Some((id, number)) }, target);
             true
         }
-        TRAP => mine::order(ctx, who, Laying::new(id, place)),
+        TRAP => mine::order(ctx, who, Laying::new(id, target, place)),
         _ => false,
     }
 }
@@ -269,6 +269,10 @@ pub(crate) fn command_use(ctx: &mut Ctx<'_>, id: ObjectId, target: ObjectId) {
     let Some(place) = ctx.world.objects.get(target).map(Object::position) else { return };
     let knows_target = target == who || ctx.content.game() == Game::K2 || wear::is_worn(ctx.world, who, id);
     let target = if knows_target { target } else { ObjectId::INVALID };
+    let is_mine = item(ctx.world, id).is_some_and(|part| part.active().any(|property| property.what.name == TRAP));
+    if is_mine && !mine::check_room(ctx) {
+        return;
+    }
     order_use(ctx, who, id, 0, target, place);
 }
 

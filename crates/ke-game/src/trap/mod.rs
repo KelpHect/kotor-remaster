@@ -199,7 +199,6 @@ fn threatens(world: &World, content: &Content, id: ObjectId, victim: ObjectId) -
 
 /// Somebody comes too near to a mine: it goes off, unless he has the key to it (K1 0x0058d570, K2 0x00622930).
 pub(crate) fn enter(ctx: &mut Ctx<'_>, id: ObjectId, creature: ObjectId) {
-    const GOES_OFF: u32 = 1461;
     let is_threat = threatens(ctx.world, ctx.content, id, creature);
     // Even if nothing happens, it bursts when a script takes it away later.
     let Some(trap) = trap_mut(ctx.world, id) else { return };
@@ -207,7 +206,7 @@ pub(crate) fn enter(ctx: &mut Ctx<'_>, id: ObjectId, creature: ObjectId) {
     if !is_threat {
         return;
     }
-    let (key, uses_up_key, is_one_shot) = (trap.key.clone(), trap.uses_up_key, trap.is_one_shot);
+    let (key, uses_up_key) = (trap.key.clone(), trap.uses_up_key);
     let key = Some(key).filter(|key| !key.is_empty()).and_then(|key| item::find(ctx.world, creature, key.as_bytes()));
     if let Some(key) = key {
         if uses_up_key {
@@ -217,7 +216,19 @@ pub(crate) fn enter(ctx: &mut Ctx<'_>, id: ObjectId, creature: ObjectId) {
         area::destroy_later(ctx.world, id, 0);
         return;
     }
-    tell(ctx.world, ctx.content, creature, GOES_OFF, &[]);
+    go_off(ctx, id, creature);
+}
+
+/// A mine goes off because of somebody.
+pub(crate) fn go_off(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId) {
+    const GOES_OFF: u32 = 1461;
+    let Some(trap) = trap_mut(ctx.world, id) else { return };
+    trap.farewell = Farewell::Burst;
+    let is_one_shot = trap.is_one_shot;
+    if let Some(mine) = ctx.world.objects.get_mut(id) {
+        mine.last.entering = by;
+    }
+    tell(ctx.world, ctx.content, by, GOES_OFF, &[]);
     ctx.run_hook(id, Hook::MineTriggered);
     ctx.run_hook(id, Hook::Enter);
     if is_one_shot {

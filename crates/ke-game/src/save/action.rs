@@ -247,9 +247,9 @@ impl Entry {
                 }
                 Order::Take { item, from } => (number::TAKE, vec![Object(item), Object(from), Int(1)]),
                 Order::SwitchWeapons => (number::SWITCH_WEAPONS, vec![]),
-                Order::Lay(Laying { item, place, .. }) => {
+                Order::Lay(Laying { item, target, place, .. }) => {
                     let place = place.to_array().map(Float);
-                    (number::LAY_MINE, [Object(item), Object(ObjectId::INVALID)].into_iter().chain(place).collect())
+                    (number::LAY_MINE, [Object(item), Object(target)].into_iter().chain(place).collect())
                 }
                 Order::Use(Usage { item, property, target, place, .. }) => {
                     let place = place.to_array().map(Float);
@@ -333,7 +333,7 @@ impl Entry {
                 Task::Item(Order::Give { item: object(0)?, to: object(1)?, count })
             }
             number::TAKE => Task::Item(Order::Take { item: object(0)?, from: object(1)? }),
-            number::LAY_MINE => Task::Item(Order::Lay(Laying::new(object(0)?, place(2)?))),
+            number::LAY_MINE => Task::Item(Order::Lay(Laying::new(object(0)?, object(1)?, place(2)?))),
             number::USE_ITEM => {
                 Task::Item(Order::Use(Usage::new(object(0)?, u32::try_from(int(1)?).ok()?, object(3)?, place(4)?)))
             }
@@ -514,7 +514,7 @@ mod tests {
             Task::Item(Order::Take { item: thing, from: somebody }),
             Task::Item(Order::SwitchWeapons),
             Task::Item(Order::Use(Usage::new(thing, 1, somebody, place))),
-            Task::Item(Order::Lay(Laying::new(thing, place))),
+            Task::Item(Order::Lay(Laying::new(thing, somebody, place))),
             Task::Dialogue(dialogue::Order::Start(talk)),
             Task::Dialogue(dialogue::Order::Resume),
             Task::Dialogue(dialogue::Order::Bark(1234)),
