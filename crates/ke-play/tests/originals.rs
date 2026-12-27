@@ -2,6 +2,7 @@
 
 mod common;
 
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{env, fs, thread};
@@ -206,11 +207,10 @@ const OPEN: u32 = 13;
 /// that only makes a run rarer.
 const AT_ONCE: u32 = 9791;
 
-/// The recordings of the repository, each from the save that it began with. `KOTOR_SAVES` is the folder with these saves:
-/// `hideout`, `lower_city` and `temple_beach`. They were made with the original and aren't in the repository.
-#[test]
-#[ignore = "needs KOTOR_INSTALL and KOTOR_SAVES"]
-fn no_more_scripts_go_another_way_than_known() {
+/// The recordings of the repository, each from the save that it began with, played at most `tries` times. `KOTOR_SAVES` is
+/// the folder with these saves: `hideout`, `lower_city` and `temple_beach`. They were made with the original and aren't in
+/// the repository.
+fn compare_all(tries: u32) -> Runs {
     let folder = |name: &str| env::var(name).unwrap_or_else(|_| panic!("{name} names no folder"));
     let files = Files::open(folder("KOTOR_INSTALL")).and_then(Files::with_lengths).expect("a game");
     let saves = PathBuf::from(folder("KOTOR_SAVES"));
@@ -222,26 +222,30 @@ fn no_more_scripts_go_another_way_than_known() {
             let path = entry.expect("it can be listed").path();
             if path.is_file() {
                 let text = fs::read_to_string(&path).expect("it can be read");
-                recordings.push(OriginalRecording::read(&text).unwrap_or_else(|error| panic!("{path:?}: {error}")));
+                let recording = OriginalRecording::read(&text).unwrap_or_else(|error| panic!("{path:?}: {error}"));
+                recordings.push((text.len(), recording));
             }
         }
     }
-    recordings.retain(OriginalRecording::has_scripts);
-    let mut runs = Runs::default();
+    recordings.retain(|(_, recording)| recording.has_scripts());
+    // The few long ones first: whoever began one of them last would keep all the others waiting.
+    recordings.sort_by_key(|(length, _)| std::cmp::Reverse(*length));
     let next = AtomicUsize::new(0);
     let compare_some = || {
         let mut files = files.clone();
         let mut comparisons = Vec::new();
-        while let Some(recording) = recordings.get(next.fetch_add(1, Ordering::Relaxed)) {
-            comparisons
-                .push(recording.compare(&mut files, &saves, 0, OriginalRecording::TRIES).expect("every module opens"));
+        while let Some((_, recording)) = recordings.get(next.fetch_add(1, Ordering::Relaxed)) {
+            comparisons.push(recording.compare(&mut files, &saves, 0, tries).expect("every module opens"));
         }
         comparisons
     };
+    // Half of the PC: other lanes build at the same time.
+    let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get).div_ceil(2);
     let comparisons = thread::scope(|scope| {
-        let threads: Vec<_> = (0..6).map(|_| scope.spawn(compare_some)).collect();
+        let threads: Vec<_> = (0..threads).map(|_| scope.spawn(compare_some)).collect();
         threads.into_iter().flat_map(|thread| thread.join().expect("nothing panics")).collect::<Vec<_>>()
     });
+    let mut runs = Runs::default();
     for comparison in comparisons {
         // Nobody has the save with which the recording of the Endar Spire began.
         if let Some(save) = comparison.missing_save.filter(|save| save != "endar_spire") {
@@ -253,8 +257,28 @@ fn no_more_scripts_go_another_way_than_known() {
         runs.by_chance += comparison.by_chance;
         runs.by_save += comparison.by_save;
     }
-    let open = runs.open();
-    println!("{runs:?}, {open} open");
-    assert!(runs.at_once >= AT_ONCE, "{} runs are the same at once, {AT_ONCE} were", runs.at_once);
-    assert!(open <= OPEN, "{open} runs go another way, {OPEN} are known");
+    println!("{runs:?}, {} open", runs.open());
+    runs
+}
+
+/// Every landing waits for this one, so it plays the recordings again only when the first time doesn't settle it.
+#[test]
+#[ignore = "needs KOTOR_INSTALL and KOTOR_SAVES"]
+fn no_more_scripts_go_another_way_than_known() {
+    let once = compare_all(1).at_once;
+    if once < AT_ONCE {
+        let open = compare_all(OriginalRecording::TRIES).open();
+        assert!(
+            open <= OPEN,
+            "{open} runs go another way, {OPEN} are known; {once} are the same at once, {AT_ONCE} were"
+        );
+    }
+}
+
+/// Run this before you change `AT_ONCE` or `OPEN`: both have to be what it finds.
+#[test]
+#[ignore = "needs KOTOR_INSTALL and KOTOR_SAVES, and minutes"]
+fn the_known_numbers_are_what_all_tries_find() {
+    let runs = compare_all(OriginalRecording::TRIES);
+    assert_eq!((runs.at_once, runs.open()), (AT_ONCE, OPEN));
 }
