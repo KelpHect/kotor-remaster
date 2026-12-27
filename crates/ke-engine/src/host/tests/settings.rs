@@ -28,17 +28,19 @@ fn the_options_of_the_original_are_taken_over_once_and_its_file_stays_as_it_is()
     fs::write(&file, text).expect("the folder is writable");
     let mut host = begin(&folder, install.clone());
     let now = |host: &Host| {
-        let Settings { graphics, sound, .. } = &host.program.view().settings;
-        (graphics.grass, graphics.gamma, sound.music)
+        let Settings { graphics, sound, feedback, .. } = &host.program.view().settings;
+        (graphics.grass, graphics.gamma, sound.music, feedback.interface_size)
     };
-    assert_eq!(now(&host), (false, 80, 10));
-    change(&mut host, |settings| (settings.graphics.grass, settings.sound.music) = (true, 30));
-    assert_eq!(now(&host), (true, 80, 30));
+    assert_eq!(now(&host), (false, 80, 10, 100));
+    change(&mut host, |settings| {
+        (settings.graphics.grass, settings.sound.music, settings.feedback.interface_size) = (true, 30, 125);
+    });
+    assert_eq!(now(&host), (true, 80, 30, 125));
 
     // Another run of the program.
     drop(host);
     let host = begin(&folder, install);
-    assert_eq!(now(&host), (true, 80, 30), "the player's last word counts");
+    assert_eq!(now(&host), (true, 80, 30, 125), "the player's last word counts");
     assert_eq!(fs::read_to_string(file).expect("it is still there"), text);
 }
 

@@ -11,7 +11,7 @@ use crate::party;
 use crate::player::Player;
 use crate::scenery::Scenery;
 use crate::shipped::Shipped;
-use crate::{k2_menu, k2_places, k2_play, pazaak, places, reach};
+use crate::{k2_menu, k2_places, k2_play, pazaak, places, play, reach};
 
 const SIZE: [u32; 2] = [1024, 768];
 
@@ -314,26 +314,7 @@ fn menu_of_a_running_game_of_k2() {
 fn creation_of_k2() {
     for size in [[800, 600], [1024, 768], [2560, 1440]] {
         let mut making = Making::in_k2(size);
-        let steps = [
-            ("figures", "BTN_SEL5"),
-            ("ways", "CUST_CHAR_BTN"),
-            ("steps", "BTN_STEPNAME1"),
-            ("portrait", "BTN_ACCEPT"),
-            ("steps-portrait", "BTN_STEPNAME2"),
-            ("abilities", "BTN_RECOMMENDED"),
-            ("abilities-chosen", "BTN_ACCEPT"),
-            ("steps-abilities", "BTN_STEPNAME3"),
-            ("skills", "BTN_RECOMMENDED"),
-            ("skills-chosen", "BTN_ACCEPT"),
-            ("steps-skills", "BTN_STEPNAME4"),
-            ("feats-granted", "BTN_OK"),
-            ("feats", "BTN_RECOMMENDED"),
-            ("feats-recommended", "BTN_OK"),
-            ("feats-chosen", "BTN_ACCEPT"),
-            ("steps-feats", "BTN_STEPNAME5"),
-            ("name", "END_BTN"),
-        ];
-        for (name, button) in steps {
+        for (name, button) in STEPS {
             making.player.show(&format!("k2-creation-{name}"));
             making.press(button);
         }
@@ -352,15 +333,26 @@ fn creation_of_k2() {
 /// Displays of every shape that people have, from the smallest one that counts to the largest.
 const SIZES: [[u32; 2]; 5] = [[1280, 720], [1920, 1080], [3840, 2160], [3440, 1440], [5120, 1440]];
 
-/// Every page at every size, and once for somebody with a controller.
-fn show_everywhere(game: &str, pages: Vec<Player>) {
+/// A page at every size, with small and with large letters, and once for somebody with a controller.
+fn show_everywhere(name: &str, player: &mut Player) {
+    let usual = player.size;
+    for size in SIZES {
+        player.size = size;
+        for percent in [100, 75, 150] {
+            player.view.settings.feedback.interface_size = percent;
+            player.wait(0.0);
+            player.show(&if percent == 100 { name.to_owned() } else { format!("{name}-at-{percent}") });
+        }
+    }
+    player.view.settings.feedback.interface_size = 100;
+    player.size = usual;
+    player.wait(0.0);
+}
+
+fn show_all(game: &str, pages: Vec<Player>) {
     for (number, mut player) in pages.into_iter().enumerate() {
         let name = format!("every-{game}-{number:02}-{}", player.screen());
-        for size in SIZES {
-            player.size = size;
-            player.wait(0.0);
-            player.show(&name);
-        }
+        show_everywhere(&name, &mut player);
         player.act(&[Input::PadDown { button: PadButton::RightTrigger, is_repeat: false }]);
         player.size = SIZES[0];
         player.wait(0.0);
@@ -368,14 +360,56 @@ fn show_everywhere(game: &str, pages: Vec<Player>) {
     }
 }
 
+/// The way through the pages of a new character, which are the same in both games: a page, and the button that leads on.
+const STEPS: [(&str, &str); 17] = [
+    ("figures", "BTN_SEL5"),
+    ("ways", "CUST_CHAR_BTN"),
+    ("steps", "BTN_STEPNAME1"),
+    ("portrait", "BTN_ACCEPT"),
+    ("steps-portrait", "BTN_STEPNAME2"),
+    ("abilities", "BTN_RECOMMENDED"),
+    ("abilities-chosen", "BTN_ACCEPT"),
+    ("steps-abilities", "BTN_STEPNAME3"),
+    ("skills", "BTN_RECOMMENDED"),
+    ("skills-chosen", "BTN_ACCEPT"),
+    ("steps-skills", "BTN_STEPNAME4"),
+    ("feats-granted", "BTN_OK"),
+    ("feats", "BTN_RECOMMENDED"),
+    ("feats-recommended", "BTN_OK"),
+    ("feats-chosen", "BTN_ACCEPT"),
+    ("steps-feats", "BTN_STEPNAME5"),
+    ("name", "END_BTN"),
+];
+
+fn show_creation(game: &str, mut making: Making) {
+    for (name, button) in STEPS {
+        show_everywhere(&format!("every-{game}-new-{name}"), &mut making.player);
+        making.press(button);
+    }
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL and KOTOR2_INSTALL"]
+fn the_size_of_the_interface() {
+    for mut player in [Player::k1(Options::feedback(), SIZE), Player::k2(Options::feedback(), SIZE)] {
+        let last = player.rows("LB_OPTIONS").len() - 1;
+        player.point_at_row("LB_OPTIONS", last);
+        player.show(&format!("interface-size-{last}"));
+    }
+}
+
 #[test]
 #[ignore = "needs KOTOR_INSTALL"]
 fn every_page_of_k1_at_every_size() {
-    show_everywhere("k1", reach::pages_of_k1());
+    let displays = play::every_display();
+    show_all("k1", reach::pages_of_k1().into_iter().chain(displays).collect());
+    show_creation("k1", Making::at_the_figures(SIZE));
 }
 
 #[test]
 #[ignore = "needs KOTOR2_INSTALL"]
 fn every_page_of_k2_at_every_size() {
-    show_everywhere("k2", reach::pages_of_k2());
+    let displays = k2_play::every_display(SIZE).into_iter().map(|(_, player)| player);
+    show_all("k2", reach::pages_of_k2().into_iter().chain(displays).collect());
+    show_creation("k2", Making::in_k2(SIZE));
 }

@@ -51,6 +51,8 @@ pub enum RowLook {
     Reply,
     /// A check box of the options.
     Check,
+    /// An option among those that has more than two states: the same without the ring.
+    Choice,
     /// An action, and the key for it in a box of its own (K1 0x006ec250).
     Key {
         /// The name of the key.
@@ -179,7 +181,13 @@ impl Row {
         let game = library.game;
         let mut state = RowState { text: with(&self.text), ..RowState::default() };
         match &self.look {
-            RowLook::Layout | RowLook::Framed | RowLook::New | RowLook::Marked | RowLook::Reply | RowLook::Check => {}
+            RowLook::Layout
+            | RowLook::Framed
+            | RowLook::New
+            | RowLook::Marked
+            | RowLook::Reply
+            | RowLook::Check
+            | RowLook::Choice => {}
             RowLook::Key { key, .. } => state.second = with(key),
             RowLook::Item { icon, count, .. } => {
                 state.icons = vec![library.image(icon)];
@@ -265,9 +273,10 @@ impl Row {
                 let color = if lit { Some(color::LIT) } else { self.color };
                 face.draw(&mut state.text, &FaceState { color, ..look }, canvas, place, pulse);
             }
-            RowLook::Check => {
+            RowLook::Check | RowLook::Choice => {
+                let fill = (self.look == RowLook::Choice).then_some(None);
                 let face = Face { kind: FaceKind::Check, ..face.clone() };
-                face.draw(&mut state.text, &look, canvas, place, pulse);
+                face.draw(&mut state.text, &FaceState { fill, ..look }, canvas, place, pulse);
             }
             RowLook::Key { color, is_waiting, .. } => {
                 let mut face = Face { plain: Border { color: *color, ..face.plain.clone() }, ..face.clone() };

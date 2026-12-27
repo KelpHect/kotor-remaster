@@ -81,6 +81,12 @@ const REMASTER_HELP: &str =
     "ON: The world has new light, shadows, materials and water.\n\nOFF: It looks as it always did.";
 const REMASTER_CHECK: &str = "CB_REMASTER";
 
+/// Another one.
+const SIZE: Text = same(u32::MAX - 1);
+const INTERFACE_SIZE: &str = "Interface Size";
+const SIZE_HELP: &str = "How large everything on the display is.\n\n100% is the usual size. A display shows no more than fits \
+                         on it, and no letters that are too small to read.";
+
 impl Options {
     /// The page that leads to the others.
     pub fn main() -> Self {
@@ -174,19 +180,27 @@ impl Screen for Options {
                 let row = Row::new(&*ui.string(check.name)).looking(RowLook::Check);
                 Row { on: *(check.setting)(&mut new), ..row }
             };
-            let rows: Vec<Row> = checks.iter().map(&mut row).collect();
+            let mut rows: Vec<Row> = checks.iter().map(&mut row).collect();
+            let size = Row::new(format!("{INTERFACE_SIZE}: {}%", old.feedback.interface_size));
+            rows.push(size.looking(RowLook::Choice));
             if let Some(row) = ui.list(LIST, &rows) {
-                let setting = (checks[row].setting)(&mut new);
-                *setting = !*setting;
+                match checks.get(row) {
+                    Some(check) => {
+                        let setting = (check.setting)(&mut new);
+                        *setting = !*setting;
+                    }
+                    None => new.feedback.interface_size = ui.next_size(old.feedback.interface_size),
+                }
             }
             if let Some(row) = ui.chosen(LIST) {
-                self.help = checks[row].help;
+                self.help = checks.get(row).map_or(SIZE, |check| check.help);
             }
         }
         let help = match self.help {
             FORCE_SPEED => FORCE_SPEED_HELP.into(),
             REMASTER => REMASTER_HELP.into(),
-            text => ui.string(text),
+            SIZE => SIZE_HELP.into(),
+            help => ui.string(help),
         };
         ui.description(page.help_list, &*help);
         for tag in ui.of_game(Both(&[][..], page.unused_in_k2)) {

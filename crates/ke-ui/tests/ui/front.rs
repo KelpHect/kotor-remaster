@@ -161,9 +161,10 @@ fn every_check_has_a_setting_of_its_own() {
     assert_eq!(seen.len(), 5 + 9 + 6 + 3 + 1, "checks on pages that change settings at once");
 }
 
-/// The check boxes of a page, in controls of their own or in the rows of a list.
+/// The check boxes of a page, in controls of their own or in the rows of a list, whose last row is no check.
 fn checks(player: &Player) -> Vec<Node> {
-    player.nodes().into_iter().filter(|node| node.is_on.is_some()).collect()
+    let is_check = |node: &Node| node.is_on.is_some() && !node.name.starts_with("Interface Size");
+    player.nodes().into_iter().filter(is_check).collect()
 }
 
 fn press_check(player: &mut Player, number: usize) {

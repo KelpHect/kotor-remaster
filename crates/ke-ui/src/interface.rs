@@ -3,7 +3,7 @@ use std::mem;
 use std::sync::Arc;
 
 use ke_formats::Game;
-use ke_frame::{Command, DrawList, InterfaceView, KeySetting, Notice, ProgramView};
+use ke_frame::{Command, DrawList, FeedbackSettings, InterfaceView, KeySetting, Notice, ProgramView};
 use ke_math::Vec2;
 
 use crate::backdrop::draw_backdrop;
@@ -140,7 +140,7 @@ impl Interface {
     pub fn new(source: impl Source + 'static) -> Self {
         let library = Library::new(Box::new(source));
         Self {
-            fit: Fit::new(library.game, [1280, 720]),
+            fit: Fit::new(library.game, [1280, 720], 100),
             library,
             layers: Vec::new(),
             opened: 0,
@@ -216,7 +216,7 @@ impl Interface {
     /// Shows the screens for one frame: hands them what the player did since the last one, and draws them on a display of
     /// `size` pixels.
     pub fn frame(&mut self, view: View, inputs: &[Input], seconds: f32, size: [u32; 2]) -> (DrawList, Output) {
-        self.resize(size, view.program.settings.feedback.small_font);
+        self.resize(size, &view.program.settings.feedback);
         self.map_keys(view);
         self.told_pause = self.told_pause.filter(|told| *told != view.game.paused);
         let mut output = Output::default();
@@ -283,10 +283,10 @@ impl Interface {
     }
 
     /// Lays out anew what depends on the size of the display.
-    fn resize(&mut self, size: [u32; 2], has_small_letters: bool) {
-        let fit = Fit::new(self.library.game, size);
+    fn resize(&mut self, size: [u32; 2], settings: &FeedbackSettings) {
+        let fit = Fit::new(self.library.game, size, settings.interface_size);
         // All open screens change at once (K1 0x0040b420).
-        let has_new_letters = self.library.use_small_letters(has_small_letters);
+        let has_new_letters = self.library.use_small_letters(settings.small_font);
         if self.fit == fit && !has_new_letters {
             return;
         }
@@ -514,6 +514,7 @@ impl Interface {
                 is_paused,
                 place: (origin / self.fit.scale, scale / self.fit.scale),
                 scale: self.fit.scale,
+                fit: self.fit,
                 pointer: self.pointer,
                 is_top: Some(number) == top,
                 has_pointer: Some(number) == pointed,

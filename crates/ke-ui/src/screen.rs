@@ -8,6 +8,7 @@ use ke_math::{Vec2, Vec3};
 
 use crate::control::{Control, Kind};
 use crate::face::{Face, FaceKind, Frame};
+use crate::fit::Fit;
 use crate::hints::Hint;
 use crate::keys::{self, KeyMap};
 use crate::mark::{Mark, Paint};
@@ -439,6 +440,7 @@ pub struct Ui<'a> {
     pub(crate) place: (Vec2, f32),
     /// How many pixels of the display a unit is.
     pub scale: f32,
+    pub(crate) fit: Fit,
     /// Where the pointer is, in pixels of the display.
     pub pointer: Option<Vec2>,
     /// Whether the pointer works with this screen.
@@ -785,7 +787,7 @@ impl Ui<'_> {
     /// layouts of K2 are stretched. Small controls do so by themselves. Returns where it is then.
     pub fn keep_shape(&mut self, tag: &str) -> Extent {
         let home = self.home(tag);
-        let Some(control) = self.control(tag).filter(|_| self.scale != 1.0) else { return home };
+        let Some(control) = self.control(tag).filter(|_| !self.fit.is_original) else { return home };
         let shape = self.panel.controls[control].shape;
         let vector = |[x, y]: [i32; 2]| Vec2::new(x as f32, y as f32);
         let by = vector([home.width, home.height]) / vector(shape);
@@ -1004,6 +1006,16 @@ impl Ui<'_> {
             slider.value = value;
         }
         if let Some(Event::Moved(value)) = self.event(tag) { Some(value) } else { None }
+    }
+
+    /// The next larger size of the interface that makes a difference on this display, in percent of the usual one. After the
+    /// largest comes the smallest.
+    pub(crate) fn next_size(&self, percent: u8) -> u8 {
+        const SIZES: [u8; 6] = [75, 90, 100, 110, 125, 150];
+        let scale = |percent| Fit::new(self.fit.game, self.fit.size, percent).scale;
+        let larger = SIZES.into_iter().filter(|size| *size > percent);
+        let smaller = SIZES.into_iter().filter(|size| *size < percent);
+        larger.chain(smaller).find(|size| scale(*size) != scale(percent)).unwrap_or(percent)
     }
 
     /// Fills a list. Returns the row the player pressed. A list that has been disabled before has no chosen row.

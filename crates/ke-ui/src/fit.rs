@@ -1,7 +1,7 @@
 use ke_formats::Game;
 use ke_math::Vec2;
 
-use crate::Extent;
+use crate::{Both, Extent};
 
 /// The sizes the original can have. It draws its layouts at their own size there, in the middle of the display.
 pub(crate) const ORIGINAL_SIZES: [[u32; 2]; 6] =
@@ -13,6 +13,9 @@ const HEIGHT: f32 = 720.0;
 
 /// The size of the display that K2's layouts are made for (K2 0x009f4390).
 const K2_DISPLAY: [i32; 2] = [800, 600];
+
+/// The shape up to which K2's pages are stretched: a little wider than 16:9, so that rounding leaves no gap there.
+const WIDEST: [i32; 2] = [9, 5];
 
 /// Where a screen lies on the display.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -43,19 +46,31 @@ pub(crate) struct Fit {
     pub size: [u32; 2],
     /// How many pixels a unit is.
     pub scale: f32,
+    /// Everything is as the original shows it at one of its sizes.
+    pub is_original: bool,
 }
 
+/// The least that a display has to have in units. The smallest layouts of each game are made for that.
+const LEAST: Both<[i32; 2]> = Both([640, 480], K2_DISPLAY);
+
 impl Fit {
-    pub(crate) fn new(game: Game, size: [u32; 2]) -> Self {
+    /// `percent` is how large the player wants everything. As much of that is done as leaves all of it on the display and the
+    /// letters readable.
+    pub(crate) fn new(game: Game, size: [u32; 2], percent: u8) -> Self {
         let [width, height] = size.map(|side| side as f32);
-        let scale = match game {
+        let usual = match game {
             Game::K1 if ORIGINAL_SIZES.contains(&size) => 1.0,
             Game::K1 => (height / HEIGHT).max(1.0),
             // The smallest size came with K1 only.
             Game::K2 if ORIGINAL_SIZES[1..].contains(&size) => 1.0,
             Game::K2 => (width / K2_DISPLAY[0] as f32).min(height / K2_DISPLAY[1] as f32),
         };
-        Self { game, size, scale }
+        let [least_width, least_height] = LEAST.of(game).map(|side| side as f32);
+        let largest = (width / least_width).min(height / least_height);
+        let wanted = usual * f32::from(percent) / 100.0;
+        let scale = if percent == 100 { usual } else { wanted.min(largest.max(usual)).max(usual.min(1.0)) };
+        let sizes = if game == Game::K1 { &ORIGINAL_SIZES[..] } else { &ORIGINAL_SIZES[1..] };
+        Self { game, size, scale, is_original: scale == 1.0 && sizes.contains(&size) }
     }
 
     /// Width and height of the display in units.
@@ -74,15 +89,17 @@ impl Fit {
     pub(crate) fn stretch(&self, placement: Placement) -> Option<Stretch> {
         let is_stretched = match placement {
             Placement::Middle => true,
-            Placement::Picture | Placement::Spread => self.scale == 1.0,
+            Placement::Picture | Placement::Spread => self.is_original,
             Placement::Fill => false,
         };
         if self.game == Game::K1 || !is_stretched {
             return None;
         }
         let [width, height] = self.units();
+        // On a display that is wider still, a page lies in the middle with black at both sides.
+        let width = width.min(height * WIDEST[0] / WIDEST[1]);
         let by = [width as f32 / K2_DISPLAY[0] as f32, height as f32 / K2_DISPLAY[1] as f32];
-        Some(Stretch { by, keeps_shapes: self.scale != 1.0 })
+        Some(Stretch { by, keeps_shapes: !self.is_original })
     }
 
     /// The pixel of the display where the upper left corner of a panel lies, and its scale. A panel that doesn't fit the

@@ -189,6 +189,30 @@ fn act(action: PlayerAction, target: ObjectId) -> Command {
     Command::Act { action, target }
 }
 
+/// Everything that can be on the display of K1.
+pub fn every_display() -> Vec<Player> {
+    let mut calls =
+        InterfaceView { bark: Some(BarkView { speaker: FRIEND, text: LINE.into(), place: None }), ..fight() };
+    calls.playing.way_out = Some(WayOutView { name: Words::Own("Planet - Place".into()), is_open: true });
+    let mut displays: Vec<Player> = [fight(), calls]
+        .into_iter()
+        .map(|game| Player::with(Shipped::k1(), Playing::default(), SIZE, game, field()))
+        .collect();
+    displays.iter_mut().for_each(|player| player.wait(1.0));
+    let mut paused = fighter();
+    paused.key(SPACE);
+    paused.wait(0.0);
+    let talks = [
+        talk(),
+        question(12),
+        ConversationView { computer: computer(false), ..question(3) },
+        ConversationView { computer: computer(true), ..question(1) },
+    ];
+    displays.push(paused);
+    displays.extend(talks.map(|talk| talker(talk, SIZE)));
+    displays
+}
+
 #[test]
 #[ignore = "needs KOTOR_INSTALL"]
 fn everything_on_the_display_exists_has_a_name_and_lies_on_it() {

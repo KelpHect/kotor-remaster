@@ -71,6 +71,9 @@ pub struct FeedbackSettings {
     pub small_font: bool,
     /// Explain controls under the pointer.
     pub tooltips: bool,
+    /// How large everything on the display is. The original has one size only.
+    #[reflect(default = 100, unit = "%", range = 75..=150)]
+    pub interface_size: u8,
 }
 
 /// When the game pauses by itself.
@@ -197,6 +200,7 @@ impl Default for FeedbackSettings {
             hide_quick_menu: false,
             small_font: false,
             tooltips: true,
+            interface_size: 100,
         }
     }
 }
