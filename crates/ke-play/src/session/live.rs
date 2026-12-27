@@ -34,6 +34,12 @@ impl Session {
         &self.output
     }
 
+    /// The world for somebody who may change it.
+    pub fn world_for_tools(&mut self) -> &mut World {
+        self.recorder.remember(&self.world);
+        &mut self.world
+    }
+
     /// Makes a step. When [`World::destination`] is set afterwards, the next one needs a [`Journey`] first.
     ///
     /// # Errors

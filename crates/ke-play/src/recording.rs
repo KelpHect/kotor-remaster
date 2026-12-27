@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 
 use ke_formats::ResRef;
 use ke_frame::StepInput;
@@ -17,8 +18,10 @@ use crate::files::{Library, PlayError, make_step};
 pub struct Recording {
     /// What came from outside, in its order.
     causes: Vec<Cause>,
-    /// A number for the world after each step: the lower half of its hash.
-    hashes: Vec<[u8; 4]>,
+    /// How many steps it has.
+    steps: u32,
+    /// A number for the world after some of the steps: the lower half of its hash.
+    hashes: BTreeMap<u32, [u8; 4]>,
     /// The whole world after some of the steps, as [`World::store`] gives it.
     marks: BTreeMap<u32, Vec<u8>>,
 }
@@ -35,7 +38,7 @@ enum Cause {
 impl Recording {
     /// How many steps it has.
     pub fn steps(&self) -> u32 {
-        self.hashes.len() as u32
+        self.steps
     }
 
     /// The recording in the form in which files hold it.
@@ -52,7 +55,7 @@ impl Recording {
         from_document(file)
     }
 
-    /// Plays it again and compares the world with the recorded one after every step.
+    /// Plays it again and compares the world with the recorded one after every step of which the recording has a number.
     ///
     /// Stops when the deadline is over. The answer then has fewer steps than the recording.
     ///
@@ -97,9 +100,15 @@ impl Recording {
 
     fn compare(&self, world: &World, replay: &mut Replay) -> Result<(), ReplayError> {
         let step = replay.steps;
-        if replay.difference.is_none() && self.hashes.get(step as usize - 1) != Some(&short_hash(world)) {
-            replay.difference =
-                Some(Difference { step, module: world.module.name, compared: None, changes: Vec::new() });
+        if replay.difference.is_none()
+            && let Some(hash) = self.hashes.get(&step)
+        {
+            if *hash == short_hash(world) {
+                replay.same = step;
+            } else {
+                let (same, module) = (replay.same, world.module.name);
+                replay.difference = Some(Difference { same, step, module, compared: None, changes: Vec::new() });
+            }
         }
         if let (Some(difference), Some(mark)) = (&mut replay.difference, self.marks.get(&step)) {
             difference.compared = Some(step);
@@ -135,6 +144,8 @@ impl Reload {
 pub struct Replay {
     /// How many steps were made.
     pub steps: u32,
+    /// The last step after which the world was seen to be the recorded one.
+    pub same: u32,
     /// Where it left the recorded way, if it did.
     pub difference: Option<Difference>,
 }
@@ -142,7 +153,9 @@ pub struct Replay {
 /// Where a repetition left the recorded way.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Difference {
-    /// The first step, counted from 1, after which the world wasn't the recorded one.
+    /// The last step before that after which it was, or 0.
+    pub same: u32,
+    /// The first step, counted from 1, after which the world was seen not to be the recorded one.
     pub step: u32,
     /// The module in that step.
     pub module: ResRef,
@@ -192,24 +205,44 @@ impl From<DocumentError> for ReplayError {
 }
 
 /// Makes a recording while a game is played.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Recorder {
     recording: Recording,
-    /// The world after the last step.
+    checks: Checks,
+    /// The hash of the world after the last step, if somebody has asked for it.
     last: Option<u64>,
+}
+
+/// How often a recording notes the state of the world, by which a repetition finds out that it goes another way. Looking at
+/// the whole world of a long campaign takes several times as long as a step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Checks {
+    /// After every so many steps, and the whole world every 30 seconds of the game.
+    Every(NonZeroU32),
+    /// Only at the end, which leaves the steps as quick as they are.
+    AtTheEnd,
 }
 
 impl Recorder {
     /// How many steps lie between two worlds that are recorded whole. One of a large area has some 30 kilobytes.
     const MARKS: u32 = 1800;
 
-    /// Looks at the world before steps are made. When it isn't as the last step left it, somebody has loaded a game or
-    /// changed something, and the recording gets the whole world.
+    /// Begins an empty recording.
+    pub fn new(checks: Checks) -> Self {
+        Self { recording: Recording::default(), checks, last: None }
+    }
+
+    /// Keeps in mind how the world is, because somebody may change it before the next step.
+    pub fn remember(&mut self, world: &World) {
+        self.last.get_or_insert_with(|| world.hash());
+    }
+
+    /// Looks at the world before steps are made. When it isn't as it was at the last [`Self::remember`], somebody has loaded
+    /// a game or changed something, and the recording gets the whole world.
     pub fn look(&mut self, world: &World) {
-        let hash = world.hash();
-        if self.last != Some(hash) {
+        let is_other = |last: u64| last != world.hash();
+        if self.recording.causes.is_empty() || self.last.take().is_some_and(is_other) {
             self.recording.causes.push(Cause::World(world.store()));
-            self.last = Some(hash);
         }
     }
 
@@ -220,21 +253,24 @@ impl Recorder {
             Some(Cause::Steps { input: last, count }) if goes_on(last, input) => *count += 1,
             _ => recording.causes.push(Cause::Steps { input: input.clone(), count: 1 }),
         }
-        let hash = world.hash();
-        self.last = Some(hash);
-        let [a, b, c, d, ..] = hash.to_le_bytes();
-        recording.hashes.push([a, b, c, d]);
-        let step = recording.steps();
-        if step.is_multiple_of(Self::MARKS) {
-            recording.marks.insert(step, world.store());
+        recording.steps += 1;
+        self.last = None;
+        let Checks::Every(steps) = self.checks else { return };
+        if recording.steps.is_multiple_of(steps.get()) {
+            recording.hashes.insert(recording.steps, short_hash(world));
+        }
+        if recording.steps.is_multiple_of(Self::MARKS) {
+            recording.marks.insert(recording.steps, world.store());
         }
     }
 
     /// The recording up to now. `world` is the one after the last step.
     pub fn recording(&self, world: &World) -> Recording {
         let mut recording = self.recording.clone();
-        if self.last == Some(world.hash()) && recording.steps() > 0 {
-            recording.marks.entry(recording.steps()).or_insert_with(|| world.store());
+        let is_as_it_was = self.last.is_none_or(|last| last == world.hash());
+        if is_as_it_was && recording.steps > 0 {
+            recording.hashes.insert(recording.steps, short_hash(world));
+            recording.marks.entry(recording.steps).or_insert_with(|| world.store());
         }
         recording
     }

@@ -21,7 +21,7 @@ mod visit;
 pub use files::{Files, Library, PlayError, make_step, open_module};
 pub use original::{Comparison, OriginalRecording, RunDifference, ScriptComparison};
 pub use player::{LineReport, Player, Sight};
-pub use recording::{Difference, Recorder, Recording, Reload, Replay, ReplayError};
+pub use recording::{Checks, Difference, Recorder, Recording, Reload, Replay, ReplayError};
 pub use results::{Results, Runs};
 pub use session::{Journey, Session};
 pub use start::{RouteStart, Routes, Start};

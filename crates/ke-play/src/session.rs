@@ -1,6 +1,7 @@
 mod live;
 
 use std::fmt::Display;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -12,7 +13,7 @@ use ke_reflect::{CommandError, Deadline, Reflect, commands};
 use crate::files::{Files, Library, make_step};
 use crate::original::{Comparison, OriginalRecording};
 use crate::player::{LineReport, Player, Sight};
-use crate::recording::{Recorder, Recording, Reload};
+use crate::recording::{Checks, Recorder, Recording, Reload};
 use crate::results::Results;
 use crate::route::Route;
 use crate::start::{RouteStart, Routes, Start};
@@ -24,7 +25,8 @@ pub use live::Journey;
 
 /// A game that is played without hands, and the commands for it.
 ///
-/// Everything that happens in it is recorded, from `open` on.
+/// Everything that happens in it is recorded, from `open` on. Whoever changes the world from outside gets it from
+/// [`Self::world_for_tools`], so that the recording has the change, too.
 #[derive(Debug)]
 pub struct Session {
     /// The game that was opened last.
@@ -102,6 +104,8 @@ struct Repeated {
 /// Where a repetition left the recorded way.
 #[derive(Debug, Reflect)]
 struct FirstDifference {
+    /// The last step before that after which the world was the recorded one, or 0.
+    same_after: u32,
     /// The step, counted from 1.
     step: u32,
     /// The module in that step.
@@ -153,9 +157,13 @@ impl Session {
         /// The same seed gives the same campaign.
         #[reflect(default = 1)]
         seed: u32,
+        /// After how many steps the recording notes the state of the world, again and again. With 1 a replay finds the very
+        /// step that goes another way, but each step takes several times as long.
+        #[reflect(default = 60, range = 1..=36_000)]
+        check_every: u32,
     ) -> Result<State, CommandError> {
         let files = Files::open(folder).map_err(refused)?;
-        self.begin(files, &Start::Campaign(module), Path::new(""), seed)?;
+        self.begin(files, &Start::Campaign(module), Path::new(""), seed, check_every)?;
         Ok(self.state(0, &Troubles::default()))
     }
 
@@ -177,6 +185,7 @@ impl Session {
             troubles.collect(files.game(), &self.world, &self.output);
             made += 1;
         }
+        self.recorder.remember(&self.world);
         Ok(self.state(made, &troubles))
     }
 
@@ -204,6 +213,9 @@ impl Session {
         /// How many of the last lines the answer has.
         #[reflect(default = 5, range = 0..=10_000)]
         last: u32,
+        /// As for `open`.
+        #[reflect(default = 60, range = 1..=36_000)]
+        check_every: u32,
         deadline: Deadline,
     ) -> Result<RouteState, CommandError> {
         if let Some(file) = &file {
@@ -212,7 +224,7 @@ impl Session {
             if let Some(folder) = folder {
                 let files = Files::open(folder).map_err(refused)?;
                 let start = from.map_or_else(|| start_of(file, files.game()), |from| Ok(start_from(from)))?;
-                self.begin(files, &start, Path::new(&saves), seed)?;
+                self.begin(files, &start, Path::new(&saves), seed, check_every)?;
             }
             self.player = Some(Player::new(route));
         }
@@ -230,6 +242,7 @@ impl Session {
             make_step(&mut self.world, files, &input, &mut self.output).map_err(refused)?;
             self.recorder.step(&input, &self.world);
         };
+        self.recorder.remember(&self.world);
         let lines = player.lines();
         let state = RouteState {
             passed: is_over.then(|| player.has_passed()),
@@ -279,6 +292,7 @@ impl Session {
         let reload = reload_every.filter(|steps| *steps > 0).map_or(Reload::Never, Reload::Every);
         let replay = recording.play(files, reload, deadline).map_err(refused)?;
         let difference = replay.difference.map(|difference| FirstDifference {
+            same_after: difference.same,
             step: difference.step,
             module: difference.module,
             compared_after: difference.compared,
@@ -472,7 +486,7 @@ impl Default for Session {
             files: None,
             world: World::new(1),
             output: Output::default(),
-            recorder: Recorder::default(),
+            recorder: Recorder::new(Checks::AtTheEnd),
             player: None,
         }
     }
@@ -480,9 +494,17 @@ impl Default for Session {
 
 impl Session {
     /// Takes the place of the game that was played before.
-    fn begin(&mut self, mut files: Files, start: &Start, saves: &Path, seed: u32) -> Result<(), CommandError> {
+    fn begin(
+        &mut self,
+        mut files: Files,
+        start: &Start,
+        saves: &Path,
+        seed: u32,
+        check_every: u32,
+    ) -> Result<(), CommandError> {
         let world = start.world(&mut files, saves, seed).map_err(refused)?;
-        *self = Self { files: Some(files), world, ..Self::default() };
+        let checks = NonZeroU32::new(check_every).map_or(Checks::AtTheEnd, Checks::Every);
+        *self = Self { files: Some(files), world, recorder: Recorder::new(checks), ..Self::default() };
         Ok(())
     }
 

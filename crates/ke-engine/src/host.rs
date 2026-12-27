@@ -185,7 +185,7 @@ impl Host {
             .with_commands(|host| &mut host.program.session)
             .with_commands(|host| &mut host.assets)
             .with_commands(|host| &mut host.water)
-            .with_target("world", |host| &mut host.program.session.world, |world| world.objects.rebuild())
+            .with_target("world", |host| host.program.session.world_for_tools(), |world| world.objects.rebuild())
     }
 
     /// Runs beside a window until the player leaves the program or it can't go on.

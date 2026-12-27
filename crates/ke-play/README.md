@@ -43,9 +43,11 @@ target\debug\ke --running replay opening.rec
 target\debug\ke --running replay opening.rec reload_every=600
 ```
 
-`record` writes everything since the game was opened. `replay` plays it again and compares after every step. When the world
-is another one, it names the first such step, and the parts that are different at the next step of which the recording has
-the whole world (every 30 seconds of the game, and at the end). With `reload_every` the game is saved and loaded on the way,
+`record` writes everything since the game was opened. `replay` plays it again and compares once in every second of the game.
+When the world is another one, it names the first such step, the last one before it that was the same, and the parts that are
+different at the next step of which the recording has the whole world (every 30 seconds of the game, and at the end). With
+`check_every=1` for `open` or `play` it finds the very step, but playing takes some ten times as long. A game that somebody
+plays in the window is only compared at its end. With `reload_every` the game is saved and loaded on the way,
 which must change nothing. A recording belongs to the files of the game and to the program: it holds names and texts of the
 game, so it doesn't belong into the repository.
 
