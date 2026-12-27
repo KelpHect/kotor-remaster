@@ -121,6 +121,12 @@ impl State {
         self.stunt
     }
 
+    /// Lets what it does once be over, because the clock shows another time.
+    pub(crate) fn hurry(&mut self) {
+        self.queue.clear();
+        self.until = Time::default();
+    }
+
     /// Ends everything that it plays, and goes on with what it would do anyway.
     pub(super) fn start_over(&mut self, now: Moment, body: &Body<'_>) {
         let home = if matches!(body.kind, Kind::Creature(_)) { Animation::PAUSE } else { self.wanted };

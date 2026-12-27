@@ -11,7 +11,7 @@ use super::{Item, Property, base};
 use crate::combat;
 use crate::content::Content;
 use crate::effect;
-use crate::object::{Object, by_rules, by_rules_wearing, look};
+use crate::object::{Object, ObjectType, by_rules, by_rules_wearing, look};
 use crate::party::stealth;
 use crate::script::Ctx;
 use crate::world::World;
@@ -296,6 +296,18 @@ pub(crate) fn restore(ctx: &mut Ctx<'_>, who: ObjectId) {
         effect::apply(ctx, who, points);
         if let Some(property) = item_mut(ctx.world, id).and_then(|item| item.properties.get_mut(place)) {
             property.used = Some(now);
+        }
+    }
+}
+
+/// Lets everything that is worn in the world wait anew. The original puts it on again (K1 0x005026d0).
+pub(crate) fn start_timers(world: &mut World) {
+    let now = world.clock.now();
+    let items: Vec<ObjectId> = world.objects.of_type(ObjectType::Item).map(Object::id).collect();
+    for id in items {
+        let properties = item_mut(world, id).into_iter().flat_map(|item| &mut item.properties);
+        for property in properties.filter(|property| RESTORING.contains(&property.what.name)) {
+            property.used = property.used.map(|_| now);
         }
     }
 }

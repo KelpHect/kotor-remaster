@@ -64,10 +64,19 @@ pub struct Summary {
     follows: Option<Time>,
 }
 
+/// How long the player has to be free, in milliseconds.
+const PATIENCE: u64 = 250;
+
 impl Summary {
     /// What the player was told last.
     pub fn view(&self) -> SummaryView {
         SummaryView { number: self.times, gains: self.shown.clone() }
+    }
+
+    /// Counts anew from now on, because the clock shows another time.
+    pub(crate) fn start_timers(&mut self, now: Time) {
+        self.free_since = None;
+        self.follows = self.follows.map(|_| now + PATIENCE);
     }
 }
 
@@ -120,7 +129,6 @@ pub(crate) fn note_after_step(world: &mut World, news: News) {
 /// Tells the player what came together, once it has been free for a quarter of a second: nobody talks, and no color covers
 /// the picture (K1 0x0062ef90, 0x00602eb0).
 pub(crate) fn tell(world: &mut World) {
-    const PATIENCE: u64 = 250;
     for news in std::mem::take(&mut world.party.summary.late) {
         note(world, news);
     }

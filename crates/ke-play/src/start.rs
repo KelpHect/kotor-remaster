@@ -190,7 +190,7 @@ fn with_dice(mut world: World, seed: u32) -> World {
 }
 
 /// A new campaign with a character for whom the game makes every choice, before its first module opens.
-fn campaign(content: &Content, class: Option<ClassId>, seed: u32) -> World {
+pub(crate) fn campaign(content: &Content, class: Option<ClassId>, seed: u32) -> World {
     let mut world = World::new(seed);
     module::begin(&mut world, content);
     let class = class.unwrap_or(match content.game() {

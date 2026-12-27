@@ -77,7 +77,7 @@ impl Export<'_> {
                 known => {
                     let mut scene = visited.alone();
                     scene.objects.keep_free(world.objects.next_number());
-                    (scene.clock, scene.party.player) = (world.clock.clone(), world.party.player);
+                    scene.party.player = world.party.player;
                     scene.effects = world.effects.clone();
                     self.module(*name, scene, known, stamp)?
                 }

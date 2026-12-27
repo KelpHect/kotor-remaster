@@ -6,7 +6,6 @@ use ke_reflect::Reflect;
 
 use crate::ai;
 use crate::ambience;
-use crate::clock::Time;
 use crate::effect;
 use crate::encounter;
 use crate::event;
@@ -129,10 +128,10 @@ fn take_turn(ctx: &mut Ctx<'_>, id: ObjectId) {
     match ctx.world.objects.get(id).map(|object| object.object_type()) {
         Some(ObjectType::Creature) => ai::take_turn(ctx, id),
         // Doors and placeables (K1 0x005889c0, 0x005849d0) pass over the first heartbeat and note its time. Placeables of
-        // K2 would not in the first six seconds of the clock (0x005f4c00), but every campaign starts at one o'clock in the
-        // afternoon.
-        Some(ObjectType::Door | ObjectType::Placeable) => {
-            beat(ctx, id, First::Skipped);
+        // K2 have it at once in the first six seconds of a day (0x005f4c00), as in a new module after a game was loaded.
+        Some(kind @ (ObjectType::Door | ObjectType::Placeable)) => {
+            let is_early = kind == ObjectType::Placeable && ctx.content.game() == Game::K2;
+            beat(ctx, id, if is_early { First::Early } else { First::Skipped });
             effect::update(ctx, id);
             task::work(ctx, id);
         }
@@ -159,18 +158,22 @@ pub(crate) enum First {
     Kept,
     /// It only starts the clock.
     Skipped,
+    /// It only starts the clock, but in the first six seconds of a day there is another one before it.
+    Early,
 }
 
 /// Runs the heartbeat script of an object that isn't a creature, every six seconds. Gives back whether it was time for it.
 pub(crate) fn beat(ctx: &mut Ctx<'_>, id: ObjectId, first: First) -> bool {
     const INTERVAL: u64 = 6000;
-    let now = ctx.world.clock.now();
+    let (now, today) = (ctx.world.clock.now(), ctx.world.clock.today());
     let Some(object) = ctx.world.objects.get_mut(id) else { return false };
-    if now.since(object.heartbeat.unwrap_or(Time::default())) < INTERVAL {
+    let is_early = now.since(object.heartbeat.unwrap_or(today)) < INTERVAL;
+    if is_early && !(first == First::Early && object.heartbeat.is_none()) {
         return false;
     }
-    let before = object.heartbeat.replace(now);
-    if (before.is_some() || first == First::Kept) && !ctx.world.is_dead(id) {
+    // After an early one the next one is counted from midnight.
+    let before = object.heartbeat.replace(if is_early { today + 1 } else { now });
+    if (is_early || before.is_some() || first == First::Kept) && !ctx.world.is_dead(id) {
         if ctx.content.game() == Game::K2 {
             lock::grow(ctx.world, id);
         }

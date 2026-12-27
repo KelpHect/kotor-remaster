@@ -298,6 +298,38 @@ fn guard(world: &World) -> &Object {
 }
 
 #[test]
+fn every_module_has_its_own_time_after_a_game_was_loaded() {
+    let (mut play, _) = first_module();
+    play.world.campaign.has_loaded = true;
+    let print = |word| Code::new().string(word).call(Action::PrintString);
+    play.script("beat", print("beat").end());
+    let guard_id = guard(&play.world).id();
+    play.printed(guard_id, Code::new().piece(print("late")).float(5.0).call(Action::DelayCommand));
+    let before = play.world.clock.now();
+
+    go(&mut play, "second");
+    assert!(play.world.clock.now().millis() < 1000, "it begins at midnight");
+    let way = play.world.objects.by_tag(b"way")[0];
+    let guard_id = guard(&play.world).id();
+    let mut beats = |id, seconds: std::ops::Range<u64>| {
+        play.hook(id, Hook::Heartbeat, "beat");
+        assert!((0..600).any(|_| !play.step().is_empty()), "{seconds:?}");
+        play.hook(id, Hook::Heartbeat, "");
+        assert!(seconds.contains(&(play.world.clock.now().millis() / 1000)), "{:?}", play.world.clock.now());
+    };
+    beats(way, 6..7);
+    // Its first heartbeat only starts its clock.
+    beats(guard_id, 6..9);
+
+    assert!(!go(&mut play, "first").contains(&"late".to_owned()), "nothing is late");
+    assert!(play.world.clock.now().since(before) < 1000, "the clock stood still there");
+    assert!((0..300).any(|_| {
+        play.step();
+        play.output.printed == ["late"]
+    }));
+}
+
+#[test]
 fn a_module_is_as_the_party_left_it() {
     let (mut play, player) = first_module();
     play.script("spawn", Code::new().string("spawned").call(Action::PrintString).end());

@@ -21,14 +21,15 @@ use crate::ambience::{self, Daytime};
 use crate::animation::Scenery;
 use crate::area::{self, Area, Arrival, Destination, Module};
 use crate::cinema::{self, Fade};
-use crate::clock::Clock;
+use crate::clock::{Clock, Time};
 use crate::content::Content;
 use crate::dialogue;
+use crate::effect;
 use crate::encounter::Spot;
 use crate::event::{Event, Events, Last, Signal, What};
 use crate::faction::Factions;
 use crate::globals::{Global, Globals};
-use crate::item::{Furnish, News};
+use crate::item::{self, Furnish, News};
 use crate::map::Explored;
 use crate::minigame::pazaak;
 use crate::object::{Ghosts, Hook, Hooks, Kind, Object, ObjectType, look, template};
@@ -36,7 +37,8 @@ use crate::party;
 use crate::random::Random;
 use crate::save::Numbers;
 use crate::script::Ctx;
-use crate::trap;
+use crate::target::Target;
+use crate::trap::{self, Watch};
 use crate::trigger::{self, Region};
 use crate::turn::Level;
 use crate::world::World;
@@ -108,8 +110,10 @@ pub struct Visited {
     objects: Vec<Object>,
     /// Which of the objects stood in the area.
     placed: Vec<ObjectId>,
-    /// What was about to happen. The clock goes on while the party is away, so most of it is late by then.
+    /// What was about to happen. Mostly the clock goes on while the party is away, and then it is late.
     events: Events,
+    /// The clock as the party left.
+    clock: Clock,
     /// The words that scripts have set for texts such as `<CUSTOM10>` (K1 0x004c7050, 0x004c9050).
     tokens: BTreeMap<i32, Text>,
 }
@@ -117,12 +121,12 @@ pub struct Visited {
 impl Visited {
     /// A world in which there is nothing but this module, as the party left it.
     pub(crate) fn alone(&self) -> World {
-        let Self { area, objects, placed, events, tokens } = self.clone();
+        let Self { area, objects, placed, events, clock, tokens } = self.clone();
         let mut world = World::new(0);
         world.module.object = objects.first().map(Object::id).unwrap_or_default();
         objects.into_iter().for_each(|object| world.objects.put_back(object));
         world.objects.stand(placed);
-        (world.area, world.events, world.dialogue.tokens) = (area, events, tokens);
+        (world.area, world.events, world.clock, world.dialogue.tokens) = (area, events, clock, tokens);
         world
     }
 }
@@ -204,6 +208,16 @@ fn declared_globals(content: &Content) -> Globals {
 ///
 /// Fails when the module or its area can't be read. The world is unchanged then.
 pub fn open(world: &mut World, content: &Content, destination: &Destination) -> Result<(), OpenError> {
+    open_at(world, content, destination, None)
+}
+
+/// The same, at a time that a saved game says.
+pub(crate) fn open_at(
+    world: &mut World,
+    content: &Content,
+    destination: &Destination,
+    time: Option<Time>,
+) -> Result<(), OpenError> {
     let information = information(content).ok_or(OpenError::NoModule)?;
     let area_name = area_name(content).ok_or(OpenError::NoModule)?;
     let header: &Are = content.get(ResId::new(area_name, ResType::ARE)).ok_or(OpenError::NoArea(area_name))?;
@@ -215,14 +229,18 @@ pub fn open(world: &mut World, content: &Content, destination: &Destination) -> 
     cinema::leave_module(world);
     (world.destination, world.campaign.is_loaded) = (None, false);
     world.clock.set_minutes_per_hour(information.minutes_per_hour);
-    if world.module.name.is_empty() {
+    let visited = world.visits.modules.remove(&destination.module).filter(|_| is_kept(content, destination.module));
+    let own_time = || visited.as_ref().map(|visited| visited.clock.now()).unwrap_or_default();
+    if let Some(time) = time.or_else(|| world.campaign.has_loaded.then(own_time)) {
+        world.clock.go_to(time);
+    } else if world.module.name.is_empty() {
         // The campaign begins here, however long the player has thought about the character.
         world.clock.advance_to(information.start.hour.into(), 0, 0, 0);
     }
-    let visited = world.visits.modules.remove(&destination.module);
+    start_timers(world);
     let object = match visited {
-        Some(visited) if is_kept(content, destination.module) => come_back(world, Arc::unwrap_or_clone(visited)),
-        _ => {
+        Some(visited) => come_back(world, Arc::unwrap_or_clone(visited)),
+        None => {
             let mut module = Object::new(Kind::Module, content.encode(&information.tag));
             module.hooks = module_hooks(&information.scripts);
             let module = world.objects.add(module);
@@ -546,7 +564,21 @@ pub(crate) fn pack(world: &mut World) -> Visited {
     let events = std::mem::take(&mut world.events);
     let area = std::mem::take(&mut world.area);
     let tokens = std::mem::take(&mut world.dialogue.tokens);
-    Visited { area, objects, placed, events, tokens }
+    Visited { area, objects, placed, events, clock: world.clock.clone(), tokens }
+}
+
+/// Everything that goes with the party is made anew in the original, so nothing waits for a time of the last module there.
+/// Effects are the exception: they end when they would have ended (K1 0x004d1be0).
+fn start_timers(world: &mut World) {
+    let player = world.party.player;
+    if let Some(object) = world.objects.get_mut(player) {
+        object.animation.hurry();
+    }
+    effect::come_along(world, player);
+    item::start_timers(world);
+    world.messages.forget_remarks();
+    world.party.summary.start_timers(world.clock.now());
+    world.target = Target::default();
 }
 
 /// Whether an object goes with the party.
@@ -581,7 +613,7 @@ fn forgotten(content: &Content, module: ResRef) -> Vec<ResRef> {
 
 /// Puts a module back into the world as the party left it, and gives back its object.
 fn come_back(world: &mut World, visited: Visited) -> ObjectId {
-    let Visited { mut area, objects, placed, events, tokens } = visited;
+    let Visited { mut area, objects, placed, events, tokens, .. } = visited;
     let mut regions = std::mem::take(&mut area.regions);
     area.occupied = false;
     ambience::forget_plays(&mut area);
@@ -614,6 +646,7 @@ pub(crate) fn start_anew(object: &mut Object, random: &mut Random) {
     }
     if let Some(creature) = object.creature_mut() {
         creature.inside.clear();
+        (creature.watch, creature.goods.rests_until) = (Watch::default(), None);
         let senses = std::mem::take(&mut creature.routine.senses);
         creature.routine = Routine::new(random);
         creature.routine.senses = senses;

@@ -163,8 +163,10 @@ fn think(ctx: &mut Ctx<'_>, id: ObjectId, occasion: Occasion) {
         spawned = ctx.content.game() == Game::K1 && !from_encounter && !in_party;
     }
     let active = ctx.world.turns.level(id) > Some(Level::Idle);
+    // Without a last time it counts from midnight, so everything comes later in a module whose time begins with the visit.
+    let today = ctx.world.clock.today();
     let due = |last: Option<Time>, interval: u32| {
-        !spawned || occasion == Occasion::Turn && now.since(last.unwrap_or_default()) >= u64::from(interval)
+        !spawned || occasion == Occasion::Turn && now.since(last.unwrap_or(today)) >= u64::from(interval)
     };
 
     let Some(routine) = routine_of(&mut ctx.world.objects, id) else { return };
@@ -185,8 +187,10 @@ fn think(ctx: &mut Ctx<'_>, id: ObjectId, occasion: Occasion) {
         }
     }
 
-    // The original has an interval for this look too, but never notes its time, so it is always due.
-    if !spawned || !in_party && occasion == Occasion::Turn {
+    // The original has an interval for this look too, but never notes its time, so it is due whenever the day is older than
+    // that: four seconds, or less than one in a fight.
+    let is_alert = ctx.world.objects.get(id).and_then(|it| it.creature()).is_some_and(|it| it.combat.is_alert());
+    if !spawned || !in_party && (is_alert && occasion == Occasion::Turn || due(None, 4000)) {
         senses::look(ctx.world, ctx.content, id, Look::Party);
     }
 

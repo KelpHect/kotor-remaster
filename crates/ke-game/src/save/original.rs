@@ -4,7 +4,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use ke_formats::gff::Struct;
-use ke_formats::ifo::ModuleTime;
 use ke_formats::objects::Utc;
 use ke_formats::save::{AutosaveInfo, PartyTable, SaveInfo};
 use ke_formats::{Archive, CodePage, Fac, ReadError, ResId, ResRef, ResType};
@@ -15,6 +14,7 @@ use super::modules::{SavedModule, give_state};
 use super::numbers::Numbers;
 use super::{LoadError, parse, party, vector};
 use crate::area::Destination;
+use crate::clock::{Clock, Time};
 use crate::content::Content;
 use crate::faction::Factions;
 use crate::item::Furnish;
@@ -139,12 +139,12 @@ impl OriginalSave {
         if let Some(journey) = &self.information.autosave {
             destination.waypoint = Text::new(journey.start_waypoint.as_bytes());
         }
-        module::open(&mut world, content, &destination)?;
-        self.set_clock(&mut world, content);
+        let time = self.time(&world.clock);
+        module::open_at(&mut world, content, &destination, time)?;
         let table = PartyTable::read(&self.party, content.code_page());
         party::read_history(&mut world, &table, content);
         if let (Some(player), Some(numbers), None) = (self.player(), numbers.get(&self.module), &self.traveller) {
-            world.campaign.is_loaded = true;
+            (world.campaign.is_loaded, world.campaign.has_loaded) = (true, true);
             let (id, place) = (world.party.player, vector(player, ["XPosition", "YPosition", "ZPosition"]));
             let direction = vector(player, ["XOrientation", "YOrientation", "ZOrientation"]);
             (world.module.entry, world.module.entry_direction) = (place, direction);
@@ -222,17 +222,17 @@ impl OriginalSave {
         Ok(Unpacked { world, numbers: all_numbers })
     }
 
-    /// The clock goes on where it was. An automatic save has the time in another file.
-    fn set_clock(&self, world: &mut World, content: &Content) {
+    /// The time at which it goes on. An automatic save has it in another file.
+    fn time(&self, clock: &Clock) -> Option<Time> {
         if let Some(AutosaveInfo { time_year, time_date: [month, day, hour], time, .. }) = &self.information.autosave {
             let [minute, second, millisecond] = time.map(u32::from);
             let date = [*time_year, (*month).into(), (*day).into()];
-            world.clock.set(date, [(*hour).into(), minute, second, millisecond]);
-        } else if let Some(here) = self.here() {
-            let time = ModuleTime::read(&here.information, content.code_page());
-            let date = [time.year, time.month.into(), time.day.into()];
-            world.clock.set(date, [time.hour.into(), time.minute.into(), time.second.into(), time.millisecond.into()]);
+            let mut clock = clock.clone();
+            clock.set(date, [(*hour).into(), minute, second, millisecond]);
+            return Some(clock.now());
         }
+        let pause = ["Mod_PauseDay", "Mod_PauseTime"].map(|label| self.here()?.information.u32(label));
+        Some(clock.moment(pause.map(Option::unwrap_or_default)))
     }
 }
 

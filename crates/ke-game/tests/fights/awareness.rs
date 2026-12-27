@@ -6,6 +6,7 @@ use crate::common::{Code, Play, ran, resref, wall};
 use ke_formats::gff::{Gff, Struct, Value};
 use ke_formats::{Game, Lyt, LytModel, ResId, ResType, TwoDa, WalkBox, WalkBoxContent, WalkFace, Walkmesh};
 use ke_frame::ObjectId;
+use ke_game::Clock;
 use ke_game::ai::Senses;
 use ke_game::event::{Event, What};
 use ke_game::faction::Factions;
@@ -36,8 +37,19 @@ const VANISHED: [&str; 4] = ["0", "0", "1", "0"];
 const INAUDIBLE: [&str; 4] = ["0", "0", "0", "1"];
 
 #[test]
+fn nobody_looks_for_the_player_in_the_first_seconds_of_a_day() {
+    let mut play = Play::new(Game::K1);
+    let id = watcher(&mut play, 0.0);
+    play.player(3.0);
+    let first = (1..).find(|_| !play.step().is_empty()).expect("it looks sometime");
+    assert_eq!((first, play.output.printed.len()), (240, 8), "four seconds after midnight");
+    assert_eq!(play.world.objects.get(id).map(|object| object.last.perceived.is_valid()), Some(true));
+}
+
+#[test]
 fn a_creature_notices_the_player_at_once_and_hears_before_it_sees() {
     let mut play = Play::new(Game::K1);
+    play.world.clock = Clock::starting_at(13, 2);
     let id = watcher(&mut play, 0.0);
     let player = play.player(3.0);
     // It hears of it in the same step, before the lowest level has its turns.

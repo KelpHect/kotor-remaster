@@ -19,6 +19,19 @@ pub(super) fn start_regeneration(world: &World, effect: &mut Effect) -> Fate {
     Fate::Stays
 }
 
+/// The same for everything on somebody who has come to another module (K1 0x004d1be0).
+pub(crate) fn come_along(world: &mut World, id: ObjectId) {
+    let time = world.clock.day_and_time(world.clock.now()).map(|number| number as i32);
+    let Some(effects) = effects_mut(world, id) else { return };
+    for place in 0..effects.list.len() {
+        if effects.list[place].kind == Kind::Regenerate as u16
+            && let Some(effect) = effects.at_mut(place)
+        {
+            [effect.ints[2], effect.ints[3]] = time;
+        }
+    }
+}
+
 /// Gives points back when it is time, unless the creature has all of them, and says whether it did (K1 0x004d1730).
 pub(super) fn regenerate(ctx: &mut Ctx<'_>, id: ObjectId, place: usize, effect: &Effect) -> bool {
     let now = ctx.world.clock.now();

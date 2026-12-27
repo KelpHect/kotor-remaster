@@ -119,6 +119,7 @@ pub fn module_archive(area: &str) -> Vec<u8> {
         ("Mod_StartMonth", Value::U8(1)),
         ("Mod_StartDay", Value::U8(1)),
         ("Mod_StartHour", Value::U8(3)),
+        ("Mod_PauseTime", Value::U32(3 * 120_000)),
         ("Mod_NextObjId0", Value::U32(6)),
         ("Mod_PlayerList", list([player])),
         ("EventQueue", list([event])),

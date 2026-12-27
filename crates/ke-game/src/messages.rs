@@ -97,6 +97,11 @@ impl Messages {
         push(lines, Line { text, is_warning });
     }
 
+    /// Takes away all remarks.
+    pub(crate) fn forget_remarks(&mut self) {
+        self.remarks.clear();
+    }
+
     /// Takes away the remarks that have been there long enough.
     pub(crate) fn settle(&mut self, now: Time) {
         self.remarks.retain(|remark| now < remark.until);

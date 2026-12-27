@@ -4,6 +4,7 @@ use crate::common::goods::VEIL;
 use crate::common::{Code, Play};
 use ke_formats::Game;
 use ke_frame::{Command, ObjectId};
+use ke_game::Clock;
 use ke_game::ai::{Reward, Senses};
 use ke_game::combat::{self, Assault};
 use ke_game::view;
@@ -26,6 +27,7 @@ struct Hideout {
 impl Hideout {
     fn new(game: Game) -> Self {
         let mut play = Play::with_rules(game);
+        play.world.clock = Clock::starting_at(13, 2);
         play.uti("veil", VEIL, &[]);
         let hero = play.hero();
         let veil = play.give(hero, "veil", 1);

@@ -14,6 +14,12 @@ pub struct Campaign {
     /// Whether the party is in this module because a saved game was loaded, and not because it went there
     /// (K1 0x004af050).
     pub is_loaded: bool,
+    /// Whether the campaign has gone on from a saved game, other than an automatic one. The original even remembers it when
+    /// another campaign begins, until the program ends (K1 0x005edfc0, K2 0x00740c00).
+    ///
+    /// From then on every module has a time of its own. It begins at midnight of the first day, and stands still while the
+    /// party is elsewhere (K1 0x004c9050, K2 0x005582f0).
+    pub has_loaded: bool,
     /// Whether the player has ever used the developer's console.
     pub has_cheated: bool,
     /// The page of the menu that is open, by its place at the top of it.

@@ -84,7 +84,9 @@ impl Stored {
         let mut creature = Object::clone(&self.creature);
         module::start_anew(&mut creature, &mut world.random.turns);
         creature.tasks.clear();
+        creature.animation.hurry();
         let id = world.add(creature);
+        effect::come_along(world, id);
         let mut numbers = BTreeMap::new();
         for item in &self.items {
             let mut item = item.clone();

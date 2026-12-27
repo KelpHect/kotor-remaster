@@ -265,6 +265,19 @@ fn whoever_fails_to_open_a_door_counts_as_the_one_who_clicked_it() {
     assert_eq!(play.output.printed, ["creature", "creature"]);
 }
 
+/// Placeables of K2 beat at once in the first six seconds of a day. Those of K1 only note when they could have.
+#[test]
+fn placeables_of_k2_beat_as_soon_as_a_day_begins() {
+    for (game, steps) in [(Game::K1, vec![720]), (Game::K2, vec![1, 361, 721])] {
+        let mut play = Play::new(game);
+        play.script("beat", nothing());
+        let chest = play.place(Kind::Placeable(Box::default()), "chest", 2.0);
+        play.hook(chest, Hook::Heartbeat, "beat");
+        let beats: Vec<u32> = (1..=721).filter(|_| !play.step().is_empty()).collect();
+        assert_eq!(beats, steps, "{game:?}");
+    }
+}
+
 /// Creatures of K2 think when a script tells them to, and notice some from any distance.
 #[test]
 fn k2_wakes_creatures_up_and_lets_them_notice_from_afar() {

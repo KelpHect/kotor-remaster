@@ -9,6 +9,7 @@ use crate::common::{Code, Play, resref};
 use ke_formats::gff::{Gff, Value};
 use ke_formats::{Game, Install};
 use ke_frame::{Lesson, NoticeView, PazaakCard, QuestOrder, StepInput, TalkView};
+use ke_game::area::Destination;
 use ke_game::object::{Hook, Kind, Object, ObjectType};
 use ke_game::save::{LoadError, OriginalSave};
 use ke_game::{Content, Output, World, module, step, view};
@@ -129,7 +130,7 @@ fn both_modules_have_the_same_numbers_in_the_save_but_not_in_the_world() {
         play.step();
     }
     let first = one(&play.world, "guard").id();
-    play.world.destination = Some(ke_game::area::Destination::entry(resref("second")));
+    play.world.destination = Some(Destination::entry(resref("second")));
     play.content = new_module("second");
     play.script("spawn", Code::new().end());
     play.script("enter", Code::new().call(Action::GetLoadFromSaveGame).call(Action::PrintInteger).end());
@@ -160,7 +161,7 @@ fn whoever_was_noticed_is_new_when_the_party_comes_back() {
     assert!(has_noticed(&play));
     for name in ["second", "first"] {
         play.content = new_module(name);
-        let destination = ke_game::area::Destination::entry(resref(name));
+        let destination = Destination::entry(resref(name));
         module::open(&mut play.world, &play.content, &destination).expect("the module opens");
         assert!(!has_noticed(&play), "in {name}");
         for _ in 0..5 {
@@ -212,6 +213,17 @@ fn the_player_takes_the_lead_of_a_loaded_party() {
     let friend = one(&play.world, "friend").id();
     let action = Code::new().object(0).call(Action::GetCurrentAction).call(Action::PrintInteger);
     assert_eq!(play.printed(friend, action.end()), ["38"], "now it follows");
+}
+
+#[test]
+fn a_loaded_game_goes_on_with_the_time_of_each_module() {
+    let mut play = play(&save_files());
+    let hour = |world: &World| world.clock.time_of_day().hour;
+    let mut open = |name: &str| {
+        module::open(&mut play.world, &new_module(name), &Destination::entry(resref(name))).expect("the module opens");
+        hour(&play.world)
+    };
+    assert_eq!(["third", "second", "first", "third"].map(&mut open), [0, 3, 3, 0]);
 }
 
 #[test]

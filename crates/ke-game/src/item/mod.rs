@@ -50,8 +50,8 @@ pub use usage::{Usage, order_use};
 pub(crate) use usage::{Use, command_use, has_used, is_used_up};
 pub(crate) use view::icon;
 pub use view::{action, grenades};
-pub(crate) use wear::restore;
 pub use wear::{Look, Worn};
+pub(crate) use wear::{restore, start_timers};
 
 use inventory::Stow;
 

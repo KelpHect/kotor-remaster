@@ -84,6 +84,8 @@ impl SavedModule {
         world.objects.keep_free(*free);
         saved.make(&mut world, content, numbers).ok()?;
         *free = world.objects.next_number();
+        let time = world.clock.moment(saved.information.pause);
+        world.clock.go_to(time);
         // Everybody has had his things for long, so nothing is to be heard of them (K1 0x00500350).
         world.events.clear();
         let numbers = &*numbers;

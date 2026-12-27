@@ -19,12 +19,13 @@ use std::path::Path;
 
 use ke_formats::{Game, ResRef};
 use ke_frame::ObjectId;
-use ke_game::Content;
+use ke_game::area::Destination;
+use ke_game::{Content, World};
 use ke_reflect::Reflect;
 use ke_script::{Action, signatures};
 
-use crate::files::{Library, PlayError};
-use crate::start::Start;
+use crate::files::{Library, PlayError, open_module};
+use crate::start::{Folders, Start, campaign};
 use ours::Ours;
 use run::{Call, Cell, Run, RunKind};
 
@@ -150,11 +151,22 @@ impl OriginalRecording {
     }
 
     /// The state of the game to begin with. A new campaign takes the place of a missing save.
-    fn start(&self, saves: &Path) -> Start {
-        match &self.save {
-            Some(save) if self.missing_save(saves).is_none() => Start::Save(save.clone()),
-            _ => Start::Campaign(self.last().module),
-        }
+    ///
+    /// The time goes as it does once a game was loaded, which whoever recorded has always done: every module begins at
+    /// midnight. Only a session that goes on before the original has loaded what the player sees finds the clock running, and
+    /// then a module begins at the hour that its file says (K1 0x004c9050, 0x00603136).
+    fn start(&self, library: &mut impl Library, saves: &Path, seed: u32) -> Result<World, PlayError> {
+        let mut world = if let Some(save) = self.save.as_ref().filter(|_| self.missing_save(saves).is_none()) {
+            Start::Save(save.clone()).world(library, Folders { saves, ..Folders::default() }, seed)?
+        } else {
+            let module = self.last().module;
+            let mut world = campaign(library.module(module)?, None, seed);
+            world.campaign.has_loaded = !self.is_absent;
+            open_module(&mut world, library, &Destination::entry(module))?;
+            world
+        };
+        world.campaign.has_loaded = !self.is_absent;
+        Ok(world)
     }
 
     /// Plays the same module and compares the runs of every script. `saves` is the folder with the saved games that

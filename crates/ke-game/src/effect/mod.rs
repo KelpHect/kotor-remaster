@@ -52,7 +52,7 @@ pub(crate) use change::count_kill;
 pub(crate) use harm::{end_at_death, plain_damage, wear};
 pub(crate) use mastery::settle;
 pub(crate) use numbers::{ALL_DAMAGE, ALL_RACES};
-pub(crate) use points::{absorb, recover};
+pub(crate) use points::{absorb, come_along, recover};
 pub(crate) use sight::{blur, fade, flash, icons, keep_showing, mark, sound, stop_showing};
 pub(crate) use state::{come_out, is_debilitated, is_poisoned, run_state_script};
 

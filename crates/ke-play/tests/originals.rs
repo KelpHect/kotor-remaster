@@ -201,11 +201,11 @@ fn broken_recordings_are_refused() {
 }
 
 /// How many recorded runs go another way for no known reason. Lower it with every repair.
-const OPEN: u32 = 13;
+const OPEN: u32 = 11;
 
 /// How many recorded runs ours is like when it plays every module once. Raise it with every repair: more tries hide a fault
 /// that only makes a run rarer.
-const AT_ONCE: u32 = 9791;
+const AT_ONCE: u32 = 9796;
 
 /// The recordings of the repository, each from the save that it began with, played at most `tries` times. `KOTOR_SAVES` is
 /// the folder with these saves: `hideout`, `lower_city` and `temple_beach`. They were made with the original and aren't in

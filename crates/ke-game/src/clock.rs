@@ -145,6 +145,16 @@ impl Clock {
         24 * 60_000 * u64::from(self.minutes_per_hour)
     }
 
+    /// When the day began.
+    pub(crate) fn today(&self) -> Time {
+        Time::from_millis(self.now.millis() / self.day_length() * self.day_length())
+    }
+
+    /// Goes to another moment, which can be an earlier one.
+    pub(crate) fn go_to(&mut self, moment: Time) {
+        (self.now, self.thirds) = (moment, 0);
+    }
+
     /// Goes to another moment, as only loading a game does: year, month and day, then hour, minute, second and
     /// millisecond (K1 0x004ae3e0). A month has 28 days, and what doesn't exist counts as June or the first day.
     pub(crate) fn set(&mut self, [year, month, day]: [u32; 3], [hour, minute, second, millisecond]: [u32; 4]) {
@@ -154,7 +164,7 @@ impl Clock {
         let date = year * 336 + (month - 1) * 28 + day - 1;
         let minutes = hour.min(23) * u32::from(self.minutes_per_hour) + minute.min(59);
         let time = (minutes * 60 + second.min(59)) * 1000 + millisecond;
-        (self.now, self.thirds) = (self.moment([date, time]), 0);
+        self.go_to(self.moment([date, time]));
     }
 
     /// The number of the step that runs.
