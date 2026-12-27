@@ -30,6 +30,7 @@ ke-reflect = { path = "crates/ke-reflect" }
 ke-reflect-derive = { path = "crates/ke-reflect-derive" }
 ke-render = { path = "crates/ke-render" }
 ke-rules = { path = "crates/ke-rules" }
+ke-scene = { path = "crates/ke-scene" }
 ke-script = { path = "crates/ke-script" }
 ke-tools = { path = "crates/ke-tools" }
 ke-ui = { path = "crates/ke-ui" }

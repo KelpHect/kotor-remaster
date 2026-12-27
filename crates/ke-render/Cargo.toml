@@ -18,6 +18,7 @@ ke-log.workspace = true
 ke-math.workspace = true
 ke-movie.workspace = true
 ke-reflect.workspace = true
+ke-scene.workspace = true
 
 [build-dependencies]
 ke-hlsl.workspace = true

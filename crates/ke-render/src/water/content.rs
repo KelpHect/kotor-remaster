@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
-use ke_formats::ResRef;
 use ke_math::Vec3;
+use ke_reflect::Reflect;
 use ke_reflect::json::{self, JsonError};
-use ke_reflect::{DecodeError, Decoder, Encoder, Reflect, Type};
+use ke_scene::MeshName;
 
 /// The water of an area: what `content/water/<area>.json` holds.
 ///
@@ -28,15 +28,6 @@ pub struct AreaWater {
     /// Set where the whole area lies under water.
     #[reflect(default)]
     pub below: Option<Below>,
-}
-
-/// A mesh of a room, or of an object that stands in the area. Files write it as `m26ac_se2/Box01c01`.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct MeshName {
-    /// The model.
-    pub model: ResRef,
-    /// The node of the model.
-    pub node: String,
 }
 
 /// The wind over the water.
@@ -268,46 +259,5 @@ impl Default for Wind {
 impl Default for Shore {
     fn default() -> Self {
         Self { surf: 0.0, run_up: 0.0, wet: 0.05, slope: 0.06 }
-    }
-}
-
-impl MeshName {
-    /// From the names of a model and a node.
-    pub fn new(model: ResRef, node: &str) -> Self {
-        Self { model, node: node.to_owned() }
-    }
-
-    /// Whether it names this node of this model, without regard to case.
-    pub fn is(&self, model: ResRef, node: &str) -> bool {
-        self.model == model && self.node.eq_ignore_ascii_case(node)
-    }
-}
-
-impl Reflect for MeshName {
-    fn describe() -> &'static Type {
-        const {
-            &Type {
-                name: "MeshName",
-                docs: "A mesh of a room, or of an object that stands in the area: `model/node`.",
-                ..Type::unnamed(ke_reflect::Kind::Text)
-            }
-        }
-    }
-
-    fn encode(&self, out: &mut Encoder) {
-        out.text(&self.to_string());
-    }
-
-    fn decode(input: &mut Decoder<'_>) -> Result<Self, DecodeError> {
-        let start = input.offset();
-        let name = input.text()?.split_once('/');
-        let name = name.and_then(|(model, node)| Some(Self::new(ResRef::new(model)?, node)));
-        name.ok_or_else(|| input.error(start, "a mesh is written as `model/node`"))
-    }
-}
-
-impl std::fmt::Display for MeshName {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}/{}", self.model, self.node)
     }
 }

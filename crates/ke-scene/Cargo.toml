@@ -1,0 +1,15 @@
+[package]
+name = "ke-scene"
+description = "The remaster's own content: things, lamps and plants that the original never had, and what of it they cover."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ke-formats.workspace = true
+ke-math.workspace = true
+ke-reflect.workspace = true
+
+[lints]
+workspace = true

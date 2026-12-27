@@ -185,10 +185,20 @@ dependencies = [
  "ke-math",
  "ke-movie",
  "ke-reflect",
+ "ke-scene",
 ]
 
 [[package]]
 name = "ke-rules"
+version = "0.1.0"
+dependencies = [
+ "ke-formats",
+ "ke-math",
+ "ke-reflect",
+]
+
+[[package]]
+name = "ke-scene"
 version = "0.1.0"
 dependencies = [
  "ke-formats",

@@ -54,10 +54,11 @@ use waves::Waves;
 use wet::WetGround;
 
 pub(crate) use below::Depths;
-pub use content::{AreaWater, Below, Body, Fall, Kind, Liquid, Liquids, MeshName, Shore, Swell, Wind};
+pub use content::{AreaWater, Below, Body, Fall, Kind, Liquid, Liquids, Shore, Swell, Wind};
 pub use desk::WaterDesk;
 pub(crate) use frame::{WaterAround, WaterFrame};
 pub use ground::{Cell, Ground};
+pub use ke_scene::MeshName;
 pub use scenery::{GroundFace, Part, Place, Scenery, SceneryError};
 pub use survey::survey;
 
