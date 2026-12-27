@@ -7,7 +7,10 @@ use ke_gpu::{
     BlendMode, DepthTest, Device, Format, MemoryKind, MeshDesc, OutputMode, Pacing, Pipeline, QueueKind, SwapChain,
     Texture, TextureDesc, TextureUsage,
 };
-use ke_graph::{Contents, Extent, Frame, FrameSize, Graph, GraphError, Picture, Shape, TextureId, fullscreen_pipeline};
+use ke_graph::{
+    Contents, Extent, Frame, FrameSize, Graph, GraphError, History, Kept, Picture, Shape, TextureId,
+    fullscreen_pipeline,
+};
 use ke_jobs::Workers;
 use ke_platform::{Window, WindowDesc};
 
@@ -268,6 +271,56 @@ fn a_history_goes_on_from_frame_to_frame() {
         let texel = floats(picture.wait().expect("the picture arrives").texel(9, 4));
         assert_eq!(texel, [9.0, 4.0, expected, 1.0], "frame {turn}");
     }
+    assert_clean(&device);
+}
+
+#[test]
+fn a_history_shows_the_last_frame_unless_it_was_told_to_forget() {
+    let device = open();
+    let pipelines = Pipelines::new(&device, Format::Rgba8Unorm);
+    let mut graph = graph(&device);
+    let workers = workers(2);
+    let color = TextureUsage::SAMPLED | TextureUsage::STORAGE;
+    let mut colors = History::new("colors", Format::Rgba32Float, color);
+    let mut depths = History::new("depths", Format::D32Float, TextureUsage::SAMPLED | TextureUsage::DEPTH);
+    // Draws a frame with this number in both, and returns the numbers and the size that were there before.
+    let mut turn = |graph: &mut Graph, colors: &mut History, size: Extent, number: u32| {
+        let mut frame = graph.begin(size).expect("a frame starts");
+        let [color, depth] = [&mut *colors, &mut depths].map(|it| it.next(&mut frame, size).expect("memory"));
+        let mut pass = frame.pass("pattern");
+        let push = Pattern { target: pass.write(color.now), seed: number, size };
+        pass.dispatch(&pipelines.pattern, &push, size.groups(8));
+        let mut pass = frame.pass("depth");
+        pass.depth(depth.now, Contents::Clear(()));
+        pass.record(|_| ());
+        let depth = depth.before.map(|before| frame.capture(before).expect("memory for the depth"));
+        let color = color.before.map(|before| frame.capture(before).expect("memory for the picture"));
+        frame.run(&workers).expect("the frame runs");
+        let depth = depth.map(|depth| floats(depth.wait().expect("the depth arrives").texel(0, 0))[0]);
+        color.map(|color| {
+            let picture = color.wait().expect("the picture arrives");
+            assert_eq!(depth, Some(0.0), "cleared in the last frame");
+            assert_eq!(floats(picture.texel(3, 2)), expected_pattern(3, 2, floats(picture.texel(3, 2))[2] as u32));
+            (floats(picture.texel(3, 2))[2], picture.size)
+        })
+    };
+    assert_eq!(turn(&mut graph, &mut colors, SIZE, 1), None, "nothing was there before the first frame");
+    assert_eq!(turn(&mut graph, &mut colors, SIZE, 2), Some((1.0, SIZE)));
+    let small = SIZE.divided_by(2);
+    assert_eq!(turn(&mut graph, &mut colors, small, 3), Some((2.0, SIZE)), "the size of the last frame");
+    assert_eq!(turn(&mut graph, &mut colors, small, 4), Some((3.0, small)));
+    colors.forget();
+    assert_eq!(turn(&mut graph, &mut colors, small, 5), None, "forgotten");
+    assert_eq!(turn(&mut graph, &mut colors, small, 6), Some((5.0, small)));
+    graph.begin(small).expect("a frame starts").run(&workers).expect("an empty frame runs too");
+    assert_eq!(turn(&mut graph, &mut colors, small, 7), None, "a frame didn't ask for it");
+
+    // A frame that isn't drawn leaves nothing behind.
+    let mut frame = graph.begin(small).expect("a frame starts");
+    let Kept { before, .. } = colors.next(&mut frame, small).expect("memory");
+    assert!(before.is_some());
+    drop(frame);
+    assert_eq!(turn(&mut graph, &mut colors, small, 8), None);
     assert_clean(&device);
 }
 
