@@ -21,6 +21,7 @@ use crate::made_up::Folder;
 use crate::program::Wanted;
 
 mod keys;
+mod pad;
 mod rides;
 mod settings;
 

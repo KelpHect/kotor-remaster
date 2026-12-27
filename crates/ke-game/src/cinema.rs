@@ -46,6 +46,8 @@ pub struct Cinema {
     can_skip: Vec<bool>,
     credits: Option<Credits>,
     ending: Option<Ending>,
+    /// How the controller shakes: the rows of `rumble.2da` that run, and for how many seconds each has.
+    rumbles: Vec<(u16, f32)>,
 }
 
 /// A colour that comes over the picture and stays, or goes away (K1 0x006244e0, 0x006a7620).
@@ -220,6 +222,11 @@ pub(crate) fn advance(ctx: &mut Ctx<'_>) {
             fade(ctx.world, Fade::from(Vec3::ZERO, 0.5, 1.0));
         }
     }
+    let content = ctx.content;
+    ctx.world.cinema.rumbles.retain_mut(|(row, seconds)| {
+        *seconds += STEP;
+        Rumble::of(content, *row).is_some_and(|rumble| !rumble.is_over(*seconds))
+    });
     let speed = ctx.world.cinema.ending.as_ref().map_or(1.0, Ending::speed);
     let cinema = &mut ctx.world.cinema;
     if let Some(fade) = &mut cinema.fade {
@@ -229,6 +236,79 @@ pub(crate) fn advance(ctx: &mut Ctx<'_>) {
     }
     roll(ctx);
     end(ctx.world);
+}
+
+/// How a controller shakes: a row of `rumble.2da`. Each of its two motors has points in time with a strength, between which
+/// that changes evenly (K1 0x0068fcb0, 0x0068fdd0).
+struct Rumble {
+    goes_on: bool,
+    /// The seconds and the strengths, for the left motor and the right one.
+    motors: [Vec<(f32, f32)>; 2],
+}
+
+impl Rumble {
+    fn of(content: &Content, row: u16) -> Option<Self> {
+        let (table, row) = (content.table("rumble")?, usize::from(row));
+        let number = |column: &str| table.int(row, table.column(column)).unwrap_or(0);
+        let share = |column: String| table.float(row, table.column(&column)).unwrap_or(0.0);
+        let motor = |side: char| {
+            let points = 1..=number(&format!("{side}samples")).max(0);
+            points
+                .map(|point| (share(format!("{side}time{point}")), share(format!("{side}magnitude{point}"))))
+                .collect()
+        };
+        (row < table.rows()).then(|| Self { goes_on: number("looping") != 0, motors: ['l', 'r'].map(motor) })
+    }
+
+    fn is_over(&self, seconds: f32) -> bool {
+        let is_over = |motor: &Vec<(f32, f32)>| motor.last().is_none_or(|(last, _)| *last <= seconds);
+        !self.goes_on && self.motors.iter().all(is_over)
+    }
+
+    /// How strong both motors are now, from 0 to 1.
+    fn strength(&self, seconds: f32) -> [f32; 2] {
+        [0, 1].map(|motor| {
+            let points = &self.motors[motor];
+            let length = points.last().map_or(0.0, |(last, _)| *last);
+            let seconds = if self.goes_on && length > 0.0 { seconds % length } else { seconds };
+            let mut parts = points.windows(2).map(|part| (part[0], part[1]));
+            let part = parts.find(|((from, _), (to, _))| (*from..*to).contains(&seconds));
+            part.map_or(0.0, |((from, first), (to, last))| first + (last - first) * (seconds - from) / (to - from))
+        })
+    }
+}
+
+/// How strong the two motors of a controller are now. Nothing shakes while the picture is dark or comes back (K1 0x005f7500).
+pub(crate) fn rumble(world: &World, content: &Content) -> [f32; 2] {
+    if world.clock.is_paused() || world.cinema.fade.is_some() {
+        return [0.0; 2];
+    }
+    let rumbles = world.cinema.rumbles.iter();
+    let strengths = rumbles.filter_map(|(row, seconds)| Some(Rumble::of(content, *row)?.strength(*seconds)));
+    strengths.fold([0.0; 2], |[left, right], [more, other]| [left.max(more), right.max(other)])
+}
+
+/// K1 0x005fb490. One that goes on for ever runs only once.
+fn play_rumble(ctx: &mut Ctx<'_>, row: i32) -> bool {
+    let Some((row, rumble)) = u16::try_from(row).ok().and_then(|row| Some((row, Rumble::of(ctx.content, row)?))) else {
+        return false;
+    };
+    let rumbles = &mut ctx.world.cinema.rumbles;
+    let runs = rumble.goes_on && rumbles.iter().any(|(other, _)| *other == row);
+    if !runs {
+        rumbles.push((row, 0.0));
+    }
+    !runs
+}
+
+/// K1 0x005f74b0.
+fn stop_rumble(ctx: &mut Ctx<'_>, row: i32) -> bool {
+    let rumbles = &mut ctx.world.cinema.rumbles;
+    let place = rumbles.iter().position(|(other, _)| i32::from(*other) == row);
+    if let Some(place) = place {
+        rumbles.remove(place);
+    }
+    place.is_some()
 }
 
 /// Shows the movies that scripts started. The clock has gone ahead by their length already, so everything stands still
@@ -438,12 +518,9 @@ pub(crate) fn register(table: &mut Table) {
         let icon = ResRef::from_bytes(icon.as_bytes()).filter(|icon| !icon.is_empty());
         ctx.output.notices.push(Notice::Message { text: Words::Number(text as u32), icon });
     });
-    // On a PC nothing shakes. The scripts only hear whether there is such a pattern (K1 0x00401590).
-    let has_pattern = |ctx: &mut Ctx<'_>, row: i32| {
-        ctx.content.table("rumble").is_some_and(|table| usize::try_from(row).is_ok_and(|row| row < table.rows()))
-    };
-    table.add(Action::PlayRumblePattern, has_pattern);
-    table.add(Action::StopRumblePattern, has_pattern);
+    // The program for the PC does all of it but for the last step, which does nothing there (K1 0x00401590).
+    table.add(Action::PlayRumblePattern, play_rumble);
+    table.add(Action::StopRumblePattern, stop_rumble);
     // Nothing asks for what the only script that calls it says (K1 0x00546a40).
     table.add(Action::SetButtonMashCheck, |_: &mut Ctx<'_>, _: i32| {});
     // K1 0x00547e90, K2 0x006997b0.

@@ -23,6 +23,12 @@ pub struct Controls {
     /// The controller in the frame before.
     last_pad: Pad,
     pad: Pad,
+    /// A controller is there.
+    has_pad: bool,
+    /// The left stick steers the leader or a swoop.
+    pub steers: bool,
+    /// The stick did that in the frame before.
+    has_steered: bool,
     /// The buttons of the controller that are down, and when each of them repeats.
     held: Vec<(PadButton, f32)>,
 }
@@ -48,7 +54,7 @@ const PUSHED: f32 = 0.5;
 const ESCAPE: Key = Key(0x01);
 
 /// The buttons of the controller by their names here and there.
-const BUTTONS: [(PadKey, PadButton); 13] = [
+const BUTTONS: [(PadKey, PadButton); 14] = [
     (PadKey::A, PadButton::A),
     (PadKey::B, PadButton::B),
     (PadKey::X, PadButton::X),
@@ -57,6 +63,7 @@ const BUTTONS: [(PadKey, PadButton); 13] = [
     (PadKey::Back, PadButton::Back),
     (PadKey::LeftShoulder, PadButton::LeftShoulder),
     (PadKey::RightShoulder, PadButton::RightShoulder),
+    (PadKey::LeftStick, PadButton::LeftStick),
     (PadKey::RightStick, PadButton::RightStick),
     (PadKey::Up, PadButton::Up),
     (PadKey::Down, PadButton::Down),
@@ -76,6 +83,9 @@ impl Default for Controls {
             clicked: [false; 2],
             last_pad: Pad::default(),
             pad: Pad::default(),
+            has_pad: false,
+            steers: false,
+            has_steered: false,
             held: Vec::new(),
         }
     }
@@ -198,16 +208,28 @@ impl Controls {
             };
             deeds.inputs.extend(input);
         }
+        if self.has_pad && pad.is_none() {
+            deeds.inputs.push(Input::PadGone);
+        }
+        self.has_pad = pad.is_some();
         // A controller acts on this program alone while its window is in front.
         self.pad = pad.filter(|_| self.is_focused).unwrap_or_default();
+        let mut sticks = self.pad.left_stick.into_iter().chain(self.pad.right_stick);
+        if self.steers && sticks.any(|way| way.abs() > PUSHED) {
+            deeds.inputs.push(Input::PadSteers);
+        }
         self.press_pad(seconds, &mut deeds);
         deeds
     }
 
     /// The buttons and pushed sticks of the controller that are down now.
     fn pad_buttons(&self) -> impl Iterator<Item = PadButton> {
-        let [x, y] = self.pad.left_stick;
+        // While somebody walks with the stick it isn't a cross.
+        let [x, y] = if self.steers { [0.0; 2] } else { self.pad.left_stick };
+        let [left, right] = self.pad.triggers;
         let sticks = [
+            (left > PUSHED, PadButton::LeftTrigger),
+            (right > PUSHED, PadButton::RightTrigger),
             (y > PUSHED, PadButton::Up),
             (y < -PUSHED, PadButton::Down),
             (x < -PUSHED, PadButton::Left),
@@ -222,6 +244,12 @@ impl Controls {
     fn press_pad(&mut self, seconds: f32, deeds: &mut Deeds) {
         let down: Vec<PadButton> = self.pad_buttons().collect();
         self.held.retain(|(button, _)| down.contains(button));
+        if std::mem::replace(&mut self.has_steered, self.steers) && !self.steers {
+            // A screen has opened while the player walks. The stick means nothing there until it has been let go.
+            let cross = [PadButton::Up, PadButton::Down, PadButton::Left, PadButton::Right];
+            let pushed = down.iter().filter(|button| cross.contains(button)).map(|button| (*button, f32::INFINITY));
+            self.held.extend(pushed);
+        }
         for button in down {
             if let Some((_, wait)) = self.held.iter_mut().find(|(held, _)| *held == button) {
                 *wait -= seconds;
@@ -257,6 +285,18 @@ mod tests {
         settings.mouse.reverse_buttons = true;
         assert_eq!(take_in(&mut controls, &click(MouseButton::Right), &settings), main);
         assert_eq!(take_in(&mut controls, &click(MouseButton::Left), &settings), other);
+    }
+
+    #[test]
+    fn a_stick_that_steered_chooses_nothing_on_a_new_screen_until_it_is_let_go() {
+        let (mut controls, settings) = (Controls { steers: true, ..Controls::default() }, Settings::default());
+        let mut up = Pad::default();
+        up.left_stick = [0.0, 1.0];
+        let frame = |controls: &mut Controls, pad| controls.take_in(&[], Some(pad), &settings, 1.0).inputs;
+        assert_eq!(frame(&mut controls, up), [Input::PadSteers]);
+        controls.steers = false;
+        assert_eq!([up, up, Pad::default()].map(|pad| frame(&mut controls, pad)), [[]; 3]);
+        assert_eq!(frame(&mut controls, up), [Input::PadDown { button: PadButton::Up, is_repeat: false }]);
     }
 
     #[test]

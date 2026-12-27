@@ -97,7 +97,7 @@ impl Screen for Saying {
         message.place = place;
         message.show(ui);
         self.shown = Some((said, message));
-        let is_accepted = ui.pressed("BTN_OK");
+        let is_accepted = ui.pressed("BTN_OK") || said.buttons.is_none() && ui.accepts();
         if is_accepted || ui.goes_back("BTN_CANCEL") {
             ui.command(Command::Pazaak(match said.buttons {
                 None => PazaakMove::GoOn,

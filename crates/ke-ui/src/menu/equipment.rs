@@ -512,13 +512,12 @@ impl Screen for Equipment {
         } else {
             self.look_around(ui, person);
             if self.choice.is_none() {
-                let is_key = ui.action(keys::CHANGE_LEADER) && !ui.is_shift_down;
                 match ui.game() {
                     Game::K1 => _ = self.people.choose(ui),
                     // K2 0x008aed10.
-                    Game::K2 if is_key && is_home => self.people.step(ui, 1),
-                    Game::K2 if is_key => people::lead(ui, 1),
-                    Game::K2 => {}
+                    Game::K2 if !people::wants_next(ui) => {}
+                    Game::K2 if is_home => self.people.step(ui, 1),
+                    Game::K2 => people::lead(ui, 1),
                 }
                 bar::leave(ui, "BTN_BACK");
             }

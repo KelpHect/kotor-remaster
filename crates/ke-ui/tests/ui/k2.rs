@@ -39,7 +39,7 @@ fn loading(size: [u32; 2]) -> Player {
 }
 
 /// Every screen of K2, open and filled.
-fn every_screen() -> Vec<Player> {
+pub fn every_screen() -> Vec<Player> {
     let mut players: Vec<Player> = Vec::new();
     for way in PAGES {
         let mut player = Player::k2(Options::main(), SIZE);

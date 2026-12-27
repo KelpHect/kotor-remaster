@@ -1,6 +1,6 @@
 use ke_frame::{Command, CreationCommand, DraftView, StepView, Way};
 
-use crate::{Both, PadButton, Sound, Ui};
+use crate::{Both, Sound, Ui};
 
 /// The title of the pages when they are for a new level, by its place in the table of all texts.
 const LEVEL_UP: u32 = 1071;
@@ -43,14 +43,5 @@ impl<'a> Ui<'a> {
             self.play(Sound::CLICK);
         }
         self.goes_back(tag)
-    }
-
-    /// Whether the player presses a button, or the one of the controller that does the same.
-    pub(super) fn pressed_or(&mut self, tag: &str, button: PadButton) -> bool {
-        let by_pad = self.pad_pressed(button);
-        if by_pad {
-            self.play(Sound::CLICK);
-        }
-        self.pressed(tag) || by_pad
     }
 }

@@ -284,7 +284,7 @@ impl Screen for Saves {
         if save.is_none() {
             ui.disable("BTN_DELETE");
         }
-        if let (true, Some(save)) = (ui.pressed("BTN_DELETE") || ui.pad_pressed(PadButton::X), save) {
+        if let (true, Some(save)) = (ui.pressed_or("BTN_DELETE", PadButton::X), save) {
             self.asked = Some(Asked::Delete(save.folder.clone()));
             let question = ui.string(texts::DELETE);
             ui.ask(question);

@@ -264,7 +264,7 @@ impl Screen for Slots {
             ui.activate(PARTS);
             ui.choose(PARTS, 0);
         }
-        let is_assembled = ui.pressed(ASSEMBLE) || ui.pad_pressed(PadButton::X);
+        let is_assembled = ui.pressed_or(ASSEMBLE, PadButton::X);
         if is_assembled || leaves(ui, Some("BTN_BACK")) {
             self.0.end(ui, bench, item, is_assembled);
         }

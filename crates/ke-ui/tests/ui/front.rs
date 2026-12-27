@@ -38,7 +38,7 @@ fn options(way: &[&str]) -> Player {
 }
 
 /// Every screen of the front end, open and filled.
-fn every_screen() -> Vec<Player> {
+pub fn every_screen() -> Vec<Player> {
     let mut players: Vec<Player> = PAGES.iter().map(|way| options(way)).collect();
     players.extend([
         Player::k1(MainMenu::default(), SIZE),

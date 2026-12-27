@@ -3,7 +3,7 @@ use std::mem;
 use ke_formats::Game;
 use ke_frame::{Command, MenuView, ObjectId, PersonView};
 
-use crate::{Adjust, Sound, Ui, keys};
+use crate::{Adjust, PadButton, Sound, Ui, keys};
 
 /// Whose page is shown, and the portraits of others who could be shown instead.
 ///
@@ -65,6 +65,15 @@ fn next_leader(ui: &Ui, steps: usize) -> Option<ObjectId> {
     let others = party.iter().cycle().skip(1).take(3 * party.len());
     let next = others.filter(|member| member.hit_points > 0).nth(steps - 1)?;
     Some(next.object).filter(|next| *next != party[0].object)
+}
+
+/// Whether the player asks for the next one with the key for that or with the controller.
+pub(super) fn wants_next(ui: &mut Ui) -> bool {
+    if ui.game.party.len() > 1 || ui.game.menu.is_home {
+        let name = ui.string(CHANGE);
+        ui.hint(PadButton::Y, name);
+    }
+    ui.action(keys::CHANGE_LEADER) && !ui.is_shift_down || ui.pad_pressed(PadButton::Y)
 }
 
 /// Gives the lead to the next member of the party, or with 2 to the one after it.
@@ -148,7 +157,7 @@ impl People {
                 self.move_on(menu, step);
             }
         }
-        let is_key = ui.action(keys::CHANGE_LEADER) && !ui.is_shift_down;
+        let is_key = wants_next(ui);
         let mut chosen = is_key.then_some(1);
         let portraits = self.portraits(menu);
         for (number, tag) in PORTRAITS.into_iter().enumerate() {

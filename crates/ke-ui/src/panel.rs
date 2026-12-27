@@ -30,6 +30,8 @@ pub(crate) struct Panel {
     /// What its screen draws besides them.
     pub marks: Vec<Mark>,
     tags: HashMap<Box<str>, usize>,
+    /// The controls for which the screen says what an arrow key does that leads to no neighbour.
+    pub with_own_ways: Vec<usize>,
     /// The control the keys act on.
     pub active: Option<usize>,
     /// The topmost control under the pointer.
@@ -120,6 +122,8 @@ pub(crate) struct Outcome {
     pub pad: Option<PadButton>,
     /// The player clicked beside all controls.
     pub is_missed: bool,
+    /// The key or button is held and comes again.
+    pub is_repeat: bool,
 }
 
 /// A step from one control to the next.
@@ -185,6 +189,7 @@ impl Panel {
             controls: layout.controls,
             marks: Vec::new(),
             tags,
+            with_own_ways: Vec::new(),
             active: None,
             hovered: None,
             point: [0, 0],
@@ -607,7 +612,13 @@ impl Panel {
             (Kind::List(list), Direction::Up | Direction::Down) => {
                 if list.list.go(if direction == Direction::Up { -1 } else { 1 }) {
                     list.keep_column();
-                    outcome.sounds.push(Sound::ENTER);
+                    return outcome.sounds.push(Sound::ENTER);
+                }
+                // The original stays in the list. Whoever has no mouse leaves it with another press, not by holding the key.
+                if !outcome.is_repeat
+                    && let Some(next) = self.neighbour(active, direction).or_else(|| self.nearest(active, direction))
+                {
+                    self.go_to(next, outcome);
                 }
                 return;
             }
@@ -622,19 +633,80 @@ impl Panel {
             (Kind::Slider(_), Direction::Down) if is_upright => return self.step_slider(active, 1, outcome),
             _ => {}
         }
-        // Controls that can't be used are passed over in the same direction.
-        let mut next = active;
+        if self.linked(active, direction).is_none() {
+            outcome.events.push((active, Event::Beyond(direction)));
+        }
+        if let Some(next) = self.neighbour(active, direction) {
+            self.go_to(next, outcome);
+        }
+    }
+
+    /// Where an arrow key leads. Many layouts name a control as its own neighbour, or go around from the last one to the first
+    /// and pass others by, which the original leaves to the mouse. Here that counts only when nothing lies in that direction.
+    fn neighbour(&self, from: usize, direction: Direction) -> Option<usize> {
+        let linked = self.linked(from, direction);
+        let has_own_ways = linked.is_none() && self.with_own_ways.contains(&from);
+        let nearest = || self.nearest(from, direction).filter(|_| !has_own_ways);
+        match linked {
+            Some(next) if self.is_ahead(from, next, direction) => linked,
+            _ => nearest().or(linked).filter(|next| *next != from),
+        }
+    }
+
+    /// Whether the middle of a control lies in a direction from that of another.
+    fn is_ahead(&self, from: usize, to: usize, direction: Direction) -> bool {
+        let middle = |index: usize| {
+            let Extent { left, top, width, height } = self.controls[index].extent();
+            [2 * left + width, 2 * top + height]
+        };
+        let ([x, y], [other_x, other_y]) = (middle(from), middle(to));
+        match direction {
+            Direction::Up => other_y < y,
+            Direction::Down => other_y > y,
+            Direction::Left => other_x < x,
+            Direction::Right => other_x > x,
+        }
+    }
+
+    /// The neighbour that the layout names. Controls that can't be used are passed over in the same direction.
+    fn linked(&self, from: usize, direction: Direction) -> Option<usize> {
+        let mut next = from;
         for _ in 0..self.controls.len() {
-            let Some(neighbour) = self.by_id(self.controls[next].links[direction as usize]) else { break };
-            next = neighbour;
+            next = self.by_id(self.controls[next].links[direction as usize])?;
             if self.can_be_active(next) {
-                if next != active {
-                    self.go_to(next, outcome);
-                }
-                return;
+                return Some(next);
             }
         }
-        outcome.events.push((active, Event::Beyond(direction)));
+        None
+    }
+
+    /// The nearest control in a direction, where the layout names none: the original can only be played with a mouse there.
+    fn nearest(&self, from: usize, direction: Direction) -> Option<usize> {
+        let axis = usize::from(matches!(direction, Direction::Up | Direction::Down));
+        // The first and the last point on both axes.
+        let ends = |index: usize| {
+            let Extent { left, top, width, height } = self.controls[index].extent();
+            [[left, left + width], [top, top + height]]
+        };
+        let here = ends(from);
+        let ways =
+            (0..self.controls.len()).filter(|index| *index != from && self.can_be_active(*index)).filter_map(|index| {
+                let there = ends(index);
+                let gap = |axis: usize| (there[axis][0] - here[axis][1]).max(here[axis][0] - there[axis][1]);
+                // Something that lies mostly beside this one isn't in this direction.
+                let (along, aside) = (gap(axis), gap(1 - axis).max(0));
+                (self.is_ahead(from, index, direction) && (along >= 0 || aside == 0))
+                    .then_some((along.max(0) + 2 * aside, index))
+            });
+        ways.min().map(|(_, index)| index)
+    }
+
+    /// What a control says, when it can be used.
+    pub(crate) fn label_of(&self, index: usize) -> Option<Arc<str>> {
+        let control = &self.controls[index];
+        let text = control.wish.text.as_ref().unwrap_or(&control.own_text);
+        let text = if text.is_empty() { control.wish.name.as_ref()? } else { text };
+        (self.can_be_active(index) && !text.is_empty()).then(|| text.clone())
     }
 
     fn can_be_active(&self, index: usize) -> bool {

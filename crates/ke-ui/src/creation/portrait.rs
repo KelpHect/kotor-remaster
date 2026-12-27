@@ -4,6 +4,7 @@ use ke_frame::{
 };
 
 use super::idle::{Idle, POSING};
+use crate::hints;
 use crate::{Look, PadButton, Screen, Sound, Ui, figure, keys};
 
 /// The page on which the player chooses a face (K1 0x006f9430).
@@ -48,6 +49,10 @@ impl Screen for Portrait {
             return ui.close();
         };
         let mut number = self.face.unwrap_or(*now);
+        for (button, text) in [(PadButton::A, hints::SELECT), (PadButton::B, hints::BACK)] {
+            let text = ui.string(text);
+            ui.hint(button, text);
+        }
         let key = ui.key();
         let is_wanted = |ui: &mut Ui, tag: &str, keys: &[u8], button| {
             ui.pressed(tag) || key.is_some_and(|key| keys.contains(&key)) || ui.pad_pressed(button)

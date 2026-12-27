@@ -96,10 +96,7 @@ impl Screen for Store {
             *self = Self { object: store.object, sells: !store.sells, ..Self::default() };
         }
         // K1 0x006c1b00.
-        let has_switched = store.sells && store.buys && (ui.pressed("BTN_Examine") || ui.pad_pressed(PadButton::X));
-        if ui.pad_pressed(PadButton::X) {
-            ui.play(Sound::CLICK);
-        }
+        let has_switched = store.sells && store.buys && ui.pressed_or("BTN_Examine", PadButton::X);
         self.sells ^= has_switched;
         if ui.game() == Game::K2 {
             self.choose_kind(ui);

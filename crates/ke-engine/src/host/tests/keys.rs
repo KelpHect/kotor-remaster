@@ -1,5 +1,6 @@
 //! Keys that the player has given to other actions, from the page for that to what the leader then does.
 
+use ke_frame::MinigameView;
 use ke_math::Vec3;
 
 use super::*;
@@ -106,33 +107,38 @@ fn other_keys_steer_the_leader_of_k2() {
     walk_and_pause_with_other_keys(Game::K2, "101per");
 }
 
-/// The race on Taris. The keys to the left and to shoot, which shifts the gears, are others: the third and the fifth action of
-/// the page for minigames.
+/// Goes to the race on Taris, past the movies and the boxes, until the swoop gains speed.
+pub fn begin_race(host: &mut Host, shift: impl Fn(&mut Host)) {
+    host.enter(ResRef::new("tar_m03af").expect("short"), String::new(), soon()).expect("the module is there");
+    let object = host.program.session.world.party.leader();
+    let run = |script| Command::RunScript { script: ResRef::new(script).expect("short"), object };
+    let input = StepInput { commands: vec![run("k_ptar_racefirst"), run("k_ptar_swooprun")], ..StepInput::default() };
+    host.program.session.step(&input).expect("the module is in memory");
+    let deadline = soon();
+    while race(host).is_none_or(|race| race.speed <= 0.0) {
+        assert!(!deadline.is_over(), "the race doesn't begin: {:?}", race(host));
+        let (screens, movie) = after(host, 5);
+        if movie.is_some() || screens.last().is_some_and(|screen| screen != "mipc2") {
+            key(host, if movie.is_some() { ESCAPE } else { ENTER }, 1);
+        }
+        shift(host);
+    }
+}
+
+pub fn race(host: &Host) -> Option<MinigameView> {
+    let session = &host.program.session;
+    view(&session.world, session.files().and_then(Files::content)?, session.output()).minigame
+}
+
+/// The keys to the left and to shoot, which shifts the gears, are others: the third and the fifth action of the page for
+/// minigames.
 #[test]
 #[ignore = "needs KOTOR_INSTALL"]
 fn other_keys_steer_a_race() {
     let folder = Folder::new("keys race");
     let mut host = begin(&folder, Game::K1);
     give_keys(&mut host, &[("BTN_Filter_Mini", 2, F), ("BTN_Filter_Mini", 4, G)]);
-    host.enter(ResRef::new("tar_m03af").expect("short"), String::new(), soon()).expect("the module is there");
-    let object = host.program.session.world.party.leader();
-    let run = |script| Command::RunScript { script: ResRef::new(script).expect("short"), object };
-    let input = StepInput { commands: vec![run("k_ptar_racefirst"), run("k_ptar_swooprun")], ..StepInput::default() };
-    host.program.session.step(&input).expect("the module is in memory");
-    let race = |host: &Host| {
-        let session = &host.program.session;
-        view(&session.world, session.files().and_then(Files::content)?, session.output()).minigame
-    };
-    let deadline = soon();
-    // Past the movies and the boxes until the swoop gains speed.
-    while race(&host).is_none_or(|race| race.speed <= 0.0) {
-        assert!(!deadline.is_over(), "the race doesn't begin: {:?}", race(&host));
-        let (screens, movie) = after(&mut host, 5);
-        if movie.is_some() || screens.last().is_some_and(|screen| screen != "mipc2") {
-            key(&mut host, if movie.is_some() { ESCAPE } else { ENTER }, 1);
-        }
-        key(&mut host, G, 1);
-    }
+    begin_race(&mut host, |host| key(host, G, 1));
     let mut aside = |held| {
         let before = race(&host).expect("a race").offset;
         key(&mut host, held, 20);

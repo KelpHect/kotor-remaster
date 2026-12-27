@@ -27,6 +27,7 @@ pub mod figure;
 mod fit;
 mod font;
 pub mod front;
+mod hints;
 mod image;
 mod input;
 mod interface;

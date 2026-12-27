@@ -35,6 +35,10 @@ pub enum Input {
         /// Whether it was down already.
         is_repeat: bool,
     },
+    /// The game controller has been unplugged.
+    PadGone,
+    /// A stick of the controller is pushed, which steers somebody and is no button.
+    PadSteers,
 }
 
 /// A button of a game controller. The original still answers to those of the console (such as K1 0x0041c4a0's events 39 to
@@ -50,6 +54,10 @@ pub enum PadButton {
     Back,
     LeftShoulder,
     RightShoulder,
+    LeftTrigger,
+    RightTrigger,
+    /// The left stick, pressed.
+    LeftStick,
     /// The right stick, pressed.
     RightStick,
     /// The directions of the cross and of the left stick.

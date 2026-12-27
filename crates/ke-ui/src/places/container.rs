@@ -1,7 +1,7 @@
 use ke_frame::{Command, ItemCommand, ItemView, ObjectId, VisitView};
 
 use super::leaves;
-use crate::{Adjust, Direction, ItemState, Look, PadButton, Row, Screen, Sound, Ui, item};
+use crate::{Adjust, Direction, ItemState, Look, PadButton, Row, Screen, Ui, item};
 
 /// The inside of a container, or what somebody has left behind (K1 0x006b6dc0, K2 0x008b1ea0).
 #[derive(Debug, Default)]
@@ -51,10 +51,7 @@ impl Screen for Container {
             // K1 0x006b51d0.
             ui.point_at("BTN_OK");
         }
-        let has_switched = ui.pressed("BTN_GIVEITEMS") || ui.pad_pressed(PadButton::X);
-        if ui.pad_pressed(PadButton::X) {
-            ui.play(Sound::CLICK);
-        }
+        let has_switched = ui.pressed_or("BTN_GIVEITEMS", PadButton::X);
         self.gives ^= has_switched;
 
         // K1 0x006b8130, 0x006b8410, K2 0x008b29e0, 0x008b2f70.

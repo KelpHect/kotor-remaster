@@ -10,6 +10,8 @@ use crate::{CreationView, MapView, MenuView, MinigameView, ObjectId, PazaakView,
 pub struct InterfaceView {
     /// Whether the game's time stands still.
     pub paused: bool,
+    /// How strong the left and the right motor of a controller shake it now, from 0 to 1.
+    pub rumble: [f32; 2],
     /// The party, its leader first.
     pub party: Vec<MemberView>,
     /// What the player sees while walking around and fighting.

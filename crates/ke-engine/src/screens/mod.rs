@@ -65,6 +65,9 @@ pub struct Screens {
     pointer: Option<Vec2>,
     /// What tools do in the place of the player.
     made_up: Vec<Event>,
+    /// The controller of a tool or a test, in the place of one that is connected.
+    made_up_pad: Option<Option<Pad>>,
+    shaking: [f32; 2],
     /// How the player wants the picture.
     graphics: GraphicsSettings,
 }
@@ -108,6 +111,8 @@ pub struct Seen<'a> {
     pub pictures: Vec<Handle<Texture>>,
     /// The pixel of the display to which the pointer has to go.
     pub pointer: Option<Vec2>,
+    /// How strong the left and the right motor of the controller shake it, from 0 to 1.
+    pub shaking: [f32; 2],
     /// What the pointer looks like.
     pub look: Look,
     /// How the player wants the picture.
@@ -127,6 +132,8 @@ impl Screens {
             list: DrawList::default(),
             pointer: None,
             made_up: Vec::new(),
+            made_up_pad: None,
+            shaking: [0.0; 2],
             graphics: GraphicsSettings::default(),
         }
     }
@@ -138,7 +145,11 @@ impl Screens {
         self.graphics.clone_from(&view.settings.graphics);
         let made_up = std::mem::take(&mut self.made_up);
         let events: Vec<Event> = glance.events.iter().copied().chain(made_up).collect();
-        let deeds = self.controls.take_in(&events, glance.pad, &view.settings, glance.seconds);
+        // The left stick is a cross for screens only.
+        let top = self.open.as_ref().and_then(|open| open.interface.top_layout());
+        self.controls.steers = view.activity == Activity::Playing && top == Some(Playing::default().look().layout);
+        let pad = self.made_up_pad.unwrap_or(glance.pad);
+        let deeds = self.controls.take_in(&events, pad, &view.settings, glance.seconds);
         let mut wishes = Wishes { is_away: self.controls.is_away(), ..Wishes::default() };
         if let Some(covers) = deeds.covers_display.filter(|covers| *covers != view.settings.graphics.full_screen) {
             let mut settings = view.settings.clone();
@@ -146,7 +157,7 @@ impl Screens {
             wishes.program.push(ProgramCommand::ChangeSettings(Box::new(settings)));
         }
         self.list.items.clear();
-        (self.pointer, self.scene) = (None, None);
+        (self.pointer, self.scene, self.shaking) = (None, None, [0.0; 2]);
         self.look = Look { is_pressed: self.controls.is_pressed(), ..Look::default() };
         let Some(open) = Open::of(&mut self.open, moment, &self.workers) else { return wishes };
         // The pictures of the next screen load while a movie is on.
@@ -211,6 +222,10 @@ impl Screens {
         wishes.program.extend(output.program);
         (wishes.sounds, wishes.hum) = (output.sounds, output.hum);
         wishes.is_covered = open.interface.covers_world();
+        if open.interface.uses_controller() && !self.controls.is_away() {
+            // Whoever plays with keys and mouse has the controller lying somewhere.
+            self.shaking = moment.play.rumble;
+        }
         (self.pointer, self.look.cursor) = (output.pointer, output.cursor);
         wishes
     }
@@ -224,6 +239,7 @@ impl Screens {
             list: &self.list,
             pictures: self.open.as_ref().map(|open| open.pictures.handles()).unwrap_or_default(),
             pointer: self.pointer,
+            shaking: self.shaking,
             look: self.look,
             graphics: &self.graphics,
         }
@@ -248,6 +264,11 @@ impl Screens {
             Event::ButtonUp(MouseButton::Left),
         ]);
         Ok(())
+    }
+
+    /// Lets a controller be connected that says this, or none, whatever is there. It stays until another one comes.
+    pub fn make_up_pad(&mut self, pad: Option<Pad>) {
+        self.made_up_pad = Some(pad);
     }
 
     /// Lets something happen with the next picture, as if the player had done it.

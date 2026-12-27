@@ -71,6 +71,7 @@ pub fn view(world: &World, content: &Content, output: &Output) -> InterfaceView 
         pazaak: crate::minigame::pazaak::view(world, content),
         minigame: world.minigame.ride.as_ref().and_then(|ride| ride.view(content)),
         paused: world.clock.is_paused(),
+        rumble: crate::cinema::rumble(world, content),
         party: party.collect(),
         summary: world.party.summary.view(),
         conversation: crate::dialogue::view(world, content),

@@ -32,7 +32,7 @@ impl Screen for Defeat {
             return ui.close();
         }
         self.message.show(ui);
-        if ui.goes_back("BTN_OK") {
+        if ui.goes_back("BTN_OK") || ui.accepts() {
             ui.command(Command::SkipMovie);
             ui.close();
         }

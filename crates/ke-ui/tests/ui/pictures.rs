@@ -4,14 +4,14 @@ use ke_frame::LoadingView;
 use ke_rules::ClassId;
 use ke_ui::front::{Credits, KeyMapping, Loading, MainMenu, Movies, Music, Options, Resolution, Saves};
 use ke_ui::menu::{self, Abilities, Character, Equipment, Inventory, Journal, Map, Messages, Style};
-use ke_ui::{Ability, AbilityState, ItemState, Look, Row, RowLook, Screen, Ui};
+use ke_ui::{Ability, AbilityState, Input, ItemState, Look, PadButton, Row, RowLook, Screen, Ui};
 
 use crate::creation::Making;
 use crate::party;
 use crate::player::Player;
 use crate::scenery::Scenery;
 use crate::shipped::Shipped;
-use crate::{k2_menu, k2_places, k2_play, pazaak, places};
+use crate::{k2_menu, k2_places, k2_play, pazaak, places, reach};
 
 const SIZE: [u32; 2] = [1024, 768];
 
@@ -347,4 +347,35 @@ fn creation_of_k2() {
         making.press("BTN_LEVELUP");
         making.player.show("k2-level");
     }
+}
+
+/// Displays of every shape that people have, from the smallest one that counts to the largest.
+const SIZES: [[u32; 2]; 5] = [[1280, 720], [1920, 1080], [3840, 2160], [3440, 1440], [5120, 1440]];
+
+/// Every page at every size, and once for somebody with a controller.
+fn show_everywhere(game: &str, pages: Vec<Player>) {
+    for (number, mut player) in pages.into_iter().enumerate() {
+        let name = format!("every-{game}-{number:02}-{}", player.screen());
+        for size in SIZES {
+            player.size = size;
+            player.wait(0.0);
+            player.show(&name);
+        }
+        player.act(&[Input::PadDown { button: PadButton::RightTrigger, is_repeat: false }]);
+        player.size = SIZES[0];
+        player.wait(0.0);
+        player.show(&format!("{name}-pad"));
+    }
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn every_page_of_k1_at_every_size() {
+    show_everywhere("k1", reach::pages_of_k1());
+}
+
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn every_page_of_k2_at_every_size() {
+    show_everywhere("k2", reach::pages_of_k2());
 }

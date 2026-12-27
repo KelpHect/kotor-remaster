@@ -24,6 +24,7 @@ mod placement;
 mod places;
 mod play;
 mod player;
+mod reach;
 mod rows;
 mod scenery;
 mod shipped;

@@ -150,6 +150,12 @@ impl Text {
         }
     }
 
+    /// How wide it is on one line.
+    pub(crate) fn width(&mut self) -> i32 {
+        self.wrap(i16::MAX.into());
+        self.lines.first().map_or(0, |line| line.width)
+    }
+
     /// How tall it is in a box of this width. An empty text is as tall as one line, which is how the original sizes the
     /// rows of a list (such as K1 0x006ddc80).
     pub(crate) fn height(&mut self, width: i32) -> i32 {

@@ -192,6 +192,7 @@ impl<'a> Loop<'a> {
         self.exchange.wish(wishes);
         self.step = moments.now.number;
         let seen = self.front.screens.seen();
+        self.pads.shake(seen.shaking);
         self.pacing = if seen.graphics.vertical_sync { Pacing::VSync } else { Pacing::Immediate };
         if let Some(place) = seen.pointer {
             self.window.move_pointer([place.x as i32, place.y as i32]);

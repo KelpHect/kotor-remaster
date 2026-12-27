@@ -559,11 +559,11 @@ def cpp_facts(found: Declared) -> tuple[dict[str, str], str]:
     build = functools.partial(run, cwd=WORK, env=environment)
     options = [program, "/nologo", "/std:c++20", "/permissive-", "/EHsc", "/W0", "/bigobj"]
     with ThreadPoolExecutor() as pool:
-        report = pool.submit(
-            build, [*options, "/c", "/d1reportAllClassLayout", "/showIncludes", "facts.cpp"]
-        )
+        # Two runs: in one the compiler writes the names of files into the middle of a layout.
+        layouts = pool.submit(build, [*options, "/c", "/d1reportAllClassLayout", "facts.cpp"])
+        included = pool.submit(build, [*options, "/Zs", "/showIncludes", "facts.cpp"])
         tables = pool.submit(build, [*options, "/c", "tables.cpp"])
-        report, _ = report.result(), tables.result()
+        report, _ = layouts.result() + included.result(), tables.result()
     build([*options, "/Fe:headers.exe", "facts.obj", "tables.obj"])
     return facts(run([WORK / "headers.exe"])), report
 

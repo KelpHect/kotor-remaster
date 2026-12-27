@@ -129,6 +129,13 @@ fn slots(game: Game) -> &'static [Controls] {
 const LINE: &str = "LBL_ACTIONDESC";
 const LINE_GROUND: &str = "LBL_ACTIONDESCBG";
 
+/// What the button that pauses the game is called.
+const PAUSE: Both<u32> = Both(48019, 48798);
+
+/// The map and the options in the row at the top.
+const MAP: usize = 6;
+const OPTIONS: usize = 7;
+
 /// The row of buttons at the top, which open the pages of the menu, and what they are called.
 const ROW: [(Page, &str, Both<u32>); 8] = [
     (Page::Equipment, "BTN_EQU", Both(48219, 31387)),
@@ -461,8 +468,17 @@ impl Playing {
     /// Pauses the game when the player wants it, or lets it go on, and says so.
     fn show_pause(&mut self, ui: &mut Ui) {
         const BUTTON: &str = "TB_PAUSE";
-        explain(ui, BUTTON, Both(48019, 48798), actions::PAUSE[0]);
+        explain(ui, BUTTON, PAUSE, actions::PAUSE[0]);
         let is_paused = ui.is_paused;
+        ui.hides_usual_hints();
+        if is_paused && ui.game.minigame.is_none() {
+            // There is time to read now.
+            let texts = [(PadButton::X, PAUSE), (PadButton::Back, ROW[MAP].2), (PadButton::Start, ROW[OPTIONS].2)];
+            for (button, text) in texts {
+                let text = ui.string(text);
+                ui.hint(button, text);
+            }
+        }
         // In a race one of the usual keys shifts the gears, and the key that opens the options pauses (K1 0x00621210).
         let (keys, button) = match ui.game.minigame {
             Some(_) => ([actions::PAUSE[0], actions::PAUSE_RACE], PadButton::Start),
@@ -537,11 +553,15 @@ impl Playing {
         let is_solo = playing.is_solo.unwrap_or(false);
         if playing.is_solo.is_none() {
             ui.hide(SOLO);
-        } else if ui.toggle(SOLO, is_solo).is_some() || ui.action(actions::SOLO) {
+        } else if ui.toggle(SOLO, is_solo).is_some()
+            || ui.action(actions::SOLO)
+            || ui.pad_pressed(PadButton::RightTrigger)
+        {
             self.ask(ui, if is_solo { Question::Follow } else { Question::Leave });
         }
         let Some(is_hiding) = playing.is_hiding else { return ui.hide(HIDE) };
-        if ui.toggle(HIDE, is_hiding).is_some() || ui.action(actions::HIDE) {
+        let is_asked = ui.action(actions::HIDE) || ui.pad_pressed(PadButton::LeftTrigger);
+        if ui.toggle(HIDE, is_hiding).is_some() || is_asked {
             if is_solo || ui.game.party.len() < 2 {
                 ui.command(Command::SetHiding(!is_hiding));
             } else {
@@ -825,7 +845,7 @@ impl Playing {
         if ui.action(actions::FREE_LOOK) || ui.pad_pressed(PadButton::RightStick) {
             ui.command(Command::SetFreeLook(!ui.game.playing.is_free_look));
         }
-        if ui.action(actions::FLOURISH) {
+        if ui.action(actions::FLOURISH) || ui.pad_pressed(PadButton::LeftStick) {
             ui.command(Command::Flourish);
         }
         if ui.action(actions::SAVE) {

@@ -9,7 +9,8 @@ use ke_assets::AssetDesk;
 use ke_formats::ResRef;
 use ke_frame::ProgramCommand;
 use ke_graph::Picture;
-use ke_platform::{Event, Key};
+use ke_math::Vec2;
+use ke_platform::{Event, Key, Pad, PadKey};
 use ke_reflect::{CommandError, Deadline, Reflect, commands};
 use ke_render::water::WaterDesk;
 use ke_tools::{Server, Tools};
@@ -352,6 +353,27 @@ impl Studio {
     }
 }
 
+/// A button of a controller by the name that it has on most of them.
+fn pad_key(name: &str) -> Option<PadKey> {
+    Some(match name {
+        "A" => PadKey::A,
+        "B" => PadKey::B,
+        "X" => PadKey::X,
+        "Y" => PadKey::Y,
+        "Start" => PadKey::Start,
+        "Back" => PadKey::Back,
+        "LB" => PadKey::LeftShoulder,
+        "RB" => PadKey::RightShoulder,
+        "LS" => PadKey::LeftStick,
+        "RS" => PadKey::RightStick,
+        "Up" => PadKey::Up,
+        "Down" => PadKey::Down,
+        "Left" => PadKey::Left,
+        "Right" => PadKey::Right,
+        _ => return None,
+    })
+}
+
 #[commands]
 impl Host {
     /// Says which program this is, its version, and how long it has been running.
@@ -438,6 +460,40 @@ impl Host {
         self.ask(move |front| front.screens.make_up(Event::KeyDown(Key(code))))?;
         self.go_on(steps, deadline);
         self.ask(move |front| front.screens.make_up(Event::KeyUp(Key(code))))?;
+        self.screens(2, deadline)
+    }
+
+    /// Holds buttons and sticks of a game controller for a while and lets go of them again. It stays connected.
+    fn controller(
+        &mut self,
+        /// The buttons, with spaces between them: A B X Y Start Back LB RB LT RT LS RS Up Down Left Right.
+        #[reflect(default)]
+        buttons: String,
+        /// Where the left stick is: how far to the right and how far up, from -1 to 1.
+        #[reflect(default)]
+        stick: Vec2,
+        /// The same for the right stick, which turns the camera.
+        #[reflect(default)]
+        looking: Vec2,
+        /// For how many steps of 1/60 s.
+        #[reflect(default = 1, range = 1..=100_000)]
+        steps: u32,
+        deadline: Deadline,
+    ) -> Result<ScreensNow, CommandError> {
+        let mut keys = Vec::new();
+        let mut triggers = [0.0; 2];
+        for button in buttons.split_whitespace() {
+            match button {
+                "LT" => triggers[0] = 1.0,
+                "RT" => triggers[1] = 1.0,
+                _ => keys.push(pad_key(button).ok_or_else(|| format!("a controller has no button {button}"))?),
+            }
+        }
+        let mut pad = Pad::holding(&keys);
+        (pad.triggers, pad.left_stick, pad.right_stick) = (triggers, stick.to_array(), looking.to_array());
+        self.ask(move |front| front.screens.make_up_pad(Some(pad)))?;
+        self.go_on(steps, deadline);
+        self.ask(|front| front.screens.make_up_pad(Some(Pad::default())))?;
         self.screens(2, deadline)
     }
 

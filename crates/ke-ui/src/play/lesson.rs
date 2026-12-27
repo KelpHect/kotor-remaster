@@ -65,7 +65,7 @@ impl Screen for LessonBox {
         if let Some(message) = &mut self.message {
             message.show(ui);
         }
-        if ui.goes_back("BTN_OK") {
+        if ui.goes_back("BTN_OK") || ui.accepts() {
             self.page += 1;
             self.message = None;
             // What comes next is there in the same frame.

@@ -229,7 +229,8 @@ impl Screen for MessageBox {
 
     fn update(&mut self, ui: &mut Ui) {
         self.message.show(ui);
-        if ui.pressed("BTN_OK") {
+        // Whoever has gone to the text with the keys can still end a box with one button.
+        if ui.pressed("BTN_OK") || !self.message.can_decline && ui.accepts() {
             ui.close_with(Answer::Yes);
         } else if ui.goes_back("BTN_CANCEL") {
             ui.close_with(if self.message.can_decline { Answer::No } else { Answer::Yes });

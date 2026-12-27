@@ -2,7 +2,7 @@ use ke_formats::Game;
 use ke_frame::Command;
 
 use super::{Abilities, Character, Equipment, Inventory, Journal, Map, Messages, Options, PartySelection, foot};
-use crate::{Adjust, Both, Look, Sound, Ui, keys};
+use crate::{Adjust, Both, Look, PadButton, Sound, Ui, keys};
 
 /// A page of the menu, in the order of the buttons at the top. In K2 the choice of companions has the place of the messages,
 /// to which a button of the journal leads.
@@ -104,9 +104,9 @@ pub(super) fn run(ui: &mut Ui, page: Page) -> bool {
     let pressed = TABS.iter().find(|tab| ui.pressed(tab.button)).map(|tab| tab.page);
     let key = page_of_key(ui);
     // The keys to the pages beside this one go around (0x0062ccd0, 0x0062cdf0).
-    let next = if ui.action(keys::PAGE_BEFORE) {
+    let next = if ui.action(keys::PAGE_BEFORE) || ui.pad_pressed(PadButton::LeftShoulder) {
         Some(TABS[(page as usize + TABS.len() - 1) % TABS.len()].page)
-    } else if ui.action(keys::PAGE_AFTER) {
+    } else if ui.action(keys::PAGE_AFTER) || ui.pad_pressed(PadButton::RightShoulder) {
         Some(TABS[(page as usize + 1) % TABS.len()].page)
     } else {
         pressed.or(key).filter(|next| *next != page)
@@ -115,6 +115,11 @@ pub(super) fn run(ui: &mut Ui, page: Page) -> bool {
         next.show(ui);
         ui.close();
         return true;
+    }
+    let [before, after] = [TABS.len() - 1, 1].map(|step| TABS[(page as usize + step) % TABS.len()].name);
+    for (button, name) in [(PadButton::LeftShoulder, before), (PadButton::RightShoulder, after)] {
+        let name = ui.string(name);
+        ui.hint(button, name);
     }
     if key == Some(page) {
         close(ui);

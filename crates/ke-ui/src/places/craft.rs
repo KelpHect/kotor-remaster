@@ -1,7 +1,7 @@
 use super::k2_workbench::turn_page;
 use super::leaves;
 use super::workbench::bench;
-use crate::{Adjust, Answer, ItemState, Look, PadButton, Row, Screen, Sound, Ui, color, item};
+use crate::{Adjust, Answer, ItemState, Look, PadButton, Row, Screen, Ui, color, item};
 use ke_frame::{Command, CraftView, ItemCommand, ItemView, ObjectId, RecipeView, ScrapPages, ScrapView, VisitView};
 
 /// K2: where things are made of components or, in a lab, of chemicals, and broken up into them (K2 0x008d1020, 0x008d6b90).
@@ -268,10 +268,7 @@ impl Screen for Craft {
 
     fn update(&mut self, ui: &mut Ui) {
         let Some((craft, is_alone)) = self.view(ui) else { return ui.close() };
-        let has_switched = ui.pressed(SWITCH) || ui.pad_pressed(PadButton::X);
-        if ui.pad_pressed(PadButton::X) {
-            ui.play(Sound::CLICK);
-        }
+        let has_switched = ui.pressed_or(SWITCH, PadButton::X);
         self.breaks ^= has_switched;
         let list = if self.breaks { OLD } else { NEW };
         if ui.is_first || has_switched {

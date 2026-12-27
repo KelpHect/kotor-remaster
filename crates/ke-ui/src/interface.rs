@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::mem;
+use std::sync::Arc;
 
 use ke_formats::Game;
 use ke_frame::{Command, DrawList, InterfaceView, KeySetting, Notice, ProgramView};
@@ -8,6 +9,7 @@ use ke_math::Vec2;
 use crate::backdrop::draw_backdrop;
 use crate::canvas::Canvas;
 use crate::fit::Fit;
+use crate::hints::{Hint, Hints};
 use crate::keys::{self, KeyMap};
 use crate::menu::Habits;
 use crate::panel::{Direction, Event, Outcome, Panel};
@@ -46,6 +48,13 @@ pub struct Interface {
     is_new: bool,
     unknown: Vec<String>,
     habits: Habits,
+    /// Whether the player used a controller last, and not the keys or the mouse.
+    uses_pad: bool,
+    hints: Hints,
+    /// What the topmost screen says about the buttons of a controller.
+    pad_hints: Vec<(PadButton, Hint)>,
+    /// What was shown of that last.
+    explained: Vec<(PadButton, Arc<str>)>,
 }
 
 /// What the screens show.
@@ -147,6 +156,10 @@ impl Interface {
             is_new: false,
             unknown: Vec::new(),
             habits: Habits::default(),
+            uses_pad: false,
+            hints: Hints::default(),
+            pad_hints: Vec::new(),
+            explained: Vec::new(),
         }
     }
 
@@ -278,6 +291,7 @@ impl Interface {
             return;
         }
         self.fit = fit;
+        self.hints.reset();
         let is_fitted = |look: &Look| has_new_letters || look.placement == Placement::Spread || fit.game == Game::K2;
         for layer in self.layers.iter_mut().filter(|layer| is_fitted(&layer.look)) {
             if let Some(panel) = load(&mut self.library, &fit, &*layer.screen)
@@ -368,9 +382,22 @@ impl Interface {
             _ => {}
         }
         match input {
+            Input::PadDown { .. } | Input::PadSteers => self.uses_pad = true,
+            Input::PadGone | Input::KeyDown { .. } | Input::ButtonDown | Input::RightButtonDown | Input::Wheel(_) => {
+                self.uses_pad = false;
+            }
+            Input::PointerMoved(_)
+            | Input::PointerLeft
+            | Input::ButtonUp
+            | Input::RightButtonUp
+            | Input::KeyUp(_)
+            | Input::Letter(_) => {}
+        }
+        match input {
             Input::KeyDown { .. } | Input::KeyUp(_) | Input::Letter(_) | Input::PadDown { .. } => {
                 self.handle_keys(input)
             }
+            Input::PadSteers => Deed::default(),
             _ => self.handle_mouse(input),
         }
     }
@@ -412,7 +439,9 @@ impl Interface {
             Input::KeyDown { key: keys::ENTER | keys::PAD_ENTER, is_repeat: false }
                 | Input::PadDown { button: PadButton::A, is_repeat: false }
         );
-        let mut outcome = Outcome { accepts, ..Outcome::default() };
+        let is_repeat =
+            matches!(input, Input::KeyDown { is_repeat: true, .. } | Input::PadDown { is_repeat: true, .. });
+        let mut outcome = Outcome { accepts, is_repeat, ..Outcome::default() };
         let is_shift_down = self.is_shift_down();
         let game = self.library.game;
         let Some(top) = self.top() else { return Deed::default() };
@@ -447,6 +476,9 @@ impl Interface {
                 PadButton::Right => panel.go(Direction::Right, &mut outcome),
                 PadButton::ScrollUp => panel.scroll_text(-1),
                 PadButton::ScrollDown => panel.scroll_text(1),
+                // Not every control can be reached with the cross.
+                PadButton::LeftTrigger => panel.cycle(-1, &mut outcome),
+                PadButton::RightTrigger => panel.cycle(1, &mut outcome),
                 button => outcome.pad = (!is_repeat).then_some(button),
             },
             Input::Letter(letter) => panel.type_letter(Event::Typed(letter), &mut outcome),
@@ -465,6 +497,8 @@ impl Interface {
         let (top, pointed, lowest) = (self.top(), self.pointed(), self.lowest_seen());
         let (is_shift_down, is_paused) = (self.is_shift_down(), self.is_paused(view, output));
         let keys = self.keys.as_ref().map(|(_, keys)| keys);
+        self.pad_hints.clear();
+        let mut no_hints = Vec::new();
         for (number, layer) in self.layers.iter_mut().enumerate().skip(lowest) {
             let (origin, scale) = layer.place(&self.fit);
             layer.panel.reset();
@@ -494,6 +528,7 @@ impl Interface {
                 boxes: layer.look.boxes,
                 unknown: &mut self.unknown,
                 habits: &mut self.habits,
+                hints: if Some(number) == top { &mut self.pad_hints } else { &mut no_hints },
             };
             for tag in layer.look.unused.iter().filter(|tag| ui.has(tag)).collect::<Vec<_>>() {
                 ui.hide(tag);
@@ -573,6 +608,43 @@ impl Interface {
             let mut canvas = Canvas::new(&mut list, &fit, Vec2::ZERO, fit.scale);
             self.tooltip.draw(&mut self.library, &fit, text, &mut canvas, &pulse);
         }
+        self.explained = if self.uses_pad { self.shown_hints() } else { Vec::new() };
+        if !self.explained.is_empty() {
+            let mut canvas = Canvas::new(&mut list, &fit, Vec2::ZERO, fit.scale);
+            self.hints.draw(&mut self.library, &fit, &self.explained, &mut canvas, &pulse);
+        }
         list
+    }
+
+    /// What the buttons of the controller do now, in words. What can't be done isn't there.
+    fn shown_hints(&mut self) -> Vec<(PadButton, Arc<str>)> {
+        let Some(top) = self.top() else { return Vec::new() };
+        let layer = &self.layers[top];
+        let mut hints = Vec::new();
+        if !layer.look.takes_keys && !self.pad_hints.iter().any(|(_, hint)| *hint == Hint::Own) {
+            hints.extend(Hints::usual(&mut self.library));
+        }
+        for (button, hint) in self.pad_hints.drain(..) {
+            let text = match hint {
+                Hint::Text(text) => Some(text),
+                Hint::Control(control) => layer.panel.label_of(control),
+                Hint::Own => None,
+            };
+            if let Some(text) = text {
+                hints.retain(|(other, _)| *other != button);
+                hints.push((button, text));
+            }
+        }
+        hints
+    }
+
+    /// Whether the player used a controller last, and not the keys or the mouse.
+    pub fn uses_controller(&self) -> bool {
+        self.uses_pad
+    }
+
+    /// The buttons of a controller that the display explains now, with what they do.
+    pub fn explained_buttons(&self) -> &[(PadButton, Arc<str>)] {
+        &self.explained
     }
 }

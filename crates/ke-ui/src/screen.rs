@@ -8,6 +8,7 @@ use ke_math::{Vec2, Vec3};
 
 use crate::control::{Control, Kind};
 use crate::face::{Face, FaceKind, Frame};
+use crate::hints::Hint;
 use crate::keys::{self, KeyMap};
 use crate::mark::{Mark, Paint};
 use crate::menu::Habits;
@@ -447,6 +448,8 @@ pub struct Ui<'a> {
     pub(crate) unknown: &'a mut Vec<String>,
     /// What the player looked at last in the menu.
     pub(crate) habits: &'a mut Habits,
+    /// See [`Ui::hint`].
+    pub(crate) hints: &'a mut Vec<(PadButton, Hint)>,
 }
 
 impl Ui<'_> {
@@ -498,6 +501,12 @@ impl Ui<'_> {
     /// The arrow key that the player pressed while this control had the keys, when it has no neighbour in that direction that
     /// can be used. It comes again while the key is held.
     pub fn beyond(&mut self, tag: &str) -> Option<Direction> {
+        // What the arrow keys do there is up to the screen from now on.
+        if let Some(control) = self.control(tag)
+            && !self.panel.with_own_ways.contains(&control)
+        {
+            self.panel.with_own_ways.push(control);
+        }
         if let Some(Event::Beyond(direction)) = self.event(tag) { Some(direction) } else { None }
     }
 
@@ -578,6 +587,28 @@ impl Ui<'_> {
     /// and to move, unless the screen takes them all.
     pub fn pad_pressed(&self, button: PadButton) -> bool {
         self.outcome.pad == Some(button)
+    }
+
+    /// Says what a button of a controller does on this screen. That is shown while the player uses one.
+    pub(crate) fn hint(&mut self, button: PadButton, text: impl Into<Arc<str>>) {
+        self.hints.push((button, Hint::Text(text.into())));
+    }
+
+    /// The buttons that choose and lead back on most screens do something else on this one, or nothing.
+    pub(crate) fn hides_usual_hints(&mut self) {
+        self.hints.push((PadButton::A, Hint::Own));
+    }
+
+    /// Whether the player presses a button, or the one of the controller that does the same, which is shown.
+    pub(crate) fn pressed_or(&mut self, tag: &str, button: PadButton) -> bool {
+        if let Some(control) = self.control(tag) {
+            self.hints.push((button, Hint::Control(control)));
+        }
+        let by_pad = self.pad_pressed(button);
+        if by_pad {
+            self.play(Sound::CLICK);
+        }
+        self.pressed(tag) || by_pad
     }
 
     /// Whether the player just clicked beside all controls.

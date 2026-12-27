@@ -21,7 +21,7 @@ pub(super) fn run(ui: &mut Ui, page: Page) {
     if let Some(leader) = People::default().person(ui) {
         show(ui, leader);
     }
-    if page != Page::Equipment && ui.action(keys::CHANGE_LEADER) && !ui.is_shift_down {
+    if page != Page::Equipment && people::wants_next(ui) {
         people::lead(ui, 1);
     }
     let name = ui.string(people::CHANGE);

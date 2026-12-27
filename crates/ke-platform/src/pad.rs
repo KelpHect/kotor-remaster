@@ -1,7 +1,9 @@
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::ERROR_SUCCESS;
-use windows::Win32::UI::Input::XboxController::{XINPUT_GAMEPAD, XINPUT_STATE, XInputGetState};
+use windows::Win32::UI::Input::XboxController::{
+    XINPUT_GAMEPAD, XINPUT_STATE, XINPUT_VIBRATION, XInputGetState, XInputSetState,
+};
 
 /// What a game controller says at a moment.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -45,6 +47,8 @@ pub struct Pads {
     in_use: Option<u32>,
     /// When it was looked last whether there is one.
     searched: Option<Instant>,
+    /// How strong its motors are now.
+    shaking: [u16; 2],
 }
 
 /// How often it is looked for a new controller. Asking for one that isn't there takes up to a millisecond.
@@ -54,6 +58,11 @@ impl Pad {
     /// Whether a button is down.
     pub fn is_down(&self, key: PadKey) -> bool {
         self.buttons & key as u16 != 0
+    }
+
+    /// A controller on which nothing but these buttons is down.
+    pub fn holding(keys: &[PadKey]) -> Self {
+        Self { buttons: keys.iter().fold(0, |all, key| all | *key as u16), ..Self::default() }
     }
 
     fn new(pad: &XINPUT_GAMEPAD) -> Self {
@@ -79,7 +88,27 @@ impl Pads {
         self.searched = Some(Instant::now());
         let (number, pad) = (0..4).find_map(|number| Some((number, ask(number)?)))?;
         self.in_use = Some(number);
+        self.shaking = [0; 2];
         Some(pad)
+    }
+
+    /// Lets both motors of the controller run, the heavy one on the left and the light one on the right, each with a strength
+    /// from 0 to 1. They run until they are told something else.
+    pub fn shake(&mut self, strengths: [f32; 2]) {
+        let shaking = strengths.map(|strength| (strength.clamp(0.0, 1.0) * f32::from(u16::MAX)) as u16);
+        let Some(number) = self.in_use.filter(|_| self.shaking != shaking) else { return };
+        self.shaking = shaking;
+        let [left, right] = shaking;
+        let vibration = XINPUT_VIBRATION { wLeftMotorSpeed: left, wRightMotorSpeed: right };
+        // SAFETY: `vibration` is valid for the call. One that is gone meanwhile says so, and nothing depends on that.
+        unsafe { XInputSetState(number, &vibration) };
+    }
+}
+
+impl Drop for Pads {
+    /// Nothing shakes on after the program.
+    fn drop(&mut self) {
+        self.shake([0.0; 2]);
     }
 }
 

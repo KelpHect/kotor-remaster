@@ -103,7 +103,7 @@ impl Riding {
         let pressed = [
             (main || key_fires || controls.pad_went_down(PadKey::A), MinigameButton::Fire),
             (jumps || controls.pad_went_down(PadKey::X), MinigameButton::Jump),
-            (gives_up, MinigameButton::GiveUp),
+            (gives_up || game == Game::K2 && controls.pad_went_down(PadKey::Y), MinigameButton::GiveUp),
         ];
         Self {
             steering: steering * upright,

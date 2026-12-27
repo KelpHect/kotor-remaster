@@ -42,7 +42,7 @@ fn open_with(page: impl Screen + 'static, menu: MenuView) -> Player {
 }
 
 /// Every page of the menu, open and filled.
-fn every_page() -> Vec<Player> {
+pub fn every_page() -> Vec<Player> {
     let mut list = open(Equipment::default());
     list.press("BTN_INV_WEAP_R");
     let mut powers = open(Abilities::default());

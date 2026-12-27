@@ -134,10 +134,7 @@ impl Table {
                     // K2 0x00885ca0.
                     ui.color(button, color::DISABLED);
                 }
-            } else if ui.pressed(button) || ui.pad_pressed(key) {
-                if ui.pad_pressed(key) {
-                    ui.play(Sound::CLICK);
-                }
+            } else if ui.pressed_or(button, key) {
                 *flash = Some((OWN_FLASH, FLASH));
                 ui.command(Command::Pazaak(step));
             }

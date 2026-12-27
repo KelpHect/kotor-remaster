@@ -324,3 +324,35 @@ fn the_movies_of_the_second_game_have_a_length() {
         &["permov01", "telmov14", "hypmov01", "khomov05", "narmov07", "malmov11a"],
     );
 }
+
+/// K1 0x005f7500, 0x0068fcb0. Both motors go evenly from point to point, and the strongest pattern counts for each.
+#[test]
+fn scripts_shake_the_controller() {
+    let mut play = Play::new(Game::K1);
+    play.rows(
+        "rumble",
+        "looping lsamples rsamples lmagnitude1 ltime1 rmagnitude1 rtime1 lmagnitude2 ltime2 rmagnitude2 rtime2\n\
+         0 0 2 0 1 0 **** **** 0 1 **** ****\n\
+         1 1 0 2 **** **** 0.5 0 **** **** 0.5 1",
+    );
+    let player = play.player(0.0);
+    let call = |play: &mut Play, action, row| {
+        play.printed(player, Code::new().int(row).call(action).call(Action::PrintInteger))
+    };
+    let shaking = |play: &Play| shown(play).rumble;
+    assert_eq!(call(&mut play, Action::PlayRumblePattern, 0), ["1"]);
+    assert_eq!(call(&mut play, Action::PlayRumblePattern, 1), ["1"]);
+    assert_eq!(call(&mut play, Action::PlayRumblePattern, 1), ["0"], "it goes on already");
+    steps(&mut play, 30);
+    let [left, right] = shaking(&play);
+    assert!((left - 0.5).abs() < 0.1 && is_near(right, 0.5), "{left} {right}");
+    play.world.clock.set_paused(true);
+    assert_eq!(shaking(&play), [0.0; 2]);
+    play.world.clock.set_paused(false);
+    steps(&mut play, 200);
+    let [left, right] = shaking(&play);
+    assert!(is_near(left, 0.0) && is_near(right, 0.5), "{left} {right}");
+    assert_eq!(call(&mut play, Action::StopRumblePattern, 1), ["1"]);
+    assert_eq!(call(&mut play, Action::StopRumblePattern, 1), ["0"]);
+    assert_eq!(shaking(&play), [0.0; 2]);
+}
