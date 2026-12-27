@@ -64,6 +64,8 @@ pub enum Step {
         tag: String,
         /// Attack it until it talks.
         attack: bool,
+        /// It is fine when it is dead or an enemy by now.
+        optional: bool,
         /// How long it may take.
         timeout: f32,
     },
@@ -472,6 +474,7 @@ fn step(verb: &str, mut words: Words<'_>) -> Result<Step, String> {
         },
         "talk" => Step::Talk {
             attack: words.flag("attack"),
+            optional: words.flag("optional"),
             timeout: words.option("timeout")?.unwrap_or(90.0),
             tag: words.need("a tag")?,
         },

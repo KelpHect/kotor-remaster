@@ -131,9 +131,11 @@ impl Using {
             // What a computer or a door has to say comes before anything else that it does. The script of a star map lets
             // somebody else talk.
             Goal::Use
-                if sight.world.dialogue.talk().is_some_and(|talk| {
-                    talk.owner() == self.thing || self.asked.is_some() && was_used(thing, sight)
-                }) =>
+                if sight
+                    .world
+                    .dialogue
+                    .talk()
+                    .is_some_and(|talk| talk.owner() == self.thing || self.asks > 0 && was_used(thing, sight)) =>
             {
                 Some("it talks".to_owned())
             }

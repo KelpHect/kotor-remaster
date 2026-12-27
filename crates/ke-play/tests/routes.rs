@@ -107,7 +107,8 @@ fn a_mistake_is_found_before_anybody_plays() {
 
 #[test]
 fn every_route_of_the_repository_can_be_read() {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/tests/walk");
+    let folder =
+        Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("cargo runs the tests")).join("../../engine/tests/walk");
     let mut routes = 0;
     for file in fs::read_dir(&folder).expect("the folder of the routes") {
         let path = file.expect("an entry").path();
@@ -346,6 +347,42 @@ fn a_route_goes_on_from_the_game_that_it_saves() {
         make_step(&mut twin, &mut shelf, input, &mut output).expect("the module is there");
     }
     assert_eq!(world.hash(), twin.hash(), "saving and loading changes nothing");
+}
+
+#[test]
+fn a_conversation_that_nobody_expects_does_not_end_a_walk() {
+    let mut shelf = Shelf::default();
+    shelf.add("first", Code::default());
+    let mut world = shelf.begin("first");
+    talker(&mut shelf, &mut world);
+    let (player, world) = follow_in(shelf, world, "talk talker\ngoto 4,0 timeout=30\nexpect global beats = 11");
+    assert!(player.has_passed() && world.dialogue.talk().is_none(), "{:?}", player.lines());
+}
+
+#[test]
+fn nobody_talks_with_the_dead_but_a_line_can_allow_for_that() {
+    let mut shelf = Shelf::default();
+    shelf.add("first", Code::default());
+    let mut world = shelf.begin("first");
+    talker(&mut shelf, &mut world);
+    let [id] = world.objects.by_tag(b"talker")[..] else { panic!("one talker") };
+    world.objects.get_mut(id).expect("he is there").hit_points = -20;
+    let (player, _) = follow_in(shelf, world, "talk talker optional\ntalk talker timeout=2");
+    let passed: Vec<bool> = player.lines().iter().map(|line| line.passed).collect();
+    assert_eq!(passed, [true, false], "{:?}", player.lines());
+}
+
+#[test]
+fn a_route_ends_when_the_whole_party_is_down() {
+    let mut shelf = Shelf::default();
+    shelf.add("first", Code::default());
+    let mut world = shelf.begin("first");
+    for member in world.party.members().to_vec() {
+        world.objects.get_mut(member).expect("a member").hit_points = -20;
+    }
+    let (player, _) = follow_in(shelf, world, "goto 4,0 timeout=50");
+    let line = &player.lines()[0];
+    assert!(!line.passed && line.detail == "the whole party is down" && line.seconds < 6.0, "{line:?}");
 }
 
 /// A thing beside the party that runs a script when somebody uses it.

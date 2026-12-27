@@ -147,14 +147,23 @@ pub(super) struct Calling {
     approach: Approach,
 }
 
+/// The creatures with this tag that live.
+fn living<'a>(tag: &str, sight: Sight<'a>) -> impl Iterator<Item = &'a Object> {
+    let world = sight.world;
+    let all = world.objects.by_tag(tag.as_bytes()).iter().filter_map(|id| world.objects.get(*id));
+    all.filter(|object| object.creature().is_some() && !world.is_dead(object.id()))
+}
+
+/// Whether somebody with this tag lives who is no enemy.
+pub(super) fn can_be_called(tag: &str, sight: Sight<'_>) -> bool {
+    living(tag, sight).any(|creature| !fight::is_enemy(sight, creature))
+}
+
 impl Calling {
     /// The nearest creature with this tag that lives.
     pub(super) fn new(tag: &str, attacks: bool, timeout: f32, sight: Sight<'_>) -> Result<Self, String> {
-        let world = sight.world;
-        let all = world.objects.by_tag(tag.as_bytes()).iter().filter_map(|id| world.objects.get(*id));
-        let creatures = all.filter(|object| object.creature().is_some() && !world.is_dead(object.id()));
         let distance = |object: &Object| (object.position() - sight.place()).truncate().length();
-        let nearest = creatures.min_by(|a, b| distance(a).total_cmp(&distance(b)));
+        let nearest = living(tag, sight).min_by(|a, b| distance(a).total_cmp(&distance(b)));
         let who = nearest.ok_or_else(|| format!("nobody with the tag {tag} is here and lives"))?.id();
         Ok(Self { who, attacks, timeout, asked: None, done: None, approach: Approach::new(1.5) })
     }

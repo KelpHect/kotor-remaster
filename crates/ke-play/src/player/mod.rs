@@ -21,6 +21,7 @@ use std::fmt;
 
 use ke_formats::ResRef;
 use ke_frame::{Command, ObjectId, StepInput};
+use ke_game::combat;
 use ke_game::module::Stage;
 use ke_game::{Clock, Content, Output, World};
 use ke_math::Vec3;
@@ -28,7 +29,7 @@ use ke_reflect::Reflect;
 
 pub(crate) use self::tour::Tour;
 use crate::files::{Library, PlayError, make_step};
-use crate::route::{Expectation, Line, Route, Step};
+use crate::route::{Choice, Expectation, Line, Policy, Route, Step};
 use crate::troubles::Troubles;
 
 /// Follows a route from its first line to its last, or to the first one that fails.
@@ -44,6 +45,11 @@ pub struct Player {
     begun: u32,
     /// How to answer in conversations that no line waits for.
     answers: Option<talk::Answers>,
+    /// The same for a conversation that keeps the player from a line that isn't about it, and how long it has, in steps.
+    stray: Option<talk::Answers>,
+    interrupted: u32,
+    /// For how many steps nobody of the party has stood.
+    beaten: u32,
     habits: habits::Habits,
     /// Whether the player has already done what the next line about companions says.
     has_company: bool,
@@ -146,6 +152,9 @@ impl Player {
             steps: 0,
             begun: 0,
             answers: None,
+            stray: None,
+            interrupted: 0,
+            beaten: 0,
             habits: habits::Habits::default(),
             has_company: false,
             fallen: fight::Fallen::default(),
@@ -195,8 +204,10 @@ impl Player {
             // One that doesn't get on makes the line fail that waits for its end.
             let _ = answers.go_on(sight.world.dialogue.talk(), &mut hands);
         }
+        let is_active = matches!(line, Some(Step::Goto { .. } | Step::Use { .. } | Step::Talk { .. } | Step::Fight(_)));
+        self.answer_strays(is_active, sight, &mut hands);
         self.habits.go_on(sight, &mut hands);
-        if matches!(line, Some(Step::Goto { .. } | Step::Use { .. } | Step::Talk { .. } | Step::Fight(_))) {
+        if is_active {
             // The next line about companions says who comes along.
             let next = self.route.lines[self.at..].iter().find_map(|line| match &line.step {
                 Step::PartySelect { companions, .. } => Some(companions.as_slice()),
@@ -206,6 +217,35 @@ impl Player {
             self.has_company |= has_chosen && next.is_some();
         }
         Some(hands.input)
+    }
+
+    /// Answers in a conversation that nobody expected. A person who wants to go on doesn't look at it for ever.
+    fn answer_strays(&mut self, is_active: bool, sight: Sight<'_>, hands: &mut Hands) {
+        /// How long the player waits for a line about the conversation, in seconds.
+        const PATIENCE: f32 = 5.0;
+        let talk = sight.world.dialogue.talk();
+        if !is_active || self.answers.is_some() || talk.is_none() {
+            (self.stray, self.interrupted) = (None, 0);
+            return;
+        }
+        self.interrupted += 1;
+        if seconds(self.interrupted) > PATIENCE {
+            let usual = Policy { choice: Choice::First, patient: false };
+            let answers = self.stray.get_or_insert_with(|| talk::Answers::new(usual));
+            // One that doesn't get on is what the line says when its time is over.
+            let _ = answers.go_on(talk, hands);
+        }
+    }
+
+    /// Whether the party has lost: nobody of it stands any more, and no scene follows.
+    fn has_lost(&mut self, sight: Sight<'_>) -> bool {
+        /// How long a script may take to let a scene begin, in seconds.
+        const PATIENCE: f32 = 5.0;
+        let world = sight.world;
+        let is_beaten =
+            !world.dialogue.is_active() && world.party.members().iter().all(|member| combat::is_out(world, *member));
+        self.beaten = if is_beaten { self.beaten + 1 } else { 0 };
+        seconds(self.beaten) > PATIENCE
     }
 
     fn is_over(&self) -> bool {
@@ -288,6 +328,9 @@ impl Player {
         /// leave their bag after a while.
         const PATIENCE: f32 = 60.0;
         let elapsed = seconds(self.steps - self.begun);
+        if self.has_lost(sight) {
+            return Progress::Failed("the whole party is down".to_owned());
+        }
         if let Some(work) = &mut self.work {
             return work.go_on(sight, hands, elapsed);
         }
@@ -311,7 +354,10 @@ impl Player {
             Step::Dialogue { policy, optional, timeout } => {
                 Box::new(talk::Conversation::new(policy.clone(), *optional, *timeout))
             }
-            Step::Talk { tag, attack, timeout } => match talk::Calling::new(tag, *attack, *timeout, sight) {
+            Step::Talk { tag, optional: true, .. } if !talk::can_be_called(tag, sight) => {
+                return Progress::Done("nobody here wants to talk".to_owned());
+            }
+            Step::Talk { tag, attack, timeout, .. } => match talk::Calling::new(tag, *attack, *timeout, sight) {
                 Ok(work) => Box::new(work),
                 Err(problem) => return wait(Err(problem), elapsed, timeout.min(PATIENCE)),
             },
