@@ -13,7 +13,9 @@ use ke_reflect::Reflect;
 use ke_rules::EffectKind;
 use ke_script::Effect;
 
-use super::{Arrival, Fate, Kind, Lasting, MAGICAL, NATURE, add, int, lasting, lasts, make, part_of, remove};
+use super::{
+    Arrival, Fate, Kind, Lasting, MAGICAL, NATURE, add, int, is_debilitated, lasting, lasts, make, part_of, remove,
+};
 use crate::clock::Clock;
 use crate::content::Content;
 use crate::object::{Object, ObjectType};
@@ -208,6 +210,29 @@ impl super::Field {
     pub(crate) fn forget_sounds(&mut self) {
         self.hums.clear();
     }
+}
+
+/// How much of each picture stays in the next one while the leader runs with the Force: the more, the faster he goes
+/// (K1 0x006a5920, K2 0x00879460).
+pub(crate) fn blur(world: &World, content: &Content) -> Option<f32> {
+    /// The programs in `visualeffects.2da` that do it.
+    const PROGRAMS: [i32; 2] = [1601, 1602];
+    const MOST: f32 = 0.75;
+    let leader = world.party.leader();
+    let table = content.table("visualeffects")?;
+    let blurs = |picture: &VisualEffect| {
+        let EffectLook::Row(row) = picture.look else { return false };
+        let program = table.row(&row.to_string()).and_then(|row| table.int(row, table.column("progfx_duration")));
+        picture.lasts
+            && picture.on == EffectTarget::Object(leader)
+            && program.is_some_and(|program| PROGRAMS.contains(&program))
+    };
+    if !world.effects.pictures().any(blurs) || is_debilitated(world, leader) {
+        return None;
+    }
+    let appearance = world.objects.get(leader)?.creature()?.appearance;
+    let fastest = content.bodies().body(appearance).drive.top_speed;
+    Some(if fastest > 0.0 { (world.control.speed() / fastest).min(1.0) * MOST } else { 0.0 })
 }
 
 /// The picture of an effect goes with it (K1 0x004dadc0).

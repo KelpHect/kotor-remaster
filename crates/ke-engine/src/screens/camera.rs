@@ -1,6 +1,6 @@
 use ke_formats::area::Are;
 use ke_formats::{ResId, ResRef, ResType};
-use ke_frame::{Camera, Instance};
+use ke_frame::{Camera, EffectLook, EffectTarget, Instance, ObjectId, VisualEffect};
 use ke_game::Content;
 use ke_math::{Segment, Vec2, Vec3};
 use ke_render::Renderer;
@@ -20,6 +20,19 @@ pub struct FreeCamera {
     speed: f32,
     /// Where it was in the last picture.
     eye: Option<Vec3>,
+    dash: Option<Dash>,
+}
+
+/// The leader has begun to run with the Force. For a moment the view gets very wide, and the camera comes so near that the
+/// leader stays as big as before (K1 0x006a4580, 0x0063bcb0, K2 0x00875d50).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Dash {
+    /// The number of the visual effect that does it.
+    effect: u32,
+    leader: ObjectId,
+    /// The step in which it began.
+    since: u64,
+    is_over: bool,
 }
 
 /// Where the camera is: a row of `camerastyle.2da`, which the area names.
@@ -50,6 +63,10 @@ pub struct Followed<'a> {
     pub crowd: &'a [(Vec3, f32)],
     /// How high the leader's head is.
     pub head: f32,
+    pub effects: &'a [VisualEffect],
+    /// The step that this picture shows, with the part of the way to the next one.
+    pub step: f64,
+    pub is_paused: bool,
 }
 
 impl Followed<'_> {
@@ -85,6 +102,8 @@ impl FreeCamera {
         }
         self.turn(steering, seconds);
         let style = Style::of(followed.area, followed.content);
+        self.dash = self.dash_now(followed);
+        let style = self.dash.map_or(style, |dash| dash.widen(style, followed.step));
         let ahead = Vec3::new(self.heading.cos(), self.heading.sin(), 0.0);
         let head = followed.place + Vec3::Z * followed.head;
         // Where something has pushed it nearer, it goes back bit by bit: half of the way in a sixtieth of a second (K1
@@ -106,6 +125,18 @@ impl FreeCamera {
         }
     }
 
+    /// The dash of the leader, if there is one. A pause ends it, and so does another leader (K1 0x006a4e70).
+    fn dash_now(&self, followed: &Followed) -> Option<Dash> {
+        let leader = followed.leader?.object;
+        let is_new = |effect: &&VisualEffect| {
+            effect.on == EffectTarget::Object(leader) && self.dash.is_none_or(|dash| dash.effect < effect.id)
+        };
+        let new = followed.effects.iter().filter(is_new).filter(|effect| widens(effect, followed.content));
+        let new = new.map(|effect| Dash { effect: effect.id, leader, since: effect.since, is_over: false }).last();
+        let dash = new.or(self.dash)?;
+        Some(Dash { is_over: dash.is_over || followed.is_paused || dash.leader != leader, ..dash })
+    }
+
     /// The keys turn it with some momentum: the speed gets closer to the wanted one the faster, the farther it is from it (K1
     /// 0x006d10d0). The mouse turns it at once.
     fn turn(&mut self, steering: &Steering, seconds: f32) {
@@ -119,6 +150,36 @@ impl FreeCamera {
             self.speed = 0.0;
         }
         self.heading = (self.heading + (turned + steering.mouse).to_radians()).rem_euclid(std::f32::consts::TAU);
+    }
+}
+
+/// Whether an effect widens the view of whoever it runs on.
+fn widens(effect: &VisualEffect, content: &Content) -> bool {
+    /// The number of the program in `visualeffects.2da`.
+    const PROGRAM: i32 = 1500;
+    let EffectLook::Row(label) = effect.look else { return false };
+    content.table("visualeffects").is_some_and(|table| {
+        let program = table.row(&label.to_string()).and_then(|row| table.int(row, table.column("progfx_impact")));
+        program == Some(PROGRAM)
+    })
+}
+
+impl Dash {
+    /// The style of the camera at a step.
+    fn widen(self, style: Style, step: f64) -> Style {
+        /// The widest view, in degrees, and how many seconds it takes to get there and back.
+        const WIDEST: f32 = 135.0;
+        const THERE: f32 = 0.75;
+        const BACK: f32 = 4.0;
+        let passed = ((step - self.since as f64) / 60.0) as f32;
+        let share = (passed / THERE).min(1.0 - (passed - THERE) / BACK);
+        if self.is_over || share <= 0.0 {
+            return style;
+        }
+        let field_of_view = style.field_of_view + (WIDEST - style.field_of_view) * share;
+        let size = |angle: f32| (angle.to_radians() / 2.0).tan();
+        let distance = style.distance * size(style.field_of_view) / size(field_of_view);
+        Style { field_of_view, distance, ..style }
     }
 }
 
@@ -183,7 +244,7 @@ impl Style {
 mod tests {
     use std::f32::consts::{FRAC_PI_2, PI};
 
-    use ke_formats::Game;
+    use ke_formats::{Game, TwoDa};
     use ke_frame::Place;
     use ke_math::Quat;
 
@@ -205,6 +266,9 @@ mod tests {
             place: Vec3::new(1.0, 2.0, 0.5),
             crowd: &[],
             head: 1.5,
+            effects: &[],
+            step: 0.0,
+            is_paused: false,
         };
         let mut camera = FreeCamera::default();
         let seen = camera.follow(&followed, &Steering::default(), 0.1);
@@ -236,6 +300,9 @@ mod tests {
             place,
             crowd: &[],
             head,
+            effects: &[],
+            step: 0.0,
+            is_paused: false,
         };
         let mut camera = FreeCamera::default();
         let still = Steering::default();
@@ -245,6 +312,57 @@ mod tests {
         let place = Vec3::new(0.0, 9.0, 0.0);
         let far = (0..60).map(|_| camera.follow(&Followed { place, ..followed }, &still, 1.0 / 60.0).eye).last();
         assert!(far.expect("sixty pictures").distance(Vec3::new(0.0, 5.8, 1.95)) < 0.01, "{far:?}");
+    }
+
+    #[test]
+    fn the_view_gets_wide_for_a_moment_when_the_leader_begins_to_run_with_the_force() {
+        let mut content = Content::new(Game::K1);
+        let table = "2DA V2.0\n\nprogfx_impact\n1001 ****\n1020 1500\n";
+        let name = ResId::new(ResRef::new("visualeffects").expect("short"), ResType::TWO_DA);
+        content.insert(name, TwoDa::read(table.as_bytes()).expect("a table"));
+        let leader = Instance { object: ObjectId::new(7), ..Instance::default() };
+        let effect = |id, row, object| VisualEffect {
+            id,
+            look: EffectLook::Row(row),
+            on: EffectTarget::Object(ObjectId::new(object)),
+            source: None,
+            source_node: 0,
+            since: 600,
+            lasts: false,
+        };
+        let others = [effect(1, 1001, 7), effect(2, 1020, 8)];
+        let dash = [effect(3, 1020, 7)];
+        let still = Followed {
+            area: ResRef::new("yard").expect("short"),
+            content: &content,
+            walls: &Walls::default(),
+            renderer: None,
+            leader: Some(&leader),
+            place: Vec3::ZERO,
+            crowd: &[],
+            head: 1.5,
+            effects: &others,
+            step: 645.0,
+            is_paused: false,
+        };
+        let mut camera = FreeCamera::default();
+        // After a second between two pictures the camera is where it wants to be.
+        let mut look = |followed: Followed| {
+            let seen = camera.follow(&followed, &Steering::default(), 1.0);
+            (seen.field_of_view.round(), (-seen.eye.y * 100.0).round())
+        };
+        let usual = (55.0, 320.0);
+        assert_eq!(look(still), usual, "neither of them does it");
+        assert_eq!(look(Followed { effects: &dash, step: 600.0, ..still }), usual);
+        // Three quarters of a second there, four back. By then the effect is no longer listed.
+        assert_eq!(look(Followed { effects: &dash, step: 645.0, ..still }), (135.0, 69.0));
+        assert_eq!(look(Followed { effects: &[], step: 765.0, ..still }), (95.0, 153.0));
+        assert_eq!(look(Followed { effects: &[], step: 885.0, ..still }), usual);
+        // A pause ends it for good.
+        let again = [effect(4, 1020, 7)];
+        assert_eq!(look(Followed { effects: &again, ..still }), (135.0, 69.0));
+        assert_eq!(look(Followed { effects: &again, is_paused: true, ..still }), usual);
+        assert_eq!(look(Followed { effects: &again, ..still }), usual);
     }
 
     #[test]

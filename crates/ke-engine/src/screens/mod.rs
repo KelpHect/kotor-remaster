@@ -178,7 +178,7 @@ impl Screens {
                     steering
                 }
             };
-            let listener = open.follow_leader(scene, &mut self.camera, &steering, glance);
+            let listener = open.follow_leader(scene, &mut self.camera, &steering, glance, moment.play.paused);
             if let Some(speakers) = &moment.speakers {
                 speakers.audio.set(Setting::Listener(listener));
             }
@@ -329,6 +329,7 @@ impl Open {
         camera: &mut FreeCamera,
         steering: &Steering,
         glance: &Glance,
+        is_paused: bool,
     ) -> Listener {
         /// The height of the head of a man, until the model is loaded.
         const USUAL_HEAD: f32 = 1.68;
@@ -340,7 +341,19 @@ impl Open {
         let (place, head) = (scene.focus(), head.map_or(USUAL_HEAD, |head| head.z) + higher);
         let walls = self.rooms.of(area, content, &self.game.assets);
         let crowd = &scene.crowd();
-        let followed = Followed { area, content, walls, renderer: glance.renderer, leader, place, crowd, head };
+        let followed = Followed {
+            area,
+            content,
+            walls,
+            renderer: glance.renderer,
+            leader,
+            place,
+            crowd,
+            head,
+            effects: &scene.after.snapshot.effects,
+            step: scene.step(),
+            is_paused,
+        };
         let own = camera.follow(&followed, steering, glance.seconds);
         // It hears from between the camera and the head of the leader, nearer to that (K1 0x005f5370). A camera of the game
         // hears for itself.

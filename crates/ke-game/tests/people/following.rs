@@ -2,14 +2,15 @@
 
 use std::sync::Arc;
 
-use crate::common::{Play, resref};
+use crate::common::{Code, Play, resref};
 use ke_formats::{Game, ResId, ResType, WalkFace, Walkmesh};
 use ke_frame::{ObjectId, StepInput};
 use ke_game::movement::{Line, Order, Target};
 use ke_game::object::{Kind, Object};
-use ke_game::step;
 use ke_game::task::Task;
+use ke_game::{snapshot, step};
 use ke_math::{Vec2, Vec3};
+use ke_script::Action;
 
 /// The leader at the zero point, looking along the x axis, and the two companions who follow him, where they stand when the
 /// party arrives somewhere.
@@ -68,6 +69,28 @@ fn companions_walk_behind_the_leader_one_on_each_side() {
         assert!((1.0..8.0).contains(&distance), "{distance} m away");
     }
     assert!(first.x > second.x, "the first is nearer");
+}
+
+#[test]
+fn everything_blurs_with_the_speed_of_a_leader_who_runs_with_the_force() {
+    let (mut play, [leader, ..]) = play();
+    play.rows("visualeffects", "type_fd progfx_duration\n2004 D 1601\n2032 D 1405");
+    let blur = |play: &Play| snapshot(&play.world, &play.content).blur;
+    let show = |row| {
+        let picture = Code::new().int(0).int(row).call(Action::EffectVisualEffect);
+        let nobody_else = Code::new().int(0).string("player").call(Action::GetObjectByTag);
+        Code::new().float(0.0).with_call(nobody_else).with_call(picture).int(2).call(Action::ApplyEffectToObject)
+    };
+    play.printed(leader, show(2032));
+    assert_eq!(blur(&play), None, "a shield doesn't do it");
+    play.printed(leader, show(2004));
+    assert_eq!(blur(&play), Some(0.0), "he stands");
+    steer(&mut play, Vec2::Y * 0.5, 60, |_| ());
+    let slow = blur(&play).expect("he walks");
+    steer(&mut play, Vec2::Y, 60, |_| ());
+    assert!((0.1..0.6).contains(&slow), "{slow}");
+    let fast = blur(&play).expect("he runs");
+    assert!((0.749..=0.75).contains(&fast), "{fast}");
 }
 
 /// Two walls across the way with a gap of two metres between them: no room for anybody to walk beside the leader.

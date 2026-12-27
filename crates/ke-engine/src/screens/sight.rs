@@ -40,8 +40,13 @@ impl Scene {
     /// What the renderer has to know.
     pub fn shot(&self) -> Shot<'_> {
         let (before, after) = (&*self.before, &*self.after.snapshot);
-        let step = before.step as f64 + after.step.saturating_sub(before.step) as f64 * f64::from(self.fraction);
-        Shot { before, after, fraction: self.fraction, camera: self.camera, seconds: (step / 60.0) as f32 }
+        Shot { before, after, fraction: self.fraction, camera: self.camera, seconds: (self.step() / 60.0) as f32 }
+    }
+
+    /// The step that this picture shows, with the part of the way to the next one.
+    pub fn step(&self) -> f64 {
+        let (before, after) = (self.before.step, self.after.snapshot.step);
+        before as f64 + after.saturating_sub(before) as f64 * f64::from(self.fraction)
     }
 
     /// Where the party's leader stands.
