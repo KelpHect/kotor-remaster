@@ -391,6 +391,7 @@ impl Panel {
         self.point = point;
         if let Some(held) = &mut self.held
             && self.controls[held.control].is_loose
+            && !self.controls[held.control].wish.is_fast
         {
             let has_moved = (0..2).any(|axis| (point[axis] - held.from[axis]).abs() > LOOSE_WAY);
             if has_moved || matches!(held.part, HeldPart::Loose(_)) {

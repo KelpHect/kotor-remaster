@@ -63,6 +63,8 @@ pub(crate) enum Kind {
 pub(crate) struct Wish {
     pub hidden: bool,
     pub disabled: bool,
+    /// Whether the player can't take it with the mouse, though it is loose.
+    pub is_fast: bool,
     /// For toggles.
     pub on: bool,
     pub place: Option<Extent>,

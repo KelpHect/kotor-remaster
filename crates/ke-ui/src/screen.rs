@@ -718,6 +718,13 @@ impl Ui<'_> {
         }
     }
 
+    /// Keeps the player from taking a button with the mouse that he can take at other times ([`Adjust::loosen`]).
+    pub fn fasten(&mut self, tag: &str) {
+        if let Some(wish) = self.wish(tag) {
+            wish.is_fast = true;
+        }
+    }
+
     /// Puts a control somewhere else.
     pub fn place(&mut self, tag: &str, place: Extent) {
         if let Some(wish) = self.wish(tag) {

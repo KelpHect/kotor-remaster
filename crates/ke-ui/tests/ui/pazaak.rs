@@ -58,10 +58,14 @@ fn view(stage: PazaakStage, chosen: &[PazaakCard]) -> PazaakView {
 }
 
 fn play(pazaak: PazaakView) -> Player {
+    of(Shipped::k1(), SIZE, pazaak)
+}
+
+fn of(shipped: Shipped, size: [u32; 2], pazaak: PazaakView) -> Player {
     let leader = PersonView { name: Words::Own("A gambler".into()), ..PersonView::default() };
     let menu = MenuView { people: vec![leader], ..MenuView::default() };
     let game = InterfaceView { menu: Arc::new(menu), pazaak: Some(pazaak), ..InterfaceView::default() };
-    Player::with(Shipped::k1(), Pazaak::default(), SIZE, game, Scenery::default())
+    Player::with(shipped, Pazaak::default(), size, game, Scenery::default())
 }
 
 /// Every screen of the game, open and filled, with a name for its picture.
@@ -480,4 +484,149 @@ fn explanations_lie_beside_what_they_explain() {
     assert_eq!(player.sounds(), [Sound::CLICK]);
     look(&mut player, |game| game.help = None);
     assert_eq!(player.screen(), "pazaakgame");
+}
+
+/// The same collection in K2, where he also has two of the special cards but the last.
+fn k2_side_deck(chosen: &[PazaakCard]) -> PazaakSideDeck {
+    let mut deck = side_deck(chosen);
+    deck.collection[18..22].iter_mut().for_each(|(_, left)| *left = Some(2));
+    deck
+}
+
+fn k2(size: [u32; 2], stage: PazaakStage, chosen: &[PazaakCard]) -> Player {
+    let view = PazaakView { side_deck: k2_side_deck(chosen), ..view(stage, &[]) };
+    of(Shipped::k2(), size, view)
+}
+
+/// A table with every special card of K2 on it or in the hand.
+fn k2_table() -> PazaakTable {
+    use PazaakCard::{Double, Either, Main, OneOrTwo, Plus, ThreesAndSixes, TieBreaker, TwosAndFours};
+    let shown = |card, value| ShownCard { card, value };
+    let seen = |card, value| HandCard::Seen(shown(card, value));
+    let table = table();
+    PazaakTable {
+        player: PazaakSide {
+            laid: vec![shown(Main(4), -4), shown(Plus(3), 3), shown(TwosAndFours, 0), shown(Double, 3)],
+            hand: [seen(OneOrTwo, -2), seen(TieBreaker, -1), seen(ThreesAndSixes, 0), seen(Either(5), 5)],
+            sets: 2,
+            ..table.player
+        },
+        opponent: PazaakSide { laid: vec![shown(TieBreaker, 1), shown(Either(2), -2)], sets: 1, ..table.opponent },
+        ..table
+    }
+}
+
+/// Every screen of the game in K2, with a name for its picture.
+pub fn pages_of_k2(size: [u32; 2]) -> Vec<(&'static str, Player)> {
+    use PazaakCard::{Double, Either, Minus, Plus, TieBreaker, TwosAndFours};
+    let cards = [Plus(1), Minus(2), Either(3), Double, TieBreaker, TwosAndFours, Plus(6)];
+    let whole = [Plus(1); 10];
+    let mut looking = k2(size, PazaakStage::SideDeck, &cards);
+    looking.point_at("BTN_AVAIL33");
+    let mut leaving = k2(size, PazaakStage::SideDeck, &whole);
+    leaving.key(ESCAPE);
+    let mut waiting = k2(size, PazaakStage::Table(k2_table()), &[]);
+    change_table(&mut waiting, |table| {
+        (table.may_play, table.may_end, table.turn) = (false, false, Some(PazaakTurn::Opponent));
+    });
+    let mut help = k2(size, PazaakStage::Table(k2_table()), &[]);
+    look(&mut help, |game| {
+        let spot = PazaakSpot::AboveHand;
+        game.help = Some(PazaakHelp { text: 38634, on: 38623, back: Some(38624), spot });
+    });
+    let mut over = k2(size, PazaakStage::Table(k2_table()), &[]);
+    change_table(&mut over, |table| table.message = Some(32334));
+    vec![
+        ("pazaak-wager", k2(size, PazaakStage::Wager { most: 50, credits: 500 }, &cards)),
+        ("pazaak-side-deck", looking),
+        ("pazaak-side-deck-whole", k2(size, PazaakStage::SideDeck, &whole)),
+        ("pazaak-leave", leaving),
+        ("pazaak-table", k2(size, PazaakStage::Table(k2_table()), &[])),
+        ("pazaak-table-waiting", waiting),
+        ("pazaak-table-help", help),
+        ("pazaak-table-message", over),
+    ]
+}
+
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn every_page_of_k2_is_whole() {
+    for (_, mut player) in pages_of_k2(SIZE) {
+        player.finds_everything_but(&[]);
+        player.names_everything();
+        player.keeps_everything_on_the_display();
+    }
+}
+
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn k2_tells_what_a_card_does_and_returns_all_at_once() {
+    use PazaakCard::{Double, Either, OneOrTwo, Plus, TieBreaker};
+    let mut player = k2(SIZE, PazaakStage::SideDeck, &[Either(3), TieBreaker, OneOrTwo]);
+    assert_eq!(player.text("LBL_HELP"), player.string(128418), "the keys begin on the first card");
+    for (card, text) in [("BTN_AVAIL10", 128419), ("BTN_AVAIL31", 128422), ("BTN_ATEXT", 128422)] {
+        player.point_at(card);
+        assert_eq!(player.text("LBL_HELP"), player.string(text), "{card}");
+    }
+    for card in ["BTN_CHOSEN0", "BTN_AVAIL34"] {
+        player.point_at("BTN_AVAIL31");
+        player.point_at(card);
+        assert_eq!(player.text("LBL_HELP"), "", "{card}");
+    }
+    assert_eq!(player.text("LBL_AVAILNUM34"), "0", "he never had one");
+    assert_eq!(player.find("BTN_AVAIL35"), None, "there is no such card");
+    let shown = |player: &Player| [0, 1, 2, 3].map(|place| player.text(&format!("LBL_CHOSEN{place}")));
+    assert_eq!(shown(&player), ["+3", "+1T", "1", ""]);
+    // Nothing is left of these, and nothing can be taken there.
+    for card in ["BTN_AVAIL10", "BTN_AVAIL34"] {
+        player.press(card);
+        drag(&mut player, card, "BTN_CHOSEN5");
+    }
+    assert_eq!(moves(&mut player), []);
+    drag(&mut player, "BTN_AVAIL31", "BTN_CHOSEN0");
+    assert_eq!(moves(&mut player), [PazaakMove::Return(0), PazaakMove::Choose(Double)]);
+    look(&mut player, |game| game.side_deck = k2_side_deck(&[Either(3), TieBreaker, OneOrTwo, Either(4)]));
+    assert_eq!(shown(&player), ["±3", "+1T", "1", "±4"], "those of the last game show the side that is up");
+    player.press("BTN_CLEARCARDS");
+    assert_eq!(moves(&mut player), [0, 1, 2, 3].map(PazaakMove::Return));
+    // The words are dim until he has ten cards.
+    player.point_at("BTN_AVAIL00");
+    let dim = color(&mut player, "BTN_ATEXT");
+    look(&mut player, |game| game.side_deck = k2_side_deck(&[Plus(1); 10]));
+    assert_ne!(color(&mut player, "BTN_ATEXT"), dim);
+}
+
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn k2_shows_its_own_cards_at_the_table() {
+    let mut player = k2(SIZE, PazaakStage::Table(k2_table()), &[]);
+    let shown = |player: &Player, tags: [&str; 4]| tags.map(|tag| player.text(tag));
+    assert_eq!(shown(&player, ["LBL_PLR0", "LBL_PLR1", "LBL_PLR2", "LBL_PLR3"]), ["-4", "3", "0", "3"]);
+    assert_eq!(shown(&player, ["LBL_NPC0", "LBL_NPC1", "LBL_NPC2", "LBL_PLRTOTAL"]), ["+1T", "-2", "", "7"]);
+    let hand = ["LBL_PLRSIDE0", "LBL_PLRSIDE1", "LBL_PLRSIDE2", "LBL_PLRSIDE3"];
+    assert_eq!(shown(&player, hand), ["-2", "-1T", "3&6", "+5"]);
+    let pictures = ["pcards_generic_p", "pcards_pos_p", "pcards_gold_p", "pcards_dblneg_p", "pcards_dblpos_p"];
+    for picture in pictures.into_iter().chain(["pz_rounds_on", "pz_playerliteoff"]) {
+        let image = player.picture(picture).expect("the game has it");
+        assert!(player.shows(image), "{picture}");
+    }
+    // Only one of the cards can be changed.
+    assert_eq!(player.text("BTN_CHANGE0"), "-1");
+    assert_eq!(player.find("BTN_CHANGE1"), None);
+    player.press("BTN_CHANGE0");
+    player.press("BTN_FLIP1");
+    assert_eq!(moves(&mut player), [PazaakMove::Change(0), PazaakMove::Flip(1)]);
+    assert!(player.find("LBL_CHANGELEGEND").is_some());
+    change_table(&mut player, |table| table.player.hand[0] = HandCard::None);
+    assert_eq!([player.find("BTN_CHANGE0"), player.find("LBL_CHANGELEGEND")], [None, None]);
+
+    player.point_at("LBL_PLRNAME");
+    let usual = color(&mut player, "BTN_YTEXT");
+    change_table(&mut player, |table| table.may_end = false);
+    assert_ne!(color(&mut player, "BTN_YTEXT"), usual, "it can't be used now");
+
+    player.press("BTN_FORFEITGAME");
+    assert_eq!(player.text("LB_MESSAGE"), player.string(42425));
+    player.press("BTN_OK");
+    assert_eq!(moves(&mut player), [PazaakMove::Leave]);
 }

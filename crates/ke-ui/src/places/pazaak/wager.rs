@@ -2,7 +2,7 @@ use ke_frame::{Command, PazaakMove, PazaakStage};
 
 use super::REALLY_LEAVE;
 use crate::places::leaves;
-use crate::{Answer, Direction, Look, Screen, Sound, Ui};
+use crate::{Answer, Direction, Look, Screen, Sound, Ui, color};
 
 /// The question for the wager, a box over the page for the side deck (K1 0x0067f000).
 #[derive(Debug)]
@@ -66,6 +66,7 @@ impl Screen for Wager {
             layout: "pazaakwager",
             first: WAGER,
             fleeting: &["BTN_LESS", "BTN_MORE", WAGER, "BTN_QUIT"],
+            boxes: Some(color::GOLD_FRAME),
             ..Look::default()
         }
     }

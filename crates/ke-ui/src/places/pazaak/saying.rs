@@ -1,14 +1,17 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use ke_formats::Game;
 use ke_frame::{Command, PazaakMove, PazaakSpot, PazaakStage, PazaakView};
 
 use crate::message_box::{BoxPlace, Message};
-use crate::{Extent, Look, Screen, Ui};
+use crate::{Adjust, Extent, Look, Screen, Ui, color};
 
 /// A box over the game for as long as the game says something: an explanation, or that a set is over.
 struct Saying {
     beside: Beside,
+    /// Whether it says that a set or the game is over.
+    is_end: bool,
     /// What the box shows.
     shown: Option<(Said, Message)>,
 }
@@ -37,8 +40,8 @@ fn said(game: &PazaakView) -> Option<Said> {
 
 /// Opens a box over the screen that calls this, whenever the game says something.
 pub(super) fn follow_sayings(ui: &mut Ui, game: &PazaakView, beside: &Beside) {
-    if said(game).is_some() {
-        ui.open_once(Saying { beside: Rc::clone(beside), shown: None });
+    if let Some(said) = said(game) {
+        ui.open_once(Saying { beside: Rc::clone(beside), is_end: said.buttons.is_none(), shown: None });
     }
 }
 
@@ -71,6 +74,13 @@ fn message(ui: &mut Ui, said: Said) -> Message {
 impl Screen for Saying {
     fn look(&self) -> Look {
         Look { layout: "confirm", first: "BTN_OK", ..Look::default() }
+    }
+
+    fn adjust(&self, layout: &mut Adjust) {
+        // K2 0x0088d700. Explanations are as in the layout (0x00886a70).
+        if self.is_end && layout.game() == Game::K2 {
+            layout.tint(color::GOLD_FRAME, color::LIT);
+        }
     }
 
     fn update(&mut self, ui: &mut Ui) {

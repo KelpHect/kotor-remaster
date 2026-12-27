@@ -291,6 +291,9 @@ fn places_of_k2() {
         for (name, mut player) in k2_places::every_page(size) {
             player.show(&format!("k2-{name}"));
         }
+        for (name, mut player) in pazaak::pages_of_k2(size) {
+            player.show(&format!("k2-{name}"));
+        }
     }
 }
 

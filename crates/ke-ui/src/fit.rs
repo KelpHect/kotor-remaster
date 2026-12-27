@@ -140,30 +140,20 @@ impl Stretch {
             let (short, long) = (home.width.min(home.height), home.width.max(home.height));
             self.keeps_shapes && short > 0 && long <= SMALL && 2 * short >= long
         };
-        let mut groups: Vec<(Extent, Vec<usize>)> = Vec::new();
+        let mut groups: Vec<Vec<usize>> = Vec::new();
         for (number, home) in homes.iter().enumerate().filter(|(_, home)| is_small(home)) {
-            let mut group = (*home, vec![number]);
-            let mut size = 0;
-            // A group that has grown may touch others that it didn't touch before.
-            while size != group.1.len() {
-                size = group.1.len();
-                groups.retain(|(place, members)| {
-                    let common = place.intersection(group.0);
-                    let is_apart = common.width < 0 || common.height < 0;
-                    if !is_apart {
-                        group.0 = group.0.union(*place);
-                        group.1.extend(members);
-                    }
-                    is_apart
-                });
-            }
-            groups.push(group);
+            let (near, far): (Vec<_>, Vec<_>) =
+                groups.into_iter().partition(|group| group.iter().any(|member| belong_together(&homes[*member], home)));
+            groups = far;
+            groups.push(near.into_iter().flatten().chain([number]).collect());
         }
         let old = homes.to_vec();
         for (home, old) in homes.iter_mut().zip(&old) {
             *home = self.place(*old);
         }
-        for (place, members) in groups {
+        for members in groups {
+            let place = members.iter().map(|member| old[*member]).reduce(|all, home| all.union(home));
+            let Some(place) = place else { continue };
             let new = self.place(place);
             let way = |new: i32, new_length: i32, old: i32, old_length: i32| new - old + (new_length - old_length) / 2;
             let way =
@@ -173,6 +163,15 @@ impl Stretch {
             }
         }
     }
+}
+
+/// Whether two small things touch and are no neighbours of the same kind, such as the cards in a row, each of which has a
+/// place of its own.
+fn belong_together(one: &Extent, other: &Extent) -> bool {
+    let common = one.intersection(*other);
+    let is_same = [one.width, one.height] == [other.width, other.height];
+    let is_beside = 2 * common.width * common.height < one.width * one.height;
+    common.width >= 0 && common.height >= 0 && !(is_same && is_beside)
 }
 
 /// The end of the names of layouts that are made for one size of the display, and that size.

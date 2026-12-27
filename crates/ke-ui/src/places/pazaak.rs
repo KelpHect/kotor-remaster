@@ -7,6 +7,7 @@ mod wager;
 
 pub use side_deck::Pazaak;
 
+use ke_formats::Game;
 use ke_frame::{PazaakCard, ShownCard};
 use ke_math::Vec3;
 
@@ -20,15 +21,29 @@ const REALLY_GIVE_UP: u32 = 42425;
 const DARK: Frame = Frame { plain: Both(GRAY, GRAY), strength: 1.0, lit: Both(Vec3::ONE, Vec3::ONE) };
 const GRAY: Vec3 = Vec3::splat(0.667);
 
-/// What a card says that counts something: only those of the main deck have no sign (K1 0x007a25d0).
-fn label(card: ShownCard) -> String {
-    match card.card {
-        PazaakCard::Main(_) => card.value.to_string(),
+/// What a card on the table says. In K1 only those of the main deck have no sign, in K2 none has one (K1 0x007a25d0, K2
+/// 0x00885fe0).
+fn laid_words(game: Game, card: ShownCard) -> String {
+    match (game, card.card) {
+        (_, PazaakCard::Main(_)) => card.value.to_string(),
+        (Game::K1, _) => format!("{:+}", card.value),
+        (Game::K2, PazaakCard::TieBreaker) => hand_words(game, card),
+        (Game::K2, PazaakCard::Double) if card.value == 0 => kind(card.card),
+        (Game::K2, _) => card.value.to_string(),
+    }
+}
+
+/// What a card in the hand says (K1 0x007a25d0, K2 0x00885fe0).
+fn hand_words(game: Game, card: ShownCard) -> String {
+    match (game, card.card) {
+        (Game::K2, PazaakCard::TieBreaker) => format!("{:+}T", card.value),
+        (Game::K2, PazaakCard::OneOrTwo) => card.value.to_string(),
+        (Game::K2, PazaakCard::Double | PazaakCard::TwosAndFours | PazaakCard::ThreesAndSixes) => kind(card.card),
         _ => format!("{:+}", card.value),
     }
 }
 
-/// What a card says that hasn't been played yet.
+/// What a card says that hasn't been dealt yet.
 fn kind(card: PazaakCard) -> String {
     match card {
         PazaakCard::Main(number) => number.to_string(),
@@ -43,13 +58,14 @@ fn kind(card: PazaakCard) -> String {
     }
 }
 
-/// The picture of a card, which shows for one with two signs which of them counts (K1 0x0067cd30).
-fn picture(card: PazaakCard, value: i32) -> &'static str {
+/// The picture of a card, which shows for one with two signs which of them counts (K1 0x0067cd30, K2 0x00885fe0).
+fn picture(card: PazaakCard, value: i32) -> Both<&'static str> {
     match card {
-        PazaakCard::Main(_) => "lbl_cardstand",
-        PazaakCard::Plus(_) => "lbl_cardmpos",
-        PazaakCard::Minus(_) => "lbl_cardmneg",
-        _ if value < 0 => "lbl_cardraref",
-        _ => "lbl_cardrarem",
+        PazaakCard::Main(_) => Both("lbl_cardstand", "pcards_generic_p"),
+        PazaakCard::Plus(_) => Both("lbl_cardmpos", "pcards_pos_p"),
+        PazaakCard::Minus(_) => Both("lbl_cardmneg", "pcards_neg_p"),
+        PazaakCard::Either(_) if value < 0 => Both("lbl_cardraref", "pcards_dblneg_p"),
+        PazaakCard::Either(_) => Both("lbl_cardrarem", "pcards_dblpos_p"),
+        _ => Both("lbl_cardrarem", "pcards_gold_p"),
     }
 }
