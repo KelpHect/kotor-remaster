@@ -1,5 +1,7 @@
 //! The search for a short way on a grid (K1 0x004c1a00, 0x004c0930, 0x004bcee0).
 
+use std::collections::BTreeMap;
+
 use ke_math::Vec2;
 
 /// A corner of the grid: how many steps to the right of the straight way, and how many from the goal towards the start.
@@ -19,6 +21,9 @@ struct Search<'a, F> {
     /// How many corners the pass has looked at.
     looked_at: u32,
     seen: Seen,
+    /// What `is_clear` has answered, by the corner where the line begins, or none for the start, and the one where it ends.
+    /// Every pass asks about the same lines again, and an answer takes far longer than to look it up.
+    answers: BTreeMap<(Option<Node>, Node), bool>,
 }
 
 /// After so many corners a pass gives up.
@@ -49,6 +54,7 @@ pub(super) fn find(
         path: Vec::new(),
         looked_at: 0,
         seen: Seen::default(),
+        answers: BTreeMap::new(),
     };
     for limit in (rows + 4..=rows + 36).step_by(2) {
         search.looked_at = 0;
@@ -71,6 +77,17 @@ impl<F: Fn(Vec2, Vec2) -> bool> Search<'_, F> {
         self.goal + self.right * x as f32 + self.back * y as f32
     }
 
+    /// Whether one can go straight from a corner, or from the start, to another corner.
+    fn is_clear(&mut self, origin: Option<Node>, end: Node) -> bool {
+        if let Some(answer) = self.answers.get(&(origin, end)) {
+            return *answer;
+        }
+        let from = origin.map_or(self.start, |node| self.place(node));
+        let answer = (self.is_clear)(from, self.place(end));
+        self.answers.insert((origin, end), answer);
+        answer
+    }
+
     /// Goes on from a corner that was reached with `cost` steps, when `left` more are allowed.
     fn visit(&mut self, node: Node, cost: i32, left: i32) -> bool {
         self.path.push(node);
@@ -80,7 +97,7 @@ impl<F: Fn(Vec2, Vec2) -> bool> Search<'_, F> {
         }
         if left >= steps(node) - self.tolerance && !self.seen.knows_better(node, cost, left) {
             self.looked_at += 1;
-            let origin = if cost == 0 { self.start } else { self.place(node) };
+            let origin = (cost != 0).then_some(node);
             for (price, next) in self.next(origin, node, cost, left) {
                 if self.looked_at >= MOST_NODES {
                     break;
@@ -96,7 +113,7 @@ impl<F: Fn(Vec2, Vec2) -> bool> Search<'_, F> {
     }
 
     /// The corners to try from here, with the steps they cost.
-    fn next(&self, origin: Vec2, node: Node, cost: i32, left: i32) -> Vec<(i32, Node)> {
+    fn next(&mut self, origin: Option<Node>, node: Node, cost: i32, left: i32) -> Vec<(i32, Node)> {
         if (left == 4 || left > 4 && cost % 6 == 4)
             && let Some(next) = self.towards_goal(origin, node)
         {
@@ -106,7 +123,7 @@ impl<F: Fn(Vec2, Vec2) -> bool> Search<'_, F> {
         for down in -1..=1 {
             for across in -1..=1 {
                 let next = (node.0 + across, node.1 + down);
-                if next != node && (self.is_clear)(origin, self.place(next)) {
+                if next != node && self.is_clear(origin, next) {
                     // Nearer ones first, and of two alike the later one.
                     let at = found.partition_point(|(_, other)| steps(*other) < steps(next));
                     found.insert(at, (across.abs() + down.abs(), next));
@@ -117,7 +134,7 @@ impl<F: Fn(Vec2, Vec2) -> bool> Search<'_, F> {
     }
 
     /// The goal, when the way to it is clear, or the farthest corner in its direction.
-    fn towards_goal(&self, origin: Vec2, (x, y): Node) -> Option<Node> {
+    fn towards_goal(&mut self, origin: Option<Node>, (x, y): Node) -> Option<Node> {
         let mut end = (0, 0);
         let mut is_worth_it = true;
         if self.tolerance > 1 {
@@ -127,7 +144,7 @@ impl<F: Fn(Vec2, Vec2) -> bool> Search<'_, F> {
             end = (part(x), part(y));
             is_worth_it = x * x + y * y >= self.tolerance * self.tolerance;
         }
-        if is_worth_it && (self.is_clear)(origin, self.place(end)) {
+        if is_worth_it && self.is_clear(origin, end) {
             return Some(end);
         }
         let mut farthest = None;
@@ -137,7 +154,7 @@ impl<F: Fn(Vec2, Vec2) -> bool> Search<'_, F> {
             if next == (x, y) {
                 return None;
             }
-            let is_clear = (self.is_clear)(origin, self.place(next));
+            let is_clear = self.is_clear(origin, next);
             if is_clear {
                 farthest = Some(next);
             }
@@ -171,5 +188,38 @@ impl Seen {
 
     fn remember(&mut self, node: Node, cost: i32, left: i32) {
         self.0[Self::place(node)] = Some((node, cost, left));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+
+    /// Looks for a way from (5, 0) to the origin with a wall of some length halfway. Gives back the way and what it asked.
+    fn search(wall: f32) -> (Option<Vec<Vec2>>, Vec<(Vec2, Vec2)>) {
+        let asked = RefCell::new(Vec::new());
+        let is_clear = |from: Vec2, to: Vec2| {
+            asked.borrow_mut().push((from, to));
+            let crosses = (from.x - 2.5) * (to.x - 2.5) <= 0.0;
+            !(crosses && (from.y.abs() <= wall || to.y.abs() <= wall))
+        };
+        let way = find(&is_clear, Vec2::new(5.0, 0.0), Vec2::ZERO, 0.5, 0.0);
+        (way, asked.into_inner())
+    }
+
+    #[test]
+    fn a_way_leads_around_a_wall_and_nobody_asks_twice_about_a_line() {
+        let (way, _) = search(1.0);
+        let way = way.expect("a way around");
+        assert_eq!((way[0], way.last().copied()), (Vec2::new(5.0, 0.0), Some(Vec2::ZERO)));
+        assert!(way.iter().any(|point| point.y.abs() > 1.0), "{way:?}");
+
+        let (way, asked) = search(100.0);
+        assert_eq!(way, None);
+        // The first corner is asked about as the start and as a corner.
+        let times = |line| asked.iter().filter(|other| *other == line).count();
+        assert!(asked.iter().all(|line| times(line) <= 2));
     }
 }
