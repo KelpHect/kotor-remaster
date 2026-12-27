@@ -21,7 +21,7 @@ To start: [crates/README.md](crates/README.md) has the commands and the rules fo
   - profiler with CPU and GPU time per pass, and debug views of every buffer the graph holds
   - shader hot reload in development builds: an edited shader shows in the running game
   - drawing size separate from display size in every pass, for dynamic resolution and FSR
-- [ ] F3: GPU scene, meshlets and mesh shaders, GPU skinning, interface drawing, Classic frame. Needs the file formats of G1. Then the OpenGL renderer and the Linux builds go.
+- [ ] F3: GPU scene, meshlets and mesh shaders, GPU skinning, interface drawing, Classic frame: all in the running program, with fixed steps, record and replay, converted assets and content in layers. Left: comparing every area with the original (K1 was compared from one camera per area, K2 not at all), and speed tests from replays. Then the OpenGL renderer and the Linux builds go.
   - game logic in fixed steps of 1/60 s, the step the C++ tests use; the renderer blends the last two snapshots, so play is the same at any frame rate
   - window, game, render and audio threads as in ADR 0005, with `ke-frame` for the data they exchange
   - record and replay: a session's inputs and random seeds in a file, played back to the same result step by step. A crash record always holds the replay since the last save
@@ -35,8 +35,8 @@ To start: [crates/README.md](crates/README.md) has the commands and the rules fo
 
 **Remaster look**
 
-- [ ] Water system for both games, brought forward (`crates/ke-render/src/water`): every sea, channel, pool, stream and waterfall is found from the games' files and drawn without a hand-made file; waves from a spectrum, colour by depth, reflections, foam and shore, caustics, wet ground, the view from below. The old engine had water in two areas only (`manm26ac`, `unk_m41aa`), and only with private scene files.
-- [ ] R1, materials and light:
+- [ ] Water system for both games, brought forward (`crates/ke-render/src/water`, [docs/remaster/water.md](docs/remaster/water.md)): in the Remaster of both games. Left: some areas of K2 to look at, and timings. Every sea, channel, pool, stream and waterfall is found from the games' files and drawn without a hand-made file; waves from a spectrum, colour by depth, reflections, foam and shore, caustics, wet ground, the view from below. The old engine had water in two areas only (`manm26ac`, `unk_m41aa`), and only with private scene files.
+- [ ] R1, materials and light. `--remaster` shows it in both games: materials for 3,025 textures, light worked out from the lightmaps, lamps, probes, bloom, tone curve, exact fog, effects and grass. `crates/ke-render/README.md` has the frame and how the rest is split into lanes: shadows and occlusion first, then anti-aliasing with FSR, sky and weather, light on the screen, skin and cloth, detail of surfaces, HDR.
   - metallic-roughness materials: albedo, normal, roughness, metallic, occlusion, height; procedural noise detail
   - image-based light with irradiance and prefiltered specular cubemaps
   - soft cascaded sun shadows, screen-space contact shadows, point and spot shadows
@@ -64,19 +64,19 @@ To start: [crates/README.md](crates/README.md) has the commands and the rules fo
 - [x] G1: file formats and resource search order of both games. Every reader is also fed damaged and cut-off files, so that a broken mod can't crash the game. All 146,000 resources of both installs read; archives, 2DA and GFF files and the original's K1 saves are written back byte for byte. Not tried: an install in another language than English, and saves of K2.
 - [x] G2: script virtual machine and action tables, separate from the game world. Every script of both games runs as on the C++ engine.
 - [x] G3: rules, character sheets, items (`crates/ke-rules`), for both games, checked on all 3,700 creature templates. Open: K2's bonus to computer use.
-- [ ] G4: areas, objects, pathfinding, actions, dialogue, combat, party, saves. All state in one `World`, objects by id. Every family is in place and tested with the files of both games. Of the script actions that shipped scripts call, 7 of K1 and 8 of K2 have no handler yet, nearly all of them small (`cargo test -p ke-game --test games installs -- --ignored --nocapture` lists them). Saves of K1 made by the original load and go on.
-  - open: Force powers chosen from the display, casting and shots that are seen and heard, laying mines, the camera of a defeat
-  - open: comparing whole runs with the recordings of the original
+- [ ] G4: areas, objects, pathfinding, actions, dialogue, combat, party, saves. All state in one `World`, objects by id. Every family is in place and tested with the files of both games. Every script action that a shipped script calls has a handler (`cargo test -p ke-game --test games installs -- --ignored` fails when one lacks it). Saves of K1 made by the original load and go on.
+  - 9,788 of 9,916 recorded runs of scripts call the same as in the original; `crates/ke-play/tests/originals.rs` fails when more go another way
+  - open: the camera of a defeat, blows and powers compared with the original side by side
   - developer console: go to any area, set a quest state, give an item, change the party
   - object inspector: click anything to see its state, action queue, effects and variables
-- [ ] G5: the interface crate `ke-ui` with the front end, all screens and the heads-up display, minigames, movies, audio. K1's are in the program and tested there without a window: main menu, character creation, new levels, display, conversations, menu pages, shops, boxes, workbench, galaxy map, Pazaak, races and turrets. Open: K2's own layouts and screens, and playing all of it in a window by hand. Controller support, key rebinding, keyboard-only navigation, interface scaling for 4K and ultrawide, HRTF, environment reverb and screen reader support belong here.
+- [ ] G5: the interface crate `ke-ui` with the front end, all screens and the heads-up display, minigames, movies, audio. K1's are in the program and tested there without a window: main menu, character creation, new levels, display, conversations, menu pages, shops, boxes, workbench, galaxy map, Pazaak, races and turrets. K2's have their own layouts, too: display, menu pages, shops, workbenches, character creation, Pazaak, galaxy map. Open: playing all of it in a window by hand, and listening to it. Controller support, key rebinding, keyboard-only navigation, interface scaling for 4K and ultrawide, HRTF, environment reverb and screen reader support belong here.
 - [ ] G6: both campaigns from start to finish, with all quests and minigames.
 
 The C++ engine gets no more fixes. It is known to be wrong in many places and stays only as a help for comparing until the Rust engine replaces it. What the original does is read from its executables with Hydralysis; docs/recon has what was learned.
 
 ## KOTOR I
 
-The routes of `engine/tests/walk` run on the Rust engine without hands; the lane for routes writes a page that says how far each one gets and what every module lacks.
+The routes of `engine/tests/walk` run on the Rust engine without hands: 73 of 74 reach their end (27 December), most of them from a save, and with other dice 11 fail at least once. `ke check` writes the page that says how far each one gets and what every module lacks. All 117 modules run. The points below need one party that is carried through in one go, and a person who plays.
 
 - [ ] The Endar Spire, then Taris to the escape, on both branches (Gadon and Kandon), with normal damage and without developer commands.
 - [ ] Carry the same party through the Jedi training on Dantooine and the first departure. Verify a fresh save and reload at each handoff.
@@ -92,7 +92,7 @@ The routes of `engine/tests/walk` run on the Rust engine without hands; the lane
 - [ ] The prologue on the Ebon Hawk with T3, then Peragus from a new character: party changes, dialogue, script actions and saves. Then Telos and the rest of the campaign.
 - [ ] Influence, crafting, second weapon sets, forms, prestige classes and swoop racing as in the original.
 - [ ] Load and write K2's original saves. The format was read from the executable alone: a save made by the original is needed to check it.
-- [ ] The screens that only K2 has, with its own texts, colours and wide layouts.
+- [ ] The screens that only K2 has, with its own texts, colours and wide layouts: done but for details, not compared with the original in every state.
 
 ## After gameplay verification
 
