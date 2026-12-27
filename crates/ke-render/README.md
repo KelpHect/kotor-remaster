@@ -80,6 +80,12 @@ Nothing may be lit twice. `light.hlsli`, `light_surface`, is the one place where
 The tone curve leaves everything up to 0.76 as it is, so the colours of the games stay. Brighter light is pressed together and
 loses its colour bit by bit. There is no automatic exposure: the lightmaps are exposed already.
 
+## What it costs
+
+At 2560x1440 on a Radeon RX 9070 XT the frames of 17 areas took 1.2 to 2.8 ms, measured while other programs kept the card from
+its full clock: solid 0.2 to 0.75 ms, light 0.4 to 0.95, what is see-through up to 0.85, grass 0.4, water 0.2, bloom 0.12 to
+0.26. Bloom does the same work in every area, so its time tells the clock. The target of the whole base frame is 2.5 ms.
+
 ## How to
 
 **Add a pass to the Remaster.** A file `remaster/<name>.rs` with a struct that holds its pipelines, `new(device)` and

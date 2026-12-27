@@ -10,7 +10,7 @@ ConstantBuffer<Push> push : register(b0);
 float3 fit(float3 light)
 {
     const float start = 0.76;
-    const float fade = 0.15;
+    const float fade = 0.05;
     const float peak = max(light.r, max(light.g, light.b));
     if (peak < start) {
         return light;

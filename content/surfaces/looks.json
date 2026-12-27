@@ -140,7 +140,7 @@
     "shiny_metalness": 0.0,
     "mirrored": 0.04,
     "glow": {
-      "strength": 2.0,
+      "strength": 1.2,
       "from": 0.7,
       "colored": false
     }
