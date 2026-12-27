@@ -377,10 +377,11 @@ fn take(world: &mut World, id: ObjectId) -> Option<Route> {
     object.tasks.waiting().next().is_some_and(is_first).then_some(route)
 }
 
-/// Gives a creature its way back. Without one the walk is over, and in its next turn it goes on with something else.
+/// Gives a creature its way back. Without one the walk is over, and in its next turn it goes on with something else. That
+/// can be what the script for a blocked way has just told it to do: only a walk is taken away (K1 0x0051d9c0).
 fn put_back(world: &mut World, id: ObjectId, route: Option<Route>) {
     let Some(object) = world.objects.get_mut(id) else { return };
-    if route.is_none() {
+    if route.is_none() && matches!(object.tasks.waiting().next(), Some(Task::Walk(_))) {
         object.tasks.end_first();
     }
     if let Some(creature) = object.creature_mut() {

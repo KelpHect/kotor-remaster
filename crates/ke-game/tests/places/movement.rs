@@ -3,10 +3,11 @@
 use std::sync::Arc;
 
 use crate::common::{Code, Play, nothing, ran, resref};
-use ke_formats::{Game, ResId, ResType, WalkFace, Walkmesh};
+use ke_formats::{Game, ResId, ResType, TwoDa, WalkFace, Walkmesh};
 use ke_frame::{ObjectId, StepInput};
 use ke_game::door::Door;
 use ke_game::event::{Event, What};
+use ke_game::faction::Factions;
 use ke_game::module::Passage;
 use ke_game::movement::{self, Gait, Line, Obstacle, Walk};
 use ke_game::object::{Hook, Kind, Object};
@@ -293,6 +294,31 @@ fn the_player_has_to_hold_on_to_take_the_leader_from_his_tasks() {
     assert_eq!((position(&play, leader).x, play.object(leader).tasks.is_empty()), (0.0, false));
     steer(&mut play, Vec2::Y, 20);
     assert!(position(&play, leader).x > 0.5 && play.object(leader).tasks.is_empty());
+}
+
+#[test]
+fn what_the_script_for_a_blocked_way_tells_somebody_to_do_is_done() {
+    let mut play = play();
+    let table = b"2DA V2.0\n\nlabel hostile\n0 Player 0\n1 Hostile 100\n";
+    play.world.factions = Factions::read(&TwoDa::read(table).expect("a table"));
+    let (creature, enemy) = (play.creature("creature", 0.0), play.creature("enemy", 5.0));
+    (play.object(creature).faction, play.object(enemy).faction) = (0, 1);
+    let code = Code::new().call(Action::ClearAllActions);
+    let told = Code::new().string("told").call(Action::PrintString);
+    let code = code.with_call(Code::new().piece(told).call(Action::ActionDoCommand));
+    play.script("k_def_pathfail01", code.end());
+    play.world.objects.set_position(enemy, Vec3::new(5.0, 9.0, 0.0));
+    play.object(creature).tasks.push(Task::Walk(Walk::to(Vec3::X * 10.0)));
+    play.step();
+    play.world.objects.set_position(enemy, Vec3::X * 5.0);
+    let printed: Vec<String> = (0..300)
+        .flat_map(|_| {
+            play.step();
+            std::mem::take(&mut play.output.printed)
+        })
+        .collect();
+    assert_eq!(printed, ["told"]);
+    assert!(position(&play, creature).x < 4.1, "and the walk is over");
 }
 
 #[test]
