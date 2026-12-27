@@ -136,9 +136,13 @@ struct Lamp {
     // It fades with this times the square of the distance.
     float quadratic;
     float3 color;
-    // Whether it shines on all sides of a surface alike.
-    float is_ambient;
+    uint flags;
 };
+// It shines on all sides of a surface alike.
+static const uint LAMP_AMBIENT = 1;
+// It came into the area and is near, such as the blade of a lightsaber. The Remaster lets it shine on everything.
+static const uint LAMP_CAME = 2;
+
 struct Lights {
     float3 ambient;
     uint count;

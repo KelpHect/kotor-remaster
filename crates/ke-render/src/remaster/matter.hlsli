@@ -33,6 +33,13 @@ float2 mirrored_shares(float roughness, float cosine)
     return float2(-1.04, 1.04) * a + r.zw;
 }
 
+// What a surface with this colour of a mirror gives back when one looks along it. Rough ground scatters even that, or grass and
+// earth would get grey against the sun.
+float edge_of(float3 mirrored, float roughness)
+{
+    return saturate(luminance(mirrored) * 25) * (1 - roughness * roughness);
+}
+
 // The textures of the games show how a surface looks under plain light, so what it mirrors then is in their colours already.
 // That part is taken out of the matte colour, and no colour mirrors more than it has: seen from the front in even light, the
 // surface has the colour of its texture. Black stays black, and grass doesn't turn grey.
@@ -45,13 +52,13 @@ Matter matter_of(Surface surface, float3 to_eye)
     matter.to_eye = to_eye;
     matter.cosine = max(abs(dot(surface.normal, to_eye)), 1e-3);
     matter.mirrored = lerp(glaze, surface.albedo, surface.metalness);
-    matter.edge = saturate(luminance(matter.mirrored) * 25);
+    matter.edge = edge_of(matter.mirrored, surface.roughness);
     matter.alpha = max(surface.roughness * surface.roughness, 0.002);
     const float2 shares = mirrored_shares(surface.roughness, matter.cosine);
     matter.again = 1 + matter.mirrored * (1 / max(shares.x + shares.y, 0.05) - 1);
     matter.mirrored_of_all = saturate((matter.mirrored * shares.x + matter.edge * shares.y) * matter.again);
     const float2 in_front = mirrored_shares(surface.roughness, 1);
-    const float3 painted = (glaze * in_front.x + saturate(luminance(glaze) * 25) * in_front.y)
+    const float3 painted = (glaze * in_front.x + edge_of(glaze, surface.roughness) * in_front.y)
         * (1 + glaze * (1 / max(in_front.x + in_front.y, 0.05) - 1));
     matter.matte = surface.has_shine ? surface.albedo : max(surface.albedo - painted, 0) * (1 - surface.metalness);
     return matter;

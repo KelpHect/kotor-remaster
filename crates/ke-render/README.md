@@ -23,6 +23,7 @@ colours in 8 bits and mixed as they are stored. Its order and its rules have the
 | solid | `solid.rs` | the G-buffer: what surfaces are made of, the light of their lightmaps, what they give off, their motion |
 | wet ground | `water/wet.rs` | darkens and smooths the ground beside water |
 | grass | `effects/grass` | blades of grass, with the light of the ground they stand on |
+| shade | `shadows.rs`, `shade.rs` | the shadow volumes of Classic, counted for each pixel; the light stage darkens the lightmaps by them |
 | light | `lighting.rs` | adds what the surfaces give back |
 | sky | `sky.rs` | the domes and planes of the area, behind everything |
 | fog | `fog.rs` | the area's own fog, exactly as in Classic |
@@ -51,7 +52,7 @@ Conventions:
 | picture | RGBA16F | the light so far; the solid stage starts it with what surfaces give off |
 | albedo | RGBA8 | square root of the colour; how much of the light from all around arrives |
 | normal | RGBA8 | direction as an octahedron, 12 bits each; roughness |
-| matter | RG8 | reflectance or metalness; kind of surface, and whether fog covers it |
+| matter | RG8 | reflectance or metalness; kind of surface, whether fog covers it, whether the original mirrors a picture in it (then the first is reflectance, and it is no metal) |
 | baked light | RGB10A2 | square root of the lightmap's light; whether there is a lightmap |
 | motion, depth | RG16F, D32F | |
 
@@ -64,11 +65,13 @@ Nothing may be lit twice. `light.hlsli`, `light_surface`, is the one place where
 - **Lightmaps** have the sun, the lamps of the rooms and the bounced light, with their shadows. A surface with one gets only
   mirrored light besides.
 - **The grid** (`grid.rs`) is worked out from the lightmaps: what light falls on surfaces that face six directions, in cells of
-  a metre or more, and how much of the sun reaches each. It lights all that has no lightmap: people in the shade of a house
-  are in the shade.
+  a metre or more, and how much of the sun reaches each. It says how bright the room is around what has no lightmap, and lights
+  what the game gives no light.
 - **Sun and sky** of an area come from `content/light/<area>.json`, which `examples/find_light.rs` reads from the lightmaps.
-- **Lamps** of the rooms only add their glint to things, because the grid has their light. What came later, such as the blade
-  of a lightsaber, shines on everything. The game's own light for a thing stays the least it gets.
+- **Things** get the light that the game gives them (`light_in_game`), up to a quarter more where the grid says that the room
+  is brighter. They keep its colour. Of the rooms' lamps they only add the glint. What came later, such as the blade of a
+  lightsaber, shines on everything.
+- **Metal** without an environment map mirrors its surroundings, but is never darker than its texture is in Classic.
 - **Probes** show what is mirrored, scaled to how much light arrives at the place. Where the original mirrors an environment
   map, that stays the least that is seen: the textures were painted for it, and the shipped maps are dark.
 - **Lamps and screens glow** by their textures (`glow` in `content/surfaces/looks.json`), dimmed when their own lightmap says
@@ -109,12 +112,11 @@ and the checks on the graphics processor; any message fails the test.
 Each of them fits into the frame at a place that is marked in `remaster.rs`. They touch different files and can run side by
 side, but for the order given here.
 
-1. **Shadows and occlusion.** The sun in cascades and the nearest lamps in an atlas, drawn from the same pieces with the same
+1. **Shadows and occlusion.** Things throw the shadows of Classic now, from one lamp and only on lightmapped ground. The sun in cascades and the nearest lamps in an atlas, drawn from the same pieces with the same
    culling shader; people and things first, because the rooms' own shadows are in the lightmaps. Fills `sun_shadow` in
    `light.hlsli` and a factor for lamps; on lightmapped ground the shadow takes away the share of the sun that the lightmap has
    there (`Surroundings::sun`). Occlusion on the screen goes into `Surface::occlusion` (the alpha of `albedo`) between solid and
-   light, at half size with the depth of the last frame. Until then things in the Remaster throw no shadow at all, which
-   Classic's do: this lane comes first.
+   light, at half size with the depth of the last frame.
 2. **Anti-aliasing and FSR.** `FrameView` has the jitter, `Targets` motion and depth, everything after the see-through stage
    works at the size of the display. Needs textures that live on from one frame to the next, a sharper mip by the drawing size
    (`sample_texture`), a mask for what is mixed (particles, glass, water) and a reset when the camera jumps (`Cameras::next`

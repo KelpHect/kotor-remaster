@@ -26,7 +26,7 @@ SurfaceLight light_surface(float3 at, float3 normal, float3 eye, Part part, Mate
         const float3 way = lamp.position - at;
         const float square = dot(way, way);
         const float3 color = lamp.color / (1 + lamp.quadratic * square);
-        if (lamp.is_ambient != 0) {
+        if ((lamp.flags & LAMP_AMBIENT) != 0) {
             light.color += color * ambient;
             continue;
         }

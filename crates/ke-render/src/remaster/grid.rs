@@ -161,10 +161,10 @@ fn spread(mixes: &mut [Mix], size: [usize; 3]) -> Vec<f32> {
 fn cell(mix: &Mix, known: f32, mean: Vec3) -> CellRow {
     let mixed =
         |part: usize| Some(mix[part]).filter(|part| part.w > LEAST).map(|part| part.truncate() * (1.0 / part.w));
-    // A side that nothing faces, such as the one to the ground in the open, gets less light than the others.
+    // A side that nothing faces, such as the one to the ground in the open, gets only what the ground gives back.
     let (sum, count) =
         (0..SUN).filter_map(mixed).fold((Vec3::ZERO, 0.0), |(sum, count), side| (sum + side, count + 1.0));
-    let other = if count > 0.0 { sum * (0.5 / count) } else { mean };
+    let other = if count > 0.0 { sum * (0.25 / count) } else { mean };
     let side = |part: usize| pack(mixed(part).unwrap_or(other));
     CellRow {
         ahead: [0, 1, 2].map(side),

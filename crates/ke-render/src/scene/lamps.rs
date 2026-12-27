@@ -56,8 +56,8 @@ rows! {
         ambient: Vec3,
         /// How many lamps there are.
         count: u32,
-        /// For each lamp where it is and how it fades with the square of the distance, then its colour and whether it is one
-        /// that shines on all sides of a surface.
+        /// For each lamp where it is and how it fades with the square of the distance, then its colour and the bits of
+        /// [`Lamp::flags`].
         lamps: [Vec4; 2 * MOST],
     }
 }
@@ -88,7 +88,7 @@ impl LightsRow {
         let radius = lamp.radius.max(SMALLEST);
         let at = self.count as usize * 2;
         self.lamps[at] = lamp.position.extend(9.0 / (2.0 * radius * radius));
-        self.lamps[at + 1] = color.extend(f32::from(u8::from(lamp.is_ambient)));
+        self.lamps[at + 1] = color.extend(f32::from_bits(lamp.flags()));
         self.count += 1;
     }
 }
@@ -96,6 +96,16 @@ impl LightsRow {
 impl Lamp {
     /// The radius of the lamps that stand for the sun or the moon.
     pub(crate) const FAR: f32 = 100_000.0;
+
+    /// Whether it shines from a place that the Remaster can tell, unlike the sun.
+    pub(crate) fn is_local(&self) -> bool {
+        !self.is_ambient && self.radius > 0.0 && self.radius < Self::FAR
+    }
+
+    /// `LAMP_AMBIENT` and `LAMP_CAME` in `scene.hlsli`.
+    fn flags(&self) -> u32 {
+        u32::from(self.is_ambient) | u32::from(self.is_local() && !self.is_baked) << 1
+    }
 
     /// Whether it gives any light (K1 0x004a3cf0). Dark ones, with a colour below 0, do.
     fn is_on(&self) -> bool {
@@ -271,7 +281,11 @@ mod tests {
         assert_eq!(numbers(&shine), [4, 5, 2]);
         assert_eq!((row.count, row.ambient), (3, Vec3::splat(0.25)));
         assert_eq!(row.lamps[0], Vec4::new(9.0, 0.0, 50.0, 9.0 / 200.0));
-        assert_eq!(row.lamps[1], Vec4::new(1.0, 1.0, 1.0, 0.0), "objects don't see the strength");
+        assert_eq!(
+            row.lamps[1],
+            Vec3::ONE.extend(f32::from_bits(2)),
+            "objects don't see the strength; it came from outside"
+        );
     }
 
     #[test]
@@ -299,7 +313,11 @@ mod tests {
         let mut shine = Shine::default();
         let row = shine.on_rooms(Vec3::ZERO, &lamps, 0.1);
         assert_eq!(numbers(&shine), [3, 2]);
-        assert_eq!(row.lamps[1], Vec4::new(2.0, 2.0, 2.0, 1.0), "the strength counts, and it is an ambient one");
+        assert_eq!(
+            row.lamps[1],
+            Vec3::splat(2.0).extend(f32::from_bits(1)),
+            "the strength counts, and it is an ambient one"
+        );
         let row = shine.on_rooms(Vec3::ZERO, &[lamps[1], room(4, 1.0), room(5, 2.0), room(6, 3.0)], 0.1);
         assert_eq!((row.count, numbers(&shine)), (3, vec![4, 5, 6]), "new ones take the place of those that go");
     }

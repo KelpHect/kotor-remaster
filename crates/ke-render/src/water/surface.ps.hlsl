@@ -304,7 +304,9 @@ Pixel main(Vertex vertex)
     film.mirrored *= 1 - cover;
     // Under the open sky the lamps of the games stand for the sun, which has been counted.
     if (body.is_open == 0) {
-        color += light_of_lamps(water.light, water.view, film, false, at - water.view.eye, uint2(vertex.position.xy)).color;
+        const LampLight lamps =
+            light_of_lamps(water.light, water.view, film, false, at - water.view.eye, uint2(vertex.position.xy));
+        color += lamps.color + lamps.glint_of_baked;
     }
 
     // Where the water ends it has no thickness, and no edge.

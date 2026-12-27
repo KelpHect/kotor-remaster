@@ -117,7 +117,7 @@ impl<'f> Lamps<'f> {
 
 /// The lamps that shine from a place. When there are too many, the ones whose light ends farthest from the eye stay out.
 fn choose(lamps: &[Lamp], eye: Vec3) -> Vec<LampRow> {
-    let local = lamps.iter().filter(|lamp| !lamp.is_ambient && lamp.radius > 0.0 && lamp.radius < Lamp::FAR);
+    let local = lamps.iter().filter(|lamp| lamp.is_local());
     let mut rows: Vec<LampRow> = local
         .map(|lamp| LampRow {
             position: lamp.position,

@@ -27,9 +27,6 @@ struct Light {
     ProbePlaces probes;
 };
 
-// The share of the light that the game gives a thing which it has at least, in the darkest corner.
-static const float LEAST_OF_GAME = 0.4;
-
 // How much of the sun reaches a point, from 0 to 1.
 float sun_shadow(Light light, float3 world)
 {
@@ -60,14 +57,12 @@ struct Surroundings {
     float3 mirrored;
     // How much of the sun arrives.
     float sun;
-    // Whether the light of the area's own lamps is in it already, as it is in the lightmaps.
-    bool has_lamps;
 };
 
 // Asks the lightmap, or the grid of light for what has none, and the probes near by for what is mirrored. The first two know
 // how much light there is at a place, so what is mirrored gets as bright or dark as they say.
 //
-// `baked` is the light of the lightmap, or the least light that the game gives a thing.
+// `baked` is the light of the lightmap, or that which the game gives a thing.
 Surroundings surroundings_of(
     Light light, View view, Matter matter, float roughness, float3 baked, bool is_lightmap, float3 way, uint2 pixel)
 {
@@ -75,16 +70,15 @@ Surroundings surroundings_of(
     Surroundings result;
     result.even = baked;
     result.sun = 1;
-    result.has_lamps = is_lightmap;
+    const bool has_grid = !is_lightmap && light.grid.size.x > 0;
     if (is_lightmap) {
         // What the lightmap has beyond the light of the sky came from the sun or a lamp.
         const float sun = luminance(light.sun) * saturate(dot(matter.normal, light.sun_way));
         result.sun = saturate(luminance(baked - light.sky) / max(sun, 1e-3));
-    } else if (light.grid.size.x > 0) {
+    } else if (has_grid) {
         const GridLight here = light_in_room(light.grid, at, matter.normal);
-        result.even = max(here.even, baked * LEAST_OF_GAME);
+        result.even = here.even;
         result.sun = here.sun;
-        result.has_lamps = true;
     }
     result.mirrored = result.even;
     if (light.probes.count == 0) {
@@ -127,7 +121,7 @@ Surroundings surroundings_of(
             mirrored +=
                 best_weights.y * light_from(light.probes, best.y, load_probe(light.probes, best.y), at, back, roughness);
         }
-        if (!result.has_lamps) {
+        if (!is_lightmap && !has_grid) {
             result.even = lerp(baked, even, known);
         }
         // What is mirrored gets as bright and has the same colour as the light at the place. Only glass and the like show what
@@ -143,10 +137,15 @@ Surroundings surroundings_of(
 // The light that comes back from the lamps near a point.
 struct LampLight {
     float3 color;
-    // What a white matte surface gives back of the light of the area's own lamps, as the colour that is stored for it. The
-    // original adds up stored colours, so several lamps are brighter there than their light together.
-    float3 stored_of_baked;
+    // What is mirrored of the area's own lamps.
+    float3 glint_of_baked;
 };
+
+// How much brighter the light of the room makes a thing at most than it is in the original.
+static const float MOST_OF_ROOM = 1.25;
+
+// The most that a thing shows of them, as a share of the light at its place. Nobody knows whether something stands between.
+static const float MOST_GLINT = 0.3;
 
 // The light of the area's own lamps is in the lightmaps already, and the probes show the lamps that a floor mirrors. Lamps
 // that came later, such as the blade of a lightsaber, shine on everything.
@@ -154,7 +153,7 @@ LampLight light_of_lamps(Light light, View view, Matter matter, bool is_lightmap
 {
     LampLight result;
     result.color = 0;
-    result.stored_of_baked = 0;
+    result.glint_of_baked = 0;
     if (light.lamps.count == 0) {
         return result;
     }
@@ -171,13 +170,12 @@ LampLight light_of_lamps(Light light, View view, Matter matter, bool is_lightmap
                 const float distance = max(length(to_lamp), 1e-3);
                 const float3 to = to_lamp / distance;
                 const float3 arriving = lamp.light * falloff(distance / lamp.reach);
-                const float3 scattered = arriving * saturate(dot(matter.normal, to));
                 // A lamp isn't a point: near by it is mirrored as something with a size.
-                result.color += give_back(mirror, to, arriving, LAMP_SIZE * lamp.reach / distance);
+                const float3 glint = give_back(mirror, to, arriving, LAMP_SIZE * lamp.reach / distance);
                 if (is_baked) {
-                    result.stored_of_baked += to_stored(scattered);
+                    result.glint_of_baked += glint;
                 } else {
-                    result.color += scattered * matter.matte;
+                    result.color += arriving * saturate(dot(matter.normal, to)) * matter.matte + glint;
                 }
             }
         }
@@ -194,24 +192,36 @@ float3 light_surface(
     const Surroundings around =
         surroundings_of(light, view, matter, surface.roughness, baked, is_lightmap, way, pixel);
     const LampLight lamps = light_of_lamps(light, view, matter, is_lightmap, way, pixel);
+    const float3 sun = light.sun * around.sun * sun_shadow(light, view.eye + way);
     float3 even = around.even;
     if (!is_lightmap) {
-        // The light around a thing has that of the lamps in it, and some lamps shine only on things. What says more is right.
-        const float3 of_game = to_light(min(to_stored(baked * LEAST_OF_GAME) + lamps.stored_of_baked, 1));
-        even = around.has_lamps ? max(even, of_game) : even + of_game;
+        // Nothing gets darker than in the original, whose light has that of the sun and of its lamps in it. The room makes it
+        // brighter, but keeps its colour, which is that of tinted glass, too. A thing without such light has that of the room.
+        even += sun * saturate(dot(matter.normal, light.sun_way));
+        const float bright = luminance(baked);
+        const float more = clamp(luminance(even) / max(bright, 1e-4), 1, MOST_OF_ROOM);
+        even = lerp(even, baked * more, saturate(bright * 20));
     }
-    // The original lights bare metal like everything else, and its textures were painted for that. So it never gets darker, even
+    // The original lights everything like chalk, and its textures were painted for that. So nothing gets darker than there, even
     // when only a dark corner is mirrored in it.
-    const float3 least = surface.has_shine ? 0 : even * surface.albedo * surface.metalness;
-    float3 mirrored = max(around.mirrored * matter.mirrored_of_all, least);
-    // Where the original mirrors a picture, what is really around shows only when it is brighter.
-    mirrored *= saturate(1 - luminance(glow) / max(luminance(mirrored), 1e-5));
-    float3 color = (even * matter.matte + mirrored) * surface.occlusion + lamps.color;
-    if (is_lightmap) {
-        // Only the mirror image of the sun is missing there.
-        matter.matte = 0;
+    const float3 least = surface.has_shine ? 0 : even * (surface.albedo - matter.matte);
+    float3 mirrored = around.mirrored * matter.mirrored_of_all;
+    if (!is_lightmap) {
+        // Dark glass and dim metal stay so under a bright sky, and keep the colour of their light.
+        const float most_mirrored = 0.5 * luminance(even);
+        const float share = luminance(mirrored) / max(luminance(mirrored) + most_mirrored, 1e-5);
+        mirrored = share * 0.5 * even;
     }
-    return color + give_back(matter, light.sun_way, light.sun * around.sun * sun_shadow(light, view.eye + way), 0);
+    mirrored = max(mirrored, least);
+    // Where the original mirrors a picture, what is really around shows only when it is brighter.
+    const float3 instead = surface.has_shine && !is_lightmap ? glow + even * surface.albedo : glow;
+    mirrored *= saturate(1 - luminance(instead) / max(luminance(mirrored), 1e-5));
+    const float most = MOST_GLINT * luminance(even);
+    const float3 glint = lamps.glint_of_baked * most / max(luminance(lamps.glint_of_baked) + most, 1e-5);
+    float3 color = (even * matter.matte + mirrored) * surface.occlusion + lamps.color + glint;
+    // Only the mirror image of the sun is missing now.
+    matter.matte = 0;
+    return color + give_back(matter, light.sun_way, sun, 0);
 }
 
 #endif

@@ -105,6 +105,25 @@ fn things_get_the_light_of_the_room_around_them() {
 }
 
 #[test]
+fn things_keep_the_light_of_the_game_in_dark_and_in_blue_rooms() {
+    let things = [("thing", model(&[Sheet::floor("white", Vec3::ZERO)]))];
+    for (light, test) in [([20, 20, 20, 255], "remaster_dark"), ([80, 80, 220, 255], "remaster_blue")] {
+        let pictures =
+            [("stone.tga", plain([90, 90, 90, 255])), ("white.tga", plain([255; 4])), ("light.tga", plain(light))];
+        let mut studio = studio_with(test, (wide("stone", "light"), None), &things, &pictures);
+        let mut snapshot = with_thing("thing", Vec3::new(10.0, 20.0, 0.6));
+        snapshot.area.ambient = Vec3::new(0.5, 0.4, 0.3);
+        let pictures = both_looks(&mut studio, &snapshot, above(10.0, 2.0));
+        let [classic, remaster] = pictures.map(|picture| color(&picture, MIDDLE, MIDDLE));
+        let grew = [0, 1, 2].map(|part| f32::from(remaster[part]) / f32::from(classic[part]));
+        assert!(grew.iter().all(|grew| (0.98..1.15).contains(grew)), "{classic:?} became {remaster:?} under {light:?}");
+        // The blue room shows in the white thing a little, as in anything that isn't chalk.
+        assert!((grew[0] - grew[2]).abs() < 0.1, "{classic:?} got another colour, {remaster:?}, under {light:?}");
+        studio.assert_clean();
+    }
+}
+
+#[test]
 fn a_lamp_that_comes_into_a_room_shines_as_far_as_it_reaches() {
     let pictures = [("stone.tga", plain([150, 150, 150, 255])), ("light.tga", plain([90, 90, 90, 255]))];
     let lamp = ("lamp", model_with(&[], &[], &[LAMP]));

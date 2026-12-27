@@ -16,6 +16,6 @@ pub struct RemasterSettings {
 
 impl Default for RemasterSettings {
     fn default() -> Self {
-        Self { exposure: 0.0, bloom: 0.06 }
+        Self { exposure: 0.0, bloom: 0.04 }
     }
 }
