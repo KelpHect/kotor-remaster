@@ -4,9 +4,11 @@
 mod common;
 
 use std::fs;
+use std::time::Duration;
 
 use common::model::{Lamp, Sheet, model_with};
 use common::{SIZE, Studio, camera, color, tga};
+use ke_assets::{AssetKind, Priority};
 use ke_formats::ResRef;
 use ke_frame::{AreaSettings, Camera, Snapshot};
 use ke_gpu::Validation;
@@ -45,6 +47,11 @@ fn studio(validation: Validation, test: &str, rooms: &[(&str, Vec<Sheet>)], lamp
     }
     let mut studio = Studio::with(validation, test, &files);
     studio.renderer.set_look(Look::Remaster).expect("the driver takes the shaders");
+    // With everything loaded before, a picture takes a single frame. With all checks a frame takes long.
+    let kinds = [AssetKind::Model, AssetKind::Rig, AssetKind::Shape];
+    let models = rooms.iter().flat_map(|(name, _)| kinds.map(|kind| (kind, format!("{name}_r").into_boxed_str())));
+    studio.assets.ask_all(&models.collect::<Vec<_>>(), Priority::Now);
+    assert!(studio.assets.wait(Duration::from_secs(30)), "still loading: {:?}", studio.assets);
     studio
 }
 

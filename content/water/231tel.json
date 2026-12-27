@@ -17,7 +17,7 @@
       "kind": "Sea",
       "meshes": ["231telsb/Plane02new"],
       "level": 94.0,
-      "liquid": "sea",
+      "liquid": "lehon_sea",
       "exposure": 1.0,
       "depth": 19.84,
       "bed": [0.41, 0.36, 0.29],
@@ -26,7 +26,7 @@
         "surf": 0.3,
         "run_up": 0.15,
         "wet": 0.45,
-        "slope": 0.05
+        "slope": 0.1
       }
     },
     {

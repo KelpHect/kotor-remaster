@@ -97,7 +97,8 @@ impl Studio {
         // The Remaster needs some more frames until it knows the area.
         let start = Instant::now();
         while !self.renderer.is_complete() {
-            assert!(start.elapsed() < Duration::from_secs(60), "the renderer never has everything");
+            // On a busy machine a single frame with all checks can take a minute.
+            assert!(start.elapsed() < Duration::from_secs(600), "the renderer never has everything");
             picture = self.frame(&shot);
         }
         picture

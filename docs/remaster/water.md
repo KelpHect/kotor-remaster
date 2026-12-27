@@ -1,125 +1,88 @@
-# Remaster: water (lane water)
+# Water
 
-Code: `engine/src/kotor/Water.{h,cpp}` (the file's block, the hidden textures, the bodies and their masks),
-`engine/src/render/VulkanWater.{h,cpp}` (the passes), shader `engine/shaders/water.frag` (four builds), glue in
-`VulkanScene` (hiding, hooks), `VulkanAtmosphere` (the haze depth) and `VulkanBackend::prepareWater`.
+Every sea, channel, pool, stream, puddle, fountain and waterfall of both games, as the Remaster draws it. Classic keeps the
+flat sheets of the original. [water-areas.md](water-areas.md) lists all of them.
 
-## The rule
+The code is `crates/ke-render/src/water`, with its shaders beside it. It replaces the water of the C++ engine, which only the
+two areas had that somebody had described in a scene file.
 
-Remaster only, Vulkan only, and only for a scene light file ([atmosphere.md](atmosphere.md)) with a `"water"` block.
-Classic never reads the file; no Classic shader or pipeline changes. Without the block the remaster frame records
-nothing new (the scene pass is not split, no water pipeline is built).
+## Where the water of an area comes from
 
-## What it replaces
+1. **The game.** `survey.rs` finds every mesh that shows water and joins them to bodies and falls.
+2. **Our file.** `content/water/<area>.json` holds what the search has found, with names, liquids, wind and light that fit the
+   place. An area without a file, such as one of a mod, is searched when somebody enters it.
+3. **The ground.** `ground.rs` makes a map for every body from the meshes of the area: how deep the water is, how far the
+   shore is, where it flows and what stirs it. The water ends where the ground rises above it, and it never gets into a room
+   where people walk with dry feet. Where the area has no ground, the floor goes on falling by `shore.slope`.
+4. **What the original shows there** is left out: its water, and what is `painted` in place of water, such as sea floors that lie
+   above it, surf, and shadows on the sea.
 
-Retail draws its sea and lagoons as flat planes with an environment map at `wateralpha` (the material table's Water
-class, docs/remaster/materials.md), and its surf as animated additive sprite planes (`lun_waves`, `lun_droplets` on
-the Unknown World beach) that turn with the camera. With the block, `VulkanScene` leaves out of every pass (scene,
-G-buffer, mirror layer, acceleration structures, the sun and haze depth maps, the emissive light list) the textures
-the material table classes as Water and the names the file lists, and the water is drawn instead:
+## How it moves
 
-- **Bodies.** The hidden Water-class room triangles that lie flat, grouped by height (within 0.75 m), largest first,
-  at most four, plus the file's own bodies (a rectangle, or `"infinite": true` for the open sea to the horizon). Each
-  automatic body has a 256x256 top-down mask of its triangles grown by `margin` metres, so the water runs under the
-  shore and the scene depth makes the shoreline.
-- **Surface.** `water.frag` intersects the view ray with each body's wave field (16 march steps through the wave slab,
-  5 bisections): a sum of 8 Gerstner waves around the wind (deep-water dispersion, the shorter ones turned further
-  from the wind and faded out once they are a few pixels long), plus two layers of drifting ripple noise for the fine
-  normal. Everything moves with the scene clock (`Scene::clock`), so a `--record-fps` fixed-step recording is
-  deterministic. Nothing is downloaded.
+Everything is a function of the clock, so the same second of a replay shows the same water.
 
-## The passes
+- **Waves** come from the spectrum of a wind sea (JONSWAP, with the losses of shallow water) and a swell, computed on the
+  graphics card. A sea has four squares of 631, 131, 27 and 5.3 m, everything else two of 32 and 5.3 m. Their sizes have no
+  common measure and each is turned another way, so nothing repeats where one could see it. Waves get lower where the water
+  gets shallow, and `exposure` says how much of them reaches a sheltered body.
+- **Surf** breaks on beaches, runs up, and leaves foam and wet sand behind.
+- **Streams** carry their ripples along, faster in the middle and around what stands in them.
+- **Rings** run out from the steps of creatures and from rain, and water boils where a fall lands.
 
-1. **G-buffer and mirror layer** (with `--rt-shadows` or `--rt-reflections`): after the scene's own surfaces, the
-   water writes its depth and, in gbuffer.frag RM_TRACED's layout, the wave normal (`gShade`, flags 8 + 4: an
-   environment-mapped surface) and the geometric normal with the Water material (`gGeometry.w` = 1 + the material
-   record of the hidden Water texture + texel alpha / 2, the layout lane reflmat reads). `gNormal.w` 0.25 and no
-   cover keep AO and GI off it. `rt_reflections.comp` then traces the water's mirror ray from compute, against
-   the palms, the Ebon Hawk and the sky domes. No graphics stage runs a ray query.
-2. **Scene pass**, between the blended and the additive surfaces (`VulkanScene::draw` splits the pass for it):
-   the scene so far is copied, the depth turns read-only, and the water is shaded over it:
-   - **refraction**: the refracted ray's point 4 m down (or at the floor) projected to the screen, kept where that
-     sample is still under the water, else straight through;
-   - **absorption** and **turbidity** along that path (`absorption`, per metre: red first, so turquoise shallows and blue depths) and
-     the in-scattered light (`shallow_colour` to `deep_colour` with depth, lit by the sun and the sky);
-   - **reflection** by Fresnel (Schlick, F0 from the Water material record): the traced mirror ray where it hit,
-     else the sky; without ray tracing, screen-space reflection (24 steps over 80 m), else the sky;
-   - the **sky**: the atmosphere's sky-view table when the file has a `"sky"` block, else a gradient from the fog
-     colour at the horizon to the relight sky colour, with the sun's glow;
-   - the **sun glint** (GGX at `roughness`), **subsurface** light through crests toward the sun;
-   - **foam**: along the shore and the contact line with walls and pillars, where the water is thinner than
-     `shore_foam_width` (bands moving toward the shore,
-     broken by noise), and on the sharpest crests (`crest_foam`);
-   - a soft edge where the water thins out (by water depth, shifted by `shore_jitter`'s noise, so the waterline is
-     organic and the ground the water left reads wet), and retail's fog;
-   - thin sheets (the first 40 cm) reflect less: a few centimetres over sand read as wet ground, not a glass pane;
-   - **the beach**: where the ground rises just above the rest level (flat ground, inside the body), the swash runs
-     up it in slow staggered surges (`swash`) and the sand stays darker up to `wet_sand`.
-   Where the ground lies above the rest level the water ends, in every build (a crest never laps over the sand).
-   Then the water's depth goes into the scene depth (a depth-only draw), so the haze, AO, depth of field and FSR see
-   the surface. Motion vectors: the water point as a still plane (camera motion only); the reactive mask 0.35 on the
-   water, so FSR trusts its history less where the waves move on that plane.
-3. **Haze depth**: the water is drawn into the atmosphere's own depth too, so the open sea is matter (hazed by its
-   distance) and not replaced by the sky.
+## How it looks
 
-Everything is before FSR (native AA or upscaling), on the HDR target, in the scene's gamma-encoded space (the water
-works in linear light inside the shader).
+- A mesh shader makes the surface from patches that lie on a fixed grid and get larger with the distance, up to the horizon. It
+  writes depth and motion vectors.
+- What lies below is seen bent and through the colour of its depth: `absorption` and `scattering` of the liquid. No colour
+  is painted on.
+- Calm water within 60 m has a true mirror image. Everything else mirrors what the picture shows, then the light probes,
+  then the sky.
+- The sun or the moon glitters where the mirror image shows the sky and not a beam in front of it. In rooms the lamps
+  glitter.
+- Foam lies on crests that break, in the surf, along edges and where falls land.
+- Two nets that the waves bend draw the caustics, sharp in shallow water and soft in deep water. They fall on the ground,
+  and in the open from below on walls and beams.
+- Sand and stone are darker and glossier up to where the waves reach.
+- Under water, colour and light fade with the way and the depth, shafts of light come down, and motes drift by. That is the
+  sea floor of Manaan (m28ab, m28ad), and every body that somebody walks into.
+- Falls run down the original's sheets with threads that get faster on their way.
 
-## Light
+## The files
 
-The key light is the shared one (`kotor::sunDirection`: the time of day's sun or moon), its colour `Scene::diffuse`
-(which the time of day moves) times the relight `sun_intensity`; the sky colour is the relight sky (`SkyState`) with
-the file's `sky_colour` hue. A `timelapse` moves the glint, the colours and the sky on the water.
+`describe` of the tools gives all fields with units and limits; they are the types in `content.rs`. Those one changes most:
 
-## The path tracer
+| Field | What it does |
+|---|---|
+| `wind.speed`, `wind.fetch` | the height and length of the waves. A long fetch makes long waves |
+| `swell` | long waves from far away, for seas only |
+| `bodies[n].exposure` | how much of the waves reaches it: 1 on the open sea, 0.03 in a still basin |
+| `bodies[n].liquid` | a name in `content/water/liquids.json` |
+| `bodies[n].room_light` | the light from all around in a room. Without it the body lies under the open sky |
+| `bodies[n].shore` | the height of the surf, how far it runs up, how high the ground is wet |
+| `liquids[name].absorption`, `.scattering` | how much of red, green and blue a metre swallows and throws around |
 
-With `--pt` the water is drawn over the path-traced frame the same way (it refracts and reflects the path-traced
-scene in screen space). The path tracer itself does not trace the water as a dielectric: the hidden retail water is
-out of the acceleration structure and the analytic surface is not a triangle mesh. Open.
+## Tools
 
-## The file
+- `water` lists the bodies and falls of the open area, with place and size.
+- `change_water` gives a part a new value in the file, and the next picture shows it:
+  `ke --running change_water bodies[1].exposure 0.5`. The answer says what was there before.
+- `window_picture` writes what the window shows to a file.
+- `cargo run -p ke-render --example find_water -- <game>` lists the water of a whole game, and with `write=yes` writes the file of
+  every area that has none.
+- `cargo run -p ke-render --example picture -- --look remaster --module manm26ac --camera ... --out ...` takes pictures without
+  the program.
 
-`"water"` (every key optional):
+The program draws the Remaster when it is started with `--remaster`.
 
-| key | default | |
-|---|---|---|
-| `enabled` | true | |
-| `hide` | [] | more texture names to hide; a trailing `*` matches a prefix |
-| `keep` | [] | names never hidden (a Water-class waterfall) |
-| `hide_water_class` | true | hide what the material table classes as Water and mostly lies flat; a Water-class texture whose triangles mostly stand (steeper than 45 degrees: falls, fountain sheets, manm26ac `lma_waterfall`) stays drawn (`standingShare`) |
-| `auto_bodies` | true | a body per height of the hidden Water-class surfaces |
-| `bodies` | [] | `{"height": z, "min": [x, y], "max": [x, y]}` or `{"height": z, "infinite": true}`; optional `"waves"` 0..1 (default 1) |
-| `calm_area` | 5000 m2 | an automatic body smaller than this is sheltered: it keeps area / calm_area of the waves (at least 5 %) and a third of the ripples, so pools and channels stay nearly still while the open sea keeps its swell |
-| `shore_jitter` | 0.05 m | the waterline draws back from where the ground crosses the rest level by up to this much water depth (noise, slowly lapping), so it never follows the ground mesh's straight edges; the ground it leaves stays wet |
-| `margin` | 4 m | how far an automatic body's mask grows past retail's mesh |
-| `shallow_colour`, `deep_colour` | turquoise, deep blue | the in-scattered colour, thin to deep |
-| `absorption` | [0.45, 0.09, 0.06] | per metre |
-| `scattering`, `refraction`, `reflection`, `subsurface` | 1 | scales |
-| `turbidity` | 0.6 /m | how fast the floor fades into the water's colour (on top of `absorption`) |
-| `reflection_blur` | 1 | blurs the traced reflection along the ripples (0: a sharp mirror) |
-| `roughness` | 0.03 | the sun glint's lobe |
-| `wind_direction` | 270 | degrees on the area's compass the waves travel toward (0 = +Y, 90 = +X) |
-| `wind_speed` | 5 m/s | narrows the spread of directions |
-| `wave_height`, `wavelength` | 0.18 m, 9 m | the largest wave |
-| `choppiness` | 0.7 | Gerstner steepness, 0..1 |
-| `detail`, `detail_scale` | 1, 1 | ripple strength and size |
-| `speed` | 1 | time scale |
-| `foam`, `shore_foam_width`, `crest_foam` | 1, 1.2 m, 0.4 | |
-| `swash` | 0 m | the run-up: a thin sheet with lace foam surging up the ground above the rest level |
-| `wet_sand` | 0 m | the ground reads wet (darker) up to this height above the rest level |
+## How long it takes
 
-## Debug
+On an RX 9070 XT at 1920x1080, before the last changes: the open sea of the Unknown World 0.9 ms, of which the surfaces are
+0.61 ms; Ahto with its channels, fountain and mirror image 0.5 ms. The budget is 1.5 ms at 2560x1440, which is still to be
+measured. An area without water costs nothing.
 
-`KOTOR_WATER_SCAN=1` logs every room, room part, entity and particle batch with its texture, blend, UV motion and
-height range, to find a module's surf and water. The log always says what is hidden (`Remaster water: hides ...`)
-and the bodies (`Remaster water body: ...`).
+## Not there yet
 
-## Scenes
-
-- **unk_m41aa** (the beach): retail's lagoon `lun_water01` (19.50) is under a painted turquoise bed that rises above
-  it, its open sea `lun_sea01` (19.70) is a second plane, and the surf is `lun_waves` / `lun_droplets` cards. The
-  file hides all four and sets one infinite body at 19.86, so the water covers the painted bed and the sand makes the
-  shoreline; swash 0.09 m, wet sand 0.3 m.
-- **manm26ac** (Manaan, Ahto): the channels' `lma_water02` and the ocean `lma_ocean` are Water class (two automatic
-  bodies); the `lma_waves02` spray cards under the waterfalls are hidden (the contact foam stands in). Deep blue-teal,
-  turbidity 1.3 /m so the channel floor is gone within a metre or two.
+- The sun throws no shadows into the water, and the mirror image has no falls.
+- `mist` of a fall is in the files, but nothing rises there yet.
+- The wind over the water is that of the file, not that of the effects.
+- The water of an area is prepared on the thread that draws, when the area opens.

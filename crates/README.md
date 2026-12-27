@@ -60,6 +60,16 @@ target\debug\ke --running press BTN_OPTIONS
 target\debug\ke --running window_picture C:\Temp\options.png
 ```
 
+With `--remaster` the engine draws the Remaster in place of the original's picture. What changes in the folder `content` shows
+at once, whether a person edits a file or a tool gives a value:
+
+```bat
+start /b target\debug\ke-engine --tools --remaster
+target\debug\ke --running enter manm26ac
+target\debug\ke --running water
+target\debug\ke --running change_water bodies[1].exposure 0.5
+```
+
 `ke describe NAME` describes a command, a target or a type with units and allowed values. `ke mcp` serves the same commands
 to an agent. A new command is a function with a documentation comment in the `#[commands]` block of its part of the
 engine; `ke_reflect::Commands` has an example.
