@@ -99,7 +99,7 @@ others went, with the last calls before on both sides: look for the first one wi
 another random number before counts apart. For everything else the executable decides.
 
 The saves (`hideout`, `lower_city`, `temple_beach`) were made with the original and aren't in the repository. Without one, ours
-begins a new campaign, the answer says so, and more runs differ. The save of `live-endar_spire` is lost for good.
+begins a new campaign, the answer says so, and more runs differ. The environment can name their folder, too: `KOTOR_SAVES`. The save of `live-endar_spire` is lost for good.
 
 `check` does the same with all recordings. A test counts the runs that are open, and fails when there are more than before:
 

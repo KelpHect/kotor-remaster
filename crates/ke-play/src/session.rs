@@ -3,7 +3,7 @@ mod live;
 use std::fmt::Display;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
-use std::{fs, io};
+use std::{env, fs, io};
 
 use ke_formats::{Game, ResRef};
 use ke_frame::StepInput;
@@ -345,7 +345,7 @@ impl Session {
         folder: String,
         /// The recording, such as a file of `engine/tests/fixtures/retail_traces`.
         recording: String,
-        /// The folder with the saved games that recordings began with.
+        /// The folder with the saved games that recordings began with. Without it, the one that `KOTOR_SAVES` names.
         #[reflect(default)]
         saves: String,
         /// How many calls before each difference to list, with their arguments and answers.
@@ -358,7 +358,8 @@ impl Session {
         let text = fs::read_to_string(&recording).map_err(|error| format!("{recording}: {error}"))?;
         let recording = OriginalRecording::read(&text).map_err(|error| format!("{recording}: {error}"))?;
         let mut files = Files::open(folder).and_then(Files::with_lengths).map_err(refused)?;
-        let mut comparison = recording.compare(&mut files, Path::new(&saves), calls as usize).map_err(refused)?;
+        let saves = recording_saves(saves);
+        let mut comparison = recording.compare(&mut files, &saves, calls as usize).map_err(refused)?;
         comparison.scripts.retain(|script| all || !script.differences.is_empty());
         Ok(comparison)
     }
@@ -388,11 +389,17 @@ impl Session {
         /// The folder with recordings of the first game. Those in the folders in it count, too.
         #[reflect(default = String::from("engine/tests/fixtures/retail_traces"))]
         recordings: String,
+        /// The folder with the saved games that recordings began with. Without it, the one that `KOTOR_SAVES` names, and
+        /// then `saves`.
+        #[reflect(default)]
+        recording_saves: String,
         /// How many seconds of the game to stay in each module.
         #[reflect(default = 60, range = 3..=36_000)]
         seconds: u32,
     ) -> Result<Checked, CommandError> {
         let mut results = Results::default();
+        let began_with = self::recording_saves(recording_saves);
+        let began_with = if began_with.as_os_str().is_empty() { PathBuf::from(&saves) } else { began_with };
         for folder in [k1, k2].into_iter().flatten() {
             let files = Files::open(folder).map_err(refused)?;
             let game = files.game();
@@ -419,7 +426,7 @@ impl Session {
                 let compared = together::for_each(&files, &recordings, |files, file| {
                     let text = fs::read_to_string(file).map_err(|error| error.to_string())?;
                     let recording = OriginalRecording::read(&text)?;
-                    let compare = || recording.compare(files, Path::new(&saves), 3).map_err(|error| error.to_string());
+                    let compare = || recording.compare(files, &began_with, 3).map_err(|error| error.to_string());
                     recording.has_scripts().then(compare).transpose()
                 });
                 for compared in compared {
@@ -546,4 +553,13 @@ impl Session {
 
 fn hash(world: &World) -> String {
     format!("{:016x}", world.hash())
+}
+
+/// The folder with the saved games that recordings began with: the one that is given, or the one that the environment names.
+fn recording_saves(given: String) -> PathBuf {
+    if given.is_empty() {
+        env::var_os("KOTOR_SAVES").map(PathBuf::from).unwrap_or_default()
+    } else {
+        PathBuf::from(given)
+    }
 }
