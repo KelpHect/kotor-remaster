@@ -14,6 +14,7 @@ two areas had that somebody had described in a scene file.
 3. **The ground.** `ground.rs` makes a map for every body from the meshes of the area: how deep the water is, how far the
    shore is, where it flows and what stirs it. The water ends where the ground rises above it, and it never gets into a room
    where people walk with dry feet. Where the area has no ground, the floor goes on falling by `shore.slope`.
+   Where one mesh of the original shows basins at several heights, as the fountains of Telos do, each has a body of its own.
 4. **What the original shows there** is left out: its water, and what is `painted` in place of water, such as sea floors that lie
    above it, surf, and shadows on the sea.
 
@@ -36,7 +37,8 @@ Everything is a function of the clock, so the same second of a replay shows the 
 - What lies below is seen bent and through the colour of its depth: `absorption` and `scattering` of the liquid. No colour
   is painted on.
 - Calm water within 60 m has a true mirror image. Everything else mirrors what the picture shows, then the light probes,
-  then the sky.
+  then the sky. Hills far beyond the water are found in the picture by their direction.
+- Fog lies over water as over everything else, but not over a sea that the original draws with its sky.
 - The sun or the moon glitters where the mirror image shows the sky and not a beam in front of it. In rooms the lamps
   glitter.
 - Foam lies on crests that break, in the surf, along edges and where falls land.

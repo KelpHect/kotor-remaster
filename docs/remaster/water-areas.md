@@ -118,30 +118,38 @@ the remaster assumes.
 | Area | Module | Body | Kind | Level | Size | Depth | What the original draws |
 |---|---|---|---|---|---|---|---|
 | 203tel | 203tel | channel | stream | -0.42 | 405 | 0.6 | `dan_mwtr` mirrors `cm_610m`, moving bumps, the texture runs |
-| 203tel | 203tel | fountain | pool | 0.53 | 12 | 0.3 | `dan_mwtr` mirrors `cm_610m`, moving bumps |
-| 203tel | 203tel | fountain_2 | pool | 0.54 | 9 | 0.1 | `dan_mwtr` mirrors `cm_610m`, moving bumps |
-| 203tel | 203tel | fountain_3 | pool | 0.54 | 9 | 0.1 | `dan_mwtr` mirrors `cm_610m`, moving bumps |
+| 203tel | 203tel | fountain | pool | -0.03 | 12 | 0.3 | `dan_mwtr` mirrors `cm_610m`, moving bumps |
+| 203tel | 203tel | fountain_2 | pool | 0.03 | 9 | 0.1 | `dan_mwtr` mirrors `cm_610m`, moving bumps |
+| 203tel | 203tel | fountain_2_bowl | pool | 0.54 | 9 | 0.1 | `dan_mwtr` mirrors `cm_610m`, moving bumps |
+| 203tel | 203tel | fountain_3 | pool | 0.03 | 9 | 0.1 | `dan_mwtr` mirrors `cm_610m`, moving bumps |
+| 203tel | 203tel | fountain_3_bowl | pool | 0.54 | 9 | 0.1 | `dan_mwtr` mirrors `cm_610m`, moving bumps |
+| 203tel | 203tel | fountain_bowl | pool | 0.53 | 12 | 0.1 | `dan_mwtr` mirrors `cm_610m`, moving bumps |
 | 203tel | 203tel | spout | fall | 0.54 | 1 | - | `dan_mwfl` mirrors `cm_610m`, the texture runs |
 | 203tel | 203tel | spout_2 | fall | 0.53 | 1 | - | `dan_mwfl` mirrors `cm_610m`, the texture runs |
 | 203tel | 203tel | spout_3 | fall | 0.54 | 1 | - | `dan_mwfl` mirrors `cm_610m`, the texture runs |
 | 204tel | 204tel | channel | stream | -0.42 | 217 | 0.6 | `dan_mwtr` mirrors `cm_610m`, moving bumps, the texture runs |
-| 204tel | 204tel | fountain | pool | 0.53 | 12 | 0.3 | `dan_mwtr` mirrors `cm_610m`, moving bumps |
+| 204tel | 204tel | fountain | pool | -0.03 | 12 | 0.3 | `dan_mwtr` mirrors `cm_610m`, moving bumps |
 | 204tel | 204tel | fountain_2 | pool | 0.36 | 5 | 0.1 | `plc_water01` mirrors `cm_danint`, moving bumps |
 | 204tel | 204tel | fountain_3 | pool | 0.14 | 4 | 0.1 | `plc_water01` mirrors `cm_danint`, moving bumps |
 | 204tel | 204tel | fountain_4 | pool | 0.14 | 4 | 0.1 | `plc_water01` mirrors `cm_danint`, moving bumps |
+| 204tel | 204tel | fountain_bowl | pool | 0.53 | 12 | 0.1 | `dan_mwtr` mirrors `cm_610m`, moving bumps |
 | 204tel | 204tel | spout | fall | 0.53 | 1 | - | `dan_mwfl` mirrors `cm_610m`, the texture runs |
 | 220tel | 220tel | channel | stream | -0.42 | 405 | 0.6 | `tel_rwtr` mirrors `cm_redalt`, moving bumps, the texture runs |
-| 220tel | 220tel | fountain | pool | 0.53 | 12 | 0.3 | `tel_rwtr` mirrors `cm_redalt`, moving bumps |
-| 220tel | 220tel | fountain_2 | pool | 0.54 | 9 | 0.1 | `tel_rwtr` mirrors `cm_redalt`, moving bumps |
-| 220tel | 220tel | fountain_3 | pool | 0.54 | 9 | 0.1 | `tel_rwtr` mirrors `cm_redalt`, moving bumps |
+| 220tel | 220tel | fountain | pool | -0.03 | 12 | 0.3 | `tel_rwtr` mirrors `cm_redalt`, moving bumps |
+| 220tel | 220tel | fountain_2 | pool | 0.03 | 9 | 0.1 | `tel_rwtr` mirrors `cm_redalt`, moving bumps |
+| 220tel | 220tel | fountain_2_bowl | pool | 0.54 | 9 | 0.1 | `tel_rwtr` mirrors `cm_redalt`, moving bumps |
+| 220tel | 220tel | fountain_3 | pool | 0.03 | 9 | 0.1 | `tel_rwtr` mirrors `cm_redalt`, moving bumps |
+| 220tel | 220tel | fountain_3_bowl | pool | 0.54 | 9 | 0.1 | `tel_rwtr` mirrors `cm_redalt`, moving bumps |
+| 220tel | 220tel | fountain_bowl | pool | 0.53 | 12 | 0.1 | `tel_rwtr` mirrors `cm_redalt`, moving bumps |
 | 220tel | 220tel | spout | fall | 0.54 | 1 | - | `tel_rwfl` mirrors `cm_redalt`, the texture runs |
 | 220tel | 220tel | spout_2 | fall | 0.53 | 1 | - | `tel_rwfl` mirrors `cm_redalt`, the texture runs |
 | 220tel | 220tel | spout_3 | fall | 0.54 | 1 | - | `tel_rwfl` mirrors `cm_redalt`, the texture runs |
 | 221tel | 221tel | channel | stream | -0.42 | 217 | 0.6 | `tel_rwtr` mirrors `cm_redalt`, moving bumps, the texture runs |
-| 221tel | 221tel | fountain | pool | 0.53 | 12 | 0.3 | `tel_rwtr` mirrors `cm_redalt`, moving bumps |
+| 221tel | 221tel | fountain | pool | -0.03 | 12 | 0.3 | `tel_rwtr` mirrors `cm_redalt`, moving bumps |
 | 221tel | 221tel | fountain_2 | pool | 0.36 | 5 | 0.1 | `plc_water01` mirrors `cm_danint`, moving bumps |
 | 221tel | 221tel | fountain_3 | pool | 0.14 | 4 | 0.1 | `plc_water01` mirrors `cm_danint`, moving bumps |
 | 221tel | 221tel | fountain_4 | pool | 0.14 | 4 | 0.1 | `plc_water01` mirrors `cm_danint`, moving bumps |
+| 221tel | 221tel | fountain_bowl | pool | 0.53 | 12 | 0.1 | `tel_rwtr` mirrors `cm_redalt`, moving bumps |
 | 221tel | 221tel | spout | fall | 0.53 | 1 | - | `tel_rwfl` mirrors `cm_redalt`, the texture runs |
 | 231tel | 231tel | sea | sea | 94.07 | 522027 | 19.8 | `tel_water01` mirrors `cm_unwbeach`, moving bumps |
 | 231tel | 231tel | stream | stream | 94.04 | 1413 | 3.6 | `dxn_water03` mirrors `cm_401dxn`, moving bumps, the texture runs |
@@ -150,7 +158,8 @@ the remaster assumes.
 | 401dxn | 401dxn | pool | pool | 42.99 | 1453 | 1.2 | `dxn_water07` mirrors `cm_401dxn`, moving bumps |
 | 401dxn | 401dxn | pool_2 | pool | 119.13 | 253 | 0.6 | `dxn_water07` mirrors `cm_401dxn`, moving bumps |
 | 401dxn | 401dxn | pool_3 | pool | 87.78 | 204 | 0.9 | `dxn_water07` mirrors `cm_401dxn`, moving bumps |
-| 410dxn | 410dxn | swamp | sheltered | 41.54 | 9405 | 3.0 | `dxn_water09` mirrors `cm_401dxn`, moving bumps |
+| 401dxn | 401dxn | pool_low | pool | 41.95 | 1453 | 0.8 | `dxn_water07` mirrors `cm_401dxn`, moving bumps |
+| 410dxn | 410dxn | swamp | sheltered | 41.70 | 15408 | 3.0 | `dxn_water08`; `dxn_water09` mirrors `cm_401dxn`, moving bumps |
 | 411dxn | 411dxn | pool | pool | 10.80 | 194 | 1.5 | `dxn_water04` mirrors `cm_nadtomb`, moving bumps |
 | 502ond | 502ond | fountain | pool | 10.35 | 16 | 0.1 | `ond_wtr01` |
 | 503ond | 503ond | fountain | pool | 0.90 | 2 | 0.1 | `plc_water01` mirrors `cm_danint`, moving bumps |
@@ -165,7 +174,13 @@ the remaster assumes.
 | 604dan | 604dan | cave_lake | pool | 8.21 | 501 | 2.4 | `dan_water05` mirrors `cm_crys`, moving bumps |
 | 604dan | 604dan | cave_lake_2 | pool | 8.41 | 296 | 1.9 | `dan_water05` mirrors `cm_crys`, moving bumps |
 | 605dan | 605dan | stream | stream | 0.26 | 2874 | 0.2 | `dan_water03n` mirrors `cm_dskn`, moving bumps, the texture runs, 50 % solid |
-| 610dan | 610dan | fountain | pool | 1.33 | 162 | 0.6 | `dan_mwtr` mirrors `cm_610m`, moving bumps |
+| 610dan | 610dan | basin | pool | -0.96 | 162 | 0.4 | `dan_mwtr` mirrors `cm_610m`, moving bumps |
+| 610dan | 610dan | basin_west | pool | -0.76 | 162 | 0.4 | `dan_mwtr` mirrors `cm_610m`, moving bumps |
+| 610dan | 610dan | bowl | pool | 1.32 | 162 | 0.3 | `dan_mwtr` mirrors `cm_610m`, moving bumps |
+| 610dan | 610dan | bowl_rim | pool | -0.28 | 162 | 0.3 | `dan_mwtr` mirrors `cm_610m`, moving bumps |
+| 610dan | 610dan | pool_north | pool | -1.79 | 162 | 0.4 | `dan_mwtr` mirrors `cm_610m`, moving bumps |
+| 610dan | 610dan | pool_south | pool | -2.04 | 162 | 0.4 | `dan_mwtr` mirrors `cm_610m`, moving bumps |
+| 610dan | 610dan | pool_west | pool | -1.65 | 162 | 0.4 | `dan_mwtr` mirrors `cm_610m`, moving bumps |
 | 610dan | 610dan | spout | fall | 1.33 | 20 | - | `dan_mwfl` mirrors `cm_610m`, the texture runs |
 | 650dan | 650dan | pond | pool | 5.38 | 64 | 0.5 | `dan_newt` mirrors `cm_jedcom`, moving bumps |
 | 710kor | 710kor | pool | pool | 3.66 | 264 | 0.1 | `kor_water01` mirrors `cm_caves`, moving bumps, 25 % solid |

@@ -268,7 +268,8 @@ impl Materials {
         let lightmap = find(surface.lightmap);
         let own_environment = find(self.environment(settings, assets)).filter(|_| !surface.is_shell);
         // How the original draws a surface depends on what it has (K1 0x00470d30). A bump map bends the reflection of a cube;
-        // it shapes the light when there is neither a lightmap nor a reflection of the material's own.
+        // it shapes the light when there is neither a lightmap nor a reflection of the material's own. That is for cards with
+        // shaders. On others the original leaves the bumps out and mirrors in still water, and so does the C++ engine.
         let bump = settings.bump_map.filter(|_| surface.has_tangents);
         let bump = find(bump.map(|name| assets.handle(name.as_str())));
         let is_cube = |texture: &Loaded| texture.asset.arrangement == Arrangement::Cube;

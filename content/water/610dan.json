@@ -9,15 +9,117 @@
   "swell": null,
   "bodies": [
     {
-      "name": "fountain",
+      "name": "basin",
       "kind": "Pool",
       "meshes": ["610dan_01/MR_Watr1"],
-      "level": 1.33,
-      "liquid": "clear",
+      "level": -0.96,
+      "liquid": "fountain_610",
       "exposure": 0.15,
-      "depth": 0.65,
+      "depth": 0.4,
       "bed": [0.41, 0.36, 0.29],
-      "room_light": [0.424, 0.55, 0.603],
+      "room_light": [0.09, 0.14, 0.145],
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.05,
+        "slope": 0.06
+      }
+    },
+    {
+      "name": "pool_south",
+      "kind": "Pool",
+      "meshes": ["610dan_01/MR_Watr1"],
+      "level": -2.04,
+      "liquid": "fountain_610",
+      "exposure": 0.15,
+      "depth": 0.4,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.09, 0.14, 0.145],
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.05,
+        "slope": 0.06
+      }
+    },
+    {
+      "name": "pool_west",
+      "kind": "Pool",
+      "meshes": ["610dan_01/MR_Watr1"],
+      "level": -1.65,
+      "liquid": "fountain_610",
+      "exposure": 0.15,
+      "depth": 0.4,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.09, 0.14, 0.145],
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.05,
+        "slope": 0.06
+      }
+    },
+    {
+      "name": "basin_west",
+      "kind": "Pool",
+      "meshes": ["610dan_01/MR_Watr1"],
+      "level": -0.76,
+      "liquid": "fountain_610",
+      "exposure": 0.15,
+      "depth": 0.4,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.09, 0.14, 0.145],
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.05,
+        "slope": 0.06
+      }
+    },
+    {
+      "name": "bowl_rim",
+      "kind": "Pool",
+      "meshes": ["610dan_01/MR_Watr1"],
+      "level": -0.275,
+      "liquid": "fountain_610",
+      "exposure": 0.15,
+      "depth": 0.3,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.09, 0.14, 0.145],
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.05,
+        "slope": 0.06
+      }
+    },
+    {
+      "name": "bowl",
+      "kind": "Pool",
+      "meshes": ["610dan_01/MR_Watr1"],
+      "level": 1.32,
+      "liquid": "fountain_610",
+      "exposure": 0.15,
+      "depth": 0.3,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.09, 0.14, 0.145],
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.05,
+        "slope": 0.06
+      }
+    },
+    {
+      "name": "pool_north",
+      "kind": "Pool",
+      "meshes": ["610dan_01/MR_Watr1"],
+      "level": -1.79,
+      "liquid": "fountain_610",
+      "exposure": 0.15,
+      "depth": 0.4,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.09, 0.14, 0.145],
       "shore": {
         "surf": 0.0,
         "run_up": 0.0,
@@ -31,7 +133,7 @@
       "name": "spout",
       "meshes": ["610dan_01/MR_WatrF"],
       "liquid": "clear",
-      "density": 0.5,
+      "density": 0.3,
       "mist": 0.17
     }
   ],

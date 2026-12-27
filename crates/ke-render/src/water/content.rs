@@ -74,7 +74,8 @@ pub struct Body {
     pub name: String,
     /// What it is.
     pub kind: Kind,
-    /// The meshes of the original that show it. They say where it is, and the remaster draws the body in their place.
+    /// The meshes of the original that show it. They say where it is, and the remaster draws the body in their place. One that
+    /// shows basins at several heights belongs to a body for each, and what is nearest to a body's level is that body.
     pub meshes: Vec<MeshName>,
     /// How high it stands when nothing moves it. Streams follow their meshes; this is then their lowest point.
     #[reflect(unit = "m")]

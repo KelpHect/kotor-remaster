@@ -45,16 +45,25 @@ impl Ground {
         let is_in =
             |names: &[MeshName], part: &Part| names.iter().any(|name| name.is(part.name.model, &part.name.node));
         let own: Vec<&Part> = scenery.parts.iter().filter(|part| is_in(&body.meshes, part)).collect();
+        // A mesh that shows basins at several heights has a body for each, and every triangle is of the one it is nearest to.
+        let is_nearest = |part: &Part, triangle: &[Vec3; 3]| {
+            let height = triangle.iter().map(|corner| corner.z).sum::<f32>() / 3.0;
+            let away = |body: &Body| (body.level - height).abs();
+            let others = water.bodies.iter().filter(|other| is_in(&other.meshes, part));
+            others.map(away).all(|other| away(body) <= other)
+        };
+        let shown: Vec<&[Vec3; 3]> =
+            own.iter().flat_map(|part| part.triangles.iter().filter(|triangle| is_nearest(part, triangle))).collect();
         let is_solid = |part: &&Part| part.is_solid() && part.bump_is_still() && !is_in(&water.painted, part);
         let solid: Vec<&[Vec3; 3]> = scenery.parts.iter().filter(is_solid).flat_map(|part| &part.triangles).collect();
-        let grid = Grid::over(&extent(&own, &solid, body), if body.kind == Kind::Sea { 0.25 } else { 0.1 });
+        let grid = Grid::over(&extent(&shown, &solid, body), if body.kind == Kind::Sea { 0.25 } else { 0.1 });
 
         let follows_meshes = matches!(body.kind, Kind::Stream { .. } | Kind::Puddle);
         let mut levels = grid.values(f32::NAN);
         if body.kind == Kind::Sea {
             levels.fill(body.level);
         } else {
-            for triangle in own.iter().flat_map(|part| &part.triangles) {
+            for triangle in &shown {
                 grid.cover(triangle, |cell, z| {
                     levels[cell] = levels[cell].max(if follows_meshes { z } else { body.level })
                 });
@@ -123,7 +132,7 @@ const DRY: [u32; 9] = [1, 3, 4, 5, 9, 10, 13, 14, 18];
 const MOST: f32 = 1024.0;
 
 /// The box on the map that the picture has to show.
-fn extent(water: &[&Part], solid: &[&[Vec3; 3]], body: &Body) -> [Vec2; 2] {
+fn extent(water: &[&[Vec3; 3]], solid: &[&[Vec3; 3]], body: &Body) -> [Vec2; 2] {
     let nothing = [Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)];
     let around = |[low, high]: [Vec2; 2], corner: Vec3| [low.min(corner.truncate()), high.max(corner.truncate())];
     let (corners, margin) = if body.kind == Kind::Sea {
@@ -136,7 +145,7 @@ fn extent(water: &[&Part], solid: &[&[Vec3; 3]], body: &Body) -> [Vec2; 2] {
         let washed = solid.iter().filter(washed).copied().flatten();
         (washed.copied().fold(nothing, around), 30.0)
     } else {
-        (water.iter().flat_map(|part| &part.triangles).flatten().copied().fold(nothing, around), 1.0)
+        (water.iter().copied().flatten().copied().fold(nothing, around), 1.0)
     };
     if corners[0].x > corners[1].x {
         [Vec2::ZERO; 2]

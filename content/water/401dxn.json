@@ -15,7 +15,24 @@
       "level": 42.99,
       "liquid": "dxun_swamp",
       "exposure": 0.15,
-      "depth": 1.18,
+      "depth": 1.2,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.09, 0.09, 0.08],
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.05,
+        "slope": 0.06
+      }
+    },
+    {
+      "name": "pool_low",
+      "kind": "Pool",
+      "meshes": ["401dxna/DXN_water07_a"],
+      "level": 41.95,
+      "liquid": "dxun_swamp",
+      "exposure": 0.15,
+      "depth": 0.8,
       "bed": [0.41, 0.36, 0.29],
       "room_light": [0.09, 0.09, 0.08],
       "shore": {

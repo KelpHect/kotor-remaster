@@ -29,12 +29,29 @@
       "name": "fountain",
       "kind": "Pool",
       "meshes": ["221tela/Water"],
-      "level": 0.53,
-      "liquid": "clear",
+      "level": -0.03,
+      "liquid": "cave",
       "exposure": 0.15,
       "depth": 0.28,
       "bed": [0.41, 0.36, 0.29],
-      "room_light": [0.419, 0.085, 0.061],
+      "room_light": [0.9, 0.05, 0.04],
+      "shore": {
+        "surf": 0.0,
+        "run_up": 0.0,
+        "wet": 0.05,
+        "slope": 0.06
+      }
+    },
+    {
+      "name": "fountain_bowl",
+      "kind": "Pool",
+      "meshes": ["221tela/Water"],
+      "level": 0.53,
+      "liquid": "cave",
+      "exposure": 0.15,
+      "depth": 0.1,
+      "bed": [0.41, 0.36, 0.29],
+      "room_light": [0.9, 0.05, 0.04],
       "shore": {
         "surf": 0.0,
         "run_up": 0.0,

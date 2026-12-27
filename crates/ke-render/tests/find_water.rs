@@ -239,6 +239,19 @@ fn who_walks_in_a_brook_wades() {
     assert!(ground_of(&scenery).at(Vec2::new(2.0, 8.0)).depth > 0.5);
 }
 
+#[test]
+fn a_mesh_with_two_basins_has_a_body_for_each() {
+    let mut basins = sheet([0.0, 0.0], [4.0, 4.0], 0.0);
+    basins.extend(sheet([5.0, 0.0], [6.0, 1.0], 0.5));
+    let scenery = area(vec![water("basins", basins), part("floor", "stone", sheet([-1.0, -1.0], [7.0, 5.0], -0.3))]);
+    let found = survey(&scenery);
+    let at = |level: f32| Body { level, ..only_body(&found).clone() };
+    let both = AreaWater { bodies: vec![at(0.0), at(0.5)], ..found.clone() };
+    let [low, high] = [0, 1].map(|number| Ground::new(&scenery, &both, &both.bodies[number]));
+    assert!(low.end().x < 5.5 && high.origin.x > 3.5, "each reaches as far as its own basin: {low:?} {high:?}");
+    assert!(close(low.at(Vec2::new(2.0, 2.0)).level, 0.0) && close(high.at(Vec2::new(5.5, 0.5)).level, 0.5));
+}
+
 /// Four metres wide and forty long, with a rock in the middle. The texture runs towards smaller Y.
 fn brook() -> Scenery {
     area(vec![
