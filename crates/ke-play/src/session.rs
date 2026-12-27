@@ -216,7 +216,8 @@ impl Session {
         /// The folder for the ends of routes: a route that passes leaves its game there, and another one goes on from it.
         #[reflect(default)]
         ends: String,
-        /// The same seed gives the same campaign.
+        /// The same seed gives the same campaign. A save and the end of a route keep their own random numbers with 1, and get
+        /// others with any other seed.
         #[reflect(default = 1)]
         seed: u32,
         /// How many of the last lines the answer has.

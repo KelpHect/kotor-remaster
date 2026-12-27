@@ -49,6 +49,11 @@ variables, and for each of them the script that it was read from. Once the parts
 them: when the world has got another shape since, the first route has to be played again. They hold texts of the game, so they
 don't belong into the repository.
 
+A `goto` goes back for a companion who stays behind and can't get past somebody. The report says so (`fetched mission`),
+because it is worth a look whether the original leaves the companion there, too. The dice of a route come from the save it
+begins with. Play it with `seed=2`, `seed=3` and so on, which gives it others, before you trust it: a line that only holds with
+one of them is too narrow.
+
 ## Record and repeat
 
 An engine that stays open keeps the game between calls:

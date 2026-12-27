@@ -146,7 +146,8 @@ impl Start {
         midway(name).ok().map(|_| Self::Midway(name.to_owned()))
     }
 
-    /// Makes the world. The same seed gives the same campaign.
+    /// Makes the world. The same seed gives the same campaign. A game that goes on keeps its own random numbers with the seed
+    /// 1, and gets others with any other seed.
     ///
     /// # Errors
     ///
@@ -156,11 +157,11 @@ impl Start {
         match self {
             Self::After(route) => {
                 let end = fs::read(folders.end(route)).map_err(|_| PlayError::NotPlayed(route.clone()))?;
-                Ok(World::restore(&end).map_err(LoadError::World)?)
+                Ok(with_dice(World::restore(&end).map_err(LoadError::World)?, seed))
             }
             Self::Save(folder) => {
                 let save = OriginalSave::read(&folders.saves.join(folder))?;
-                Ok(save.world(library.module(save.module())?)?)
+                Ok(with_dice(save.world(library.module(save.module())?)?, seed))
             }
             Self::Campaign(name) => {
                 let mut world = campaign(library.module(*name)?, None, seed);
@@ -178,6 +179,14 @@ impl Start {
             }
         }
     }
+}
+
+/// Gives a game that goes on other random numbers, unless the seed is 1.
+fn with_dice(mut world: World, seed: u32) -> World {
+    if seed != 1 {
+        world.random = World::new(seed).random;
+    }
+    world
 }
 
 /// A new campaign with a character for whom the game makes every choice, before its first module opens.
@@ -258,6 +267,26 @@ mod tests {
         let groups = routes.groups(Game::K2);
         let names = |group: &Vec<&RouteStart>| group.iter().map(|route| route.route.clone()).collect::<String>();
         assert_eq!(groups.iter().map(names).collect::<Vec<_>>(), ["abef", "c"]);
+    }
+
+    #[test]
+    fn a_game_goes_on_with_its_own_dice_or_with_those_of_a_seed() {
+        struct Nothing;
+        impl Library for Nothing {
+            fn module(&mut self, _: ResRef) -> Result<&Content, PlayError> {
+                Err(PlayError::NotPlayed(String::new()))
+            }
+        }
+        let folder = std::env::temp_dir().join(format!("ke-play-dice-{}", std::process::id()));
+        let folders = Folders { ends: &folder, ..Folders::default() };
+        folders.keep_end("a", &World::new(7)).expect("the folder of the PC for such files can be written");
+        let random = |seed| {
+            let world = Start::After("a".to_owned()).world(&mut Nothing, folders, seed);
+            world.expect("the end is there").random
+        };
+        assert_eq!(random(1), World::new(7).random);
+        assert_eq!(random(2), World::new(2).random);
+        fs::remove_dir_all(&folder).expect("nobody else uses it");
     }
 
     #[test]
