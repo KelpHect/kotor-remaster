@@ -1,5 +1,5 @@
 use ke_formats::Game;
-use ke_frame::{MouseSettings, ProgramCommand, Settings};
+use ke_frame::{Activity, MouseSettings, ProgramCommand, Settings};
 
 use crate::front::{KeyMapping, Resolution};
 use crate::{Adjust, Both, Look, Placement, Row, RowLook, Screen, Ui};
@@ -171,6 +171,9 @@ impl Screen for Options {
         for tag in ui.of_game(Both(&[][..], page.unused_in_k2)) {
             ui.hide(tag);
         }
+        if page.look.layout == GRAPHICS.look.layout && keeps_size(ui) {
+            ui.dim(RESOLUTION);
+        }
         for (button, open) in page.pages {
             if ui.pressed(button) {
                 open(ui);
@@ -330,6 +333,25 @@ static AUTO_PAUSE: Page = Page {
     ..NOTHING
 };
 
+const RESOLUTION: &str = "BTN_RESOLUTION";
+/// K2: what the player reads who wants another size during a game.
+const ONLY_IN_MAIN_MENU: u32 = 115_761;
+
+/// Whether the size of the picture has to stay as it is, which K2 wants during a game (0x007d4620).
+fn keeps_size(ui: &Ui) -> bool {
+    ui.game() == Game::K2 && ui.program.activity == Activity::Playing
+}
+
+/// K1 0x006e1660, K2 0x007d5d50.
+fn choose_size(ui: &mut Ui) {
+    if keeps_size(ui) {
+        let text = ui.string(ONLY_IN_MAIN_MENU);
+        ui.tell(text);
+    } else {
+        ui.open(Resolution);
+    }
+}
+
 /// K1 0x006e2e70, K2 0x007d4620.
 static GRAPHICS: Page = Page {
     look: Look {
@@ -351,10 +373,7 @@ static GRAPHICS: Page = Page {
         ("CB_FORCESPEED", |settings| &mut settings.graphics.force_speed_blur),
     ],
     sliders: &[("SLI_GAMMA", |settings| &mut settings.graphics.gamma)],
-    pages: &[
-        ("BTN_RESOLUTION", |ui| ui.open(Resolution)),
-        ("BTN_ADVANCED", |ui| ui.open(Options::page(&GRAPHICS_ADVANCED))),
-    ],
+    pages: &[(RESOLUTION, choose_size), ("BTN_ADVANCED", |ui| ui.open(Options::page(&GRAPHICS_ADVANCED)))],
     reset: |settings, _| {
         let first = Settings::default().graphics;
         let graphics = &mut settings.graphics;

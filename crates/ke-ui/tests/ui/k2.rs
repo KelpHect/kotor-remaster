@@ -227,6 +227,18 @@ fn whoever_plays_sees_the_own_saves_first() {
 
 #[test]
 #[ignore = "needs KOTOR2_INSTALL"]
+fn the_size_of_the_picture_stays_during_a_game() {
+    let mut player = Player::k2(Options::graphics(), SIZE);
+    player.press("BTN_RESOLUTION");
+    assert_eq!(player.screen(), "optresolution");
+    let mut player = Player::k2(Options::graphics(), SIZE);
+    player.view.activity = Activity::Playing;
+    player.press("BTN_RESOLUTION");
+    assert_eq!((player.screen(), player.text("LB_MESSAGE")), ("confirm".into(), player.string(115_761)));
+}
+
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
 fn the_movies_come_without_the_credits() {
     let mut player = Player::k2(Movies, SIZE);
     let always = player.rows("LB_MOVIES").len();
