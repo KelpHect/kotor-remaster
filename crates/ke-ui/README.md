@@ -167,19 +167,8 @@ picture you change.
   (0x005f9af0).
 - It keeps the settings. `KeySetting` holds only the keys that differ from `keymap.2da`.
 
-## The remaining screens
+## Layouts without a screen
 
-Parts that can be done side by side. Each gets a module beside `front`, its own test file, and its own struct as one field
-of `InterfaceView`, so that they don't meet in the same lines. Sizes are guesses from the number of layouts and of
-functions in the executable; the front end is 1.
-
-| Part | Module | Layouts of K1 | Needs from the game | Size |
-|---|---|---|---|---|
-| What is different in K2 | `k2` | `component`, `chemical`, `swoopup`, `datapad`, `gameover`, `titlemusic`, and its own main menu, options, sheets and level-up | the same, and influence | 2 |
-
-The part for K2 follows the K1 screens as they are done; until then K1's screen with K2's layout is the first picture to
-compare.
-
-Left out: `debug` is the list of the cheats that make items and go to modules, which our console does. Nothing in the
+`debug` is the list of the cheats that make items and go to modules, which our console does. Nothing in the
 executable names `mipc8x6` and its other sizes, `mi8x6`, `maininterface`, `optkeyentry`, `startscreen`, `splashscreen` and
 `ntscpat`; they are left over from the console.
