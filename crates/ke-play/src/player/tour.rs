@@ -46,7 +46,7 @@ impl Tour {
     pub fn act(&mut self, sight: Sight<'_>) -> StepInput {
         let mut hands = Hands::default();
         self.steps += 1;
-        self.habits.go_on(sight, &mut hands);
+        self.habits.go_on(false, sight, &mut hands);
         self.habits.choose_company(&[], sight, &mut hands);
         if let Err(problem) = self.answers.go_on(sight.world.dialogue.talk(), &mut hands)
             && !self.missed.contains(&problem)

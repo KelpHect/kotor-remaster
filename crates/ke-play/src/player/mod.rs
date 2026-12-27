@@ -206,7 +206,9 @@ impl Player {
         }
         let is_active = matches!(line, Some(Step::Goto { .. } | Step::Use { .. } | Step::Talk { .. } | Step::Fight(_)));
         self.answer_strays(is_active, sight, &mut hands);
-        self.habits.go_on(sight, &mut hands);
+        let mut soon = self.route.lines[self.at..].iter().take(2).map(|line| &line.step);
+        let is_trading = soon.any(|step| matches!(step, Step::Trade { .. } | Step::CloseLoot));
+        self.habits.go_on(is_trading, sight, &mut hands);
         if is_active {
             // The next line about companions says who comes along.
             let next = self.route.lines[self.at..].iter().find_map(|line| match &line.step {
@@ -418,6 +420,7 @@ impl Player {
             Step::Loot { wanted, timeout } => return things::loot(wanted, *timeout, sight, hands, elapsed),
             Step::Deposit { item } => return things::deposit(item, sight, hands),
             Step::CloseLoot => return things::close(sight, hands),
+            Step::Trade { item, count, deal } => return things::trade(item, *count, *deal, sight, hands, elapsed),
             Step::Race { highest_gear, timeout } => Box::new(ride::Race::new(*highest_gear, *timeout)),
             Step::Turret { timeout } => Box::new(ride::Turret::new(*timeout)),
             Step::Cast { power, target } => match powers::Casting::new(power, target.as_deref(), sight) {

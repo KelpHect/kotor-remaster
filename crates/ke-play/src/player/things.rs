@@ -1,11 +1,12 @@
 //! Containers and what the party wears.
 
 use ke_frame::{Command, ItemCommand, ObjectId, PlayerAction};
-use ke_game::item::{self, Item, Screen};
+use ke_game::item::{self, Item, Screen, store};
 use ke_game::object::Object;
 
 use super::walk::hindrance;
 use super::{Hands, Progress, Sight, Work};
+use crate::route::Deal;
 
 /// The container that the player looks into.
 fn container(sight: Sight<'_>) -> Option<ObjectId> {
@@ -68,10 +69,59 @@ pub(super) fn deposit(template: &str, sight: Sight<'_>, hands: &mut Hands) -> Pr
     Progress::Done(String::new())
 }
 
-/// Closes the container that is open.
+/// Buys or sells some of an item in the shop that is open, or that somebody opens after a talk.
+pub(super) fn trade(
+    template: &str,
+    count: u32,
+    deal: Deal,
+    sight: Sight<'_>,
+    hands: &mut Hands,
+    elapsed: f32,
+) -> Progress {
+    let world = sight.world;
+    let Some(Screen::Store(shop)) = world.supplies.screen else {
+        return super::wait(Err("no shop is open".to_owned()), elapsed, 30.0);
+    };
+    let owner = match deal {
+        Deal::Buy => shop,
+        Deal::Sell => sight.leader(),
+    };
+    let stacks = item::belongings(world, owner).filter_map(|id| Some((id, world.objects.get(id)?)));
+    // No shop takes what the story needs.
+    let is_for_sale = |object: &Object| deal == Deal::Buy || !object.plot;
+    let stacks = stacks.filter(|(_, object)| is_item(object, template) && is_for_sale(object));
+    let pieces = stacks.filter_map(|(id, object)| object.item().map(|item| (id, item)));
+    let pieces = pieces.flat_map(|(id, item)| {
+        let there = if item.endless { count as usize } else { usize::try_from(item.count).unwrap_or(0) };
+        std::iter::repeat_n(id, there)
+    });
+    let pieces: Vec<ObjectId> = pieces.take(count as usize).collect();
+    if pieces.len() < count as usize {
+        return Progress::Failed(format!("only {} of {template} in {}", pieces.len(), describe(sight, owner)));
+    }
+    let price = |id: &ObjectId| match deal {
+        Deal::Buy => store::price(world, shop, *id),
+        Deal::Sell => store::offer(world, shop, *id),
+    };
+    let total: u32 = pieces.iter().map(price).sum();
+    let credits = world.supplies.purse.credits;
+    if deal == Deal::Buy && i64::from(total) > i64::from(credits) {
+        return Progress::Failed(format!("that costs {total}, but the party has {credits}"));
+    }
+    for id in pieces {
+        let command = match deal {
+            Deal::Buy => ItemCommand::Buy(id),
+            Deal::Sell => ItemCommand::Sell(id),
+        };
+        hands.give(Command::Item(command));
+    }
+    Progress::Done(format!("for {total} credits"))
+}
+
+/// Closes the container or the shop that is open.
 pub(super) fn close(sight: Sight<'_>, hands: &mut Hands) -> Progress {
-    if container(sight).is_none() {
-        return Progress::Failed("no container is open".to_owned());
+    if !matches!(sight.world.supplies.screen, Some(Screen::Container(_) | Screen::Store(_))) {
+        return Progress::Failed("neither a container nor a shop is open".to_owned());
     }
     hands.give(Command::Item(ItemCommand::Close));
     Progress::Done(String::new())

@@ -102,8 +102,17 @@ pub enum Step {
         /// The item.
         item: String,
     },
-    /// Close the container.
+    /// Close the container or the shop.
     CloseLoot,
+    /// Buy or sell some of an item in the open shop.
+    Trade {
+        /// The item.
+        item: String,
+        /// How many of it.
+        count: u32,
+        /// Who gives the item away.
+        deal: Deal,
+    },
     /// Put on an item, or everything that fits without one.
     Equip {
         /// The item.
@@ -249,6 +258,15 @@ pub enum Place {
     Point(Vec2),
     /// A waypoint, or something else with this tag.
     Tag(String),
+}
+
+/// A side of a trade.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Deal {
+    /// The party buys.
+    Buy,
+    /// The party sells.
+    Sell,
 }
 
 /// What has to come of opening a door.
@@ -495,6 +513,8 @@ fn step(verb: &str, mut words: Words<'_>) -> Result<Step, String> {
         "loot" => Step::Loot { timeout: words.option("timeout")?.unwrap_or(5.0), wanted: texts(words.rest()) },
         "deposit" => Step::Deposit { item: words.need("an item")? },
         "closeloot" => Step::CloseLoot,
+        "buy" => trade(words, Deal::Buy)?,
+        "sell" => trade(words, Deal::Sell)?,
         "equip" => Step::Equip { item: Some(words.need::<String>("an item or `all`")?).filter(|item| item != "all") },
         "levelup" => Step::LevelUp { optional: words.flag("optional") },
         "leader" => Step::Leader {
@@ -571,6 +591,12 @@ fn step(verb: &str, mut words: Words<'_>) -> Result<Step, String> {
     };
     std::mem::replace(words, Words::new(std::iter::empty())).finish()?;
     Ok(step)
+}
+
+fn trade(words: &mut Words<'_>, deal: Deal) -> Result<Step, String> {
+    let item = words.need("an item")?;
+    let count = words.next().map_or(Ok(1), str::parse).map_err(|_| "a number of items expected".to_owned())?;
+    Ok(Step::Trade { item, count, deal })
 }
 
 fn expectation(words: &mut Words<'_>) -> Result<Expectation, String> {

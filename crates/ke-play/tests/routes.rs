@@ -14,6 +14,7 @@ use ke_frame::{ObjectId, StepInput};
 use ke_game::area::{self, Arrival};
 use ke_game::door::Door;
 use ke_game::faction::Factions;
+use ke_game::item::{self, Item, Screen, Store};
 use ke_game::object::{Creature, Hook, Kind, Object};
 use ke_game::placeable::Placeable;
 use ke_game::{Output, World};
@@ -339,6 +340,31 @@ fn nobody_uses_what_he_does_not_have() {
     let (player, _) = follow("use a_mine optional\nuse a_mine timeout=1");
     let lines: Vec<(bool, &str)> = player.lines().iter().map(|line| (line.passed, line.detail.as_str())).collect();
     assert_eq!(lines, [(true, "it is gone"), (false, "no door or thing has the tag a_mine")]);
+}
+
+#[test]
+fn the_player_buys_and_sells() {
+    let trade = |route: &str| {
+        let mut shelf = Shelf::default();
+        shelf.add("first", Code::default());
+        let mut world = shelf.begin("first");
+        let goods = Store { mark_up: 100, mark_down: 50, sells: true, buys: true, ..Store::default() };
+        let shop = world.add(Object::new(Kind::Store(Box::new(goods)), "shop"));
+        area::enter(&mut world, shop, Arrival::New);
+        let item = Item { cost: 10, count: 5, ..Item::default() };
+        let medpacs = world.add(Object::new(Kind::Item(Box::new(item)), "medpac"));
+        item::hand_over(&mut world, shelf.content("first"), medpacs, ObjectId::INVALID, shop, false);
+        world.supplies.screen = Some(Screen::Store(shop));
+        world.supplies.purse.credits = 35;
+        let (player, world) = follow_in(shelf, world, route);
+        let last = player.lines().last().expect("a line").detail.clone();
+        (player.has_passed(), last, world.supplies.purse.credits)
+    };
+    assert_eq!(trade("buy medpac 3\nidle 1\nsell medpac 2"), (true, "for 10 credits".to_owned(), 15));
+    assert_eq!(trade("buy medpac 3\nidle 1\nsell medpac 2\ncloseloot\nidle 1"), (true, String::new(), 15));
+    assert_eq!(trade("buy medpac 4"), (false, "that costs 40, but the party has 35".to_owned(), 35));
+    assert_eq!(trade("buy medpac 6"), (false, "only 5 of medpac in medpac x5".to_owned(), 35));
+    assert_eq!(trade("closeloot\nidle 1\nbuy medpac"), (false, "no shop is open".to_owned(), 35));
 }
 
 #[test]

@@ -17,7 +17,8 @@ pub(super) struct Habits {
 
 impl Habits {
     /// Looks at the screen when time stands still, and does something about it.
-    pub(super) fn go_on(&mut self, sight: Sight<'_>, hands: &mut Hands) {
+    /// A shop stays open for who has come to trade.
+    pub(super) fn go_on(&mut self, is_trading: bool, sight: Sight<'_>, hands: &mut Hands) {
         let Sight { world, content, output } = sight;
         let now = world.clock.now();
         self.still = if self.last.replace(now) == Some(now) { self.still + 1 } else { 0 };
@@ -28,7 +29,12 @@ impl Habits {
             hands.give(Command::SkipMovie);
         }
         // Routes say themselves what they do with containers.
-        if world.supplies.screen.is_some_and(|screen| !matches!(screen, Screen::Container(_))) {
+        let is_wanted = |screen| match screen {
+            Screen::Container(_) => true,
+            Screen::Store(_) => is_trading,
+            _ => false,
+        };
+        if world.supplies.screen.is_some_and(|screen| !is_wanted(screen)) {
             hands.give(Command::Item(ItemCommand::Close));
         }
     }
