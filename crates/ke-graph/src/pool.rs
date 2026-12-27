@@ -185,6 +185,7 @@ impl TransientDesc {
                 layers: shape.layers,
                 mips: shape.mips,
                 cube: shape.cube,
+                samples: shape.samples,
                 clear: clear.map(f32::from_bits),
                 usage,
             }),

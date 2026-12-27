@@ -222,7 +222,8 @@ impl Memory {
 
     /// Takes a heap whose owner decides what lies where.
     pub(crate) fn reserve(&self, device: &ID3D12Device10, name: &str, size: u64) -> Result<(ID3D12Heap, Allocation)> {
-        let align = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT.into();
+        // Targets with several samples lie on multiples of 4 MB, and so has their heap to.
+        let align = D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT.into();
         let request = Request { name, kind: MemoryKind::Gpu, what: MemoryUse::Heaps, size, align };
         let mut blocks = self.blocks.lock().expect("memory lock is never poisoned");
         let found = self.grow(&mut blocks, device, request, size)?;

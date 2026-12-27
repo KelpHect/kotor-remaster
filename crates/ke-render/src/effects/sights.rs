@@ -26,7 +26,13 @@ pub(super) struct Sights {
     /// gone (K1 0x00448130, 0x004485c0).
     shells: BTreeMap<ObjectId, ResRef>,
     step: u64,
+    /// Whether the picture may bend behind somebody who hides.
+    bends: bool,
 }
+
+/// The row for somebody who hides, and the one that takes its place when the picture may not bend (K1 0x0061d750).
+const VEIL: u16 = 8000;
+const PLAIN_VEIL: u16 = 8002;
 
 /// What can be seen of a row.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -53,6 +59,8 @@ enum Program {
     Model { model: ResRef, hook: Hook, looks_at_source: bool },
     /// The picture behind the body bends.
     Bend,
+    /// Everything blurs for the player while the body moves as fast as the Force lets it (K1 0x006a14e0, K2 0x00879310).
+    Speed,
 }
 
 /// An effect.
@@ -73,6 +81,7 @@ struct Sight {
     stopped: Option<u64>,
     /// Whether its shield is up.
     is_worn: bool,
+    is_veil: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -88,7 +97,15 @@ const FADE: u64 = 3 * SECOND;
 
 impl Sights {
     pub(super) fn new(assets: Assets) -> Self {
-        Self { assets, rows: None, all: BTreeMap::new(), shells: BTreeMap::new(), step: 0 }
+        Self { assets, rows: None, all: BTreeMap::new(), shells: BTreeMap::new(), step: 0, bends: true }
+    }
+
+    /// Says whether the picture may bend behind somebody who hides. Those who do so now begin anew.
+    pub(super) fn set_bends(&mut self, bends: bool) {
+        if self.bends != bends {
+            self.bends = bends;
+            self.all.retain(|_, sight| !sight.is_veil);
+        }
     }
 
     /// What the effects of a snapshot add to the world. `node` knows where a node of somebody was in the last frame.
@@ -138,7 +155,9 @@ impl Sights {
         there: &BTreeMap<ObjectId, &Instance>,
         node: impl Fn(ObjectId, &str) -> Option<Vec3>,
     ) -> Sight {
+        let is_veil = effect.look == EffectLook::Row(VEIL);
         let row = match effect.look {
+            EffectLook::Row(_) if is_veil && !self.bends => self.rows().get(&PLAIN_VEIL).cloned().unwrap_or_default(),
             EffectLook::Row(label) => self.rows().get(&label).cloned().unwrap_or_default(),
             EffectLook::Model(model) => Row { models: vec![(Hook::Ground, model)], ..Row::default() },
             EffectLook::Hand(model) => Row { models: vec![(Hook::Palm, model)], is_cast: true, ..Row::default() },
@@ -178,6 +197,7 @@ impl Sights {
             lasts: effect.lasts,
             stopped: None,
             is_worn: false,
+            is_veil,
         }
     }
 
@@ -213,8 +233,8 @@ fn read(table: &TwoDa) -> BTreeMap<u16, Row> {
 impl Program {
     /// The program with a number (K1 0x006a54d0, K2 0x00872910).
     ///
-    /// Of the others the tables only use three: 1300 throws a lightsaber, 1500 widens the view of the player and 1601 blurs
-    /// it. None of them belongs to a model.
+    /// Of the others the tables only use two: 1300 throws a lightsaber, and 1500 widens the view of the player. Neither belongs
+    /// to a model.
     fn new(number: i32) -> Option<Self> {
         /// From 608 on (K1 0x006a0680). The last two are only in K2.
         const BEAMS: [&str; 16] = [
@@ -249,6 +269,7 @@ impl Program {
             1701 => model("v_revmask1_dur", Hook::FirstMask, false),
             1702 => model("v_revmask2_dur", Hook::SecondMask, false),
             1703 => model("v_mthmst", Hook::Mask, false),
+            1601 | 1602 => Some(Self::Speed),
             1800 => Some(Self::Bend),
             _ => None,
         }
@@ -294,6 +315,12 @@ impl Sight {
             Program::Bend => {
                 if let Target::Object(object) = on {
                     extras.bent.insert(object);
+                }
+                return true;
+            }
+            Program::Speed => {
+                if let Target::Object(object) = on {
+                    extras.fast.insert(object);
                 }
                 return true;
             }
@@ -389,6 +416,7 @@ mod tests {
             lasts,
             stopped: None,
             is_worn: false,
+            is_veil: false,
         }
     }
 

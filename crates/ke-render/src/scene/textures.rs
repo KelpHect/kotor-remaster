@@ -132,7 +132,7 @@ impl Textures {
         let name = assets.name(handle);
         let pictures = loader.textures(&name, &asset, &data)?;
         let outside = asset.settings.clamp.map(|ends| if ends { Outside::Clamp } else { Outside::Repeat });
-        let filter = if asset.settings.filter { Filter::Linear } else { Filter::Nearest };
+        let filter = if asset.settings.filter { Filter::Surface } else { Filter::Nearest };
         let sampler = device.sampler(SamplerDesc { filter, outside, sampling: Sampling::Value })?;
         let view = pictures.first().and_then(Texture::sampled_view).unwrap_or(ViewIndex::NONE);
         let steps = match asset.settings.procedure.as_ref().map(|procedure| procedure.kind) {

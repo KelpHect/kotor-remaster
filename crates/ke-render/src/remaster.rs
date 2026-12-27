@@ -133,7 +133,7 @@ impl Remaster {
             probes: ProbePass::new(device)?,
             lamps: LampPass::new(device)?,
             solid: Solid::new(device)?,
-            grass: GrassPass::new(device, &GRASS_PS, &Targets::SOLID, Targets::DEPTH, BlendMode::Opaque)?,
+            grass: GrassPass::new(device, &GRASS_PS, &Targets::SOLID, Targets::DEPTH, BlendMode::Opaque, 1)?,
             water: Water::new(device)?,
             lighting: Lighting::new(device)?,
             sky: Sky::new(device)?,
@@ -146,9 +146,10 @@ impl Remaster {
                 &[Targets::PICTURE],
                 Targets::DEPTH,
                 BlendMode::Premultiplied,
+                1,
             )?,
-            quads: Quads::new(device, &QUADS_PS, Targets::PICTURE, Targets::DEPTH)?,
-            bent: Bent::new(device, Targets::PICTURE, Targets::DEPTH)?,
+            quads: Quads::new(device, &QUADS_PS, Targets::PICTURE, Targets::DEPTH, 1)?,
+            bent: Bent::new(device, Targets::PICTURE, Targets::DEPTH, 1)?,
             bloom: Bloom::new(device)?,
             tone: Tone::new(device, output)?,
         })
@@ -223,7 +224,7 @@ impl Remaster {
             effects.add(frame, &self.quads, &onto, scene.textures())?;
             self.mixing.end(frame, picture);
         }
-        self.bent.add(frame, &onto, scene, &tables)?;
+        self.bent.add(frame, &onto, scene, &tables, None)?;
         if let (Some(water), Some(depths)) = (&water, &depths) {
             self.water.below(frame, &stage, water, depths);
         }

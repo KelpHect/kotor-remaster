@@ -47,6 +47,9 @@ pub enum Filter {
     Linear,
     /// Blended along the direction the surface is stretched in, with up to this many samples (2 to 16).
     Anisotropic(u8),
+    /// The same with as many samples as [`Device::set_anisotropy`](crate::Device::set_anisotropy) says, and before that like
+    /// `Linear`.
+    Surface,
 }
 
 /// What lies outside a texture's edges.
@@ -140,7 +143,14 @@ pub(crate) struct Descriptors {
     samplers: Heap,
     targets: Heap,
     depths: Heap,
-    known_samplers: Mutex<HashMap<SamplerDesc, SamplerIndex>>,
+    known_samplers: Mutex<KnownSamplers>,
+}
+
+/// The samplers that somebody has asked for.
+struct KnownSamplers {
+    all: HashMap<SamplerDesc, SamplerIndex>,
+    /// What [`Filter::Surface`] is now.
+    surface: Filter,
 }
 
 impl Descriptors {
@@ -150,7 +160,7 @@ impl Descriptors {
             samplers: Heap::new(device, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, SAMPLER_CAPACITY)?,
             targets: Heap::new(device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, TARGET_CAPACITY)?,
             depths: Heap::new(device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, TARGET_CAPACITY)?,
-            known_samplers: Mutex::default(),
+            known_samplers: Mutex::new(KnownSamplers { all: HashMap::new(), surface: Filter::Linear }),
         })
     }
 
@@ -197,14 +207,19 @@ impl Descriptors {
 
     fn sampler(&self, device: &ID3D12Device10, desc: SamplerDesc) -> Result<SamplerIndex> {
         let mut known = self.known_samplers.lock().expect("sampler lock is never poisoned");
-        if let Some(&index) = known.get(&desc) {
+        if let Some(&index) = known.all.get(&desc) {
             return Ok(index);
         }
         let index = SamplerIndex(self.samplers.acquire("samplers")?);
-        // SAFETY: the description is valid for the call and the handle points into the sampler heap.
-        unsafe { device.CreateSampler(&desc.native(), self.samplers.cpu(index.0)) };
-        known.insert(desc, index);
+        self.write_sampler(device, desc, known.surface, index);
+        known.all.insert(desc, index);
         Ok(index)
+    }
+
+    fn write_sampler(&self, device: &ID3D12Device10, desc: SamplerDesc, surface: Filter, index: SamplerIndex) {
+        let filter = if desc.filter == Filter::Surface { surface } else { desc.filter };
+        // SAFETY: the description is valid for the call and the handle points into the sampler heap.
+        unsafe { device.CreateSampler(&SamplerDesc { filter, ..desc }.native(), self.samplers.cpu(index.0)) };
     }
 }
 
@@ -217,6 +232,26 @@ impl crate::Device {
     pub fn sampler(&self, desc: SamplerDesc) -> Result<SamplerIndex> {
         self.0.descriptors.sampler(&self.0.raw, desc)
     }
+
+    /// Reads textures through all samplers with [`Filter::Surface`] with up to this many samples from now on. 1 is the same
+    /// as `Linear`. A change waits until the GPU has finished its work.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the device was removed.
+    pub fn set_anisotropy(&self, samples: u8) -> Result<()> {
+        let surface = if samples > 1 { Filter::Anisotropic(samples) } else { Filter::Linear };
+        let descriptors = &self.0.descriptors;
+        let mut known = descriptors.known_samplers.lock().expect("sampler lock is never poisoned");
+        if known.surface != surface {
+            self.wait_idle()?;
+            known.surface = surface;
+            for (desc, index) in known.all.iter().filter(|(desc, _)| desc.filter == Filter::Surface) {
+                descriptors.write_sampler(&self.0.raw, *desc, surface, *index);
+            }
+        }
+        Ok(())
+    }
 }
 
 impl SamplerDesc {
@@ -225,8 +260,8 @@ impl SamplerDesc {
         let filter = match (self.filter, compares) {
             (Filter::Nearest, false) => D3D12_FILTER_MIN_MAG_MIP_POINT,
             (Filter::Nearest, true) => D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT,
-            (Filter::Linear, false) => D3D12_FILTER_MIN_MAG_MIP_LINEAR,
-            (Filter::Linear, true) => D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
+            (Filter::Linear | Filter::Surface, false) => D3D12_FILTER_MIN_MAG_MIP_LINEAR,
+            (Filter::Linear | Filter::Surface, true) => D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
             (Filter::Anisotropic(_), false) => D3D12_FILTER_ANISOTROPIC,
             (Filter::Anisotropic(_), true) => D3D12_FILTER_COMPARISON_ANISOTROPIC,
         };

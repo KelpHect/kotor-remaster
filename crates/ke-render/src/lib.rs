@@ -29,6 +29,7 @@
 mod classic;
 pub mod effects;
 mod error;
+mod gamma;
 mod interface;
 mod remaster;
 mod renderer;

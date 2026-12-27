@@ -78,9 +78,9 @@ impl Draw {
 }
 
 impl Surfaces {
-    pub(super) fn new(device: &Device) -> Result<Self, RenderError> {
+    pub(super) fn new(device: &Device, samples: u8) -> Result<Self, RenderError> {
         let pipeline = |state: State| {
-            device.create_mesh_pipeline(&MeshDesc {
+            let desc = MeshDesc {
                 name: "surface",
                 amplification: Some(&SURFACE_AS),
                 mesh: &SURFACE_MS,
@@ -90,7 +90,8 @@ impl Surfaces {
                 depth: if state.writes_depth { DepthTest::Write } else { DepthTest::ReadOnly },
                 blend: BlendMode::Premultiplied,
                 two_sided: state.is_two_sided,
-            })
+            };
+            device.create_multisampled_pipeline(&desc, samples)
         };
         Ok(Self { pipelines: State::ALL.into_iter().map(pipeline).collect::<Result<_, _>>()? })
     }

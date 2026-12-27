@@ -144,7 +144,7 @@ impl Waves {
     pub(super) fn add<'f>(&mut self, frame: &mut Frame<'f>, store: &Store, seconds: f64) -> Option<WavePictures<'f>> {
         let sea = self.sea.as_mut()?;
         let count = sea.cascades.len() as u32;
-        let shape = |mips| ke_graph::Shape { size: SQUARE, mips, layers: count as u16, cube: false };
+        let shape = |mips| ke_graph::Shape { mips, layers: count as u16, ..SQUARE.into() };
         let every = |side: u32| [POINTS / side, POINTS / side, count];
         let numbers = |of: &dyn Fn(&Cascade) -> f32| {
             Vec4::from_array(std::array::from_fn(|index| sea.cascades.get(index).map_or(0.0, of)))

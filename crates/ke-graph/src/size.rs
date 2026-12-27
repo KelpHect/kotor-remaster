@@ -29,6 +29,8 @@ pub struct Shape {
     pub layers: u16,
     /// Read as a cube map.
     pub cube: bool,
+    /// How many places in each pixel are drawn: see [`TextureDesc::samples`](ke_gpu::TextureDesc::samples).
+    pub samples: u8,
 }
 
 impl Extent {
@@ -62,7 +64,7 @@ impl From<Extent> for FrameSize {
 
 impl From<Extent> for Shape {
     fn from(size: Extent) -> Self {
-        Self { size, mips: 1, layers: 1, cube: false }
+        Self { size, mips: 1, layers: 1, cube: false, samples: 1 }
     }
 }
 
@@ -73,6 +75,7 @@ impl From<&Texture> for Shape {
             mips: texture.mips(),
             layers: texture.layers(),
             cube: texture.is_cube(),
+            samples: texture.samples(),
         }
     }
 }

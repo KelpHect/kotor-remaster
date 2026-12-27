@@ -63,10 +63,9 @@ impl Video {
         })
     }
 
-    /// Whether a shot needs it.
-    pub(crate) fn changes(shot: &Shot<'_>) -> bool {
-        shot.after.blur.is_some()
-            || shot.after.video.is_some_and(|video| video.colours.is_some() || video.has_scan_lines)
+    /// Whether a shot needs it, or a picture of which this share is left in the next one.
+    pub(crate) fn changes(shot: &Shot<'_>, blur: Option<f32>) -> bool {
+        blur.is_some() || shot.after.video.is_some_and(|video| video.colours.is_some() || video.has_scan_lines)
     }
 
     /// Lets go of the pictures before, once nothing blurs any more.
@@ -79,10 +78,11 @@ impl Video {
         &mut self,
         frame: &mut Frame<'f>,
         shot: &Shot<'_>,
+        blur: Option<f32>,
         mut picture: TextureId<'f>,
         output: TextureId<'f>,
     ) -> Result<(), RenderError> {
-        match shot.after.blur {
+        match blur {
             Some(share) => picture = self.add_blur(frame, share, shot.seconds, picture)?,
             None => self.forget(),
         }

@@ -17,7 +17,7 @@ use crate::memory::{Allocation, Memory};
 use crate::pipeline_cache::{self, PipelineCache};
 use crate::queue::{Queue, QueueKind, SyncPoint};
 use crate::reload::Watched;
-use crate::{CommandList, GpuError, Result};
+use crate::{CommandList, Format, GpuError, Result};
 
 /// Version of the Direct3D runtime that ships beside the program.
 const AGILITY_VERSION: u32 = 621;
@@ -74,6 +74,9 @@ pub struct Caps {
     pub driver: String,
     /// The CPU can write video memory directly (resizable BAR).
     pub gpu_upload_heap: bool,
+    /// How many samples a pixel of a target can have, the fewest first: 1, 2, 4 or 8. Holds for `Rgba8Unorm`, `R16Float` and
+    /// `D32Float`.
+    pub samples: Vec<u8>,
     /// Tile size in pixels of a shading rate image.
     pub shading_rate_tile: u32,
     /// Video memory of the adapter in bytes.
@@ -451,6 +454,18 @@ fn feature<T: Default>(device: &ID3D12Device10, which: D3D12_FEATURE, mut data: 
         .then_some(data)
 }
 
+fn offers_samples(device: &ID3D12Device10, samples: u8) -> bool {
+    [Format::Rgba8Unorm, Format::R16Float, Format::D32Float].into_iter().all(|format| {
+        let levels = D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS {
+            Format: format.dxgi(),
+            SampleCount: samples.into(),
+            ..Default::default()
+        };
+        let levels = feature(device, D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, levels);
+        levels.is_some_and(|levels| levels.NumQualityLevels > 0)
+    })
+}
+
 fn require_features(device: &ID3D12Device10) -> Result<()> {
     let model = D3D12_FEATURE_DATA_SHADER_MODEL { HighestShaderModel: D3D_SHADER_MODEL_6_6 };
     let model = feature(device, D3D12_FEATURE_SHADER_MODEL, model).map(|data| data.HighestShaderModel.0);
@@ -488,6 +503,7 @@ fn read_caps(device: &ID3D12Device10, adapter: &IDXGIAdapter4) -> Result<Caps> {
     Ok(Caps {
         adapter: name_of(adapter),
         driver: driver_of(adapter),
+        samples: [1, 2, 4, 8].into_iter().filter(|samples| offers_samples(device, *samples)).collect(),
         gpu_upload_heap: options16.is_some_and(|o| o.GPUUploadHeapSupported.as_bool()),
         shading_rate_tile: options6.map_or(0, |o| o.ShadingRateImageTileSize),
         video_memory: desc.DedicatedVideoMemory as u64,

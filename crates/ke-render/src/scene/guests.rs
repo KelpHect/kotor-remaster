@@ -18,6 +18,8 @@ pub(crate) struct Extras {
     pub(crate) shells: BTreeMap<ObjectId, ResRef>,
     /// Those behind whom the picture bends.
     pub(crate) bent: BTreeSet<ObjectId>,
+    /// Those who move as fast as the Force lets them.
+    pub(crate) fast: BTreeSet<ObjectId>,
 }
 
 /// A model that an effect brings.

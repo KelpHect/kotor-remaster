@@ -1,12 +1,14 @@
 use ke_assets::{Assets, Handle, Texture};
-use ke_frame::{DrawItem, DrawList, ObjectId, StageView};
+use ke_formats::Game;
+use ke_frame::{DrawItem, DrawList, GraphicsSettings, ObjectId, StageView};
 use ke_gpu::{Device, Format};
 use ke_graph::{Contents, Frame, TextureId};
 use ke_math::{Segment, Vec3};
 use ke_movie::Picture;
 
-use crate::classic::Classic;
+use crate::classic::{Classic, ShadowEdges};
 use crate::effects::Effects;
+use crate::gamma::Gamma;
 use crate::interface::{self, Interface, Pictures};
 use crate::remaster::{Remaster, RemasterSettings};
 use crate::scene::Scene;
@@ -28,6 +30,17 @@ pub struct Renderer {
     remaster_settings: RemasterSettings,
     video: Video,
     interface: Interface,
+    gamma: Gamma,
+    choices: Choices,
+}
+
+/// What the player has chosen in the options, as far as it isn't kept elsewhere.
+#[derive(Clone, Copy, Debug)]
+struct Choices {
+    samples: u8,
+    /// Blur, the look of cameras, and the picture that bends.
+    frame_buffer_effects: bool,
+    force_speed_blur: bool,
 }
 
 /// The two ways in which the same world is drawn.
@@ -39,6 +52,9 @@ pub enum Look {
     /// The Remaster: light on surfaces that are made of something.
     Remaster,
 }
+
+/// How much of each picture is left in the next one while the leader moves as fast as the Force lets him (K1 0x006a14e0).
+const FORCE_SPEED_BLUR: f32 = 0.75;
 
 impl Renderer {
     /// The bytes that the frames on their way send to the graphics card together, at most: for
@@ -57,12 +73,44 @@ impl Renderer {
             effects: Effects::new(device, assets.clone()),
             scene: Scene::new(device, assets)?,
             look: Look::default(),
-            classic: Classic::new(device, output)?,
+            classic: Classic::new(device, output, 1)?,
             remaster: None,
             remaster_settings: RemasterSettings::default(),
             video: Video::new(device, output)?,
             interface: Interface::new(device, output)?,
+            gamma: Gamma::new(device, output)?,
+            choices: Choices { samples: 1, frame_buffer_effects: true, force_speed_blur: true },
         })
+    }
+
+    /// Draws as the player wants it from the next frame on. Whoever calls it for every frame pays only for changes.
+    ///
+    /// The quality of the textures is that of the files that are mounted, and when a picture is shown is up to the swap chain.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the driver rejects a shader, or memory runs out.
+    pub fn set_graphics(&mut self, settings: &GraphicsSettings, game: Game) -> Result<(), RenderError> {
+        let samples = Self::samples(&self.device, settings.antialiasing);
+        if samples != self.choices.samples {
+            self.classic = Classic::new(&self.device, self.output, samples)?;
+        }
+        self.device.set_anisotropy(settings.anisotropy)?;
+        self.effects.show(settings.grass, settings.frame_buffer_effects);
+        self.gamma.set(settings.gamma, game);
+        let edges = if settings.soft_shadows { ShadowEdges::Soft } else { ShadowEdges::Hard };
+        self.classic.set_shadows(settings.shadows.then_some(edges));
+        self.choices = Choices {
+            samples,
+            frame_buffer_effects: settings.frame_buffer_effects,
+            force_speed_blur: settings.force_speed_blur || game == Game::K1,
+        };
+        Ok(())
+    }
+
+    /// How many samples a pixel gets when the player wants this many: as many as the card offers.
+    fn samples(device: &Device, wanted: u8) -> u8 {
+        device.caps().samples.iter().copied().filter(|samples| *samples <= wanted).max().unwrap_or(1)
     }
 
     /// Draws in another look from the next frame on. At first it is Classic. The first change to the Remaster takes a
@@ -102,13 +150,18 @@ impl Renderer {
         shot: &Shot<'_>,
         output: TextureId<'f>,
     ) -> Result<(), RenderError> {
+        let choices = self.choices;
         let extras = self.effects.see(&self.scene, shot);
         self.scene.update(shot, &extras)?;
         let size = frame.drawing();
         self.effects.update(&self.scene, shot, size.width as f32 / size.height as f32);
         let tables = self.scene.send(frame, shot.seconds, Some(self.effects.wind()))?;
         let Self { scene, effects, look, classic, remaster, remaster_settings, video, .. } = self;
-        let is_changed = Video::changes(shot);
+        let is_fast =
+            choices.force_speed_blur && shot.after.follow.is_some_and(|follow| extras.fast.contains(&follow.object));
+        let blur = shot.after.blur.or(is_fast.then_some(FORCE_SPEED_BLUR));
+        let blur = blur.filter(|_| choices.frame_buffer_effects);
+        let is_changed = choices.frame_buffer_effects && Video::changes(shot, blur);
         let picture = if is_changed { frame.texture("seen", self.output, frame.size_of(output)) } else { output };
         match (look, remaster) {
             (Look::Remaster, Some(remaster)) => {
@@ -117,7 +170,7 @@ impl Renderer {
             _ => classic.add(frame, scene, tables, effects, shot, picture)?,
         }
         if is_changed {
-            video.add(frame, shot, picture, output)?;
+            video.add(frame, shot, blur, picture, output)?;
         } else {
             video.forget();
         }
@@ -156,6 +209,16 @@ impl Renderer {
         }
         let pictures = Pictures { textures: pictures, loaded: self.scene.textures(), stages: &stages };
         self.interface.add(frame, list, &pictures, output, contents)
+    }
+
+    /// Where to draw everything that is shown on `output` in the end. [`show`](Self::show) then brings it there.
+    pub fn canvas<'f>(&self, frame: &mut Frame<'f>, output: TextureId<'f>) -> TextureId<'f> {
+        self.gamma.canvas(frame, output)
+    }
+
+    /// Shows what was drawn into a [`canvas`](Self::canvas) as bright as the player wants it.
+    pub fn show<'f>(&self, frame: &mut Frame<'f>, canvas: TextureId<'f>, output: TextureId<'f>) {
+        self.gamma.add(frame, canvas, output);
     }
 
     /// Adds the passes that fill `output` with a picture of a movie, as large as it fits, and black around it.

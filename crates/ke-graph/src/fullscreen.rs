@@ -17,7 +17,23 @@ pub fn fullscreen_pipeline(
     colors: &[Format],
     blend: BlendMode,
 ) -> Result<Pipeline, GpuError> {
-    device.create_mesh_pipeline(&MeshDesc {
+    multisampled_fullscreen_pipeline(device, name, pixel, colors, blend, 1)
+}
+
+/// The same for targets with this many samples.
+///
+/// # Errors
+///
+/// Fails when the driver rejects the shader or its combination with the formats and samples.
+pub fn multisampled_fullscreen_pipeline(
+    device: &Device,
+    name: &str,
+    pixel: &Shader,
+    colors: &[Format],
+    blend: BlendMode,
+    samples: u8,
+) -> Result<Pipeline, GpuError> {
+    let desc = MeshDesc {
         name,
         amplification: None,
         mesh: &shaders::FULLSCREEN_MS,
@@ -27,5 +43,6 @@ pub fn fullscreen_pipeline(
         depth: DepthTest::Off,
         blend,
         two_sided: true,
-    })
+    };
+    device.create_multisampled_pipeline(&desc, samples)
 }

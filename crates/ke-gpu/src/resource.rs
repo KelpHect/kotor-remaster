@@ -95,6 +95,9 @@ pub struct TextureDesc<'a> {
     pub mips: u16,
     /// Read as a cube map. Needs a multiple of 6 layers.
     pub cube: bool,
+    /// How many places in each texel are drawn, so that edges can be smoothed. Only for targets with one layer and mip
+    /// level, and only as many as [`Caps::samples`](crate::Caps::samples) says. Shaders read it as a `Texture2DMS`.
+    pub samples: u8,
     /// The colour it is cleared to. Clearing to another one is slower. Depth is always cleared to 0, the far plane.
     pub clear: [f32; 4],
     /// What it is used for.
@@ -111,6 +114,7 @@ impl Default for TextureDesc<'_> {
             layers: 1,
             mips: 1,
             cube: false,
+            samples: 1,
             clear: [0.0; 4],
             usage: TextureUsage::SAMPLED,
         }
@@ -290,7 +294,11 @@ impl Device {
             self.0.descriptors.depth(|handle| {
                 let view = D3D12_DEPTH_STENCIL_VIEW_DESC {
                     Format: desc.format.dxgi(),
-                    ViewDimension: D3D12_DSV_DIMENSION_TEXTURE2D,
+                    ViewDimension: if desc.samples > 1 {
+                        D3D12_DSV_DIMENSION_TEXTURE2DMS
+                    } else {
+                        D3D12_DSV_DIMENSION_TEXTURE2D
+                    },
                     Flags: flags,
                     ..Default::default()
                 };
@@ -446,7 +454,7 @@ fn native_texture(desc: &TextureDesc<'_>) -> D3D12_RESOURCE_DESC1 {
         DepthOrArraySize: desc.layers,
         MipLevels: desc.mips,
         Format: desc.format.resource_dxgi(),
-        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        SampleDesc: DXGI_SAMPLE_DESC { Count: desc.samples.into(), Quality: 0 },
         Flags: flags,
         ..Default::default()
     }
@@ -455,7 +463,9 @@ fn native_texture(desc: &TextureDesc<'_>) -> D3D12_RESOURCE_DESC1 {
 fn sampled_view(desc: &TextureDesc<'_>) -> D3D12_SHADER_RESOURCE_VIEW_DESC {
     let mips = u32::from(desc.mips);
     let layers = u32::from(desc.layers);
-    let (dimension, shape) = if desc.cube {
+    let (dimension, shape) = if desc.samples > 1 {
+        (D3D12_SRV_DIMENSION_TEXTURE2DMS, D3D12_SHADER_RESOURCE_VIEW_DESC_0 { Texture2DMS: Default::default() })
+    } else if desc.cube {
         let cubes = D3D12_TEXCUBE_ARRAY_SRV { MipLevels: mips, NumCubes: layers / 6, ..Default::default() };
         (D3D12_SRV_DIMENSION_TEXTURECUBEARRAY, D3D12_SHADER_RESOURCE_VIEW_DESC_0 { TextureCubeArray: cubes })
     } else if layers > 1 {
@@ -642,6 +652,11 @@ impl Texture {
     /// Mip levels.
     pub fn mips(&self) -> u16 {
         self.0.desc.mips
+    }
+
+    /// How many places in each texel are drawn.
+    pub fn samples(&self) -> u8 {
+        self.0.desc.samples
     }
 
     /// Whether shaders read it as a cube map.

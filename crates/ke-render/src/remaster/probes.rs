@@ -159,8 +159,11 @@ impl ProbePass {
         let Some(set) = &mut self.set else { return };
         let (number, place) = (set.done as u32, set.places[set.done]);
         let size = Extent::new(SIZE, SIZE);
-        let cube =
-            frame.texture("surroundings", Format::Rgba16Float, Shape { size, mips: LEVELS, layers: 6, cube: true });
+        let cube = frame.texture(
+            "surroundings",
+            Format::Rgba16Float,
+            Shape { mips: LEVELS, layers: 6, cube: true, ..size.into() },
+        );
         let mut pass = frame.pass("probe: sides");
         let [a, b, c, d, e, f] = sides.map(|side| pass.read(side.picture).raw());
         let [g, h, i, j, k, l] = sides.map(|side| pass.read(side.depth).raw());

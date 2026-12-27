@@ -41,6 +41,8 @@ pub(crate) struct Effects {
     grass: Option<Grass>,
     /// Keeps its textures loaded.
     grass_textures: Vec<Hold<Texture>>,
+    /// Whether the player wants to see grass.
+    wants_grass: bool,
 }
 
 impl Effects {
@@ -60,7 +62,14 @@ impl Effects {
             list: QuadList::default(),
             grass: None,
             grass_textures: Vec::new(),
+            wants_grass: true,
         }
+    }
+
+    /// Says what the player wants to see: grass, and whether the picture may bend behind somebody who hides.
+    pub(crate) fn show(&mut self, grass: bool, bends: bool) {
+        self.wants_grass = grass;
+        self.sights.set_bends(bends);
     }
 
     /// The wind of the area.
@@ -234,9 +243,9 @@ impl Effects {
             })
     }
 
-    /// Whether grass grows in the area.
+    /// Whether there is grass to draw.
     pub(crate) fn has_grass(&self) -> bool {
-        self.grass.is_some()
+        self.wants_grass && self.grass.is_some()
     }
 
     /// Adds the pass that draws the grass.
@@ -247,7 +256,7 @@ impl Effects {
         onto: &Onto<'_, 'f>,
         scene: &Scene,
     ) -> Result<(), RenderError> {
-        let Some(grass) = &mut self.grass else { return Ok(()) };
+        let Some(grass) = self.grass.as_mut().filter(|_| self.wants_grass) else { return Ok(()) };
         let texture = |name: ResRef| {
             let texture = scene.textures().get(self.assets.handle(name.as_str()))?;
             Some((texture.view, texture.sampler))

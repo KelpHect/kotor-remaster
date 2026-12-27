@@ -72,7 +72,7 @@ pub use capture::{BufferCapture, Capture, Picture};
 pub use commands::Commands;
 pub use error::GraphError;
 pub use frame::Frame;
-pub use fullscreen::fullscreen_pipeline;
+pub use fullscreen::{fullscreen_pipeline, multisampled_fullscreen_pipeline};
 pub use graph::{Graph, Overhead, PassTime, ResourceInfo};
 pub use handle::{BufferId, ResourceId, TextureId};
 pub use name::Name;

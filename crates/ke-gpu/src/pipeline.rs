@@ -120,6 +120,7 @@ pub(crate) struct MeshRecipe {
     depth: DepthTest,
     blend: BlendMode,
     two_sided: bool,
+    samples: u8,
 }
 
 impl Recipe {
@@ -223,6 +224,19 @@ impl Device {
     ///
     /// Panics when a shader is in the wrong slot or there are more than 8 colour formats.
     pub fn create_mesh_pipeline(&self, desc: &MeshDesc<'_>) -> Result<Pipeline> {
+        self.create_multisampled_pipeline(desc, 1)
+    }
+
+    /// Creates a mesh shader pipeline that draws into targets with this many samples.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the driver rejects the shaders or their combination with the formats and samples.
+    ///
+    /// # Panics
+    ///
+    /// Panics when a shader is in the wrong slot or there are more than 8 colour formats.
+    pub fn create_multisampled_pipeline(&self, desc: &MeshDesc<'_>, samples: u8) -> Result<Pipeline> {
         let recipe = MeshRecipe {
             amplification: desc.amplification.copied(),
             mesh: *desc.mesh,
@@ -232,6 +246,7 @@ impl Device {
             depth: desc.depth,
             blend: desc.blend,
             two_sided: desc.two_sided,
+            samples,
         };
         self.create_pipeline(desc.name, PipelineKind::Graphics, Recipe::Mesh(Box::new(recipe)))
     }
@@ -258,7 +273,7 @@ impl Device {
                 self.create_state(name, key, &mut stream)?
             }
             Recipe::Mesh(recipe) => {
-                let MeshRecipe { amplification, mesh, pixel, colors, depth_format, depth, blend, two_sided } =
+                let MeshRecipe { amplification, mesh, pixel, colors, depth_format, depth, blend, two_sided, samples } =
                     &**recipe;
                 let (amplification, pixel) = (amplification.as_ref(), pixel.as_ref());
                 let mut stream = MeshStream {
@@ -292,10 +307,10 @@ impl Device {
                     },
                     samples: Entry {
                         kind: D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_DESC,
-                        data: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                        data: DXGI_SAMPLE_DESC { Count: (*samples).into(), Quality: 0 },
                     },
                 };
-                let state = (PipelineKind::Graphics, colors, depth_format, depth, blend, two_sided);
+                let state = (PipelineKind::Graphics, colors, depth_format, depth, blend, two_sided, samples);
                 let dxil = |shader: Option<&Shader>| shader.map_or(&[][..], |s| s.dxil);
                 let key = PipelineKey::of(&state, &[dxil(amplification), mesh.dxil, dxil(pixel)]);
                 self.create_state(name, key, &mut stream)?

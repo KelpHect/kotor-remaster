@@ -54,9 +54,15 @@ const MOST_GROUPS: u32 = 65_535;
 const PUNCH_THROUGH_LIMIT: f32 = 0.35;
 
 impl Quads {
-    /// `pixel` gives them their colour.
-    pub(crate) fn new(device: &Device, pixel: &Shader, picture: Format, depth: Format) -> Result<Self, RenderError> {
-        let pipeline = device.create_mesh_pipeline(&MeshDesc {
+    /// `pixel` gives them their colour. The picture has this many samples in each pixel.
+    pub(crate) fn new(
+        device: &Device,
+        pixel: &Shader,
+        picture: Format,
+        depth: Format,
+        samples: u8,
+    ) -> Result<Self, RenderError> {
+        let pipeline = MeshDesc {
             name: "quads",
             amplification: None,
             mesh: &QUADS_MS,
@@ -67,7 +73,8 @@ impl Quads {
             blend: BlendMode::Premultiplied,
             // Those that show their back were left out when the list was made.
             two_sided: true,
-        })?;
+        };
+        let pipeline = device.create_multisampled_pipeline(&pipeline, samples)?;
         let no_sampler = device.sampler(SamplerDesc {
             filter: Filter::Nearest,
             outside: [Outside::Repeat; 2],

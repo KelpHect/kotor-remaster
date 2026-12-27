@@ -2,11 +2,12 @@ use ke_gpu::{BlendMode, DepthTest, Device, Format, MeshDesc, Pipeline, ViewIndex
 use ke_graph::{Contents, Frame};
 use ke_math::Vec3;
 
+use super::soft_shadows::SoftShadows;
 use super::{COLOR, DEPTH};
 use crate::RenderError;
 use crate::rows::Row as _;
 use crate::scene::{Canvas, CasterRow, Shadows as Thrown};
-use crate::shaders::classic::{SHADOW_MS, SHADOW_PS, SHADOW_VOLUME_MS, SHADOW_VOLUME_PS};
+use crate::shaders::classic::{SHADOW_MS, SHADOW_PS, SHADOW_SMOOTH_PS, SHADOW_VOLUME_MS, SHADOW_VOLUME_PS};
 
 /// Draws the shadows of characters and things.
 ///
@@ -17,6 +18,9 @@ use crate::shaders::classic::{SHADOW_MS, SHADOW_PS, SHADOW_VOLUME_MS, SHADOW_VOL
 pub(super) struct Shadows {
     volumes: Pipeline,
     circle: Pipeline,
+    /// The same into a picture of its own, for soft edges.
+    circle_alone: Pipeline,
+    soft: SoftShadows,
 }
 
 shader_data! {
@@ -45,8 +49,8 @@ const COUNTS: Format = Format::R16Float;
 const FACES: u32 = 21;
 
 impl Shadows {
-    pub(super) fn new(device: &Device) -> Result<Self, RenderError> {
-        let volumes = device.create_mesh_pipeline(&MeshDesc {
+    pub(super) fn new(device: &Device, samples: u8) -> Result<Self, RenderError> {
+        let volumes = MeshDesc {
             name: "shadow volumes",
             amplification: None,
             mesh: &SHADOW_VOLUME_MS,
@@ -56,27 +60,33 @@ impl Shadows {
             depth: DepthTest::Behind,
             blend: BlendMode::Premultiplied,
             two_sided: true,
-        })?;
-        let circle = device.create_mesh_pipeline(&MeshDesc {
+        };
+        let circle = MeshDesc {
             name: "shadows",
             amplification: None,
             mesh: &SHADOW_MS,
-            pixel: Some(&SHADOW_PS),
+            pixel: Some(if samples > 1 { &SHADOW_SMOOTH_PS } else { &SHADOW_PS }),
             colors: &[COLOR],
             depth_format: None,
             depth: DepthTest::Off,
             blend: BlendMode::Premultiplied,
             two_sided: true,
-        })?;
-        Ok(Self { volumes, circle })
+        };
+        Ok(Self {
+            volumes: device.create_multisampled_pipeline(&volumes, samples)?,
+            circle: device.create_multisampled_pipeline(&circle, samples)?,
+            circle_alone: device.create_mesh_pipeline(&circle)?,
+            soft: SoftShadows::new(device, samples)?,
+        })
     }
 
-    /// Darkens what is in the picture already.
+    /// Darkens what is in the picture already. The edges can be soft.
     pub(super) fn add<'f>(
         &self,
         frame: &mut Frame<'f>,
         canvas: &Canvas<'_, 'f>,
         shadows: &Thrown,
+        is_soft: bool,
     ) -> Result<(), RenderError> {
         let mut rows = vec![0; shadows.casters.len() * CasterRow::SIZE];
         let mut tasks: Vec<u8> = Vec::new();
@@ -100,7 +110,7 @@ impl Shadows {
             lamp: shadows.lamp,
             bottom: shadows.bottom,
         };
-        let counts = frame.texture("shadow volumes", COUNTS, frame.drawing());
+        let counts = frame.texture("shadow volumes", COUNTS, frame.shape_of(canvas.color));
         let pipeline = self.volumes.clone();
         let mut pass = frame.pass("shadow volumes");
         pass.constants(&canvas.view.constants());
@@ -112,17 +122,21 @@ impl Shadows {
             commands.dispatch_mesh([groups, 1, 1]);
         });
 
-        let pipeline = self.circle.clone();
+        let target = if is_soft { frame.texture("hard shadows", COLOR, frame.drawing()) } else { canvas.color };
+        let pipeline = if is_soft { &self.circle_alone } else { &self.circle }.clone();
         let Thrown { middle, radius, darkness, .. } = *shadows;
         let mut pass = frame.pass("shadows");
         let circle = Circle { counts: pass.read(counts), middle, radius, darkness };
         pass.constants(&canvas.view.constants());
-        pass.color(canvas.color, Contents::Keep);
+        pass.color(target, if is_soft { Contents::Clear([0.0; 4]) } else { Contents::Keep });
         pass.record(move |commands| {
             commands.pipeline(&pipeline);
             commands.push(&circle);
             commands.dispatch_mesh([1, 1, 1]);
         });
+        if is_soft {
+            self.soft.add(frame, target, canvas.color);
+        }
         Ok(())
     }
 }

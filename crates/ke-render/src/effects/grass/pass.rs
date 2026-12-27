@@ -87,15 +87,16 @@ pub(crate) struct GrassShow<'a> {
 }
 
 impl GrassPass {
-    /// `pixel` fills targets of these formats.
+    /// `pixel` fills targets of these formats, with this many samples in each pixel.
     pub(crate) fn new(
         device: &Device,
         pixel: &Shader,
         targets: &[Format],
         depth: Format,
         blend: BlendMode,
+        samples: u8,
     ) -> Result<Self, RenderError> {
-        Ok(Self(device.create_mesh_pipeline(&MeshDesc {
+        let desc = MeshDesc {
             name: "grass",
             amplification: None,
             mesh: &BLADES_MS,
@@ -105,7 +106,8 @@ impl GrassPass {
             depth: DepthTest::Write,
             blend,
             two_sided: true,
-        })?))
+        };
+        Ok(Self(device.create_multisampled_pipeline(&desc, samples)?))
     }
 
     /// Draws the patches around the camera, in the order of their rooms. Those whose textures aren't loaded yet are left out.
