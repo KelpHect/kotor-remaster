@@ -24,6 +24,10 @@ goto 377,338.2,81.3 stop=0.5 timeout=100
 use k_tat_star_map timeout=60
 idle 25
 expect journal tat17_starmap >= 90
+# Along the southern side: the edge of the dunes in the north sends everybody back who touches it.
+goto 262,247,81 stop=1 timeout=600
+goto 249,243.5,81 stop=1 timeout=100
+goto 240,243,81 stop=1 timeout=100
 goto 86.9,238.2,82 stop=0.3 timeout=600
 module tat_m18aa timeout=60
 idle 3

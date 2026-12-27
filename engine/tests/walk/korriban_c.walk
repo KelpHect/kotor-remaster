@@ -61,15 +61,14 @@ autodialogue off
 talk kor39_utharwynn timeout=100
 dialogue first timeout=400
 idle 10
+autodialogue first
 # When Uthar falls, Yuthura begins to talk, unless he has stunned her: then the player goes up to her once
 # she has come to herself. The first reply that is new makes her an enemy.
 fight range=40 timeout=400 heal=50
 expect dead kor39_utharwynn
 idle 10
-talk kor39_yuthura timeout=100
-dialogue first timeout=400
-autodialogue first
-fight range=40 timeout=400 heal=50
+talk kor39_yuthura timeout=100 optional
+fight range=40 timeout=400 heal=50 optional
 expect dead kor39_yuthura
 expect journal kor35_waysith = 50
 idle 10
