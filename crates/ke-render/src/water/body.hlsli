@@ -42,6 +42,10 @@ struct Body {
     // The light in the room that it lies in, and 1 if it lies under the open sky instead.
     float3 room_light;
     float is_open;
+    // How high its lowest and its highest place stand.
+    float2 heights;
+    // 1 if the fog of the area lies over it, 0 if it belongs to the scenery beyond the fog.
+    float has_fog;
 };
 
 struct Ground {

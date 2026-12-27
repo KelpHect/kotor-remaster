@@ -23,15 +23,24 @@ float mirrored(float cosine, float rough)
     return MIRRORS + (1 - MIRRORS) * pow(1 - cosine, 5 * exp(-2.69 * deviation)) / (1 + 22.7 * pow(deviation, 1.5));
 }
 
+// 1 in the picture, and less towards its rim, beyond which nobody knows what there is.
+float off_rim(float2 uv)
+{
+    const float2 rim = saturate((0.5 - abs(uv - 0.5)) * 12);
+    return rim.x * rim.y;
+}
+
 // What the picture shows in a direction, and in alpha how surely. It knows only what the camera sees, too.
 float4 near_at(float3 at, float3 way, float dither)
 {
     const uint STEPS = 14;
+    const float REACH = 70;
     Texture2D<float> depths = ResourceDescriptorHeap[water.behind_depth];
+    Texture2D<float4> picture = ResourceDescriptorHeap[water.behind];
     SamplerState ends = SamplerDescriptorHeap[water.ends];
     float before = 0;
     for (uint i = 0; i < STEPS; ++i) {
-        const float along = pow((i + dither) / STEPS, 2) * 70 + 0.15;
+        const float along = pow((i + dither) / STEPS, 2) * REACH + 0.15;
         const float3 place = screen_at(at + way * along);
         if (any(place.xy != saturate(place.xy)) || place.z <= 0) {
             break;
@@ -40,13 +49,26 @@ float4 near_at(float3 at, float3 way, float dither)
         const float past = distance_of(water.view, place.z) - distance_of(water.view, depth);
         // Behind the surface that the picture shows there, but not far behind it.
         if (depth > 0 && past > 0 && past < (along - before) * 1.5 + 0.4) {
-            Texture2D<float4> picture = ResourceDescriptorHeap[water.behind];
-            const float2 rim = saturate((0.5 - abs(place.xy - 0.5)) * 12);
-            return float4(picture.SampleLevel(ends, place.xy, 0).rgb, rim.x * rim.y);
+            return float4(picture.SampleLevel(ends, place.xy, 0).rgb, off_rim(place.xy));
         }
         before = along;
     }
-    return 0;
+    // Hills and cliffs further out are found by where the picture shows them in this direction, and then how far away that is.
+    float along = 1000;
+    float2 there = 0;
+    for (uint j = 0; j < 3; ++j) {
+        const float3 place = screen_at(at + way * along);
+        there = place.xy;
+        if (any(there != saturate(there)) || place.z <= 0) {
+            return 0;
+        }
+        const float depth = depths.SampleLevel(ends, there, 0);
+        if (depth <= 0) {
+            return 0;
+        }
+        along *= distance_of(water.view, depth) / distance_of(water.view, place.z);
+    }
+    return along < REACH * 0.8 ? 0 : float4(picture.SampleLevel(ends, there, 0).rgb, off_rim(there));
 }
 
 // What is mirrored in the direction `way`, and in alpha how freely one sees the sky there. The pictures show the fog between
@@ -236,7 +258,7 @@ Pixel main(Vertex vertex)
     // It takes over in patches, not along a line.
     const float modelled = smoothstep(0, 0.6, current_at(body, bed_place).modelled * 1.5 - noise(bed_place / 0.6) * 0.9);
     // What stands before the guessed floor stays: rocks, and whoever wades here.
-    if (modelled < 1 && (!is_ground || through_it > to_bed * 0.6 - 0.05)) {
+    if (!is_ground || (modelled < 1 && through_it > to_bed * 0.6 - 0.05)) {
         const float guessed = is_ground ? 1 - modelled : 1;
         through_it = lerp(through_it, to_bed, guessed);
         seen = lerp(seen, bed_at(body, bed_place, bed, away * water.view.pixel), guessed);
@@ -289,7 +311,7 @@ Pixel main(Vertex vertex)
     const float solid = smoothstep(0, 0.025, thickness);
     const float3 straight_behind = before_fog(water.light, fog, behind[uint2(vertex.position.xy)].rgb);
     color = lerp(straight_behind, color, max(solid, cover * 0.6));
-    color = through_fog(water.light, fog, color);
+    color = through_fog(water.light, fog * body.has_fog, color);
 
     Pixel pixel;
     pixel.color = float4(color, 1);

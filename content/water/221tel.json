@@ -13,11 +13,11 @@
       "kind": {"Stream": {"speed": 0.15}},
       "meshes": ["221tela/RWatr", "221telb/RWatr01"],
       "level": -0.42,
-      "liquid": "clear",
+      "liquid": "cave",
       "exposure": 0.1,
       "depth": 0.64,
       "bed": [0.41, 0.36, 0.29],
-      "room_light": [0.36, 0.074, 0.054],
+      "room_light": [1.0, 0.03, 0.03],
       "shore": {
         "surf": 0.0,
         "run_up": 0.0,

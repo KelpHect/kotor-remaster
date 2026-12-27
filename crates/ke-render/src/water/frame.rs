@@ -20,6 +20,10 @@ pub(super) struct CardBody {
     ground_size: Vec2,
     /// Where it is drawn: the smallest X and Y, and the largest.
     pub(super) bounds: Vec4,
+    /// How high its lowest and its highest place stand.
+    pub(super) heights: [f32; 2],
+    /// Whether the fog of the area lies over it.
+    has_fog: bool,
     /// How high streams stand, for every few metres, row by row. Empty for water that is level.
     levels: Vec<f32>,
 }
@@ -92,6 +96,8 @@ rows! {
         flow_speed: f32,
         room_light: Vec3,
         is_open: f32,
+        heights: Vec2,
+        has_fog: f32,
     }
 }
 
@@ -102,7 +108,13 @@ const LEVELS: usize = 64;
 const ROUGHNESS: f32 = 0.035;
 
 impl CardBody {
-    pub(super) fn new(store: &Store, body: &Body, liquid: Liquid, ground: &Ground) -> Result<Self, RenderError> {
+    pub(super) fn new(
+        store: &Store,
+        body: &Body,
+        liquid: Liquid,
+        ground: &Ground,
+        has_fog: bool,
+    ) -> Result<Self, RenderError> {
         let first = ground.cells.iter().map(|cell| [cell.depth, cell.shore, cell.edge, cell.level - body.level]);
         let second = ground.cells.iter().map(|cell| [cell.flow.x, cell.flow.y, cell.modelled, cell.stir]);
         let numbers: Vec<[f32; 4]> = first.chain(second).collect();
@@ -112,12 +124,16 @@ impl CardBody {
             Kind::Sea => Vec4::new(-far, -far, far, far),
             _ => Vec4::new(low.x, low.y, high.x, high.y),
         };
+        let shown = ground.cells.iter().filter(|cell| cell.edge > 0.0);
+        let heights = shown.fold([body.level; 2], |[low, high], cell| [low.min(cell.level), high.max(cell.level)]);
         let count = if matches!(body.kind, Kind::Stream { .. }) { LEVELS * LEVELS } else { 0 };
         let levels = (0..count).map(|index| {
             let share = Vec2::new((index % LEVELS) as f32 + 0.5, (index / LEVELS) as f32 + 0.5) / LEVELS as f32;
             ground.at(low + (high - low) * share).level
         });
         Ok(Self {
+            heights,
+            has_fog,
             levels: levels.collect(),
             body: body.clone(),
             liquid,
@@ -188,6 +204,8 @@ impl CardBody {
             flow_speed: if let Kind::Stream { speed } = kind { speed } else { 0.0 },
             room_light: room_light.unwrap_or(Vec3::ZERO),
             is_open: if room_light.is_none() { 1.0 } else { 0.0 },
+            heights: Vec2::from_array(self.heights),
+            has_fog: if self.has_fog { 1.0 } else { 0.0 },
         }
     }
 }

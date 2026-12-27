@@ -27,8 +27,10 @@ const FARTHEST: f32 = 10_000.0;
 /// most twice as large as its neighbours; the mesh shader lets the finer one take the shape of the coarser one before they
 /// meet, so there are no cracks.
 ///
-/// `bounds` is where there is water: the smallest X and Y, and the largest. `planes` are the sides of what the camera sees.
-pub(super) fn patches(eye: Vec3, level: f32, height: f32, bounds: Vec4, planes: &[Vec4; 6]) -> Vec<Patch> {
+/// `heights` are those of the lowest and the highest place of still water, and `waves` how far waves rise above it and sink
+/// below it. `bounds` is where there is water: the smallest X and Y, and the largest. `planes` are the sides of what the
+/// camera sees.
+pub(super) fn patches(eye: Vec3, heights: [f32; 2], waves: f32, bounds: Vec4, planes: &[Vec4; 6]) -> Vec<Patch> {
     let mut largest = SMALLEST;
     let (low, high) = (Vec2::new(bounds.x, bounds.y), Vec2::new(bounds.z, bounds.w));
     let ground = eye.truncate();
@@ -41,7 +43,7 @@ pub(super) fn patches(eye: Vec3, level: f32, height: f32, bounds: Vec4, planes: 
     while largest < extent {
         largest *= 2.0;
     }
-    let search = Search { eye, level, height, low, high, planes };
+    let search = Search { eye, heights, waves, low, high, planes };
     let mut found = Vec::new();
     let first = (low / largest).to_array().map(f32::floor);
     let last = (high / largest).to_array().map(f32::floor);
@@ -58,9 +60,8 @@ pub(super) fn patches(eye: Vec3, level: f32, height: f32, bounds: Vec4, planes: 
 
 struct Search<'a> {
     eye: Vec3,
-    level: f32,
-    /// How far the waves rise above the level and sink below it.
-    height: f32,
+    heights: [f32; 2],
+    waves: f32,
     low: Vec2,
     high: Vec2,
     planes: &'a [Vec4; 6],
@@ -89,15 +90,15 @@ impl Search<'_> {
     /// How far the nearest point of a patch is from the eye.
     fn away(&self, patch: &Patch) -> f32 {
         let nearest = self.eye.truncate().clamp(patch.corner, patch.corner + Vec2::splat(patch.size));
-        nearest.extend(self.level).distance(self.eye)
+        nearest.extend(self.eye.z.clamp(self.heights[0], self.heights[1])).distance(self.eye)
     }
 
     fn is_seen(&self, patch: &Patch) -> bool {
         // Waves also move the surface sideways.
-        let margin = Vec3::new(self.height, self.height, self.height);
-        let half = Vec3::new(patch.size * 0.5, patch.size * 0.5, 0.0);
-        let middle = (patch.corner + Vec2::splat(patch.size * 0.5)).extend(self.level);
-        let reach = half + margin;
+        let [lowest, highest] = self.heights;
+        let half = Vec3::new(patch.size, patch.size, highest - lowest) * 0.5;
+        let middle = (patch.corner + Vec2::splat(patch.size * 0.5)).extend((lowest + highest) * 0.5);
+        let reach = half + Vec3::splat(self.waves);
         self.planes.iter().all(|plane| {
             let normal = plane.truncate();
             plane.dot(middle.extend(1.0)) >= -normal.abs().dot(reach)
@@ -124,7 +125,7 @@ mod tests {
     fn patches_cover_the_water_once_and_grow_with_the_distance() {
         let eye = Vec3::new(13.0, -7.0, 3.0);
         let bounds = Vec4::new(-400.0, -300.0, 700.0, 350.0);
-        let patches = patches(eye, 1.0, 0.5, bounds, &ALL);
+        let patches = patches(eye, [1.0; 2], 0.5, bounds, &ALL);
         assert!(patches.len() < 6000, "{}", patches.len());
         for step in 0..4000 {
             let share = |factor: f32| (step as f32 * factor).fract();
@@ -148,7 +149,7 @@ mod tests {
     #[test]
     fn a_sea_ends_where_the_camera_sees_nothing_more() {
         let sea = Vec4::new(-1e9, -1e9, 1e9, 1e9);
-        let patches = patches(Vec3::new(0.0, 0.0, 20.0), 0.0, 1.0, sea, &ALL);
+        let patches = patches(Vec3::new(0.0, 0.0, 20.0), [0.0; 2], 1.0, sea, &ALL);
         assert!(patches.len() < 8000, "{}", patches.len());
         assert_eq!(at(&patches, Vec2::new(9_900.0, 9_900.0)).len(), 1);
     }
@@ -159,9 +160,21 @@ mod tests {
         let mut planes = ALL;
         planes[0] = Vec4::new(1.0, 0.0, 0.0, -100.0);
         let bounds = Vec4::new(-200.0, -200.0, 200.0, 200.0);
-        let patches = patches(Vec3::new(90.0, 0.0, 2.0), 0.0, 0.5, bounds, &planes);
+        let patches = patches(Vec3::new(90.0, 0.0, 2.0), [0.0; 2], 0.5, bounds, &planes);
         assert!(!patches.is_empty() && patches.iter().all(|patch| patch.corner.x + patch.size >= 99.0));
         planes[0].w = -1000.0;
-        assert_eq!(super::patches(Vec3::new(90.0, 0.0, 2.0), 0.0, 0.5, bounds, &planes), []);
+        assert_eq!(super::patches(Vec3::new(90.0, 0.0, 2.0), [0.0; 2], 0.5, bounds, &planes), []);
+    }
+
+    #[test]
+    fn a_river_that_comes_down_a_hill_is_drawn_up_there_too() {
+        // Only what stands higher than 6 m.
+        let mut planes = ALL;
+        planes[0] = Vec4::new(0.0, 0.0, 1.0, -6.0);
+        let bounds = Vec4::new(0.0, 0.0, 40.0, 40.0);
+        let eye = Vec3::new(20.0, 20.0, 9.0);
+        let river = patches(eye, [-8.0, 7.0], 0.5, bounds, &planes);
+        assert_eq!(at(&river, Vec2::new(20.0, 20.0))[0].size, SMALLEST, "it can be as near as its highest place");
+        assert_eq!(patches(eye, [-8.0; 2], 0.5, bounds, &planes), []);
     }
 }

@@ -178,7 +178,9 @@ impl Water {
         for body in &water.bodies {
             let liquid = liquid(&body.name, &body.liquid);
             let ground = Ground::new(&scenery, &water, body);
-            self.bodies.push(CardBody::new(&self.store, body, liquid, &ground)?);
+            // The original draws a sea with the sky, where no fog lies over it.
+            let has_fog = !scenery.parts_of(&body.meshes).all(|part| part.place == Place::Sky);
+            self.bodies.push(CardBody::new(&self.store, body, liquid, &ground, has_fog)?);
         }
         for fall in &water.falls {
             let liquid = liquid(&fall.name, &fall.liquid);

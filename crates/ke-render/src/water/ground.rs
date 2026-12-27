@@ -65,10 +65,12 @@ impl Ground {
             grid.nearest(&has_water).iter().map(|near| near.map_or(body.level, |(cell, _)| levels[cell])).collect();
 
         let heights = heights(&grid, &solid, &levels, body);
-        // Where people walk on dry feet below the level there is a room that the water doesn't reach.
+        // Where people walk on dry feet below the level there is a room that the water doesn't reach. In the water that the
+        // original shows they wade.
+        let shows_water = |cell: usize| body.kind != Kind::Sea && has_water[cell];
         let mut is_dry = vec![false; heights.len()];
         for face in scenery.ground.iter().filter(|face| DRY.contains(&face.surface)) {
-            grid.cover(&face.corners, |cell, z| is_dry[cell] |= z < levels[cell] - 0.2);
+            grid.cover(&face.corners, |cell, z| is_dry[cell] |= z < levels[cell] - 0.2 && !shows_water(cell));
         }
 
         let depths = depths(&grid, body, &levels, &heights, &has_water, &is_dry);

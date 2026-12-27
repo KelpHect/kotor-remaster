@@ -24,8 +24,8 @@
       "glow": [0.0, 0.0, 0.0]
     },
     "dxun_swamp": {
-      "absorption": [0.7, 0.62, 1.7],
-      "scattering": [0.45, 0.5, 0.35],
+      "absorption": [0.35, 0.5, 1.9],
+      "scattering": [0.8, 0.62, 0.2],
       "forwards": 0.4,
       "foam": [0.62, 0.62, 0.5],
       "glow": [0.0, 0.0, 0.0]

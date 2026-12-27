@@ -115,7 +115,11 @@ impl Mirrors {
 
 /// The number of the calm body that is nearest to the eye, if one is near.
 pub(super) fn calm_near(bodies: &[CardBody], eye: Vec3) -> Option<usize> {
-    let is_calm = |body: &CardBody| !matches!(body.body.kind, Kind::Sea | Kind::Puddle) && eye.z > body.body.level;
+    // A mirror is flat, and what comes down a hill isn't.
+    let is_flat = |body: &CardBody| body.heights[1] - body.heights[0] < 0.3;
+    let is_calm = |body: &CardBody| {
+        !matches!(body.body.kind, Kind::Sea | Kind::Puddle) && is_flat(body) && eye.z > body.body.level
+    };
     let away = |body: &CardBody| body.nearest_to(eye).distance(eye);
     let near = bodies.iter().enumerate().filter(|(_, body)| is_calm(body) && away(body) < NEAR);
     near.min_by(|a, b| away(a.1).total_cmp(&away(b.1))).map(|(number, _)| number)

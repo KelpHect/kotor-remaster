@@ -124,8 +124,8 @@ impl Surfaces {
         let planes = planes(view);
         let mut found = InView::default();
         for (number, body) in bodies.iter().enumerate() {
-            let height = if body.body.kind == Kind::Sea { 3.0 } else { 0.5 };
-            let patches = patches(view.eye(), body.body.level, height, body.bounds, &planes);
+            let waves = if body.body.kind == Kind::Sea { 3.0 } else { 0.5 };
+            let patches = patches(view.eye(), body.heights, waves, body.bounds, &planes);
             if !patches.is_empty() {
                 found.bodies.push((number, (found.patches.len() * Patch::SIZE) as u32, patches.len() as u32));
                 found.patches.extend(patches);

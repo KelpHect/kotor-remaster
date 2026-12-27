@@ -12,7 +12,7 @@ pub(super) struct WetGround(Pipeline);
 
 shader_data! {
     struct Constants { view: ViewConstants, water: WaterAround }
-    struct Push { albedo: ViewIndex, normal: ViewIndex, depth: ViewIndex }
+    struct Push { albedo: ViewIndex, normal: ViewIndex, matter: ViewIndex, depth: ViewIndex }
 }
 
 impl WetGround {
@@ -26,6 +26,7 @@ impl WetGround {
         let push = Push {
             albedo: pass.modify(stage.targets.albedo),
             normal: pass.modify(stage.targets.normal),
+            matter: pass.modify(stage.targets.matter),
             depth: pass.read(stage.targets.depth),
         };
         let water = water.read_in(&mut pass);

@@ -38,7 +38,8 @@ void main(
         const float cell = patch.size / SIDE;
         float2 at = patch.corner + float2(index) * cell;
         // Before a patch is replaced by one of twice its size, every other point has moved to its neighbour.
-        const float away = distance(float3(at, body.level), water.view.eye) / patch.size;
+        // As far as grid.rs takes it to be, which only knows between which heights the water stands.
+        const float away = distance(float3(at, clamp(water.view.eye.z, body.heights.x, body.heights.y)), water.view.eye) / patch.size;
         const float gone = smoothstep(REACH + 1.5, 2 * REACH, away);
         at -= float2(index & 1) * cell * gone;
         at = clamp(at, body.bounds.xy, body.bounds.zw);

@@ -231,6 +231,14 @@ fn a_room_below_the_sea_stays_dry() {
     assert!(ground_of(&scenery).at(Vec2::new(22.0, 1.5)).depth > 0.0);
 }
 
+#[test]
+fn who_walks_in_a_brook_wades() {
+    let mut scenery = brook();
+    let bed = slope([0.5, 0.0], [3.5, 40.0], -1.0, 1.0);
+    scenery.ground.extend(bed.into_iter().map(|corners| GroundFace { corners, surface: 4 }));
+    assert!(ground_of(&scenery).at(Vec2::new(2.0, 8.0)).depth > 0.5);
+}
+
 /// Four metres wide and forty long, with a rock in the middle. The texture runs towards smaller Y.
 fn brook() -> Scenery {
     area(vec![

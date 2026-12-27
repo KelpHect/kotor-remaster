@@ -124,16 +124,19 @@ WaterLight water_light(WaterAround around, float3 at, float3 normal, float3 sun_
     return light;
 }
 
-// How wet the ground is at a place: 0 dry, 1 just washed over.
-float wetness(WaterAround around, float3 at)
+// How wet the ground is at a place: 0 dry, 1 just washed over. The second number is 1 where it lies under water.
+float2 wetness(WaterAround around, float3 at)
 {
-    float wet = 0;
+    float2 wet = 0;
     ByteAddressBuffer rows = ResourceDescriptorHeap[around.table];
     for (uint i = 0; i < around.count; ++i) {
         const float4 bounds = rows.Load<float4>(around.bodies + i * sizeof(Body));
         if (all(at.xy > bounds.xy - 2) && all(at.xy < bounds.zw + 2)) {
             const Body body = load_body(around.table, around.bodies, i);
-            wet = max(wet, wet_at(body, at, around.seconds));
+            const Ground ground = ground_at(body, at.xy);
+            const float deep = body.level + ground.level - at.z;
+            const bool is_under = ground.depth > 0 && ground.edge > 0;
+            wet = max(wet, float2(wet_at(body, at, around.seconds), is_under ? smoothstep(0, 0.05, deep) : 0));
         }
     }
     return wet;
