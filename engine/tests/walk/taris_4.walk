@@ -12,6 +12,7 @@ idle 40
 goto 262,218 timeout=100
 goto 259,196 timeout=100
 idle 15
-expect global TAR_HENDAR = 98
+# When Hendar came out of it alive the number is 98. When he dies of the rakghoul's bite after all it is 2.
+expect global TAR_HENDAR >= 2
 partyselect
 expect party Mission

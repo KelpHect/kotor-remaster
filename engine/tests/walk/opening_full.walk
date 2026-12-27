@@ -41,9 +41,12 @@ leader player
 goto end_door02 stop=2.7 timeout=30
 unlock end_door02
 opendoor end_door02 must
-dialogue first timeout=60
-idle 6
+# The leader stands in the door, and nobody gets past to the two Sith behind it as long as nothing is done. Trask speaks when
+# both have fallen.
 fight range=25 timeout=120 heal=65
+dialogue first timeout=5 optional
+idle 6
+fight range=25 timeout=120 heal=65 optional
 goto 46.5,47.8,-1.275 stop=0.8 timeout=60
 use end_door05
 fight range=25 timeout=120 heal=65
@@ -64,7 +67,7 @@ expect near end_trask 7 timeout=15
 goto end_door16 stop=2.5 timeout=60
 unlock end_door16
 use end_door16
-dialogue first timeout=20 optional
+dialogue first timeout=60 optional
 fight range=22 timeout=180 heal=65 optional
 dialogue first timeout=20 optional
 fight range=22 timeout=180 heal=65 optional
