@@ -9,11 +9,12 @@ use ke_frame::{Command, ObjectId, PlayerAction, SoundEvent, StepInput};
 use ke_game::ai::Senses;
 use ke_game::animation::{self, Animation};
 use ke_game::area::Destination;
+use ke_game::door::{Door, Leaf};
 use ke_game::faction::Factions;
 use ke_game::object::{Hook, Kind, Object};
 use ke_game::trap::{self, Trap};
 use ke_game::trigger::{Around, Region, Trigger, jump, walk};
-use ke_game::{Content, Happening, Output, Streams, World, combat, item, module, snapshot, step};
+use ke_game::{Content, Happening, Output, Streams, World, combat, item, module, snapshot, step, view};
 use ke_math::Vec3;
 use ke_rules::{FeatId, SkillRanks, testing};
 use ke_script::Action;
@@ -502,6 +503,35 @@ fn in_k2_the_game_makes_mines_harder_to_lay_and_the_module_hears_of_it() {
     assert_eq!(laid(1, 2, 0), (Some(41), true, false));
     assert!(!laid(5, 1, 14).2);
     assert_eq!(laid(5, 1, 15), (None, false, true), "a box says that there are too many");
+}
+
+#[test]
+fn in_k2_a_mine_breaks_the_lock_of_a_door() {
+    let opened = |difficulty: u8, is_blast_proof: bool| {
+        let (mut play, player) = play(Game::K2, 6, 0);
+        play.uti("kit", common::goods::GLOVES, &[("PropertiesList", Value::List(vec![property(46, 4, 0, 0)]))]);
+        let kit = play.give(player, "kit", 1);
+        let mut door = Door::default();
+        // Nobody could pick it.
+        (door.lock.locked, door.lock.key_required, door.lock.is_blast_proof) = (true, true, is_blast_proof);
+        (door.lock.step, door.lock.open_dc) = (4, difficulty);
+        let door = play.place(Kind::Door(Box::new(door)), "door", 2.0);
+        play.object(door).plot = true;
+        play.script("unlocked", nothing());
+        play.hook(door, Hook::Unlock, "unlocked");
+        play.step();
+        let offers =
+            view(&play.world, &play.content, &play.output).playing.target.map(|target| target.actions[2].len());
+        play.obey(Command::Act { action: PlayerAction::Item(kit), target: door });
+        let runs: Vec<_> = (0..8 * 60).flat_map(|_| play.step()).collect();
+        assert_eq!((play.world.objects.contains(kit), mines_in(&play.world).len()), (false, 0));
+        let is_open = play.object(door).door().expect("a door").goal() != Leaf::Closed;
+        (offers, is_open, runs == [ran("unlocked", door)])
+    };
+    // 20, half of his rank, and 3 for the strength of the mine.
+    assert_eq!(opened(26, false), (Some(1), true, true));
+    assert_eq!(opened(27, false), (Some(1), false, false));
+    assert_eq!(opened(27, true).0, Some(0));
 }
 
 #[test]

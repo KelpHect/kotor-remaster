@@ -1,8 +1,9 @@
 //! Mines: who notices them, what happens to whoever comes too near, and how they are laid and taken away.
 //!
 //! A mine is a trigger of its own kind. The files have room for traps on doors and placeables, too, but no door or placeable
-//! of either game has one, and nobody can put one there.
+//! of either game has one. In K2 somebody can put a mine on a locked one, which goes off a moment later and breaks the lock.
 
+mod charge;
 mod handlers;
 mod notice;
 mod work;
@@ -15,6 +16,8 @@ use ke_reflect::Reflect;
 use ke_rules::{FeatId, Immunity, TrapKind};
 use ke_script::Text;
 
+pub use charge::Charge;
+pub(crate) use charge::{burst, put_on, strength};
 pub(crate) use handlers::register;
 pub(crate) use notice::{look_out, show};
 pub use work::{Order, can_disable, can_recover, lay};
@@ -62,6 +65,8 @@ pub struct Trap {
     pub key: Text,
     /// Whether that item is used up.
     pub uses_up_key: bool,
+    /// K2: the locked door or box that somebody has put it on.
+    pub hangs_on: ObjectId,
     /// What is still to be seen of it when it goes.
     pub farewell: Farewell,
 }
@@ -219,9 +224,11 @@ pub(crate) fn enter(ctx: &mut Ctx<'_>, id: ObjectId, creature: ObjectId) {
     go_off(ctx, id, creature);
 }
 
+/// The text that says that a mine goes off.
+const GOES_OFF: u32 = 1461;
+
 /// A mine goes off because of somebody.
 pub(crate) fn go_off(ctx: &mut Ctx<'_>, id: ObjectId, by: ObjectId) {
-    const GOES_OFF: u32 = 1461;
     let Some(trap) = trap_mut(ctx.world, id) else { return };
     trap.farewell = Farewell::Burst;
     let is_one_shot = trap.is_one_shot;

@@ -269,7 +269,28 @@ pub fn lay(ctx: &mut Ctx<'_>, kind: u8, by: ObjectId, place: Vec3, total: i32) -
 /// Puts a mine into the area (K1 0x0058d210, K2 0x00694470).
 pub(super) fn put(world: &mut World, content: &Content, new: New) -> ObjectId {
     const CORNERS: [(f32, f32); 4] = [(-2.0, 2.0), (-2.0, -2.0), (2.0, -2.0), (2.0, 2.0)];
-    let New { kind: row, creator, place, difficulties: [detect, disarm], faction } = new;
+    let place = new.place;
+    let mut mine = make(world, content, &new);
+    if let Some(script) = kind_of(content, new.kind).and_then(|kind| kind.script) {
+        mine.hooks.set(Hook::MineTriggered, script);
+    }
+    let id = world.add(mine);
+    let corner = |(x, y): (f32, f32)| {
+        let corner = place + Vec3::new(x, y, 0.0);
+        let height = content.ground().and_then(|ground| ground.height(corner.truncate()));
+        Vec3 { z: height.unwrap_or(place.z), ..corner }
+    };
+    if let Some(mine) = world.objects.get(id) {
+        let region = region(mine, content, CORNERS.map(corner).to_vec());
+        world.area.regions.push(region);
+    }
+    area::enter(world, id, Arrival::Quiet);
+    id
+}
+
+/// A mine that isn't in the area yet.
+pub(super) fn make(world: &World, content: &Content, new: &New) -> Object {
+    let New { kind: row, creator, place, difficulties: [detect, disarm], faction } = *new;
     let kind = kind_of(content, row);
     let trap = Trap {
         kind: Some(row),
@@ -287,19 +308,5 @@ pub(super) fn put(world: &mut World, content: &Content, new: New) -> ObjectId {
     let mut mine = Object::new(Kind::Trigger(Box::new(part)), "").at(place);
     mine.name = LocString { strref: kind.and_then(|kind| kind.name), texts: Vec::new() };
     mine.faction = faction;
-    if let Some(script) = kind.and_then(|kind| kind.script) {
-        mine.hooks.set(Hook::MineTriggered, script);
-    }
-    let id = world.add(mine);
-    let corner = |(x, y): (f32, f32)| {
-        let corner = place + Vec3::new(x, y, 0.0);
-        let height = content.ground().and_then(|ground| ground.height(corner.truncate()));
-        Vec3 { z: height.unwrap_or(place.z), ..corner }
-    };
-    if let Some(mine) = world.objects.get(id) {
-        let region = region(mine, content, CORNERS.map(corner).to_vec());
-        world.area.regions.push(region);
-    }
-    area::enter(world, id, Arrival::Quiet);
-    id
+    mine
 }

@@ -191,7 +191,7 @@ pub(crate) fn door(from: &Utd, content: &Content) -> Object {
     let mut part = Door::standing(Leaf::from_file(from.open_state));
     part.appearance = from.generic_type.into();
     part.fixed = from.is_static;
-    part.lock = Lock::new(&from.lock, content);
+    part.lock = Lock::new(&from.lock, from.not_blastable, content);
     part.passage = Passage::of_door(&from.link, content);
     let mut object = Object::new(Kind::Door(Box::new(part)), content.encode(&from.tag));
     let DoorScripts {
@@ -251,7 +251,7 @@ pub(crate) fn placeable(from: &Utp, content: &Content) -> Object {
         hostile: hostile == Some(1),
         // One that is open says so in a saved game.
         pose: if from.is_open { Pose::Open } else { Pose::from_file(from.animation_state) },
-        lock: Lock::new(&from.lock, content),
+        lock: Lock::new(&from.lock, from.not_blastable, content),
         lit: from.light_is_on.unwrap_or_default(),
         contents: Contents::read(from),
     };

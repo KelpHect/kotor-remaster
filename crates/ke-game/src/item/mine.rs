@@ -1,7 +1,7 @@
 //! Laying the mines that somebody carries.
 
 use ke_formats::Game;
-use ke_frame::{Notice, ObjectId, Words};
+use ke_frame::{ActionView, Notice, ObjectId, Words};
 use ke_math::Vec3;
 use ke_reflect::Reflect;
 use ke_rules::Skill;
@@ -9,15 +9,18 @@ use ke_rules::Skill;
 use super::inventory::item;
 use super::signal::{self, Signal};
 use super::task::Order;
-use super::use_up;
+use super::{Item, use_up, view};
 use crate::animation::{self, Animation};
 use crate::combat::{self, Call};
+use crate::content::Content;
 use crate::messages::{Outcome, Test, tell_test};
 use crate::movement::{self, Gait, Walk};
+use crate::object::reach::{self, Reach};
 use crate::object::{Object, by_rules};
 use crate::script::Ctx;
 use crate::task::{self, Task};
 use crate::trap;
+use crate::world::World;
 
 /// `itempropdef.2da`: a mine that can be laid.
 pub(super) const TRAP: u16 = 46;
@@ -28,7 +31,8 @@ pub(super) const TRAP: u16 = 46;
 pub struct Laying {
     /// The item with the mine.
     pub item: ObjectId,
-    /// Whom he has chosen for it, if anybody. When the player has him do it, that is himself.
+    /// Whom he has chosen for it, if anybody. When the player has him do it, that is himself, or in K2 a locked door or box,
+    /// which the mine then breaks open.
     pub target: ObjectId,
     /// Where he lays it when he has chosen nobody.
     pub place: Vec3,
@@ -41,6 +45,24 @@ impl Laying {
     pub fn new(item: ObjectId, target: ObjectId, place: Vec3) -> Self {
         Self { item, target, place, is_ready: false }
     }
+}
+
+/// The row of `traps.2da` that an item lays.
+fn row(item: &Item) -> Option<u8> {
+    let property = item.properties.iter().find(|property| property.what.name == TRAP)?;
+    u8::try_from(property.what.subtype).ok()
+}
+
+/// The mines of the party that could open a locked door or box. Only K2 offers them (K2 0x0087c590, 0x00843500).
+pub(crate) fn charges(world: &World, content: &Content, leader: ObjectId, thing: &Object) -> Vec<ActionView> {
+    let is_safe = thing.lock().is_none_or(|lock| !lock.locked || lock.is_blast_proof);
+    let knows = || by_rules(world, content, leader, |it| it.can_use_skill(Skill::Demolitions)) == Some(true);
+    if content.game() == Game::K1 || is_safe || world.area.restricted || !knows() {
+        return Vec::new();
+    }
+    let breaks = |id: &ObjectId| item(world, *id).and_then(row).and_then(trap::strength).is_some();
+    let mines = world.supplies.items.items().iter().copied().filter(breaks);
+    mines.filter_map(|id| view::action(world, content, id)).collect()
 }
 
 /// Whether the area takes another mine. If not, K2 says so in a box when the player wants to lay one (K2 0x00842bd0).
@@ -74,15 +96,28 @@ pub(super) fn order(ctx: &mut Ctx<'_>, who: ObjectId, laying: Laying) -> bool {
 pub(super) fn work(ctx: &mut Ctx<'_>, who: ObjectId, laying: Laying) {
     /// How far from the place he can be, in metres.
     const REACH: f32 = 1.5;
+    /// How much farther away a door or a box may be than for other work, in metres.
+    const FARTHER: f32 = 0.25;
     /// How long he works on it, in seconds.
     const TIME: f32 = 2.0;
     let Laying { item, target, place, is_ready } = laying;
+    let has_lock = |object: &Object| object.lock().is_some();
+    let is_for_thing = ctx.world.objects.get(target).is_some_and(has_lock);
     let place = ctx.world.objects.get(target).map_or(place, Object::position);
     if !ctx.world.objects.contains(item) || !trap::has_room(ctx.world) {
         return;
     }
+    let reach = Reach::of(ctx.world, ctx.content, who, target).filter(|_| is_for_thing);
+    let is_there = match reach {
+        Some(_) => reach::is_there(ctx.world, ctx.content, who, target, FARTHER),
+        None => ctx.world.objects.get(who).is_some_and(|who| who.position().distance_squared(place) < REACH * REACH),
+    };
     let Some(object) = ctx.world.objects.get_mut(who) else { return };
-    if object.position().distance_squared(place) >= REACH * REACH {
+    if let (false, Some(Reach { place, range })) = (is_there, reach) {
+        object.tasks.push_front(Task::Item(Order::Lay(laying)));
+        object.tasks.push_front(Task::FaceObject(target));
+        object.tasks.push_front(Task::Walk(Walk::to(place).within(range + FARTHER).at(Gait::Run)));
+    } else if !is_there {
         object.tasks.push_front(Task::Item(Order::Lay(laying)));
         object.tasks.push_front(Task::Move(movement::Order::FacePlace(place)));
         object.tasks.push_front(Task::Walk(Walk::to(place).within(1.0).at(Gait::Run)));
@@ -107,9 +142,7 @@ fn finish(ctx: &mut Ctx<'_>, who: ObjectId, laying: Laying) {
     let id = laying.item;
     let is_k2 = ctx.content.game() == Game::K2;
     let Some(rules) = ctx.content.rules() else { return };
-    let properties = item(ctx.world, id).map(|part| part.properties.as_slice()).unwrap_or_default();
-    let Some(property) = properties.iter().find(|property| property.what.name == TRAP) else { return };
-    let row = property.what.subtype as u8;
+    let Some(row) = item(ctx.world, id).and_then(row) else { return };
     let difficulty = rules.traps().kind(row).map_or(0, |kind| kind.set_dc);
     let difficulty = rules.traps().difficulty(difficulty, ctx.world.combat.difficulty).max(1);
     let rank = by_rules(ctx.world, ctx.content, who, |it| it.skill(Skill::Demolitions, None)).unwrap_or(0);
@@ -129,7 +162,13 @@ fn finish(ctx: &mut Ctx<'_>, who: ObjectId, laying: Laying) {
         () => Outcome::Failure,
     };
     if matches!(outcome, Outcome::Success | Outcome::Disaster) {
-        let mine = trap::lay(ctx, row, who, place, total);
+        let is_for_thing = ctx.world.objects.get(laying.target).is_some_and(|target| target.lock().is_some());
+        let mine = if is_for_thing {
+            trap::put_on(ctx, laying.target, row, who, total);
+            None
+        } else {
+            trap::lay(ctx, row, who, place, total)
+        };
         use_up(ctx.world, id);
         if is_k2 {
             // The module hears of it even when some of them are left.

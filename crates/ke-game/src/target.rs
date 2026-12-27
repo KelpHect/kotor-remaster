@@ -324,7 +324,8 @@ impl Near<'_> {
     }
 
     /// What the three slots offer. For something locked that is to break it open and to pick its lock, for a mine to make it
-    /// harmless and to take it along (K1 0x00684410, 0x006837d0, 0x00691f00, K2 0x0087bec0, 0x00842d40).
+    /// harmless and to take it along. K2 also lets mines break locks (K1 0x00684410, 0x006837d0, 0x00691f00, K2 0x0087bec0,
+    /// 0x00842d40).
     fn actions(&self, world: &World, content: &Content, leader: &Object) -> [Vec<ActionView>; 3] {
         if self.kind == NearbyKind::Creature {
             return combat::offers(world, content, self.object.id());
@@ -371,6 +372,7 @@ impl Near<'_> {
                 slots[1].extend(spikes(world, content));
             }
         }
+        slots[2] = item::charges(world, content, leader.id(), self.object);
         slots
     }
 

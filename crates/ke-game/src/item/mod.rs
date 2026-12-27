@@ -38,6 +38,7 @@ pub use inventory::{Inventory, hand_over};
 pub use loot::Contents;
 pub(crate) use loot::let_go;
 pub use mine::Laying;
+pub(crate) use mine::charges;
 pub use screen::{Screen, Workbench, close, open};
 pub(crate) use screen::{obey, switch_weapons};
 pub(crate) use signal::hear;

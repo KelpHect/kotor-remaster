@@ -22,6 +22,7 @@ use crate::object::touch::{self, Touch};
 use crate::object::{Hook, ObjectType};
 use crate::power;
 use crate::script::{Ctx, Table};
+use crate::trap;
 use crate::trigger;
 
 /// The queue, ordered by time. Events of the same moment stay in the order in which they were posted
@@ -99,6 +100,8 @@ pub enum Signal {
     Touched(Touch),
     /// Somebody has made it harmless, when it is a mine.
     Disarmed,
+    /// K2: a mine that somebody has put on its lock does something.
+    Charge(trap::Charge),
     /// Something happened to an item.
     Item(item::Signal),
     /// Somebody calls it to talk, or says something that it listens for.
@@ -289,6 +292,7 @@ fn hear(ctx: &mut Ctx<'_>, caller: ObjectId, target: ObjectId, signal: Signal) {
         Signal::Disarmed => return,
         Signal::Combat(news) => return combat::hear(ctx, caller, target, news),
         Signal::Touched(touch) => return touch::hear(ctx, caller, target, touch),
+        Signal::Charge(charge) => return trap::burst(ctx, caller, target, charge),
         Signal::Item(signal) => return item::hear(ctx, caller, target, signal),
         Signal::Call(call) => return dialogue::hear(ctx, target, call),
         Signal::CastAt { caster, power, is_harmful } => return power::hear(ctx, target, caster, power, is_harmful),

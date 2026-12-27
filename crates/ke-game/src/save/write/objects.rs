@@ -681,6 +681,7 @@ fn lock(draft: &mut Draft<'_>, lock: &Lock) {
     draft.int("KeyRequired", lock.key_required);
     draft.text("KeyName", lock.key.as_bytes());
     draft.int("AutoRemoveKey", lock.uses_up_key);
+    draft.int("NotBlastable", lock.is_blast_proof);
     draft.int("OpenLockDC", lock.open_dc);
     draft.int("CloseLockDC", lock.close_dc);
     draft.int("OpenLockDiff", lock.step);

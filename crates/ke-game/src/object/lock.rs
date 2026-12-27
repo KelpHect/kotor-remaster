@@ -24,6 +24,8 @@ pub struct Lock {
     pub key: Text,
     /// Whether the key is gone once it was used.
     pub uses_up_key: bool,
+    /// K2: whether no mine can break it.
+    pub is_blast_proof: bool,
     /// How hard it is to open without the key.
     pub open_dc: u8,
     /// How hard it is to lock.
@@ -37,13 +39,14 @@ pub struct Lock {
 }
 
 impl Lock {
-    pub(crate) fn new(from: &Written, content: &Content) -> Self {
+    pub(crate) fn new(from: &Written, is_blast_proof: bool, content: &Content) -> Self {
         Self {
             locked: from.is_locked,
             lockable: from.is_lockable,
             key_required: from.key_required,
             key: content.encode(&from.key),
             uses_up_key: from.auto_remove_key,
+            is_blast_proof,
             open_dc: from.open_dc,
             close_dc: from.close_dc,
             step: from.difficulty,
