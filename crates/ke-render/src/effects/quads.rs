@@ -54,11 +54,11 @@ const MOST_GROUPS: u32 = 65_535;
 const PUNCH_THROUGH_LIMIT: f32 = 0.35;
 
 impl Quads {
-    /// `pixel` gives them their colour. The picture has this many samples in each pixel.
+    /// `pixel` fills targets of these formats, with this many samples in each pixel.
     pub(crate) fn new(
         device: &Device,
         pixel: &Shader,
-        picture: Format,
+        targets: &[Format],
         depth: Format,
         samples: u8,
     ) -> Result<Self, RenderError> {
@@ -67,7 +67,7 @@ impl Quads {
             amplification: None,
             mesh: &QUADS_MS,
             pixel: Some(pixel),
-            colors: &[picture],
+            colors: targets,
             depth_format: Some(depth),
             depth: DepthTest::ReadOnly,
             blend: BlendMode::Premultiplied,

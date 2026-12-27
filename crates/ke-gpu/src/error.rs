@@ -3,6 +3,7 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
+use fsr_sys::FsrError;
 use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET};
 
 /// Why a GPU operation failed.
@@ -31,6 +32,8 @@ pub enum GpuError {
     },
     /// A heap of descriptors or memory has no room left.
     Exhausted(&'static str),
+    /// AMD's upscaler can't be used.
+    Upscaler(FsrError),
     /// A file could not be written.
     File {
         /// The file.
@@ -60,6 +63,7 @@ impl fmt::Display for GpuError {
                 write!(f, "the graphics device was removed during {during}: {reason}")
             }
             Self::Exhausted(what) => write!(f, "out of {what}"),
+            Self::Upscaler(source) => source.fmt(f),
             Self::File { path, source } => write!(f, "{}: {source}", path.display()),
             Self::Api { call, source } => write!(f, "{call} failed: {source}"),
         }
@@ -70,11 +74,18 @@ impl Error for GpuError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::File { source, .. } => Some(source),
+            Self::Upscaler(source) => source.source(),
             Self::DeviceRemoved { reason: source, .. } | Self::Api { source, .. } | Self::Runtime { source, .. } => {
                 Some(source)
             }
             Self::OldWindows | Self::NoAdapter(_) | Self::Unsupported(_) | Self::Exhausted(_) => None,
         }
+    }
+}
+
+impl From<FsrError> for GpuError {
+    fn from(error: FsrError) -> Self {
+        Self::Upscaler(error)
     }
 }
 

@@ -9,6 +9,8 @@ struct Solid {
     float2 matter : SV_Target3;
     float4 baked : SV_Target4;
     float2 motion : SV_Target5;
+    // How little the last frame says about the pixel.
+    float mask : SV_Target6;
 };
 
 Solid solid_pixel(SurfaceVertex vertex, bool has_holes)
@@ -27,5 +29,6 @@ Solid solid_pixel(SurfaceVertex vertex, bool has_holes)
     solid.matter = pack_matter(shown.surface);
     solid.baked = pack_baked(shown.baked, shown.is_lightmap);
     solid.motion = motion_of(pass.view, vertex.position.xy, vertex.before);
+    solid.mask = (material.flags & MATERIAL_CHANGES) != 0 ? CHANGING : 0;
     return solid;
 }

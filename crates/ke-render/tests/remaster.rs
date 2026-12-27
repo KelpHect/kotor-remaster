@@ -4,13 +4,16 @@
 #[expect(dead_code, reason = "not every test uses everything")]
 mod common;
 
-use common::model::{Lamp, Sheet, model, model_with, placeable};
-use common::{SIZE, Studio, camera, color, tga};
+use std::path::Path;
+
+use common::model::{Lamp, Sheet, Skin, cloth, model, model_with, placeable, skin};
+use common::{SIZE, Studio, camera, color, found_again, motion, tga};
 use ke_formats::{Game, ResRef};
 use ke_frame::{AreaSettings, Fog, GraphicsSettings, Instance, ObjectId, Place, Snapshot};
+use ke_gpu::Validation;
 use ke_graph::Picture;
-use ke_math::Vec3;
-use ke_render::Look;
+use ke_math::{Quat, Vec3};
+use ke_render::{Antialiasing, DrawingSize, Look};
 
 const MIDDLE: u32 = SIZE / 2;
 
@@ -340,21 +343,6 @@ fn fog_covers_dark_and_bright_things_as_in_classic() {
     studio.assert_clean();
 }
 
-/// A number of 16 bits, as Direct3D stores it.
-fn half(bytes: &[u8]) -> f32 {
-    let bits = u32::from(u16::from_le_bytes([bytes[0], bytes[1]]));
-    let (exponent, fraction) = (bits >> 10 & 31, (bits & 1023) as f32 / 1024.0);
-    let size =
-        if exponent == 0 { fraction * 2_f32.powi(-14) } else { (1.0 + fraction) * 2_f32.powi(exponent as i32 - 15) };
-    if bits >> 15 == 0 { size } else { -size }
-}
-
-/// How far a pixel has moved since the last frame, in pixels to the right and down.
-fn motion(picture: &Picture, x: u32, y: u32) -> [f32; 2] {
-    let texel = picture.texel(x, y);
-    [half(texel), half(&texel[2..])].map(|share| share * SIZE as f32)
-}
-
 #[test]
 fn motion_says_how_far_things_and_the_camera_have_moved() {
     let [mdl, mdx] = model(&[Sheet::floor("white", Vec3::ZERO)]);
@@ -383,4 +371,130 @@ fn motion_says_how_far_things_and_the_camera_have_moved() {
     let jump = studio.buffer("motion", &at(0.25), above(0.5 + 2.5));
     assert!(close(motion(&jump, 24, MIDDLE), 0.0), "a camera that jumps moves nothing");
     studio.assert_clean();
+}
+
+/// A picture whose every place has a colour of its own, unlike any in one with another `blue`.
+fn places(blue: u8) -> Vec<u8> {
+    tga(128, 128, |x, y| [x + 60, y + 60, blue, 255])
+}
+
+#[test]
+fn every_pixel_is_found_again_in_the_last_frame() {
+    let floor =
+        Sheet { corners: Sheet::floor("", Vec3::ZERO).corners.map(|at| at * 6.0), ..Sheet::floor("floor", Vec3::ZERO) };
+    let [mdl, mdx] = model(&[floor]);
+    let [box_mdl, box_mdx] = model(&[Sheet::floor("box", Vec3::ZERO)]);
+    let bones = Skin { bones: [Vec3::ZERO, Vec3::Z * 0.5], weights: [[1.0, 0.0], [0.0, 1.0], [0.5, 0.5], [1.0, 0.0]] };
+    let [skin_mdl, skin_mdx] = skin(&Sheet::floor("skin", Vec3::ZERO), &bones);
+    let [cloth_mdl, cloth_mdx] = cloth(&Sheet::floor("cloth", Vec3::ZERO), [0.0, 40.0, 40.0, 0.0]);
+    let files = [
+        ("area.lyt", b"beginlayout\nroomcount 1\n room 0 0 0\ndonelayout\n".to_vec()),
+        ("room.mdl", mdl),
+        ("room.mdx", mdx),
+        ("box.mdl", box_mdl),
+        ("box.mdx", box_mdx),
+        ("skin.mdl", skin_mdl),
+        ("skin.mdx", skin_mdx),
+        ("cloth.mdl", cloth_mdl),
+        ("cloth.mdx", cloth_mdx),
+        ("floor.tga", places(20)),
+        ("box.tga", places(80)),
+        ("skin.tga", places(140)),
+        ("cloth.tga", places(200)),
+    ];
+    let mut studio = Studio::with(Validation::Calls, "found_again", &files);
+    studio.renderer.set_look(Look::Remaster).expect("the driver takes the shaders");
+    studio.renderer.remaster_settings_mut().antialiasing = Antialiasing::Off;
+    // Everything moves on in its own way.
+    let moment = |step: u64| {
+        let time = step as f32;
+        let thing = |number, model, position, turn: f32| Instance {
+            object: ObjectId::new(number),
+            model: name(model),
+            place: Place { position, turn: Quat::from_rotation_z(turn) },
+            ..Instance::default()
+        };
+        let instances = vec![
+            thing(7, "box", Vec3::new(-2.0 + time * 0.3, 1.5, 0.5), time * 0.1),
+            thing(8, "skin", Vec3::new(1.5, -1.0 + time * 0.2, 0.3), time * -0.15),
+            thing(9, "cloth", Vec3::new(-1.5 - time * 0.2, -1.5, 0.6 + time * 0.1), 0.0),
+        ];
+        Snapshot { step, instances, ..in_room() }
+    };
+    let eye = |step: u64| {
+        let time = step as f32;
+        camera(Vec3::new(0.4 * time, -3.0, 4.0), Vec3::new(0.35 * time, 0.1 * time, 0.0))
+    };
+    studio.picture(&moment(1), &moment(1), 1.0, eye(1));
+    for step in 2..5 {
+        let before = studio.buffer("albedo", &moment(step - 1), eye(step - 1));
+        let moved = studio.buffer("motion", &moment(step), eye(step));
+        let now = studio.buffer("albedo", &moment(step), eye(step));
+        let [all, lost] = found_again(&before, &now, &moved);
+        // What comes out from behind a thing wasn't there, and neither were some pixels at the edges.
+        assert!(all > 11_000 && lost < all / 15, "step {step}: {lost} of {all} pixels are lost");
+        let still = studio.buffer("motion", &moment(step), eye(step));
+        let [_, lost_without] = found_again(&before, &now, &still);
+        assert!(lost_without > all / 3, "without motion the test has to fail: {lost_without} of {all}");
+    }
+    studio.assert_clean();
+}
+
+/// Draws the edge of a square that lies askew, and checks that it is smooth in the end and that everything else has kept its
+/// colour.
+fn assert_smooth(test: &str, antialiasing: Antialiasing, drawing: DrawingSize) {
+    let askew = |corner: Vec3| Vec3::new(corner.x - 0.2 * corner.y, corner.y + 0.2 * corner.x, 0.0) * 2.0;
+    let floor = Sheet::floor("stone", Vec3::ZERO);
+    let floor = Sheet { lightmap: "light", corners: floor.corners.map(askew), ..floor };
+    let pictures = [("stone.tga", plain([180, 150, 90, 255])), ("light.tga", plain([255; 4]))];
+    let mut studio = studio(test, &[floor], &pictures);
+    studio.renderer.set_look(Look::Remaster).expect("the driver takes the shaders");
+    if antialiasing == Antialiasing::Fsr {
+        studio.renderer.set_fsr(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.cache/fsr"));
+    }
+    let snapshot = in_room();
+    let mut settle = |antialiasing, drawing| {
+        let settings = studio.renderer.remaster_settings_mut();
+        (settings.antialiasing, settings.drawing) = (antialiasing, drawing);
+        for step in 0..31 {
+            studio.seconds = step as f32 / 60.0;
+            studio.picture(&snapshot, &snapshot, 1.0, above(10.0, 4.0));
+        }
+        studio.picture(&snapshot, &snapshot, 1.0, above(10.0, 4.0))
+    };
+    let steps = settle(Antialiasing::Off, DrawingSize::Native);
+    let smooth = settle(antialiasing, drawing);
+    assert_eq!((smooth.size.width, smooth.size.height), (SIZE, SIZE));
+    let [mut between, mut far_off] = [0, 0];
+    for y in 4..SIZE - 4 {
+        for x in 4..SIZE - 4 {
+            let around =
+                [(0, 0), (6, 0), (0, 6), (6, 6)].map(|(right, down)| color(&steps, x + right - 3, y + down - 3));
+            let shown = color(&smooth, x, y);
+            if around.iter().all(|other| *other == around[0]) {
+                far_off += u32::from(shown.iter().zip(around[0]).any(|(shown, there)| shown.abs_diff(there) > 6));
+            } else {
+                between += u32::from((40..140).contains(&shown[0]));
+            }
+        }
+    }
+    assert!(between > 60, "only {between} pixels at the edge are between the two colours");
+    assert_eq!(far_off, 0, "pixels away from the edge have another colour");
+    studio.assert_clean();
+}
+
+#[test]
+fn edges_become_smooth() {
+    assert_smooth("remaster_smooth", Antialiasing::Temporal, DrawingSize::Native);
+}
+
+#[test]
+fn a_small_drawing_becomes_a_smooth_picture_of_the_display() {
+    assert_smooth("remaster_small", Antialiasing::Temporal, DrawingSize::Performance);
+}
+
+#[test]
+#[ignore = "needs cargo xtask fsr"]
+fn fsr_makes_a_smooth_picture_of_the_display() {
+    assert_smooth("remaster_fsr", Antialiasing::Fsr, DrawingSize::Performance);
 }

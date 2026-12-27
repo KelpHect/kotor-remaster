@@ -32,7 +32,8 @@ colours in 8 bits and mixed as they are stored. Its order and its rules have the
 | effects | `effects/quads.rs` | the edges of grass, then particles, bolts, blades and flares, mixed as stored colours too |
 | who hides | `effects/bent.rs` | bends the picture behind somebody in a stealth field |
 | from below | `water/below.rs` | when the camera is under water |
-| bloom, tone | `bloom.rs`, `tone.rs` | light spreads from lamps; light becomes what a display shows |
+| temporal or fsr | `temporal.rs`, `fsr.rs` | a smooth picture of the size of the display, from this frame and the ones before |
+| bloom, tone | `bloom.rs`, `tone.rs` | light spreads from lamps; light becomes what a display shows, and its edges are sharpened |
 
 A stage gets a `Stage`: the tables of the scene, the view, the light, and the `Targets` that all share. The same stages draw
 the sides of the probes and the mirrors of water for other views, so none may assume that it draws the player's picture.
@@ -44,8 +45,13 @@ Conventions:
 - Between `mixing.start` and `mixing.end` the picture holds **stored colours**. What is see-through was painted for that. Put
   everything that is mixed with the picture there, with the blend modes of Classic.
 - Motion is where a pixel is now minus where it was, in shares of the picture, without the jitter. Depth is reversed; 0 is the
-  sky.
-- `frame.drawing()` is the size up to the place of anti-aliasing and upscaling; the display may have another one.
+  sky. Whatever moves has to say so: `tests/remaster.rs` finds every pixel again in the last frame.
+- What is mixed with the picture has no motion of its own. It writes to the **mask** how little the last frame says about the
+  pixel: 0 is nothing special, 1 is that only this frame counts. A solid surface does so when its texture moves or changes.
+- `frame.drawing()` is the size up to the place of anti-aliasing and upscaling, and `frame.display()` the one after it. The
+  drawing may be smaller. Begin a frame with `Renderer::frame_size`.
+- Each frame of the player's picture is moved by another part of a pixel (`FrameView::jitter`). Textures are sampled with
+  `pass.view.mip_bias`, a bit sharper than one frame alone could show.
 
 | Target | Format | Holds |
 |---|---|---|
@@ -55,8 +61,23 @@ Conventions:
 | matter | RG8 | reflectance or metalness; kind of surface, whether fog covers it, whether the original mirrors a picture in it (then the first is reflectance, and it is no metal) |
 | baked light | RGB10A2 | square root of the lightmap's light; whether there is a lightmap |
 | motion, depth | RG16F, D32F | |
+| mask | R8 | how little the last frame says about the pixel |
 
-That is 30 bytes for a pixel, 110 MB at 2560x1440, shared with other passes by the graph.
+That is 31 bytes for a pixel, 114 MB at 2560x1440, shared with other passes by the graph.
+
+**What lives on from one frame to the next** is a `ke_graph::History`, kept by the stage that needs it: the smooth picture
+(`Temporal`, 28 MB at 2560x1440) and the depth (`Targets::depth_before`, 14 MB more). Both are `None` when the last frame has
+shown something else, because the camera has jumped, the area, the display or the look is another, or because nothing was drawn.
+`Cameras::next` decides that and says `Past::Another`. Probes and mirrors have no past.
+
+## Smooth edges and FSR
+
+`RemasterSettings::antialiasing` chooses. **Temporal** is our own filter for every card: it finds each pixel of the display in the
+last picture by the motion of what is nearest around it, brings what it finds there back to the colours around the pixel in the
+new frame, and mixes the two. The more samples a place has gathered, the less a new one counts. **Fsr** is AMD's upscaler,
+version 4 on cards that can run it and 3.1 on others, from AMD's signed libraries. They aren't in the repository:
+`cargo xtask fsr` fetches them, and [`fsr-sys`](../fsr-sys/README.md) has their licence. Without them our own filter takes its
+place, and the log says so. Both get the same things and give the same: light, as large as the display.
 
 ## Where light comes from
 
@@ -123,15 +144,14 @@ side, but for the order given here.
    `light.hlsli` and a factor for lamps; on lightmapped ground the shadow takes away the share of the sun that the lightmap has
    there (`Surroundings::sun`). Occlusion on the screen goes into `Surface::occlusion` (the alpha of `albedo`) between solid and
    light, at half size with the depth of the last frame.
-2. **Anti-aliasing and FSR.** `FrameView` has the jitter, `Targets` motion and depth, everything after the see-through stage
-   works at the size of the display. Needs textures that live on from one frame to the next, a sharper mip by the drawing size
-   (`sample_texture`), a mask for what is mixed (particles, glass, water) and a reset when the camera jumps (`Cameras::next`
-   knows). First an own temporal filter as a fallback, then FSR 4 behind the same call.
+2. **Anti-aliasing and FSR.** Done, as described above.
 3. **Sky, fog and weather.** Replaces the domes only where it is better, by a file for each area; clouds, sun disc and stars
    as light, so that probes and water mirror them. Rain and snow are decided by the game (`AreaSettings::weather`) and need
    wetness in the G-buffer, as `water/wet.rs` does it. Air only where an area has it: no fog for atmosphere's sake.
 4. **Light on the screen.** Reflections that search the depth, with the probes as what is left; bounced light of what moves.
-   Needs the history of lane 2. Goes into `surroundings_of` as better values for `mirrored` and `even`.
+   For a ray that ends on the screen, the light is in the last smooth picture at the place minus its motion, and
+   `Targets::depth_before` says whether it was visible there. What is found with few rays can be gathered in a `History` of its
+   own, or left to the filter behind it, which clips single bright pixels but keeps noise alive. Goes into `surroundings_of` as better values for `mirrored` and `even`.
 5. **Skin and faces, hair, cloth.** Kinds exist (`Skin`, `Hair`, `Cloth`), and `matter` holds the kind of every pixel. Scattering
    under the skin as a pass after the light, a second glint for hair, a soft edge for cloth, eyes. Needs lane 1 for the
    shadow of the nose and lane 2 against shimmer.

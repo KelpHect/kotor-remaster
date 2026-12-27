@@ -4,6 +4,12 @@
 
 #include "scene/scene.hlsli"
 
+// How much smaller the pictures of the textures are than the size of the picture asks for, as a logarithm. The Remaster has
+// its own.
+#ifndef MIP_BIAS
+#define MIP_BIAS 0
+#endif
+
 struct Push {
     uint data;
     uint first;
@@ -37,6 +43,8 @@ struct Gust {
     float3 position;
     float radius;
     float strength;
+    // In the last picture.
+    float strength_before;
 };
 
 struct Patch {
@@ -50,6 +58,9 @@ struct Patch {
     float grown;
     // How far the tops lean on each square metre of four by four, two in a vector.
     float4 tops[8];
+    // Both in the last picture.
+    float4 tops_before[8];
+    float grown_before;
 };
 
 struct Group {
@@ -75,6 +86,8 @@ struct Vertex {
     float2 light_uv : LIGHT_UV;
     float3 world : WORLD;
     nointerpolation uint patch : PATCH;
+    // Where it was in the last picture.
+    float3 before : BEFORE;
 };
 
 template<typename T>
@@ -96,7 +109,7 @@ float4 sample_blade(uint image, uint filter, float2 uv)
 {
     Texture2D<float4> texels = ResourceDescriptorHeap[NonUniformResourceIndex(image)];
     SamplerState how = SamplerDescriptorHeap[NonUniformResourceIndex(filter)];
-    return texels.Sample(how, uv);
+    return texels.SampleBias(how, uv, MIP_BIAS);
 }
 
 // Leaves out the pixels that aren't drawn.

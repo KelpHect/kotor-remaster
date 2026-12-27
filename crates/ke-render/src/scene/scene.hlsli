@@ -110,6 +110,8 @@ static const uint MATERIAL_TWO_SIDED = 8;
 static const uint MATERIAL_BALL = 16;
 // It has holes where the alpha of its texture is low. For the Remaster.
 static const uint MATERIAL_HOLES = 1 << 17;
+// Its texture moves over it or changes. For the Remaster.
+static const uint MATERIAL_CHANGES = 1 << 18;
 
 // What a surface is made of, for the Remaster. `LookRow` in surfaces.rs.
 struct Look {

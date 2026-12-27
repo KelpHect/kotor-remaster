@@ -3,6 +3,14 @@
 version = 4
 
 [[package]]
+name = "fsr-sys"
+version = "0.1.0"
+dependencies = [
+ "ke-log",
+ "windows",
+]
+
+[[package]]
 name = "ke-anim"
 version = "0.1.0"
 dependencies = [
@@ -94,6 +102,7 @@ dependencies = [
 name = "ke-gpu"
 version = "0.1.0"
 dependencies = [
+ "fsr-sys",
  "ke-hlsl",
  "ke-log",
  "ke-math",

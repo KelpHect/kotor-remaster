@@ -4,7 +4,7 @@
 mod common;
 
 use common::model::{Lamp, Sheet, Source, model_with};
-use common::{SIZE, Studio, camera, color, tga};
+use common::{SIZE, Studio, camera, color, found_again, motion, tga};
 use ke_formats::ResRef;
 use ke_formats::gff::{Gff, Struct, Value};
 use ke_frame::{
@@ -13,7 +13,7 @@ use ke_frame::{
 };
 use ke_gpu::Validation;
 use ke_math::{Vec2, Vec3};
-use ke_render::Look;
+use ke_render::{Antialiasing, Look};
 
 const MIDDLE: u32 = SIZE / 2;
 
@@ -498,8 +498,8 @@ fn the_remaster_has_the_same_effects_and_lets_light_glow() {
 const DENSITY: f32 = 6.0;
 const SIZE_OF_BLADES: f32 = 0.5;
 
-/// Four square metres of ground with grass, once everything is loaded. The pictures of blades have one colour.
-fn meadow(validation: Validation, test: &str, blade: [u8; 4], beside: ke_frame::Camera) -> Studio {
+/// Four square metres of ground with grass, once everything is loaded.
+fn meadow(validation: Validation, test: &str, blade: Vec<u8>, beside: ke_frame::Camera) -> Studio {
     let ground = Sheet { ground: Some(1), lightmap: "light", ..Sheet::floor("dirt", Vec3::ZERO) };
     let [mdl, mdx] = model_with(&[ground], &[], &[]);
     let mut grass = Struct::new(u32::MAX);
@@ -519,7 +519,7 @@ fn meadow(validation: Validation, test: &str, blade: [u8; 4], beside: ke_frame::
             ("room.mdl", mdl),
             ("room.mdx", mdx),
             ("dirt.tga", plain([255; 4])),
-            ("blade.tga", plain(blade)),
+            ("blade.tga", blade),
             ("light.tga", plain([200, 100, 50, 255])),
         ],
     );
@@ -532,7 +532,8 @@ fn meadow(validation: Validation, test: &str, blade: [u8; 4], beside: ke_frame::
 fn grass_in_the_remaster_looks_as_in_classic() {
     let beside = camera(Vec3::new(0.3, -2.0, 0.4), Vec3::new(0.0, 0.0, 0.3));
     for (test, alpha) in [("solid_grass", 255), ("soft_grass", 150)] {
-        let mut studio = meadow(Validation::Calls, test, [255, 255, 255, alpha], beside);
+        let mut studio = meadow(Validation::Calls, test, plain([255, 255, 255, alpha]), beside);
+        studio.renderer.remaster_settings_mut().antialiasing = Antialiasing::Off;
         let [classic, remaster] = [Look::Classic, Look::Remaster].map(|look| {
             studio.renderer.set_look(look).expect("the driver takes the shaders");
             studio.picture(&after(0), &after(0), 1.0, beside)
@@ -550,9 +551,29 @@ fn grass_in_the_remaster_looks_as_in_classic() {
 }
 
 #[test]
+fn blades_that_bend_are_found_again_in_the_last_frame() {
+    let beside = camera(Vec3::new(0.3, -1.2, 0.4), Vec3::new(0.0, 0.0, 0.4));
+    let blade = tga(64, 64, |x, y| [x * 3 + 50, y * 3 + 50, 0, 255]);
+    let mut studio = meadow(Validation::Calls, "blades_again", blade, beside);
+    studio.renderer.set_look(Look::Remaster).expect("the driver takes the shaders");
+    studio.renderer.remaster_settings_mut().antialiasing = Antialiasing::Off;
+    studio.picture(&after(0), &after(0), 1.0, beside);
+    let before = studio.buffer("albedo", &after(0), beside);
+    // In two seconds the blades lose most of the form they grew in.
+    let moved = studio.buffer("motion", &after(120), beside);
+    let now = studio.buffer("albedo", &after(120), beside);
+    let [all, lost] = found_again(&before, &now, &moved);
+    assert!(all > 1500 && lost < all / 10, "{lost} of {all} pixels are lost");
+    let pixels = (0..SIZE).flat_map(|y| (0..SIZE).map(move |x| (x, y)));
+    let bent = pixels.filter(|&(x, y)| motion(&moved, x, y)[0].abs() > 0.5).count();
+    assert!(bent > 100, "only {bent} pixels have moved");
+    studio.assert_clean();
+}
+
+#[test]
 fn grass_grows_where_the_original_puts_it() {
     let beside = camera(Vec3::new(0.3, -2.0, 0.4), Vec3::new(0.0, 0.0, 0.3));
-    let mut studio = meadow(Validation::CallsAndShaders, "grass", [255; 4], beside);
+    let mut studio = meadow(Validation::CallsAndShaders, "grass", plain([255; 4]), beside);
     let corners = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]].map(|[x, y]| Vec3::new(x, y, 0.0));
     // Without wind they only lose the form they grew in: by the size of a blade in a second.
     for (step, grown) in [(0, 1.0), (30, (1.0 - SIZE_OF_BLADES / 60.0).powi(30))] {

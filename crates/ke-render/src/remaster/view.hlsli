@@ -24,6 +24,8 @@ struct View {
     // The small move, in shares of the picture.
     float2 jitter;
     uint2 size;
+    // Textures show a picture that is this much smaller than the size of the drawing asks for.
+    float mip_bias;
     // Distance along the line of sight is the first of these divided by depth plus the second.
     float2 depth_range;
 };

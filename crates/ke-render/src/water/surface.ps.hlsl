@@ -7,7 +7,12 @@ struct Pixel {
     float4 color : SV_Target0;
     // How far the point has moved on the screen since the last frame, in shares of its size.
     float2 motion : SV_Target1;
+    // How little the last frame says about it.
+    float mask : SV_Target2;
 };
+
+// What lies below the surface and what is mirrored in it don't move as the waves do.
+static const float WATER = 0.35;
 
 // Light that goes straight at the surface: this much of it is thrown back.
 static const float MIRRORS = 0.02;
@@ -319,5 +324,6 @@ Pixel main(Vertex vertex)
     Pixel pixel;
     pixel.color = float4(color, 1);
     pixel.motion = motion_of(water.view, vertex.position.xy, vertex.before);
+    pixel.mask = WATER;
     return pixel;
 }

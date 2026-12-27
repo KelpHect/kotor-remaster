@@ -95,7 +95,7 @@ impl Surfaces {
                 amplification: Some(&SURFACE_AS),
                 mesh: &SURFACE_MS,
                 pixel: Some(&SURFACE_PS),
-                colors: &[Targets::PICTURE, Targets::MOTION],
+                colors: &[Targets::PICTURE, Targets::MOTION, Targets::MASK],
                 depth_format: Some(Targets::DEPTH),
                 depth: DepthTest::Write,
                 blend: BlendMode::Opaque,
@@ -195,6 +195,7 @@ impl Surfaces {
         pass.constants(&constants);
         pass.color(stage.targets.picture, Contents::Keep);
         pass.color(stage.targets.motion, Contents::Keep);
+        pass.color(stage.targets.mask, Contents::Keep);
         pass.depth(stage.targets.depth, Contents::Keep);
         let pipeline = self.pipeline.clone();
         pass.record(move |commands| {

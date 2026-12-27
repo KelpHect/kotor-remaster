@@ -9,7 +9,13 @@ float threads(float2 at)
         + noise(at * float2(19.7, 4.9) + 7) * 0.2 + noise(at * float2(53, 11) + 11) * 0.12;
 }
 
-float4 main(FallVertex vertex) : SV_Target0
+struct Pixel {
+    float4 color : SV_Target0;
+    // How little the last frame says about it: the water moves, and its triangles don't.
+    float4 mask : SV_Target1;
+};
+
+Pixel main(FallVertex vertex)
 {
     const float3 way = vertex.world - pass.view.eye;
     const float away = length(way);
@@ -49,5 +55,8 @@ float4 main(FallVertex vertex) : SV_Target0
 
     const float solid = saturate(white * 0.92 + cover * (edge * 0.8 + 0.06)) * soft;
     const float3 color = lerp(mirrored, air, saturate(white * 1.3));
-    return float4(through_fog(pass.light, fog_share(pass.light, pass.view, way), color) * solid, solid);
+    Pixel pixel;
+    pixel.color = float4(through_fog(pass.light, fog_share(pass.light, pass.view, way), color) * solid, solid);
+    pixel.mask = float4(0.8, 0, 0, 1) * solid;
+    return pixel;
 }

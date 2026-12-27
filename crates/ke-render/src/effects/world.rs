@@ -116,6 +116,9 @@ impl Effects {
                 downfall.step(step, &camera, shot.after.focus.z, &around, &self.assets);
             }
         }
+        if let Some(grass) = &mut self.grass {
+            grass.show(share);
+        }
     }
 
     /// Lets the steps go by on the stages that the interface shows in this frame. There is no wind on them, and nothing that
@@ -261,7 +264,7 @@ impl Effects {
             let texture = scene.textures().get(self.assets.handle(name.as_str()))?;
             Some((texture.view, texture.sampler))
         };
-        let show = GrassShow { share: self.carriers.share, shows: &|room| scene.shows_room(room), texture: &texture };
+        let show = GrassShow { shows: &|room| scene.shows_room(room), texture: &texture };
         pass.add(&self.device, frame, onto, grass, &show)
     }
 

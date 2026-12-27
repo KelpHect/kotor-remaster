@@ -41,14 +41,26 @@ const PACKAGES: [Package; 4] = [
     },
 ];
 
+/// Files of AMD's FidelityFX SDK 2.4.0 with their hashes. crates/fsr-sys/README.md has their licence.
+const FSR: [(&str, &str); 3] = [
+    ("signedbin/amd_fidelityfx_loader_dx12.dll", "e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb"),
+    ("signedbin/amd_fidelityfx_upscaler_dx12.dll", "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace"),
+    ("docs/license.md", "32357259b965d6a8001e9e508ba60eda6034027c5923a7d226ffbaff813c2bfb"),
+];
+/// The commit of the tag `v2.4.0`.
+const FSR_COMMIT: &str = "7539ae8b6568ad29ed78a753404351daf3b5cca7";
+
+const USAGE: &str = "\
+usage: cargo xtask sdk              fetch the pinned DirectX packages into .cache/directx
+       cargo xtask fsr              fetch the pinned libraries of AMD's upscaler into .cache/fsr
+       cargo xtask models [WORD]    build our own models and worlds, or those with WORD in the name, into KE_MODELS or .cache/models";
+
 fn main() -> ExitCode {
     let done = match env::args().nth(1).as_deref() {
         Some("sdk") => fetch_sdk(),
         Some("models") => models::build(env::args().nth(2).as_deref()),
-        _ => Err("usage:
-  cargo xtask sdk              fetch the pinned DirectX packages into .cache/directx
-  cargo xtask models [WORD]    build our own models and worlds, or those with WORD in the name, into KE_MODELS or .cache/models"
-            .into()),
+        Some("fsr") => fetch_fsr(),
+        _ => Err(USAGE.into()),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
@@ -82,13 +94,7 @@ fn fetch(package: &Package, cache: &Path) -> Result<()> {
     }
     let url = format!("https://api.nuget.org/v3-flatcontainer/{name}/{version}/{name}.{version}.nupkg");
     let archive = cache.join(format!("{name}.{version}.nupkg"));
-    let curl = ["--fail", "--silent", "--show-error", "--proto", "=https", "--retry", "3", "--output"];
-    run(system("curl.exe").args(curl).arg(&archive).arg(&url))?;
-    let hash = Sha256::of(&fs::read(&archive)?).to_string();
-    if hash != *sha256 {
-        fs::remove_file(&archive)?;
-        return Err(format!("{url} has hash {hash}, expected {sha256}").into());
-    }
+    download(&url, &archive, sha256)?;
     if folder.exists() {
         fs::remove_dir_all(&folder)?;
     }
@@ -98,6 +104,38 @@ fn fetch(package: &Package, cache: &Path) -> Result<()> {
     fs::remove_file(&archive)?;
     fs::write(stamp, version)?;
     println!("{name} {version} fetched");
+    Ok(())
+}
+
+fn fetch_fsr() -> Result<()> {
+    let cache = root().join(".cache").join("fsr");
+    fs::create_dir_all(&cache)?;
+    for (place, sha256) in FSR {
+        let name = place.rsplit('/').next().unwrap_or(place);
+        let file = cache.join(name);
+        if fs::read(&file).is_ok_and(|bytes| Sha256::of(&bytes).to_string() == sha256) {
+            println!("{name} is up to date");
+            continue;
+        }
+        let from = "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK";
+        // It gets its name only once its hash is right.
+        let new = cache.join(format!("{name}.new"));
+        download(&format!("{from}/{FSR_COMMIT}/Kits/FidelityFX/{place}"), &new, sha256)?;
+        fs::rename(&new, &file)?;
+        println!("{name} fetched");
+    }
+    Ok(())
+}
+
+/// Fetches a file and throws it away again unless it has this hash.
+fn download(url: &str, to: &Path, sha256: &str) -> Result<()> {
+    let curl = ["--fail", "--silent", "--show-error", "--proto", "=https", "--retry", "3", "--output"];
+    run(system("curl.exe").args(curl).arg(to).arg(url))?;
+    let hash = Sha256::of(&fs::read(to)?).to_string();
+    if hash != sha256 {
+        fs::remove_file(to)?;
+        return Err(format!("{url} has hash {hash}, expected {sha256}").into());
+    }
     Ok(())
 }
 

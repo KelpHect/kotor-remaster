@@ -34,6 +34,8 @@ Draws pictures of modules without a window.
   --size <w>x<h>          1280x720 when left out
   --steps <n>             steps of 1/60 s that the game makes before the picture; 0 when left out
   --frames <n>            frames of the full size before the picture, for what needs several; 0 when left out
+  --from <view>           the camera comes from this view during those frames; it stands still when left out
+  --live                  the game makes a step before each of those frames
   --look <look>           classic or remaster; classic when left out
   --set <field>=<json>    changes a setting of the Remaster, such as exposure=0.5; as often as wanted
   --buffer <name>         shows another texture of the frame, such as depth
@@ -41,6 +43,7 @@ Draws pictures of modules without a window.
   --without-player        leaves the player's character out
   --install <folder>      the game; KOTOR_INSTALL when left out
   --store <folder>        keeps converted assets there for the next run
+  --fsr <folder>          where AMD's libraries are, for the anti-aliasing Fsr
   --card                  use the graphics card instead of the software adapter
   --validate              check everything that Direct3D can check
   --times                 say how long each pass took";
@@ -50,6 +53,8 @@ struct Options {
     size: Extent,
     steps: u32,
     frames: u32,
+    from: Option<String>,
+    live: bool,
     look: Look,
     settings: Vec<(String, String)>,
     buffer: Option<String>,
@@ -57,6 +62,7 @@ struct Options {
     without_player: bool,
     install: PathBuf,
     store: Option<PathBuf>,
+    fsr: Option<PathBuf>,
     card: bool,
     validate: bool,
     times: bool,
@@ -83,6 +89,8 @@ impl Options {
             size: Extent::new(1280, 720),
             steps: 0,
             frames: 0,
+            from: None,
+            live: false,
             look: Look::Classic,
             settings: Vec::new(),
             buffer: None,
@@ -90,6 +98,7 @@ impl Options {
             without_player: false,
             install: std::env::var_os("KOTOR_INSTALL").unwrap_or_default().into(),
             store: None,
+            fsr: None,
             card: false,
             validate: false,
             times: false,
@@ -118,6 +127,8 @@ impl Options {
                 }
                 "--steps" => options.steps = value()?.parse()?,
                 "--frames" => options.frames = value()?.parse()?,
+                "--from" => options.from = Some(value()?),
+                "--live" => options.live = true,
                 "--look" => {
                     options.look = match value()?.as_str() {
                         "classic" => Look::Classic,
@@ -135,6 +146,7 @@ impl Options {
                 "--without-player" => options.without_player = true,
                 "--install" => options.install = value()?.into(),
                 "--store" => options.store = Some(value()?.into()),
+                "--fsr" => options.fsr = Some(value()?.into()),
                 "--card" => options.card = true,
                 "--validate" => options.validate = true,
                 "--times" => options.times = true,
@@ -220,6 +232,9 @@ impl Studio {
         };
         let mut renderer = Renderer::new(&device, assets.clone(), Format::Rgba8Unorm)?;
         renderer.set_look(options.look)?;
+        if let Some(folder) = &options.fsr {
+            renderer.set_fsr(folder.clone());
+        }
         renderer.set_surfaces(SurfaceBook::read(&content()?.join("surfaces"))?);
         for (field, json) in &options.settings {
             ke_reflect::write_part(renderer.remaster_settings_mut(), field, &Json::parse(json)?)?;
@@ -287,8 +302,27 @@ impl Studio {
             self.draw(&before, &after, seconds(&after), camera, None)?;
             before = after;
         }
-        for _ in 0..options.frames {
-            self.draw(&before, &before, seconds(&before), camera, Some(options))?;
+        let from = options.from.as_ref().map(|view| self::camera(view, &self.assets)).transpose()?.unwrap_or(camera);
+        for frame in 0..options.frames {
+            let share = frame as f32 / options.frames as f32;
+            let moved = Camera {
+                eye: from.eye.lerp(camera.eye, share),
+                forward: from.forward.lerp(camera.forward, share).normalize(),
+                ..camera
+            };
+            let mut after = before.clone();
+            if options.live {
+                step(&mut world);
+                after = look(&world);
+            }
+            if options.from.is_some() {
+                after.camera = after.camera.map(|own| Camera { range: own.range, ..moved });
+            }
+            self.draw(&before, &after, seconds(&after), moved, Some(options))?;
+            before = after;
+        }
+        if options.from.is_some() {
+            before.camera = before.camera.map(|own| Camera { range: own.range, ..camera });
         }
         let [picture, raw] = self.draw(&before, &before, seconds(&before), camera, Some(options))?;
         let picture = picture.ok_or("there is no picture")?;
@@ -317,7 +351,8 @@ impl Studio {
         last: Option<&Options>,
     ) -> Result<[Option<Picture>; 2], Box<dyn Error>> {
         let target = if last.is_some() { &self.target } else { &self.preview };
-        let mut frame = self.graph.begin(last.map_or(Extent::new(64, 36), |options| options.size))?;
+        let size = last.map_or(Extent::new(64, 36), |options| options.size);
+        let mut frame = self.graph.begin(self.renderer.frame_size(size))?;
         let output = frame.output(target);
         let shot = Shot { before, after, fraction: 1.0, camera, seconds };
         self.renderer.draw(&mut frame, &shot, output)?;

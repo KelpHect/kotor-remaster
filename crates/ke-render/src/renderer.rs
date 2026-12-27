@@ -1,8 +1,10 @@
+use std::path::PathBuf;
+
 use ke_assets::{Assets, Handle, Texture};
 use ke_formats::Game;
 use ke_frame::{DrawItem, DrawList, GraphicsSettings, ObjectId, StageView};
 use ke_gpu::{Device, Format};
-use ke_graph::{Contents, Frame, TextureId};
+use ke_graph::{Contents, Extent, Frame, FrameSize, TextureId};
 use ke_math::{Segment, Vec3};
 use ke_movie::Picture;
 
@@ -29,6 +31,8 @@ pub struct Renderer {
     /// Made when it is wanted for the first time.
     remaster: Option<Remaster>,
     remaster_settings: RemasterSettings,
+    /// Where AMD's FSR is.
+    fsr: Option<PathBuf>,
     video: Video,
     interface: Interface,
     gamma: Gamma,
@@ -76,6 +80,7 @@ impl Renderer {
             classic: Classic::new(device, output, 1)?,
             remaster: None,
             remaster_settings: RemasterSettings::default(),
+            fsr: None,
             video: Video::new(device, output)?,
             interface: Interface::new(device, output)?,
             gamma: Gamma::new(device, output)?,
@@ -126,7 +131,11 @@ impl Renderer {
     /// Fails when the driver rejects a shader, or memory runs out. The look stays as it was then.
     pub fn set_look(&mut self, look: Look) -> Result<(), RenderError> {
         if look == Look::Remaster && self.remaster.is_none() {
-            self.remaster = Some(Remaster::new(&self.device, self.output)?);
+            let mut remaster = Remaster::new(&self.device, self.output)?;
+            if let Some(folder) = &self.fsr {
+                remaster.set_fsr(folder.clone());
+            }
+            self.remaster = Some(remaster);
         }
         self.look = look;
         Ok(())
@@ -137,12 +146,30 @@ impl Renderer {
         self.scene.set_surfaces(book);
     }
 
+    /// Takes AMD's libraries for [`Antialiasing::Fsr`](crate::Antialiasing::Fsr) from a folder of the program into which nobody
+    /// else can write. They may be missing.
+    pub fn set_fsr(&mut self, folder: PathBuf) {
+        if let Some(remaster) = &mut self.remaster {
+            remaster.set_fsr(folder.clone());
+        }
+        self.fsr = Some(folder);
+    }
+
     /// How the Remaster looks. A change shows in the next frame.
     pub fn remaster_settings_mut(&mut self) -> &mut RemasterSettings {
         &mut self.remaster_settings
     }
 
-    /// Adds the passes that draw `shot` into `output`.
+    /// The size at which to begin a frame for a display of this size: that of the drawing is up to the look.
+    pub fn frame_size(&self, display: Extent) -> FrameSize {
+        let drawing = match self.look {
+            Look::Classic => display,
+            Look::Remaster => self.remaster_settings.drawing.of(display),
+        };
+        FrameSize { drawing, display }
+    }
+
+    /// Adds the passes that draw `shot` into `output`, in a frame of the size that [`frame_size`](Self::frame_size) says.
     ///
     /// What isn't loaded yet is left out. It is there in a later frame.
     ///
@@ -158,7 +185,7 @@ impl Renderer {
         let choices = self.choices;
         let extras = self.effects.see(&self.scene, shot);
         self.scene.update(shot, &extras)?;
-        let size = frame.drawing();
+        let size = frame.display();
         self.effects.update(&self.scene, shot, size.width as f32 / size.height as f32);
         let tables = self.scene.send(frame, shot.seconds, Some(self.effects.wind()))?;
         let Self { scene, effects, look, classic, remaster, remaster_settings, video, .. } = self;

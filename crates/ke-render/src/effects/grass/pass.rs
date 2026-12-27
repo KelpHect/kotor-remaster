@@ -45,6 +45,7 @@ rows! {
         position: Vec3,
         radius: f32,
         strength: f32,
+        strength_before: f32,
     }
 
     /// `Patch`.
@@ -56,6 +57,8 @@ rows! {
         strength: f32,
         grown: f32,
         tops: [Vec4; 8],
+        tops_before: [Vec4; 8],
+        grown_before: f32,
     }
 
     /// The blades that one mesh shader group makes: `Group`.
@@ -78,8 +81,6 @@ pub(crate) type Seen = (ViewIndex, SamplerIndex);
 
 /// What the grass has to know about a frame.
 pub(crate) struct GrassShow<'a> {
-    /// How far the moment is on the way from the step before to the last one, from 0 to 1.
-    pub(crate) share: f32,
     /// Whether a room isn't hidden.
     pub(crate) shows: &'a dyn Fn(FigureId) -> bool,
     /// The textures that are loaded.
@@ -161,7 +162,6 @@ fn lay_out(
             Some(None) => continue,
             None => (ViewIndex::NONE, texture_sampler),
         };
-        let sway = Sway::between(&patch.before, &patch.now, show.share);
         let row = patches.len() as u32;
         patches.push(PatchRow {
             middle: patch.middle,
@@ -170,11 +170,10 @@ fn lay_out(
             lightmap,
             lightmap_sampler,
             strength: strength(distance, patch.lightmap.is_some()),
-            grown: sway.grown,
-            tops: std::array::from_fn(|pair| {
-                let [a, b] = [sway.tops[pair * 2], sway.tops[pair * 2 + 1]];
-                Vec4::new(a.x, a.y, b.x, b.y)
-            }),
+            grown: patch.shown.grown,
+            tops: in_pairs(&patch.shown),
+            tops_before: in_pairs(&patch.shown_before),
+            grown_before: patch.shown_before.grown,
         });
         for (face, blades) in patch.faces.clone().zip(&patch.blades) {
             groups.extend((0..*blades).step_by(GROUP_BLADES as usize).map(|first_blade| GroupRow {
@@ -195,7 +194,8 @@ fn lay_out(
         .map(|push| GustRow {
             position: push.gust.position,
             radius: push.gust.radius,
-            strength: push.gust.strength * (push.before * (1.0 - show.share) + push.now * show.share),
+            strength: push.gust.strength * push.shown,
+            strength_before: push.gust.strength * push.shown_before,
         })
         .collect();
     let gusts_at = GrassRow::SIZE;
@@ -219,6 +219,14 @@ fn lay_out(
     write(&patches, &mut bytes[patches_at..groups_at]);
     write(&groups, &mut bytes[groups_at..]);
     Ok(Some((frame.upload(&bytes)?, groups.len() as u32)))
+}
+
+/// The tops of blades as shaders get them.
+fn in_pairs(sway: &Sway) -> [Vec4; 8] {
+    std::array::from_fn(|pair| {
+        let [a, b] = [sway.tops[pair * 2], sway.tops[pair * 2 + 1]];
+        Vec4::new(a.x, a.y, b.x, b.y)
+    })
 }
 
 fn write<R: Row>(rows: &[R], bytes: &mut [u8]) {

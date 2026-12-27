@@ -50,7 +50,7 @@ impl Classic {
             surfaces: Surfaces::new(device, samples)?,
             grass: GrassPass::new(device, &BLADES_PS, &[COLOR], DEPTH, BlendMode::Premultiplied, samples)?,
             shadows: Shadows::new(device, samples)?,
-            quads: Quads::new(device, &QUADS_PS, COLOR, DEPTH, samples)?,
+            quads: Quads::new(device, &QUADS_PS, &[COLOR], DEPTH, samples)?,
             bent: Bent::new(device, COLOR, DEPTH, samples)?,
             smooth: Smooth::new(device)?,
             show: Show::new(device, output)?,

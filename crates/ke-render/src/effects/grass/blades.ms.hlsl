@@ -31,10 +31,11 @@ float next(inout uint state)
     return ((state >> 16 & 0x7fff) % 10000) * 0.0001;
 }
 
-// How far the gusts push the top of a blade.
-float2 bend(float3 foot, Grass grass)
+// How far the gusts push the top of a blade, now and in the last picture.
+float4 bend(float3 foot, Grass grass)
 {
     float2 way = 0;
+    float2 way_before = 0;
     for (uint i = 0; i < grass.gust_count; ++i) {
         const Gust gust = load<Gust>(grass.gusts + i * sizeof(Gust));
         const float3 offset = foot - gust.position;
@@ -43,9 +44,10 @@ float2 bend(float3 foot, Grass grass)
         const float size = length(offset);
         if (distance < gust.radius && size > 0) {
             way += offset.xy / size * ((gust.radius - distance) / gust.radius * gust.strength);
+            way_before += offset.xy / size * ((gust.radius - distance) / gust.radius * gust.strength_before);
         }
     }
-    return way;
+    return float4(way, way_before);
 }
 
 [outputtopology("triangle")]
@@ -95,13 +97,20 @@ void main(
     const uint cell = square.x * 4 + square.y;
     const float2 lean = (cell & 1) == 0 ? patch.tops[cell / 2].xy : patch.tops[cell / 2].zw;
     const float2 side = float2(cos(angle), sin(angle)) * (grass.size * 0.5);
-    float2 left = foot.xy - side * (1 + (top_size - 1) * patch.grown) + lean + bend(foot, grass);
+    const float4 bent = bend(foot, grass);
+    const float2 left = foot.xy - side * (1 + (top_size - 1) * patch.grown) + lean + bent.xy;
     // Once it has moved, the top is as wide as the foot.
     const float2 right = patch.grown == 1 ? foot.xy + side * top_size : left + side * 2;
+    const float2 lean_before = (cell & 1) == 0 ? patch.tops_before[cell / 2].xy : patch.tops_before[cell / 2].zw;
+    const float2 left_before = foot.xy - side * (1 + (top_size - 1) * patch.grown_before) + lean_before + bent.zw;
+    const float2 right_before = patch.grown_before == 1 ? foot.xy + side * top_size : left_before + side * 2;
     const float top = foot.z + grass.size * top_size;
 
     const float3 places[4] = {
         float3(foot.xy - side, foot.z), float3(foot.xy + side, foot.z), float3(right, top), float3(left, top)
+    };
+    const float3 places_before[4] = {
+        places[0], places[1], float3(right_before, top), float3(left_before, top)
     };
     // V goes up in the picture as in the files, from the foot of the blade to its top.
     const float2 uvs[4] = { float2(0, 0), float2(0.5, 0), float2(0.5, 0.5), float2(0, 0.5) };
@@ -112,6 +121,7 @@ void main(
         vertices[index].light_uv = light_uv;
         vertices[index].world = places[vertex];
         vertices[index].patch = group.patch;
+        vertices[index].before = places_before[vertex];
     }
     triangles[thread * 2] = thread * 4 + uint3(0, 1, 2);
     triangles[thread * 2 + 1] = thread * 4 + uint3(0, 2, 3);

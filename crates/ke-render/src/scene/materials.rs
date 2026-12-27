@@ -109,6 +109,8 @@ impl MaterialRow {
     const SEE_THROUGH: u32 = 1 << 16;
     /// It has holes where the alpha of its texture is low. For the Remaster.
     const HOLES: u32 = 1 << 17;
+    /// Its texture moves over it or changes. For the Remaster.
+    const CHANGES: u32 = 1 << 18;
 
     /// Whether something behind it is still hidden after it was drawn (K1 0x0047af70).
     pub(crate) fn writes_depth(&self) -> bool {
@@ -294,6 +296,9 @@ impl Materials {
         // Everything else in a model is culled (K1 0x00401bb0); only this turns it off (0x00471860).
         if surface.is_blade {
             flags |= MaterialRow::TWO_SIDED;
+        }
+        if surface.scroll != Vec2::ZERO || texture.is_some_and(Loaded::is_animated) {
+            flags |= MaterialRow::CHANGES;
         }
         // Where something is mirrored, alpha says how much of it, and the surface is solid (K1 0x0046ff70).
         let alpha = texture.map_or(Alpha::Full, |texture| texture.alpha);

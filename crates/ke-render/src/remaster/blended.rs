@@ -37,7 +37,7 @@ impl Blended {
                 amplification: Some(&SURFACE_AS),
                 mesh: &SURFACE_MS,
                 pixel: Some(&BLENDED_PS),
-                colors: &[Targets::PICTURE, Targets::MOTION],
+                colors: &[Targets::PICTURE, Targets::MOTION, Targets::MASK],
                 depth_format: Some(Targets::DEPTH),
                 depth: if state.hides { DepthTest::Write } else { DepthTest::ReadOnly },
                 blend: BlendMode::Premultiplied,
@@ -62,6 +62,7 @@ impl Blended {
         stage.read_in(&mut pass);
         pass.color(stage.targets.picture, Contents::Keep);
         pass.color(stage.targets.motion, Contents::Keep);
+        pass.color(stage.targets.mask, Contents::Keep);
         pass.depth(stage.targets.depth, Contents::Keep);
         let pipelines = self.pipelines.clone();
         pass.record(move |commands| tasks.draw(commands, |state| pipelines[state.number()].clone()));

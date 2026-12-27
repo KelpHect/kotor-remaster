@@ -1,7 +1,7 @@
 // From light to what the display shows.
 #include "remaster/color.hlsli"
 
-struct Push { uint picture; uint bloom; uint ends; float exposure; float bloom_share; };
+struct Push { uint picture; uint bloom; uint ends; float exposure; float bloom_share; float sharpness; };
 ConstantBuffer<Push> push : register(b0);
 
 // Fits light of any strength into what a display can show. Up to a bright white nothing changes, so the colours stay those
@@ -30,12 +30,42 @@ float3 noise(uint2 pixel)
     return a - b;
 }
 
+// Light of any strength between 0 and 1, in steps that look about even.
+float3 press(float3 light) { return sqrt(light / (1 + max(light.r, max(light.g, light.b)))); }
+
+// The light at a place, with more contrast to what is around it. It never gets brighter or darker than all of that, so there
+// are no seams along edges (AMD's "Robust Contrast Adaptive Sharpening").
+float3 sharp_light(Texture2D<float4> picture, SamplerState ends, float2 uv)
+{
+    const float3 middle = picture.SampleLevel(ends, uv, 0).rgb;
+    if (push.sharpness <= 0) {
+        return middle;
+    }
+    float2 size;
+    picture.GetDimensions(size.x, size.y);
+    const float2 step = 1 / size;
+    const float3 up = press(picture.SampleLevel(ends, uv - float2(0, step.y), 0).rgb);
+    const float3 down = press(picture.SampleLevel(ends, uv + float2(0, step.y), 0).rgb);
+    const float3 left = press(picture.SampleLevel(ends, uv - float2(step.x, 0), 0).rgb);
+    const float3 right = press(picture.SampleLevel(ends, uv + float2(step.x, 0), 0).rgb);
+    const float3 least = min(min(up, down), min(left, right));
+    const float3 most = max(max(up, down), max(left, right));
+    const float3 to_least = least / max(4 * most, 1e-4);
+    const float3 to_most = (1 - most) / min(4 * least - 4, -1e-4);
+    const float3 share = max(-to_least, to_most);
+    // More than this makes seams.
+    const float lobe = clamp(max(share.r, max(share.g, share.b)), -0.1875, 0) * push.sharpness;
+    const float3 pressed = saturate((lobe * (up + down + left + right) + press(middle)) / (4 * lobe + 1));
+    const float3 square = pressed * pressed;
+    return square / max(1 - max(square.r, max(square.g, square.b)), 1e-3);
+}
+
 float4 main(float4 position : SV_Position, float2 uv : UV) : SV_Target
 {
     Texture2D<float4> picture = ResourceDescriptorHeap[push.picture];
     Texture2D<float4> bloom = ResourceDescriptorHeap[push.bloom];
     SamplerState ends = SamplerDescriptorHeap[push.ends];
-    float3 light = picture.SampleLevel(ends, uv, 0).rgb * push.exposure;
+    float3 light = sharp_light(picture, ends, uv) * push.exposure;
     light += bloom.SampleLevel(ends, uv, 0).rgb * push.bloom_share;
     return float4(saturate(to_stored(fit(light)) + noise(uint2(position.xy)) / 255), 1);
 }

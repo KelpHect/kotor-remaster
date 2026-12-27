@@ -298,6 +298,8 @@ impl Body {
         self.goal = Some(goal);
 
         let has_past = self.written.is_some_and(|frame| stock.moved.is_past(frame));
+        // Where it was before a pause says nothing about its motion.
+        let was_there = self.written.is_some_and(|frame| frame + 1 == stock.moved.frame());
         let scale = stance.place.matrix3.x_axis.length();
         for (index, mesh) in self.model.asset.meshes.iter().enumerate() {
             let node = mesh.node as usize;
@@ -347,7 +349,7 @@ impl Body {
                 row,
                 PartRow {
                     world,
-                    world_before: if self.written.is_none() { world } else { old.world },
+                    world_before: if was_there { old.world } else { world },
                     glow: glow + stance.shade.glow,
                     alpha: alpha * stance.shade.opacity,
                     tint: stance.shade.tint,

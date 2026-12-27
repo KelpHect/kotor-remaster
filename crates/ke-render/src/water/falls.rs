@@ -83,7 +83,7 @@ impl Falls {
             amplification: None,
             mesh: &FALL_MS,
             pixel: Some(&FALL_PS),
-            colors: &[Targets::PICTURE],
+            colors: &[Targets::PICTURE, Targets::MASK],
             depth_format: Some(Targets::DEPTH),
             depth: DepthTest::ReadOnly,
             blend: BlendMode::Premultiplied,
@@ -122,6 +122,7 @@ impl Falls {
             };
             pass.constants(&constants);
             pass.color(stage.targets.picture, Contents::Keep);
+            pass.color(stage.targets.mask, Contents::Keep);
             pass.test_depth(stage.targets.depth);
             let pipeline = self.0.clone();
             pass.record(move |commands| {

@@ -1,5 +1,6 @@
 // What a blade of grass is made of, for the passes that light it. Its edges come later (grass_edges.ps.hlsl).
 #include "remaster/solid.hlsli"
+#define MIP_BIAS pass.view.mip_bias
 #include "effects/grass/blades.hlsli"
 
 Solid main(Vertex vertex)
@@ -26,8 +27,8 @@ Solid main(Vertex vertex)
     solid.normal = pack_normal(surface);
     solid.matter = pack_matter(surface);
     solid.baked = pack_baked(to_light(blade.light), blade.has_lightmap);
-    // It counts as something that stands still.
-    const float3 before = mul(pass.view.clip_before, float4(vertex.world, 1)).xyw;
+    const float3 before = mul(pass.view.clip_before, float4(vertex.before, 1)).xyw;
     solid.motion = motion_of(pass.view, vertex.position.xy, before);
+    solid.mask = 0;
     return solid;
 }

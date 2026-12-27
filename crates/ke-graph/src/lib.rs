@@ -70,7 +70,7 @@ mod shaders {
 }
 
 pub use capture::{BufferCapture, Capture, Picture};
-pub use commands::Commands;
+pub use commands::{Commands, Upscale};
 pub use error::GraphError;
 pub use frame::Frame;
 pub use fullscreen::{fullscreen_pipeline, multisampled_fullscreen_pipeline};

@@ -7,12 +7,11 @@ use std::fs;
 use std::time::Duration;
 
 use common::model::{Lamp, Sheet, model_with};
-use common::{SIZE, Studio, camera, color, tga};
+use common::{SIZE, Studio, camera, color, motion, tga};
 use ke_assets::{AssetKind, Priority};
 use ke_formats::ResRef;
 use ke_frame::{AreaSettings, Camera, Snapshot};
 use ke_gpu::Validation;
-use ke_graph::Picture;
 use ke_math::Vec3;
 use ke_reflect::json::{self, Json};
 use ke_reflect::{Call, CommandError, Commands as _, Deadline};
@@ -88,23 +87,6 @@ fn pixel_of(place: Vec3, camera: &Camera) -> [f32; 2] {
     let way = place - camera.eye;
     let scale = SIZE as f32 * 0.5 / way.dot(camera.forward);
     [SIZE as f32 * 0.5 + way.dot(right) * scale, SIZE as f32 * 0.5 - way.dot(up) * scale]
-}
-
-/// How far a pixel has moved since the last frame, in pixels to the right and down.
-fn motion(picture: &Picture, x: u32, y: u32) -> [f32; 2] {
-    // A number of 16 bits, as Direct3D stores it.
-    let half = |bytes: &[u8]| {
-        let bits = u32::from(u16::from_le_bytes([bytes[0], bytes[1]]));
-        let (exponent, fraction) = (bits >> 10 & 31, (bits & 1023) as f32 / 1024.0);
-        let size = if exponent == 0 {
-            fraction * 2_f32.powi(-14)
-        } else {
-            (1.0 + fraction) * 2_f32.powi(exponent as i32 - 15)
-        };
-        if bits >> 15 == 0 { size } else { -size }
-    };
-    let texel = picture.texel(x, y);
-    [half(texel), half(&texel[2..])].map(|share| share * SIZE as f32)
 }
 
 fn apart(a: [u8; 3], b: [u8; 3]) -> u32 {

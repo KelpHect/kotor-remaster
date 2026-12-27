@@ -15,6 +15,9 @@ struct Payload {
 // so they are smooth without anti-aliasing, and leaves that are smaller than a pixel don't vanish.
 static const float FULL_COVER = 0.9;
 
+// What the mask says about a surface whose texture moves over it or changes. The motion of the surface isn't that of its picture.
+static const float CHANGING = 0.6;
+
 struct SurfaceVertex {
     float4 position : SV_Position;
     float2 uv : UV;
@@ -36,7 +39,7 @@ float4 sample_texture(uint image, uint filter, float2 uv, float4 without)
     }
     Texture2D<float4> texels = ResourceDescriptorHeap[NonUniformResourceIndex(image)];
     SamplerState how = SamplerDescriptorHeap[NonUniformResourceIndex(filter)];
-    return texels.Sample(how, uv);
+    return texels.SampleBias(how, uv, pass.view.mip_bias);
 }
 
 // The light that the game gives a thing without a lightmap, as in classic/light.hlsli: what it adds to `glow`, which the thing

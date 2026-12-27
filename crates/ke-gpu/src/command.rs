@@ -129,18 +129,30 @@ impl CommandList {
         };
         // SAFETY: the list is closed, and the allocator is not in use by another list.
         unsafe { raw.Reset(&allocator, None) }.during("ID3D12GraphicsCommandList::Reset")?;
-        if kind != QueueKind::Copy {
-            // SAFETY: the heaps and the root signature live as long as the device, which this list keeps alive.
-            unsafe {
-                raw.SetDescriptorHeaps(&shared.descriptors.visible());
-                raw.SetComputeRootSignature(&shared.root_signature);
-                if kind == QueueKind::Direct {
-                    raw.SetGraphicsRootSignature(&shared.root_signature);
-                    raw.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-                }
+        let list = Self { device: device.clone(), raw, allocator, kind, transitions: NativeTransitions::default() };
+        list.bind_shared();
+        Ok(list)
+    }
+
+    /// Selects the heaps and the root signature that all shaders share.
+    pub(crate) fn bind_shared(&self) {
+        if self.kind == QueueKind::Copy {
+            return;
+        }
+        let shared = &self.device.0;
+        // SAFETY: the heaps and the root signature live as long as the device, which this list keeps alive.
+        unsafe {
+            self.raw.SetDescriptorHeaps(&shared.descriptors.visible());
+            self.raw.SetComputeRootSignature(&shared.root_signature);
+            if self.kind == QueueKind::Direct {
+                self.raw.SetGraphicsRootSignature(&shared.root_signature);
+                self.raw.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             }
         }
-        Ok(Self { device: device.clone(), raw, allocator, kind, transitions: NativeTransitions::default() })
+    }
+
+    pub(crate) fn raw(&self) -> &ID3D12GraphicsCommandList7 {
+        &self.raw
     }
 
     /// Ends recording.

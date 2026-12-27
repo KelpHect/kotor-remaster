@@ -57,6 +57,9 @@ struct Patch {
     /// How it stands after the step before and the last one.
     before: Sway,
     now: Sway,
+    /// How the last picture showed it and how the next one does.
+    shown_before: Sway,
+    shown: Sway,
 }
 
 /// How far the tops of blades are from where they would be without wind.
@@ -75,6 +78,9 @@ struct Push {
     seconds_left: f32,
     before: f32,
     now: f32,
+    /// In the last picture and in the next one.
+    shown_before: f32,
+    shown: f32,
 }
 
 rows! {
@@ -169,13 +175,16 @@ impl Grass {
                 blades,
                 before: Sway::GROWN,
                 now: Sway::GROWN,
+                shown_before: Sway::GROWN,
+                shown: Sway::GROWN,
             });
         }
     }
 
     /// Lets a gust bend the blades around it.
     pub(crate) fn push(&mut self, gust: Gust) {
-        self.pushes.push(Push { gust, seconds_left: gust.seconds, before: 0.0, now: 0.0 });
+        let still = Push { gust, seconds_left: gust.seconds, before: 0.0, now: 0.0, shown_before: 0.0, shown: 0.0 };
+        self.pushes.push(still);
     }
 
     /// Lets a step go by. The tops near the camera go towards where the wind wants them, large blades faster than small ones.
@@ -199,6 +208,19 @@ impl Grass {
             push.now += (goal - push.now) * share;
         }
         self.pushes.retain(|push| push.seconds_left >= 0.0 || push.now > 1e-3);
+    }
+
+    /// Gets ready for a picture of the moment that is `share` of the way from the step before to the last one. To be called once
+    /// for each picture.
+    pub(crate) fn show(&mut self, share: f32) {
+        for patch in &mut self.patches {
+            patch.shown_before = patch.shown;
+            patch.shown = Sway::between(&patch.before, &patch.now, share);
+        }
+        for push in &mut self.pushes {
+            push.shown_before = push.shown;
+            push.shown = push.before * (1.0 - share) + push.now * share;
+        }
     }
 }
 

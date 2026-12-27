@@ -14,6 +14,7 @@ mod behind;
 mod blended;
 mod bloom;
 mod fog;
+mod fsr;
 mod grid;
 mod lamps;
 mod light;
@@ -29,12 +30,15 @@ mod sky;
 mod solid;
 mod survey;
 mod targets;
+mod temporal;
 mod tone;
 mod view;
 
+use std::path::PathBuf;
+
 use ke_frame::AreaSettings;
 use ke_gpu::{BlendMode, Device, Filter, Format, Outside, SamplerDesc, SamplerIndex, Sampling};
-use ke_graph::{Extent, Frame, Pass, TextureId};
+use ke_graph::{Frame, FrameSize, History, Pass, TextureId};
 use ke_math::Vec3;
 
 use crate::effects::{Bent, Effects, GrassPass, Onto, Quads};
@@ -47,6 +51,7 @@ use crate::{RenderError, Shot};
 use blended::Blended;
 use bloom::Bloom;
 use fog::FogPass;
+use fsr::Fsr;
 use grid::{Grid, GridTable};
 use lamps::LampPass;
 use lighting::Lighting;
@@ -57,13 +62,14 @@ use shade::ShadePass;
 use sky::Sky;
 use solid::Solid;
 use survey::{Knowledge, Survey};
+use temporal::Temporal;
 use tone::Tone;
 use view::Cameras;
 
 pub use area_light::{AreaLight, Sun};
 pub(crate) use behind::Behind;
 pub(crate) use light::{Light, LightConstants, to_light};
-pub use settings::RemasterSettings;
+pub use settings::{Antialiasing, DrawingSize, RemasterSettings};
 pub(crate) use targets::Targets;
 pub(crate) use view::{FrameView, ViewConstants};
 
@@ -72,6 +78,7 @@ pub(crate) use view::{FrameView, ViewConstants};
 pub(crate) struct Remaster {
     device: Device,
     cameras: Cameras,
+    depths: History,
     survey: Survey,
     /// The sun and the sky of the area.
     area_light: AreaLight,
@@ -94,6 +101,8 @@ pub(crate) struct Remaster {
     grass_edges: GrassPass,
     quads: Quads,
     bent: Bent,
+    temporal: Temporal,
+    fsr: Fsr,
     bloom: Bloom,
     tone: Tone,
 }
@@ -125,17 +134,19 @@ impl<'f> Stage<'_, 'f> {
 
 impl Remaster {
     pub(crate) fn new(device: &Device, output: Format) -> Result<Self, RenderError> {
+        let ends = device.sampler(SamplerDesc {
+            filter: Filter::Linear,
+            outside: [Outside::Clamp; 2],
+            sampling: Sampling::Value,
+        })?;
         Ok(Self {
             device: device.clone(),
             cameras: Cameras::default(),
+            depths: Targets::depths(),
             survey: Survey::new()?,
             area_light: AreaLight::default(),
             grid: GridTable::new(),
-            ends: device.sampler(SamplerDesc {
-                filter: Filter::Linear,
-                outside: [Outside::Clamp; 2],
-                sampling: Sampling::Value,
-            })?,
+            ends,
             probes: ProbePass::new(device)?,
             lamps: LampPass::new(device)?,
             solid: Solid::new(device)?,
@@ -156,8 +167,10 @@ impl Remaster {
                 BlendMode::Premultiplied,
                 1,
             )?,
-            quads: Quads::new(device, &QUADS_PS, Targets::PICTURE, Targets::DEPTH, 1)?,
+            quads: Quads::new(device, &QUADS_PS, &[Targets::PICTURE, Targets::MASK], Targets::DEPTH, 1)?,
             bent: Bent::new(device, Targets::PICTURE, Targets::DEPTH, 1)?,
+            temporal: Temporal::new(device, ends)?,
+            fsr: Fsr::new(device),
             bloom: Bloom::new(device)?,
             tone: Tone::new(device, output)?,
         })
@@ -166,6 +179,11 @@ impl Remaster {
     /// Draws shadows like this from the next frame on, or none.
     pub(crate) fn set_shadows(&mut self, edges: Option<ShadowEdges>) {
         self.shadows = edges;
+    }
+
+    /// Takes AMD's libraries for [`Antialiasing::Fsr`] from this folder.
+    pub(crate) fn set_fsr(&mut self, folder: PathBuf) {
+        self.fsr.set_folder(folder);
     }
 
     /// Whether everything is there that the pictures of an area need besides its models and textures.
@@ -200,14 +218,20 @@ impl Remaster {
         }
         let probes = self.probes.finished(frame);
 
-        let size: Extent = frame.drawing();
-        let view = self.cameras.next(shot, size);
+        let size = FrameSize { drawing: frame.drawing(), display: frame.display() };
+        if settings.antialiasing != Antialiasing::Fsr {
+            self.fsr.rest();
+        }
+        let has_fsr = settings.antialiasing == Antialiasing::Fsr && self.fsr.is_ready(size.display);
+        let gathers = settings.antialiasing != Antialiasing::Off;
+        let (view, past) = self.cameras.next(shot, size, gathers);
+        let targets = Targets::new(frame, size.drawing, &mut self.depths, past)?;
         let light = self.light(frame, scene, area, &view, (grid, probes))?;
         self.water.enter(&layers, area.layout)?;
         let depths = self.water.depths_at(view.eye(), area, &light);
         // Under water it is the water that hides what is far away.
         let light = if depths.is_some() { light.without_fog() } else { light };
-        let stage = Stage { tables, view: &view, light: &light, targets: Targets::new(frame, size) };
+        let stage = Stage { tables, view: &view, light: &light, targets };
         let water = self.water.begin(frame, shot)?;
         let replaced = self.water.replaced().to_vec();
         let pieces = Pieces::sort(scene, view.eye(), &replaced);
@@ -234,6 +258,7 @@ impl Remaster {
             self.mixing.start(frame, picture);
             effects.add_grass(frame, &self.grass_edges, &onto, scene)?;
             self.blended.add(frame, &stage, &pieces.blended)?;
+            let onto = Onto { targets: &[picture, stage.targets.mask], ..onto };
             effects.add(frame, &self.quads, &onto, scene.textures())?;
             self.mixing.end(frame, picture);
         }
@@ -241,7 +266,13 @@ impl Remaster {
         if let (Some(water), Some(depths)) = (&water, &depths) {
             self.water.below(frame, &stage, water, depths);
         }
-        // The place of anti-aliasing and upscaling. What follows has the size of the display.
+        // What follows has the size of the display.
+        let smooth = if has_fsr { self.fsr.add(frame, &view, &targets, shot.seconds) } else { None };
+        let picture = match smooth {
+            Some(smooth) => smooth,
+            None if gathers => self.temporal.add(frame, &view, &targets, past)?,
+            None => picture,
+        };
         let bloom = self.bloom.add(frame, picture, settings.exposure.exp2());
         self.tone.add(frame, picture, bloom, settings, output);
         Ok(())

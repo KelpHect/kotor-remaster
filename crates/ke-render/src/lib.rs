@@ -47,6 +47,6 @@ mod shaders {
 }
 
 pub use error::RenderError;
-pub use remaster::{AreaLight, RemasterSettings, Sun};
+pub use remaster::{Antialiasing, AreaLight, DrawingSize, RemasterSettings, Sun};
 pub use renderer::{Look, Renderer};
 pub use shot::Shot;

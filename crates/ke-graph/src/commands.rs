@@ -1,9 +1,26 @@
-use ke_gpu::{Buffer, CommandList, Pipeline, PipelineKind, ShaderData, UploadSlice, Uses};
+use ke_gpu::{
+    Buffer, CommandList, Pipeline, PipelineKind, ShaderData, UploadSlice, UpscaleDesc, UpscaleView, Upscaler, Uses,
+};
 
 use crate::frame::Push;
 use crate::pool::Object;
 use crate::record::Recording;
 use crate::{BufferId, GraphError, ResourceId, TextureId};
+
+/// The textures of an upscaler, as in [`UpscaleDesc`]. The pass reads all of them and [writes](crate::Pass::write) the output.
+#[derive(Clone, Copy, Debug)]
+pub struct Upscale<'f> {
+    /// The picture as light.
+    pub color: TextureId<'f>,
+    /// Its depth.
+    pub depth: TextureId<'f>,
+    /// How far everything has moved.
+    pub motion: TextureId<'f>,
+    /// How little the last frame says about a pixel.
+    pub mask: TextureId<'f>,
+    /// Gets the result.
+    pub output: TextureId<'f>,
+}
 
 /// Records the commands of one pass. Barriers aren't among them: the graph has put them before the pass.
 #[derive(Debug)]
@@ -85,6 +102,21 @@ impl<'a> Commands<'a> {
         let (from, to) = (self.object(from, Uses::COPY_SOURCE), self.object(to, Uses::COPY_DEST));
         if let (Some(Object::Texture(from)), Some(Object::Texture(to))) = (from, to) {
             self.list.copy_texture(from, to);
+        }
+    }
+
+    /// Makes a picture of the size of the display from a drawing and what the upscaler remembers.
+    pub fn upscale(&mut self, upscaler: &Upscaler, textures: &Upscale<'_>, view: UpscaleView) {
+        let Upscale { color, depth, motion, mask, output } = *textures;
+        let read = [color, depth, motion, mask].map(|texture| self.object(texture, Uses::COMPUTE_READ));
+        let output = self.object(output, Uses::COMPUTE_WRITE);
+        if let ([Some(color), Some(depth), Some(motion), Some(mask)], Some(output)) = (read, output)
+            && let [Object::Texture(color), Object::Texture(depth), Object::Texture(motion), Object::Texture(mask)] =
+                [color, depth, motion, mask]
+            && let Object::Texture(output) = output
+            && let Err(error) = self.list.upscale(upscaler, &UpscaleDesc { color, depth, motion, mask, output, view })
+        {
+            self.error.get_or_insert(error.into());
         }
     }
 

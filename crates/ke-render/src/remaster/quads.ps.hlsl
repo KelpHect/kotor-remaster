@@ -6,7 +6,12 @@
 // By how much. A display then shows the core of a blade in white, and light around it.
 static const float GLOW = 1.4;
 
-float4 main(Vertex vertex) : SV_Target
+struct Pixel {
+    float4 picture : SV_Target0;
+    float4 mask : SV_Target1;
+};
+
+Pixel main(Vertex vertex)
 {
     float4 color = color_of(vertex);
     const bool adds = (push.flags & (ADDS | FLARE)) != 0;
@@ -14,5 +19,9 @@ float4 main(Vertex vertex) : SV_Target
         const float fog = fog_share(pass.light, pass.view, vertex.world - pass.view.eye);
         color.rgb = lerp(color.rgb, adds ? 0 : pass.light.fog, fog);
     }
-    return mixed(adds ? color * float4(GLOW.xxx, 1) : color);
+    Pixel pixel;
+    pixel.picture = mixed(adds ? color * float4(GLOW.xxx, 1) : color);
+    // Particles, bolts and blades go their own ways, and nothing says where they were in the last frame.
+    pixel.mask = saturate(max(pixel.picture.a, max(pixel.picture.r, max(pixel.picture.g, pixel.picture.b))));
+    return pixel;
 }

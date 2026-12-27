@@ -125,7 +125,7 @@ impl Studio {
     /// Another texture of the frame that shows a moment, as its texels are stored.
     pub fn buffer(&mut self, name: &str, snapshot: &Snapshot, camera: Camera) -> Picture {
         let shot = Shot { before: snapshot, after: snapshot, fraction: 1.0, camera, seconds: self.seconds };
-        let mut frame = self.graph.begin(Extent::new(SIZE, SIZE)).expect("a frame starts");
+        let mut frame = self.graph.begin(self.renderer.frame_size(Extent::new(SIZE, SIZE))).expect("a frame starts");
         let output = frame.output(&self.target);
         self.renderer.draw(&mut frame, &shot, output).expect("the passes fit together");
         let texture = frame.find_texture(name).expect("the frame has this texture");
@@ -152,7 +152,7 @@ impl Studio {
         &mut self,
         passes: impl for<'f> FnOnce(&mut Renderer, &mut Frame<'f>, TextureId<'f>) -> Result<(), RenderError>,
     ) -> Picture {
-        let mut frame = self.graph.begin(Extent::new(SIZE, SIZE)).expect("a frame starts");
+        let mut frame = self.graph.begin(self.renderer.frame_size(Extent::new(SIZE, SIZE))).expect("a frame starts");
         let output = frame.output(&self.target);
         passes(&mut self.renderer, &mut frame, output).expect("the passes fit together");
         let capture = frame.capture(output).expect("memory for the picture");
@@ -197,6 +197,44 @@ pub fn camera(eye: Vec3, at: Vec3) -> Camera {
 pub fn color(picture: &Picture, x: u32, y: u32) -> [u8; 3] {
     let texel = picture.texel(x, y);
     [texel[0], texel[1], texel[2]]
+}
+
+/// How far a pixel has moved since the last frame, in pixels to the right and down.
+pub fn motion(picture: &Picture, x: u32, y: u32) -> [f32; 2] {
+    // A number of 16 bits, as Direct3D stores it.
+    let half = |bytes: &[u8]| {
+        let bits = u32::from(u16::from_le_bytes([bytes[0], bytes[1]]));
+        let (exponent, fraction) = (bits >> 10 & 31, (bits & 1023) as f32 / 1024.0);
+        let size = if exponent == 0 {
+            fraction * 2_f32.powi(-14)
+        } else {
+            (1.0 + fraction) * 2_f32.powi(exponent as i32 - 15)
+        };
+        if bits >> 15 == 0 { size } else { -size }
+    };
+    let texel = picture.texel(x, y);
+    [half(texel), half(&texel[2..])].map(|share| share * SIZE as f32)
+}
+
+/// Looks for every pixel in the last frame, where its motion says that it was. The colours must say for each place of a thing
+/// which one it is. Returns how many pixels show something, and how many of them aren't there or next to it.
+pub fn found_again(before: &Picture, now: &Picture, moved: &Picture) -> [u32; 2] {
+    let (mut all, mut lost) = (0, 0);
+    for (x, y) in (0..SIZE).flat_map(|y| (0..SIZE).map(move |x| (x, y))) {
+        let here = color(now, x, y);
+        let [right, down] = motion(moved, x, y);
+        let at = [x as f32 - right, y as f32 - down].map(|at| at.round() as i32);
+        if here == [0; 3] || at.iter().any(|at| !(1..SIZE as i32 - 1).contains(at)) {
+            continue;
+        }
+        all += 1;
+        let is_same = |x: i32, y: i32| {
+            let there = color(before, (at[0] + x) as u32, (at[1] + y) as u32);
+            here.iter().zip(there).all(|(a, b)| a.abs_diff(b) <= 3)
+        };
+        lost += u32::from(!(-1..=1).any(|y| (-1..=1).any(|x| is_same(x, y))));
+    }
+    [all, lost]
 }
 
 /// A TGA picture without compression: red, green, blue and alpha of every pixel, in rows from V = 0.

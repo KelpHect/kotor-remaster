@@ -35,7 +35,10 @@ mod suballoc;
 mod timestamps;
 mod transition;
 mod upload;
+mod upscale;
 mod view_slots;
+
+pub use fsr_sys::FsrError;
 
 pub use anti_lag::AntiLag;
 pub use barrier::{Barrier, Stages, Use};
@@ -62,6 +65,7 @@ pub use shader_data::place;
 pub use timestamps::Timestamps;
 pub use transition::{Layout, Reach, Resource, Transition, Uses};
 pub use upload::{UploadRing, UploadSlice};
+pub use upscale::{UpscaleDesc, UpscaleView, Upscaler};
 pub use view_slots::{View, ViewSlots};
 
 /// Shorthand for results of this crate.

@@ -714,8 +714,7 @@ impl Drop for BufferInner {
             object: self.raw.cast().ok(),
             allocation: self.home.allocation.take(),
             views: std::iter::once(self.read).chain(self.write).map(ViewIndex::raw).collect(),
-            targets: Vec::new(),
-            depths: Vec::new(),
+            ..Default::default()
         });
     }
 }
@@ -728,6 +727,7 @@ impl Drop for TextureInner {
             views: self.sampled.into_iter().chain(self.storage.drain(..)).map(ViewIndex::raw).collect(),
             targets: self.target.into_iter().collect(),
             depths: self.depth.into_iter().chain(self.depth_read_only).collect(),
+            ..Default::default()
         });
     }
 }

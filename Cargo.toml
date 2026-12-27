@@ -11,6 +11,7 @@ rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
+fsr-sys = { path = "crates/fsr-sys" }
 ke-anim = { path = "crates/ke-anim" }
 ke-assets = { path = "crates/ke-assets" }
 ke-audio = { path = "crates/ke-audio" }

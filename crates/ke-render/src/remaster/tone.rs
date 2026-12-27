@@ -3,7 +3,7 @@ use ke_gpu::{
 };
 use ke_graph::{Contents, Frame, TextureId, fullscreen_pipeline};
 
-use super::RemasterSettings;
+use super::{Antialiasing, RemasterSettings};
 use crate::RenderError;
 use crate::shaders::remaster::TONE_PS;
 
@@ -21,6 +21,7 @@ shader_data! {
         ends: SamplerIndex,
         exposure: f32,
         bloom_share: f32,
+        sharpness: f32,
     }
 }
 
@@ -51,6 +52,8 @@ impl Tone {
             ends: self.ends,
             exposure: settings.exposure.exp2(),
             bloom_share: settings.bloom,
+            // Without anti-aliasing, edges are sharper than they should be already.
+            sharpness: if settings.antialiasing == Antialiasing::Off { 0.0 } else { settings.sharpness },
         };
         pass.color(output, Contents::Replace);
         pass.fullscreen(&self.pipeline, &push);

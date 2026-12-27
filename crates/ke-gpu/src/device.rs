@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::ffi::{CString, c_void};
 use std::os::windows::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
@@ -142,6 +143,7 @@ pub(crate) struct Dropped {
     pub(crate) views: Vec<u32>,
     pub(crate) targets: Vec<u32>,
     pub(crate) depths: Vec<u32>,
+    pub(crate) upscaler: Option<fsr_sys::Context>,
 }
 
 impl std::fmt::Debug for Device {
@@ -207,6 +209,11 @@ impl Device {
     /// What the adapter can do.
     pub fn caps(&self) -> &Caps {
         &self.0.caps
+    }
+
+    /// Whether Direct3D checks the calls.
+    pub(crate) fn is_checked(&self) -> bool {
+        self.0.messages.is_some()
     }
 
     /// One of the three queues.
@@ -315,6 +322,7 @@ impl Shared {
     fn free(&self, dropped: Vec<Dropped>) {
         for item in dropped {
             self.descriptors.release(&item);
+            drop(item.upscaler);
             drop(item.object);
             if let Some(allocation) = item.allocation {
                 self.memory.release(&allocation);
@@ -560,6 +568,20 @@ fn listen(device: &ID3D12Device10) -> Result<Listener> {
     Ok(Some((queue, cookie, sink)))
 }
 
+thread_local! {
+    /// Whether this thread is in a library of somebody else that gets itself ready.
+    static IN_LIBRARY: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs a library that gets itself ready. We can't change how it asks the device, so warnings about that aren't problems.
+/// Errors are.
+pub(crate) fn in_library<T>(work: impl FnOnce() -> T) -> T {
+    IN_LIBRARY.set(true);
+    let result = work();
+    IN_LIBRARY.set(false);
+    result
+}
+
 unsafe extern "system" fn on_message(
     _category: D3D12_MESSAGE_CATEGORY,
     severity: D3D12_MESSAGE_SEVERITY,
@@ -571,7 +593,8 @@ unsafe extern "system" fn on_message(
     let sink = unsafe { &*context.cast::<MessageSink>() };
     // SAFETY: the layer passes a terminated string that lives for this call.
     let text = String::from_utf8_lossy(unsafe { description.as_bytes() }).into_owned();
-    let is_problem = severity.0 <= D3D12_MESSAGE_SEVERITY_WARNING.0;
+    let is_warning = severity == D3D12_MESSAGE_SEVERITY_WARNING;
+    let is_problem = severity.0 < D3D12_MESSAGE_SEVERITY_WARNING.0 || is_warning && !IN_LIBRARY.get();
     if is_problem {
         ke_log::error!("Direct3D: {text}");
     }

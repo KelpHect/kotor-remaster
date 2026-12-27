@@ -4,7 +4,11 @@
 struct Blended {
     float4 picture : SV_Target0;
     float4 motion : SV_Target1;
+    float4 mask : SV_Target2;
 };
+
+// What the mask says about glass and veils that hide everything or add a full white: what is behind them moves in its own way.
+static const float VEIL = 0.4;
 
 Blended main(SurfaceVertex vertex)
 {
@@ -37,5 +41,10 @@ Blended main(SurfaceVertex vertex)
     blended.picture = float4(color * alpha, adds ? 0 : alpha);
     // The motion of what is behind it counts, unless it is hidden.
     blended.motion = float4(motion_of(pass.view, vertex.position.xy, vertex.before), 0, 1) * (alpha > 0.99 && !adds ? 1 : 0);
+    // The edges of leaves and grids are no mixture: they move like the leaf, or like what is behind it.
+    const bool has_holes = (material.flags & MATERIAL_HOLES) != 0 && part.alpha >= 1;
+    const float strength = (material.flags & MATERIAL_CHANGES) != 0 || surface.kind == KIND_HOLOGRAM ? CHANGING : VEIL;
+    const float shows = adds ? max(color.r, max(color.g, color.b)) * alpha : alpha;
+    blended.mask = has_holes ? 0 : float4(strength, 0, 0, 1) * saturate(shows);
     return blended;
 }
