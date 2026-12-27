@@ -57,9 +57,13 @@ impl Work for Casting {
             return Progress::Done(format!("{points} Force points are left"));
         }
         if elapsed >= PATIENCE {
-            return Progress::Failed(hindrance(sight).unwrap_or_else(|| "nothing came of it".to_owned()));
+            return Progress::Failed(
+                hindrance(sight).unwrap_or_else(|| format!("nothing came of it, with {points} Force points left")),
+            );
         }
-        if self.before.is_none() && hindrance(sight).is_none() {
+        // Somebody who is stunned forgets what he is told.
+        let listens = sight.world.objects.get(sight.leader()).is_some_and(|leader| leader.commandable);
+        if self.before.is_none() && listens && hindrance(sight).is_none() {
             self.before = Some(points);
             hands.give(Command::Act { action: PlayerAction::Power(self.power), target: self.target });
         }
