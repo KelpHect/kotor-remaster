@@ -66,7 +66,7 @@ pub use chain::Purpose;
 pub use class::{Class, ClassFeat, ClassSkill, FeatGain, FeatOffer, Rank};
 pub use combat::{
     Attack, AttackResult, AttackRoll, Certainty, CombatMove, DamageRoll, Deflection, DeflectionRoll, Hand, Hit,
-    SaveResult, SaveRoll, SneakView,
+    SaveResult, SaveRoll, SneakView, Touch,
 };
 pub use companion::Companion;
 pub use crafting::{Recipe, Station};

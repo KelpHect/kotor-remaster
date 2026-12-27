@@ -33,6 +33,7 @@ mod voice;
 
 use std::collections::VecDeque;
 
+use ke_formats::Game;
 use ke_frame::{Notice, ObjectId};
 use ke_math::Vec3;
 use ke_reflect::Reflect;
@@ -333,18 +334,43 @@ pub(crate) fn count_deed(world: &mut World, id: ObjectId) {
     }
 }
 
-/// The player orders an attack. Whom he names while the character attacks somebody else comes next (K1 0x005254c0).
+/// The player orders an attack. Whom he names while the character attacks somebody else comes next. In K2 the others of the
+/// party who don't mean to attack anybody yet do the same, unless they wait (K1 0x005254c0, K2 0x0065be70).
 pub(crate) fn command_attack(ctx: &mut Ctx<'_>, target: ObjectId, feat: Option<FeatId>) {
     let id = ctx.world.party.leader();
+    let is_k2 = ctx.content.game() == Game::K2;
+    if is_k2 && is_out_of_reach(ctx.world, target) {
+        return;
+    }
     let Some(creature) = ctx.world.objects.get_mut(id).and_then(Object::creature_mut) else { return };
     if !creature.manner.is_ready() {
         creature.combat.list.clear();
     }
     let feat = feat.and_then(|feat| attack::best_rank(ctx, id, feat));
     order_attack(ctx, id, Assault { feat, ..Assault::on(target) });
+    if is_k2 && !ctx.world.party.solo && state(&ctx.world.objects, target).is_some() {
+        for member in ctx.world.party.members().to_vec() {
+            let is_free = |state: &&State| !state.targets.chosen.is_valid();
+            if member == id || state(&ctx.world.objects, member).filter(is_free).is_none() {
+                continue;
+            }
+            order_attack(ctx, member, Assault::on(target));
+            if let Some(state) = state_mut(&mut ctx.world.objects, member) {
+                state.targets.next = target;
+            }
+        }
+    }
     if let Some(state) = state_mut(&mut ctx.world.objects, id).filter(|state| state.targets.chosen != target) {
         state.targets.next = target;
     }
+}
+
+/// Whether the player can't attack the last enemy of the Ravager now, as the scripts there say with a switch
+/// (K2 0x0065be70).
+fn is_out_of_reach(world: &World, target: ObjectId) -> bool {
+    const SWITCH: i32 = 52;
+    let is_he = |object: &&Object| object.tag().as_bytes().eq_ignore_ascii_case(b"darthnihilus");
+    world.objects.get(target).filter(is_he).is_some_and(|object| object.locals.switch(SWITCH) != 0)
 }
 
 /// The player takes back what his character was to do last. When nothing is left of that, the character stops whatever

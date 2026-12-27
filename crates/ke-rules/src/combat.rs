@@ -89,6 +89,15 @@ pub enum Deflection {
     },
 }
 
+/// The two ways in which somebody tries to touch somebody else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Touch {
+    /// From near by.
+    Melee,
+    /// From afar.
+    Ranged,
+}
+
 /// Attacks whose result doesn't depend on the roll.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Certainty {
@@ -370,6 +379,47 @@ impl Creature<'_> {
             }
         }
         this
+    }
+
+    /// Rolls whether it can touch `target`, with a hand or a weapon or from afar: what the target wears or has grown doesn't
+    /// help it. A 20 hits, and a second roll as good as the first has to be makes it a critical hit. Whoever holds a weapon
+    /// of the other kind has nothing but his luck. K1 0x00548ca0, K2 0x006710d0.
+    pub fn roll_touch(
+        &self,
+        target: &Creature,
+        reach: Touch,
+        deflection: Deflection,
+        dice: &mut impl Dice,
+    ) -> AttackResult {
+        let strike = self.strike(Hand::Main, false);
+        let is_armed = self.equipment.get(Slot::RightWeapon).is_some();
+        let fits = !is_armed || self.is_shooting() == (reach == Touch::Ranged);
+        let bonus = if fits { self.attack_bonus(strike, None).total() } else { 0 };
+        let attack = Attack {
+            strike,
+            combat_move: None,
+            distance: 0.0,
+            sight: Sight::Seen,
+            certainty: Certainty::None,
+            deflection,
+            is_answered: false,
+            aid: PartyAid::default(),
+        };
+        let defence = Defence { natural: 0, armor: 0, shield: 0, ..target.defence_against(self, &attack) }.total();
+        let roll = dice.roll(1, 20);
+        let is_stopped = target.can_deflect(self, strike)
+            && match deflection {
+                Deflection::Impossible => false,
+                Deflection::Certain { .. } => true,
+                Deflection::Possible => target.roll_deflection(self, dice).total() >= roll + bonus,
+            };
+        match roll {
+            _ if is_stopped => AttackResult::Miss,
+            20 if dice.roll(1, 20) + bonus >= defence => AttackResult::Critical,
+            20 => AttackResult::Hit,
+            2.. if roll + bonus >= defence => AttackResult::Hit,
+            _ => AttackResult::Miss,
+        }
     }
 
     /// Whether it can stop a bolt of `shooter`, if it faces him. K1 0x005b78e0, K2 0x006e24b0.
@@ -737,6 +787,22 @@ mod tests {
         let result = attacker.as_creature().roll_attack(attack, Some(&target.as_creature()), &mut counted).result;
         assert_eq!(left, 0, "every die of {shown:?} is rolled");
         result
+    }
+
+    #[test]
+    fn a_touch_goes_through_armor_and_needs_the_right_weapon() {
+        let hide = Fighter::new(Sheet { natural_defence: 5, ..sheet(0, 1) }, None);
+        let touch = |weapon: u16, reach: Touch, shown: &[u16]| {
+            let mut roll = dice(shown.iter().copied());
+            let toucher = fighter(weapon, &[]);
+            toucher.as_creature().roll_touch(&hide.as_creature(), reach, Deflection::Possible, &mut roll)
+        };
+        let results = [&[6][..], &[7], &[1], &[20, 6], &[20, 7]].map(|shown| touch(SWORD, Touch::Melee, shown));
+        let [miss, hit, critical] = [AttackResult::Miss, AttackResult::Hit, AttackResult::Critical];
+        assert_eq!(results, [miss, hit, miss, hit, critical]);
+        assert_eq!([9, 10].map(|roll| touch(SWORD, Touch::Ranged, &[roll])), [miss, hit], "nothing is added");
+        assert_eq!([9, 10].map(|roll| touch(PISTOL, Touch::Melee, &[roll])), [miss, hit]);
+        assert_eq!(touch(PISTOL, Touch::Ranged, &[7]), hit);
     }
 
     #[test]

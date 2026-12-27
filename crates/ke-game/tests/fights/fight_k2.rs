@@ -3,8 +3,10 @@
 use crate::common::Code;
 use crate::common::arena::{Fight, LEFT, RIGHT, SECOND};
 use ke_formats::Game;
+use ke_frame::{Command, PlayerAction};
 use ke_game::effect::Kind;
 use ke_game::object::Hook;
+use ke_game::party;
 use ke_rules::FeatId;
 use ke_script::Action;
 
@@ -90,4 +92,62 @@ fn a_droid_strikes_with_its_fists_and_shocks() {
         was_slow |= fight.play.object(foe).effects.has(Kind::SpeedDecrease);
     }
     assert!(was_slow, "a chance of one in five, forty times, with a fortitude save");
+}
+
+/// Whom a companion means to attack after the player has told the leader to attack somebody.
+fn joins(game: Game, waits: bool) -> bool {
+    let mut fight = Fight::new(game);
+    let foe = fight.foe("foe", 6.0);
+    let companion = fight.play.fighter("companion", -3.0);
+    fight.strengthen(companion);
+    fight.play.world.party.join(companion);
+    fight.settle();
+    party::set_solo(&mut fight.play.world, waits);
+    fight.attack(foe);
+    fight.state(companion).targets.chosen == foe
+}
+
+#[test]
+fn the_party_joins_the_attack_of_its_leader() {
+    assert!(joins(Game::K2, false));
+    assert!(!joins(Game::K2, true), "they wait");
+    assert!(!joins(Game::K1, false), "their scripts decide that");
+}
+
+#[test]
+fn whoever_fights_changes_his_weapons_when_his_turn_comes() {
+    let mut fight = Fight::new(Game::K2);
+    let (hero, foe) = (fight.hero, fight.foe("foe", 2.2));
+    fight.arm(hero, "sword", RIGHT);
+    fight.arm(hero, "staff", 18);
+    fight.settle();
+    for _ in 0..3 {
+        fight.attack(foe);
+    }
+    let held = |fight: &mut Fight| fight.play.worn(hero, RIGHT);
+    fight.command(Command::Act { action: PlayerAction::SwitchWeapons, target: hero });
+    fight.play.step();
+    assert_eq!(held(&mut fight), "sword", "there is something else to do first");
+    let steps = (1..20 * SECOND).find(|_| {
+        fight.play.step();
+        fight.play.object(foe).hit_points = 30;
+        held(&mut fight) == "staff"
+    });
+    assert!(steps.is_some_and(|steps| steps > 3 * SECOND), "after {steps:?} steps");
+    assert_eq!(fight.state(hero).targets.chosen, foe, "and he goes on");
+}
+
+#[test]
+fn nobody_misses_a_box_that_he_touches() {
+    let mut fight = Fight::new(Game::K2);
+    let (foe, chest) = (fight.foe("foe", 2.0), fight.play.chest("chest", 3.0));
+    for action in [Action::TouchAttackMelee, Action::TouchAttackRanged] {
+        let mut touch = |target| {
+            let target = fight.play.the(target);
+            ask(&mut fight, Code::new().int(1).with_call(target).call(action))
+        };
+        assert_eq!(touch(chest), 1);
+        let results: Vec<i32> = (0..60).map(|_| touch(foe)).collect();
+        assert!(results.contains(&0) && results.contains(&1), "{results:?}");
+    }
 }

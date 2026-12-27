@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 
 use ke_frame::ObjectId;
 use ke_math::Vec3;
-use ke_rules::{Danger, FeatId, Save, SaveResult};
+use ke_rules::{AttackResult, Danger, Deflection, FeatId, Save, SaveResult, Touch};
 use ke_script::Action;
 
 use super::harm::{damage_factor, set_hit_points, side};
@@ -34,7 +34,40 @@ pub(crate) fn register(table: &mut Table) {
     past(table);
     points(table);
     saving_throws(table);
+    touches(table);
     second_game(table);
+}
+
+/// Whether somebody touches somebody else: 0, 1, or 2 for a critical hit. The original also writes a line into the log.
+fn touches(table: &mut Table) {
+    for (action, reach) in [(Action::TouchAttackMelee, Touch::Melee), (Action::TouchAttackRanged, Touch::Ranged)] {
+        table.add(action, move |ctx: &mut Ctx<'_>, target: ObjectId, _is_told: i32| touch(ctx, target, reach));
+    }
+}
+
+/// Nobody misses a door or a placeable (K1 0x00548ca0, K2 0x006710d0).
+fn touch(ctx: &mut Ctx<'_>, target: ObjectId, reach: Touch) -> i32 {
+    let id = ctx.caller();
+    let (Some(me), Some(them)) = (ctx.world.objects.get(id), ctx.world.objects.get(target)) else { return 0 };
+    if me.creature().is_none() {
+        return 0;
+    }
+    if them.creature().is_none() {
+        return i32::from(matches!(them.object_type(), ObjectType::Door | ObjectType::Placeable));
+    }
+    let is_faced = them.orientation.dot(me.orientation) <= 0.0;
+    let deflection = if is_faced { Deflection::Possible } else { Deflection::Impossible };
+    let mut random = ctx.world.random.combat.clone();
+    let result = by_rules(ctx.world, ctx.content, target, |them| {
+        let mut dice = || random.draw() as u16;
+        by_rules(ctx.world, ctx.content, id, |me| me.roll_touch(them, reach, deflection, &mut dice))
+    });
+    ctx.world.random.combat = random;
+    match result.flatten() {
+        Some(AttackResult::Critical) => 2,
+        Some(AttackResult::Hit) => 1,
+        _ => 0,
+    }
 }
 
 /// Whom creatures fight.
