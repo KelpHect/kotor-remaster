@@ -119,8 +119,19 @@ impl Adjust<'_> {
     /// themselves.
     pub fn copy(&mut self, tag: &str, new: &str) {
         if let Some(control) = self.control(tag).map(|control| control.clone()) {
-            self.panel.add(Control { tag: new.into(), id: -1, links: [-1; 4], ..control });
+            let id = self.panel.controls.iter().map(|control| control.id).max().unwrap_or(0) + 1;
+            self.panel.add(Control { tag: new.into(), id, links: [-1; 4], ..control });
         }
+    }
+
+    /// Adds a control that goes on the row of two others: it looks like the second and lies as far from it as that one lies from
+    /// the first.
+    pub fn go_on(&mut self, [first, second]: [&str; 2], new: &str) {
+        let [Some(from), Some(to)] = [first, second].map(|tag| self.control(tag).map(|control| control.home)) else {
+            return;
+        };
+        self.copy(second, new);
+        self.move_by(new, [to.left - from.left, to.top - from.top]);
     }
 
     /// Lights a button only while the pointer is over it, like those in [`Look::fleeting`].

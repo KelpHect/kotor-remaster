@@ -12,6 +12,7 @@ use ke_graph::Picture;
 use ke_math::Vec2;
 use ke_platform::{Event, Key, Pad, PadKey};
 use ke_reflect::{CommandError, Deadline, Reflect, commands};
+use ke_render::RemasterSettings;
 use ke_render::water::WaterDesk;
 use ke_tools::{Server, Tools};
 
@@ -39,6 +40,9 @@ pub struct Host {
     pub program: Program,
     assets: AssetDesk,
     water: WaterDesk,
+    /// How the Remaster looks, and what the screens know of it.
+    remaster: RemasterSettings,
+    shown_remaster: RemasterSettings,
     /// The game and the module whose content the tools were shown last.
     shown: Option<(Arc<OpenGame>, ResRef)>,
     link: Link,
@@ -171,6 +175,8 @@ impl Host {
             program,
             assets,
             water: WaterDesk::default(),
+            remaster: RemasterSettings::default(),
+            shown_remaster: RemasterSettings::default(),
             shown: None,
             link,
             started: now,
@@ -186,6 +192,7 @@ impl Host {
             .with_commands(|host| &mut host.program.session)
             .with_commands(|host| &mut host.assets)
             .with_commands(|host| &mut host.water)
+            .with_target("remaster", |host| &mut host.remaster, |_| ())
             .with_target("world", |host| host.program.session.world_for_tools(), |world| world.objects.rebuild())
     }
 
@@ -239,6 +246,7 @@ impl Host {
             Err(failure) => self.failure = Some(failure),
         }
         self.show_content();
+        self.show_remaster();
         self.due += STEP;
     }
 
@@ -252,6 +260,19 @@ impl Host {
             self.assets.show(game.assets.clone(), named(module));
             self.water.show(game.assets.clone(), named(world.area.name));
             self.shown = Some((game.clone(), module));
+        }
+    }
+
+    /// Hands on what tools have changed about the look of the Remaster.
+    fn show_remaster(&mut self) {
+        if self.remaster != self.shown_remaster {
+            let settings = self.remaster.clone();
+            self.shown_remaster.clone_from(&settings);
+            let show = move |front: &mut Front| front.remaster = settings;
+            match &mut self.link {
+                Link::Here(studio) => show(&mut studio.front),
+                Link::There(exchange) => exchange.ask(show),
+            }
         }
     }
 
@@ -344,11 +365,11 @@ impl Studio {
         let image = device.create_texture(&desc)?;
         let seen = self.front.screens.seen();
         // The first picture brings to the card what is loaded, and asks for the rest.
-        painter.paint(&seen, &image, false)?;
+        painter.paint(&seen, &self.front.remaster, &image, false)?;
         if let Some(game) = seen.game {
             game.assets.wait(LONGEST_WAIT);
         }
-        let copy = painter.paint(&seen, &image, true)?;
+        let copy = painter.paint(&seen, &self.front.remaster, &image, true)?;
         Ok(copy.expect("a copy was asked for"))
     }
 }

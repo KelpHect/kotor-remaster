@@ -53,7 +53,7 @@ usage: ke-engine [options]
   --install DIR  the folder of an installed game; without it, it is looked for where Steam and GOG put it
   --skip-intro   go to the main menu at once
   --silent       play no sound
-  --remaster     draw with the lamps, materials and water of the Remaster
+  --remaster     begin with the look of the Remaster, whatever the options of the game say
   --full-screen  cover the whole display; Alt+Enter switches at any time
   --window       don't cover the whole display
   --cap N        draw no more than N frames in a second

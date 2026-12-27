@@ -19,6 +19,8 @@ pub struct ProgramView {
     pub movies: Vec<String>,
     /// Those of them that the player has seen while playing.
     pub seen_movies: BTreeSet<String>,
+    /// Whether there is what it takes to draw the look of the Remaster.
+    pub has_remaster: bool,
     /// The sizes the window can have.
     pub window_sizes: Vec<[u32; 2]>,
     /// What is being loaded, while something is.

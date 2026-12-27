@@ -31,7 +31,7 @@ pub struct OpenGame {
     pub movies: Vec<String>,
     pub saves: Saves,
     pub cursors: Cursors,
-    /// Our own content for the Remaster. Without it the game looks as it always did.
+    /// Our own content for the Remaster. Without it there is only the look that the game always had.
     pub own: Option<OwnContent>,
     /// Loads what somebody changes in the game's folder.
     _watch: Option<FolderWatch>,
@@ -66,12 +66,7 @@ impl OpenGame {
     }
 
     /// Reads what the program always needs. It takes a moment, so it is done in the background.
-    pub fn open(
-        install: Install,
-        folders: &Folders,
-        workers: &Background,
-        is_remaster: bool,
-    ) -> Result<Self, ReadError> {
+    pub fn open(install: Install, folders: &Folders, workers: &Background) -> Result<Self, ReadError> {
         let start = Instant::now();
         let texts = Arc::new(install.talk_table()?);
         let mut resources = install.resources().clone();
@@ -87,8 +82,9 @@ impl OpenGame {
             resources.names(ResType::BIK).into_iter().map(|name| name.as_str().to_owned()).collect();
         movies.sort_unstable();
         let lengths = Arc::new(Lengths::read(&resources)?);
-        let own = if is_remaster { OwnContent::find(&env::current_exe().unwrap_or_default()) } else { None };
+        let own = OwnContent::find(&env::current_exe().unwrap_or_default());
         let mut layers = Layers::new(resources);
+        // It covers no picture and no model of the games, so they still look as they always did without the Remaster.
         if let Some(own) = &own {
             layers = layers.with_folder(Layer::Remaster, &own.folder)?;
         }
@@ -122,13 +118,13 @@ impl OwnContent {
     fn find(program: &Path) -> Option<Self> {
         let folders = program.ancestors().skip(1).map(|folder| folder.join("content"));
         let Some(folder) = folders.into_iter().find(|folder| folder.join("surfaces").is_dir()) else {
-            ke_log::error!("there is no folder `content`, so the games look as they always did");
+            ke_log::warn!("there is no folder `content`, so there is no Remaster");
             return None;
         };
         match SurfaceBook::read(&folder.join("surfaces")) {
             Ok(surfaces) => Some(Self { folder, surfaces }),
             Err(error) => {
-                ke_log::error!("the games look as they always did: {error}");
+                ke_log::error!("there is no Remaster: {error}");
                 None
             }
         }

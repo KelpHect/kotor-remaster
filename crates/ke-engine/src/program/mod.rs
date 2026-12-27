@@ -59,7 +59,7 @@ pub struct Wanted {
     pub skips_intro: bool,
     /// Play no sound.
     pub is_silent: bool,
-    /// Draw the games in the look of the Remaster.
+    /// Begin with the look of the Remaster, whatever the player has set.
     pub is_remaster: bool,
     /// Somebody sits in front of the program.
     pub is_attended: bool,
@@ -419,8 +419,7 @@ impl Program {
     fn open(&mut self, install: Install, all: Vec<Install>) {
         let mut opening = self.workers.requests();
         let (folders, workers) = (self.folders.clone(), self.workers.clone());
-        let is_remaster = self.wanted.is_remaster;
-        opening.ask(move || OpenGame::open(install, &folders, &workers, is_remaster));
+        opening.ask(move || OpenGame::open(install, &folders, &workers));
         self.stage = Stage::Opening(opening, all);
         self.show(|view| view.activity = Activity::Starting);
     }
@@ -451,7 +450,8 @@ impl Program {
                 original::take_over(&mut kept.settings, game.install.root(), game.game(), keymap.as_ref());
             }
         }
-        let kept = kept.clone();
+        let mut kept = kept.clone();
+        kept.settings.graphics.remaster |= self.wanted.is_remaster;
         self.change_window(&before, &kept.settings.graphics);
         // The sound of the other game ends before a new one begins.
         (self.speakers, self.hearing, self.jukebox) = (None, Hearing::default(), Jukebox::default());
@@ -460,11 +460,12 @@ impl Program {
             speakers.audio.set(Setting::Echoes(echoes(&kept.settings.sound, game.game())));
             self.speakers = Some(Arc::new(speakers));
         }
-        let movies = game.movies.clone();
+        let (movies, has_remaster) = (game.movies.clone(), game.own.is_some());
         let window_sizes = self.window.map(|window| window_sizes(window.display_size())).unwrap_or_default();
         self.show(|view| {
             (view.settings, view.seen_movies, view.movies) = (kept.settings, kept.seen_movies, movies);
             view.window_sizes = window_sizes;
+            view.has_remaster = has_remaster;
             (view.known_music, view.title) = (kept.known_music, kept.title.view());
         });
         self.shelf = Some(Shelf::new(&game, &self.workers));

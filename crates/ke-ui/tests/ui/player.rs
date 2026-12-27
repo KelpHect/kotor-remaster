@@ -283,6 +283,7 @@ fn view(game: Game) -> ProgramView {
         saved: 1_104_561_007 + u64::from(number) * 100_000,
     };
     ProgramView {
+        has_remaster: true,
         saves: vec![
             save(1, "AUTOSAVE", "Manaan - East Central", 4000),
             save(2, "First", "Taris - Hideout", 7265),

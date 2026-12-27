@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use ke_graph::Capture;
 use ke_jobs::Background;
+use ke_render::RemasterSettings;
 
 use crate::pace::Pace;
 use crate::pacing::Timeline;
@@ -18,11 +19,19 @@ pub struct Front {
     pub timeline: Timeline,
     /// Width and height of the display in pixels.
     pub size: [u32; 2],
+    /// How the Remaster looks.
+    pub remaster: RemasterSettings,
 }
 
 impl Front {
     pub fn new(pace: Pace, workers: Background, size: [u32; 2]) -> Self {
-        Self { screens: Screens::new(pace, workers), wants_picture: None, timeline: Timeline::default(), size }
+        Self {
+            screens: Screens::new(pace, workers),
+            wants_picture: None,
+            timeline: Timeline::default(),
+            size,
+            remaster: RemasterSettings::default(),
+        }
     }
 }
 

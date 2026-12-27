@@ -54,6 +54,33 @@ fn the_picture_follows_the_options_at_once() {
 }
 
 #[test]
+fn the_look_is_an_option_and_tools_change_how_the_remaster_looks() {
+    let folder = Folder::new("look");
+    let install = folder.with_game(Game::K1);
+    let is_remaster =
+        |host: &mut Host| host.ask(|front| front.screens.seen().graphics.remaster).expect("they are here");
+    let mut host = begin(&folder, install.clone());
+    assert!(host.program.view().has_remaster, "the tests run in a checkout");
+    assert!(!is_remaster(&mut host));
+    change(&mut host, |settings| settings.graphics.remaster = true);
+    assert!(is_remaster(&mut host));
+    host.remaster.exposure = 1.5;
+    after(&mut host, 1);
+    assert_eq!(host.ask(|front| front.remaster.exposure).expect("they are here"), 1.5);
+    drop(host);
+    assert!(is_remaster(&mut begin(&folder, install.clone())), "in the next run, too");
+
+    // The command line counts for one run.
+    let folder = Folder::new("look for once");
+    let mut host =
+        start(&folder, vec![install.clone()], |wanted| (wanted.skips_intro, wanted.is_remaster) = (true, true));
+    after(&mut host, 6);
+    assert!(is_remaster(&mut host));
+    drop(host);
+    assert!(!is_remaster(&mut begin(&folder, install)));
+}
+
+#[test]
 fn the_quality_of_the_textures_chooses_their_pack() {
     let folder = Folder::new("packs");
     let install = folder.with_game(Game::K1);

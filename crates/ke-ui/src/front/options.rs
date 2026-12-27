@@ -2,7 +2,7 @@ use ke_formats::Game;
 use ke_frame::{Activity, MouseSettings, ProgramCommand, Settings};
 
 use crate::front::{KeyMapping, Resolution};
-use crate::{Adjust, Both, Look, Placement, Row, RowLook, Screen, Ui};
+use crate::{Adjust, Both, Direction, Look, Placement, Row, RowLook, Screen, Ui};
 
 /// A page of the options. All of them work the same way and differ only in which control shows which setting.
 #[derive(Debug)]
@@ -74,6 +74,13 @@ const LIST: &str = "LB_OPTIONS";
 const FORCE_SPEED: Text = same(0);
 const FORCE_SPEED_HELP: &str = "ON: The world blurs as long as Force Speed is at work.\n\nOFF: It stays sharp.";
 
+/// An option of ours. No table has its words.
+const REMASTER: Text = same(u32::MAX);
+const REMASTER_NAME: &str = "Remaster";
+const REMASTER_HELP: &str =
+    "ON: The world has new light, shadows, materials and water.\n\nOFF: It looks as it always did.";
+const REMASTER_CHECK: &str = "CB_REMASTER";
+
 impl Options {
     /// The page that leads to the others.
     pub fn main() -> Self {
@@ -124,6 +131,16 @@ impl Screen for Options {
                 layout.pulse_frame(button);
             }
         }
+        if self.page.look.layout == GRAPHICS.look.layout {
+            // Below the other checks. The layouts have room there.
+            let row = layout.of_game(Both(["CB_SHADOWS", "CB_GRASS"], ["CB_GRASS", "CB_FORCESPEED"]));
+            layout.go_on(row, REMASTER_CHECK);
+            let next = layout.of_game(Both("BTN_ADVANCED", RESOLUTION));
+            for [above, below] in [[row[1], REMASTER_CHECK], [REMASTER_CHECK, next]] {
+                layout.connect(above, Direction::Down, below);
+                layout.connect(below, Direction::Up, above);
+            }
+        }
     }
 
     fn update(&mut self, ui: &mut Ui) {
@@ -166,13 +183,23 @@ impl Screen for Options {
                 self.help = checks[row].help;
             }
         }
-        let help = if self.help == FORCE_SPEED { FORCE_SPEED_HELP.into() } else { ui.string(self.help) };
+        let help = match self.help {
+            FORCE_SPEED => FORCE_SPEED_HELP.into(),
+            REMASTER => REMASTER_HELP.into(),
+            text => ui.string(text),
+        };
         ui.description(page.help_list, &*help);
         for tag in ui.of_game(Both(&[][..], page.unused_in_k2)) {
             ui.hide(tag);
         }
-        if page.look.layout == GRAPHICS.look.layout && keeps_size(ui) {
-            ui.dim(RESOLUTION);
+        if page.look.layout == GRAPHICS.look.layout {
+            if keeps_size(ui) {
+                ui.dim(RESOLUTION);
+            }
+            ui.text(REMASTER_CHECK, REMASTER_NAME);
+            if !ui.program.has_remaster {
+                ui.hide(REMASTER_CHECK);
+            }
         }
         for (button, open) in page.pages {
             if ui.pressed(button) {
@@ -366,11 +393,13 @@ static GRAPHICS: Page = Page {
         ("CB_SHADOWS", Both(47951, 48708)),
         ("CB_GRASS", Both(47955, 48709)),
         ("CB_FORCESPEED", FORCE_SPEED),
+        (REMASTER_CHECK, REMASTER),
     ],
     checks: &[
         ("CB_SHADOWS", |settings| &mut settings.graphics.shadows),
         ("CB_GRASS", |settings| &mut settings.graphics.grass),
         ("CB_FORCESPEED", |settings| &mut settings.graphics.force_speed_blur),
+        (REMASTER_CHECK, |settings| &mut settings.graphics.remaster),
     ],
     sliders: &[("SLI_GAMMA", |settings| &mut settings.graphics.gamma)],
     pages: &[(RESOLUTION, choose_size), ("BTN_ADVANCED", |ui| ui.open(Options::page(&GRAPHICS_ADVANCED)))],
@@ -378,7 +407,7 @@ static GRAPHICS: Page = Page {
         let first = Settings::default().graphics;
         let graphics = &mut settings.graphics;
         (graphics.gamma, graphics.shadows, graphics.grass) = (first.gamma, first.shadows, first.grass);
-        graphics.force_speed_blur = first.force_speed_blur;
+        (graphics.force_speed_blur, graphics.remaster) = (first.force_speed_blur, first.remaster);
     },
     ..NOTHING
 };

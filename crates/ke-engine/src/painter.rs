@@ -4,7 +4,7 @@ use std::time::Duration;
 use ke_gpu::{Device, Format, Texture, TextureDesc, TextureUsage};
 use ke_graph::{Capture, Contents, Extent, Graph};
 use ke_jobs::{Background, Workers};
-use ke_render::{Look, Renderer};
+use ke_render::{Look, RemasterSettings, Renderer};
 
 use crate::failure::Failure;
 use crate::open_game::OpenGame;
@@ -20,6 +20,8 @@ pub struct Painter {
     format: Format,
     /// The renderer with what it has loaded of the open game.
     renderer: Option<(Arc<OpenGame>, Renderer)>,
+    /// The look that was asked for last. It can have failed.
+    look: Look,
 }
 
 const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
@@ -32,6 +34,7 @@ impl Painter {
             device: device.clone(),
             format,
             renderer: None,
+            look: Look::Classic,
         })
     }
 
@@ -56,10 +59,18 @@ impl Painter {
     }
 
     /// Draws into `image`. On demand it also hands out a copy of the picture.
-    pub fn paint(&mut self, seen: &Seen, image: &Texture, wants_copy: bool) -> Result<Option<Capture>, Failure> {
+    pub fn paint(
+        &mut self,
+        seen: &Seen,
+        remaster: &RemasterSettings,
+        image: &Texture,
+        wants_copy: bool,
+    ) -> Result<Option<Capture>, Failure> {
         self.follow(seen.game)?;
+        self.change_look(seen.graphics.remaster);
         if let Some((game, renderer)) = &mut self.renderer {
             renderer.set_graphics(seen.graphics, game.game())?;
+            renderer.remaster_settings_mut().clone_from(remaster);
         }
         let mut frame = self.graph.begin(Extent::new(image.width(), image.height()))?;
         let display = frame.output(image);
@@ -123,14 +134,31 @@ impl Painter {
                 let mut renderer = Renderer::new(&self.device, game.assets.clone(), self.format)?;
                 if let Some(own) = &game.own {
                     renderer.set_surfaces(own.surfaces.clone());
-                    renderer.set_look(Look::Remaster)?;
                 }
-                self.renderer = Some((game.clone(), renderer));
-                if let Err(error) = self.device.save_pipelines() {
-                    ke_log::warn!("the pipelines of the graphics driver aren't kept: {error}");
-                }
+                (self.renderer, self.look) = (Some((game.clone(), renderer)), Look::Classic);
+                self.save_pipelines();
             }
         }
         Ok(())
+    }
+
+    /// Draws in the look that the player has chosen from now on. When that fails, the game goes on in the one before.
+    fn change_look(&mut self, is_remaster: bool) {
+        let Some((game, renderer)) = &mut self.renderer else { return };
+        let look = if is_remaster && game.own.is_some() { Look::Remaster } else { Look::Classic };
+        if self.look == look {
+            return;
+        }
+        self.look = look;
+        match renderer.set_look(look) {
+            Ok(()) => self.save_pipelines(),
+            Err(error) => ke_log::error!("the look stays as it is: {error}"),
+        }
+    }
+
+    fn save_pipelines(&self) {
+        if let Err(error) = self.device.save_pipelines() {
+            ke_log::warn!("the pipelines of the graphics driver aren't kept: {error}");
+        }
     }
 }

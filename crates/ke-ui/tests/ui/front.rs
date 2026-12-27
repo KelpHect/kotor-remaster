@@ -158,7 +158,7 @@ fn every_check_has_a_setting_of_its_own() {
         }
         assert_eq!(player.view.settings, Settings::default());
     }
-    assert_eq!(seen.len(), 5 + 9 + 6 + 2 + 1, "checks on pages that change settings at once");
+    assert_eq!(seen.len(), 5 + 9 + 6 + 3 + 1, "checks on pages that change settings at once");
 }
 
 /// The check boxes of a page, in controls of their own or in the rows of a list.
@@ -615,4 +615,26 @@ fn a_controller_is_enough() {
     let before = top(&player);
     press(&mut player, &[PadButton::ScrollDown, PadButton::ScrollDown]);
     assert!(top(&player) < before - 30.0);
+}
+
+/// The page of the graphics has a check that the originals don't have. It lies below the others, on nothing else.
+pub fn the_player_chooses_the_look(mut player: Player) {
+    player.press("BTN_GRAPHICS");
+    let check = player.find("CB_REMASTER").expect("the content for it is there");
+    assert_eq!((check.name.as_str(), check.is_on), ("Remaster", Some(false)));
+    let overlaps = |node: &&Node| node.tag != check.tag && !node.place.intersection(&check.place).is_empty();
+    assert_eq!(player.nodes().iter().find(overlaps).map(|node| node.tag.clone()), None);
+    player.press("CB_REMASTER");
+    assert!(player.view.settings.graphics.remaster);
+    player.press("BTN_DEFAULT");
+    assert!(!player.view.settings.graphics.remaster);
+    player.view.has_remaster = false;
+    player.act(&[]);
+    assert_eq!(player.find("CB_REMASTER"), None);
+}
+
+#[test]
+#[ignore = "needs KOTOR_INSTALL"]
+fn the_player_of_k1_chooses_the_look() {
+    the_player_chooses_the_look(options(PAGES[0]));
 }

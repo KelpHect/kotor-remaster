@@ -224,7 +224,12 @@ impl<'a> Loop<'a> {
             }
         }
         let wants_picture = self.front.wants_picture.take();
-        let copy = self.painter.paint(&self.front.screens.seen(), chain.current(), wants_picture.is_some())?;
+        let copy = self.painter.paint(
+            &self.front.screens.seen(),
+            &self.front.remaster,
+            chain.current(),
+            wants_picture.is_some(),
+        )?;
         if self.painter.is_complete() {
             self.drawn = Some(self.step);
         }

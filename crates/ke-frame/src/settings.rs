@@ -96,6 +96,9 @@ pub struct GraphicsSettings {
     /// How bright the middle tones are.
     #[reflect(range = 0..=100)]
     pub gamma: u8,
+    /// Draw the games in the look of the Remaster instead of their own.
+    #[reflect(default)]
+    pub remaster: bool,
     /// Creatures cast shadows.
     pub shadows: bool,
     /// Grass grows where an area has it.
@@ -215,6 +218,7 @@ impl Default for GraphicsSettings {
     fn default() -> Self {
         Self {
             gamma: 57,
+            remaster: false,
             shadows: true,
             grass: true,
             frame_buffer_effects: true,

@@ -340,3 +340,9 @@ fn an_engine_that_was_taken_out_again_still_counts() {
     player.press("BTN_BACK");
     assert_eq!(player.output.commands, [Command::Item(ItemCommand::Close)]);
 }
+
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn the_player_of_k2_chooses_the_look() {
+    crate::front::the_player_chooses_the_look(Player::k2(Options::main(), SIZE));
+}
