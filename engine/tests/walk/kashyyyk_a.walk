@@ -14,7 +14,8 @@ goto kas22_dehno_01 stop=3 timeout=100
 fight range=40 timeout=300 heal=50
 heal
 goto 130,290 timeout=300
-fight range=40 timeout=300 heal=50
+# These kinrath may have joined the fight with the captain already.
+fight range=40 timeout=300 heal=50 optional
 goto 156,245 timeout=300
 fight range=40 timeout=300 heal=50
 goto 178,310 timeout=300
