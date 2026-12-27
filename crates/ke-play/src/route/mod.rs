@@ -565,10 +565,7 @@ fn step(verb: &str, mut words: Words<'_>) -> Result<Step, String> {
             targets: list(words, "targets")?,
             timeout: words.option("timeout")?.unwrap_or(180.0),
         }),
-        "fights" => Step::Style(Style {
-            heal: words.option("heal")?,
-            powers: list(words, "powers")?,
-        }),
+        "fights" => Step::Style(Style { heal: words.option("heal")?, powers: list(words, "powers")? }),
         "cast" => Step::Cast { target: words.option("on")?, power: words.need("a power")? },
         "item" => Step::Item { target: words.option("on")?, item: words.need("an item")? },
         "heal" => Step::Heal { below: words.option("below")?.unwrap_or(50.0) },

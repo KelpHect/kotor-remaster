@@ -544,32 +544,32 @@ fn a_player_who_has_walked_away_from_a_fight_attacks_again() {
     assert!(idle_steps < 60, "the leader stands about for {idle_steps} steps");
 }
 
-#[test]
-fn nobody_runs_a_long_way_round_to_an_enemy_he_does_not_look_for() {
-    // A wall of a hundred metres, with a way around it.
+/// The first module with a wall ten metres ahead of the party and a raider behind it.
+fn walled(half_width: f32, height: f32, way_around: Vec<Vec2>) -> (Shelf, World) {
     let mut shelf = Shelf::default();
     shelf.add("first", Code::default());
     let content = shelf.content("first");
     let tables = TwoDa::read(b"2DA V2.0\n\nmodelname\n0 box\n").expect("a table");
     content.insert(ResId::new(resref("placeables"), ResType::TWO_DA), tables);
     let face = |vertices| WalkFace { vertices, surface: 0, normal: Vec3::X, distance: 0.0 };
+    let corners = [(-half_width, 0.0), (half_width, 0.0), (half_width, height), (-half_width, height)];
     let wall = Walkmesh {
         in_area: false,
         position: Vec3::ZERO,
         use_points: [Vec3::ZERO; 2],
-        vertices: [(-50.0, 0.0), (50.0, 0.0), (50.0, 3.0), (-50.0, 3.0)].map(|(y, z)| Vec3::new(0.0, y, z)).to_vec(),
+        vertices: corners.map(|(y, z)| Vec3::new(0.0, y, z)).to_vec(),
         faces: vec![face([0, 1, 2]), face([0, 2, 3])],
         neighbours: Vec::new(),
         boxes: Vec::new(),
         borders: Vec::new(),
     };
     content.insert(ResId::new(resref("box"), ResType::PWK), Arc::new(wall));
-    let points = [(4.0, 0.0), (4.0, 55.0), (16.0, 55.0), (16.0, 0.0)].map(|(x, y)| Vec2::new(x, y));
+    let count = way_around.len();
     let point = |(index, position): (usize, Vec2)| PathPoint {
         position,
-        leads_to: [index.wrapping_sub(1), index + 1].into_iter().filter(|other| *other < points.len()).collect(),
+        leads_to: [index.wrapping_sub(1), index + 1].into_iter().filter(|other| *other < count).collect(),
     };
-    let points = Pth { points: points.into_iter().enumerate().map(point).collect() };
+    let points = Pth { points: way_around.into_iter().enumerate().map(point).collect() };
     content.insert(ResId::new(resref("area"), ResType::PTH), points);
     let mut world = shelf.begin("first");
     let row = |of: i32| format!("{of} f{of} {} 50 50 50 50\n", if of == 0 { 0 } else { 50 });
@@ -578,15 +578,33 @@ fn nobody_runs_a_long_way_round_to_an_enemy_he_does_not_look_for() {
     let wall = Object::new(Kind::Placeable(Box::<Placeable>::default()), "wall").at(Vec3::new(10.0, 0.0, 0.0));
     let wall = world.add(wall);
     area::enter(&mut world, wall, Arrival::New);
-    let raider = raider(&mut world, 14.0);
+    raider(&mut world, 14.0);
     for guard in world.objects.by_tag(b"guard").to_vec() {
         world.objects.get_mut(guard).expect("he is there").faction = 5;
     }
+    (shelf, world)
+}
+
+#[test]
+fn nobody_runs_a_long_way_round_to_an_enemy_he_does_not_look_for() {
+    let way_around = [(4.0, 0.0), (4.0, 55.0), (16.0, 55.0), (16.0, 0.0)].map(|(x, y)| Vec2::new(x, y));
+    let (shelf, mut world) = walled(50.0, 3.0, way_around.to_vec());
     let leader = world.party.leader();
+    let raider = world.objects.by_tag(b"raider")[0];
     let creature = world.objects.get_mut(raider).and_then(Object::creature_mut).expect("he is there");
     creature.combat.targets.attacked = leader;
     let (player, world) = follow_in(shelf, world, "goto 0,0 stop=0.5\nfight optional");
     assert!(player.lines().iter().all(|line| line.passed), "{:?}", player.lines());
     let place = world.objects.get(leader).expect("he is there").position();
     assert!(place.length() < 1.0, "he has gone to {place:?}");
+}
+
+#[test]
+fn the_player_brings_the_leader_to_an_enemy_to_whom_he_does_not_find_the_way() {
+    // Whoever looks over the wall sees the raider, and no paths lead around it.
+    let (shelf, world) = walled(12.0, 1.0, Vec::new());
+    let leader = world.party.leader();
+    let (_, world) = follow_in(shelf, world, "fight timeout=30");
+    let place = world.objects.get(leader).expect("he is there").position();
+    assert!((place - Vec3::X * 14.0).length() < 3.0, "he stands at {place:?}");
 }

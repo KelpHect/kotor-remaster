@@ -14,7 +14,7 @@ use ke_rules::FeatId;
 use super::powers;
 use super::remedy::Healing;
 use super::using::Using;
-use super::walk::hindrance;
+use super::walk::{Approach, Help, hindrance};
 use super::{Hands, Progress, Sight, Work};
 use crate::route::{Fight, Style};
 
@@ -153,6 +153,8 @@ pub(super) struct Fighting {
     /// The door between the leader and an enemy that the leader opens now, and how many there were.
     door: Option<Using>,
     doors: u32,
+    /// How the player brings the leader to an enemy to whom he doesn't find the way himself, and which enemy it is.
+    approach: Option<(ObjectId, Approach)>,
 }
 
 impl Fighting {
@@ -193,10 +195,10 @@ impl Fighting {
             view: View::default(),
             door: None,
             doors: 0,
+            approach: None,
         }
     }
 
-    /// How it went. Whoever is no enemy any more or is gone has given up, and counts like the fallen.
     /// The next of the powers that the line names and the leader knows. One that costs him nothing doesn't work here, or he
     /// has too few points left for it, so it isn't tried again.
     fn next_power(&mut self, sight: Sight<'_>) -> Option<u16> {
@@ -211,6 +213,29 @@ impl Fighting {
         Some(power)
     }
 
+    /// Steers a leader who stands still although he is to attack. Says whether the player does that now.
+    fn bring_near(&mut self, enemy: &Object, sight: Sight<'_>, hands: &mut Hands, elapsed: f32) -> bool {
+        let leader = sight.world.objects.get(sight.leader()).and_then(Object::creature);
+        if leader.is_none_or(|leader| leader.combat.round.is_running()) {
+            self.approach = None;
+            return false;
+        }
+        let (_, approach) = match &mut self.approach {
+            Some(approach) if approach.0 == enemy.id() => approach,
+            other => other.insert((enemy.id(), Approach::new(1.0))),
+        };
+        match approach.go_on(enemy.id(), sight, hands, elapsed) {
+            Help::Nothing => return false,
+            Help::Steers => {}
+            Help::Done => {
+                hands.give(Command::Act { action: PlayerAction::Attack, target: enemy.id() });
+                self.last_order = elapsed;
+            }
+        }
+        true
+    }
+
+    /// How it went. Whoever is no enemy any more or is gone has given up, and counts like the fallen.
     fn result(&self, sight: Sight<'_>, is_over: bool) -> Progress {
         let is_left = |id: &&ObjectId| sight.world.objects.get(**id).is_some_and(|enemy| is_enemy(sight, enemy));
         let (fell, left) = (self.fallen.len(), self.met.iter().filter(is_left).count());
@@ -349,6 +374,9 @@ impl Work for Fighting {
                 return Progress::Going;
             }
             self.door = None;
+        }
+        if !is_busy && self.bring_near(nearest, sight, hands, elapsed) {
+            return Progress::Going;
         }
         // What he was to do stays on his list when he has walked away from it, but he only goes on with it when he is asked.
         let is_at_it = |leader: &&Object| leader.tasks.waiting().next().is_some();

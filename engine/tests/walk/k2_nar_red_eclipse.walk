@@ -2,8 +2,8 @@
 fights heal=60 powers=force_scream,stun
 autodialogue hint cahhmakt:*=r2
 item a_shield_05
-fight range=14 heal=60 through timeout=500
+fight range=14 heal=40 powers=force_scream through timeout=500
 module 003ebo timeout=60
 autodialogue first
 expect journal LandingRights >= 90
-idle 5
+heal below=90
