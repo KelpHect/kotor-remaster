@@ -77,6 +77,8 @@ pub(super) struct Route {
     next: u32,
     /// How often something was in the way.
     bumps: u32,
+    /// Whether it goes on through other creatures.
+    passes: bool,
     /// Where the goal was when the creature last looked, or the object when it walks to one.
     looked_at: Vec3,
     /// Whether it has to look again.
@@ -285,7 +287,15 @@ fn look(ctx: &mut Ctx<'_>, id: ObjectId, walk: &Walk, begun: Time, mut goal: Vec
         is_on_grid: walk.is_to_attack && from.distance_squared(goal) < 25.0,
         is_unwatched: world.turns.level(id) == Some(Level::Idle),
     };
-    let Some(plan) = plan(&terrain, content.paths(), &walker, &request) else {
+    let find = |walker: &Walker| plan(&terrain, content.paths(), walker, &request);
+    let has_bumped = world.objects.get(id).and_then(Object::creature).is_some_and(|it| it.movement.bumped.is_some());
+    // The original comes the same way again and again, for as long as the others stand there. Somebody for whom a conversation
+    // waits would keep the player in it for good, because nobody else moves then. So it goes through them.
+    let is_awaited = world.dialogue.talk().is_some_and(|talk| talk.is_paused() && talk.owner() == id);
+    let found = find(&walker).filter(|_| !(is_awaited && has_bumped));
+    let passes = is_awaited && found.is_none();
+    let found = if passes { find(&Walker { is_alone: true, ..walker }) } else { found };
+    let Some(plan) = found else {
         if deadline.is_some() {
             trigger::jump(world, id, goal);
         }
@@ -302,6 +312,7 @@ fn look(ctx: &mut Ctx<'_>, id: ObjectId, walk: &Walk, begun: Time, mut goal: Vec
         points: plan.points,
         next: 0,
         bumps: 0,
+        passes,
         looked_at,
         is_old: false,
     })
@@ -564,7 +575,8 @@ fn stride(
             facing = way / distance;
             let is_short = length <= distance;
             let to = terrain.on_floor(if is_short { here + facing * length } else { *point });
-            if let Some(obstacle) = terrain.obstacle(walker, terrain.on_floor(here), to) {
+            let obstacle = terrain.obstacle(walker, terrain.on_floor(here), to);
+            if let Some(obstacle) = obstacle.filter(|id| !route.passes || terrain.neighbour(*id).is_none()) {
                 return Err(obstacle);
             }
             if is_short {

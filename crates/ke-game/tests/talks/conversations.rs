@@ -2,6 +2,8 @@
 
 use crate::common::talks::{Scene, Shown, asks, dlg, line, only_if, says, to};
 use crate::common::{Code, ran, resref};
+use std::f32::consts::FRAC_PI_4;
+
 use ke_formats::dlg::{Dlg, DlgLink, DlgNode};
 use ke_formats::gff::LocString;
 use ke_formats::{Game, ResId, ResType, TwoDa};
@@ -9,6 +11,7 @@ use ke_frame::{Command, ObjectId, PlayerAction, SoundEvent, StepInput};
 use ke_game::object::{Hook, Kind, Object};
 use ke_game::party::summary::{self, News};
 use ke_game::{dialogue, step, view};
+use ke_math::Vec2;
 use ke_script::Action;
 
 #[test]
@@ -270,6 +273,31 @@ fn a_script_holds_the_conversation_up_and_lets_it_go_on() {
     scene.command(Command::RunScript { script: resref("resume"), object: scene.guard });
     assert_eq!(scene.wait(), 301, "it goes on in the turn of the one who held it up, and the next step shows it");
     assert_eq!(scene.shown(), asks(&["Hm."]));
+}
+
+#[test]
+fn whoever_the_conversation_waits_for_gets_through_a_crowd() {
+    let mut first = DlgNode { links: vec![to(0)], ..line("I go.") };
+    first.script.script = resref("hold");
+    let mut scene = Scene::with(Game::K1, dlg(vec![to(0)], vec![first], vec![line("Hm.")]));
+    let goal = scene.play.creature("goal", 12.0);
+    let guard = scene.play.world.objects.get(scene.guard).expect("the guard").position();
+    for number in 0..8 {
+        let place = guard + (Vec2::from_angle(number as f32 * FRAC_PI_4) * 0.9).extend(0.0);
+        let bystander = scene.play.creature("bystander", 0.0);
+        scene.play.world.objects.set_position(bystander, place);
+    }
+    let goal_by_tag = Code::new().int(0).string("goal").call(Action::GetObjectByTag);
+    let hold = Code::new().call(Action::ActionPauseConversation).float(1.0).int(1).with_call(goal_by_tag);
+    let hold = hold.call(Action::ActionMoveToObject).call(Action::ActionResumeConversation);
+    scene.play.script("hold", hold.end());
+    scene.start();
+    for _ in 0..60 * 20 {
+        scene.play.step();
+    }
+    assert_eq!(scene.shown(), asks(&["Hm."]));
+    let place = |id: ObjectId| scene.play.world.objects.get(id).expect("somebody").position();
+    assert!(place(scene.guard).distance(place(goal)) < 2.0);
 }
 
 #[test]
