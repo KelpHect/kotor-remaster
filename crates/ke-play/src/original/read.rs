@@ -19,7 +19,8 @@ pub(super) fn read(text: &str) -> Result<OriginalRecording, String> {
         _ => None,
     });
     let before = before.collect::<Option<Vec<_>>>().ok_or("the modules before make no sense")?;
-    let mut recording = OriginalRecording { save, before, stretches: Vec::new() };
+    let is_absent = header.get("absent").is_some();
+    let mut recording = OriginalRecording { save, before, is_absent, stretches: Vec::new() };
     let mut calls = Vec::new();
     for (index, line) in lines.enumerate() {
         read_line(&line?, &mut calls, &mut recording.stretches)

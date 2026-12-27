@@ -32,6 +32,9 @@ pub struct OriginalRecording {
     pub save: Option<String>,
     /// The modules through which the session went before, and how many milliseconds it stayed in each.
     before: Vec<(ResRef, u32)>,
+    /// Whether the player came into none of the modules but the first: the session went on before the original had loaded what
+    /// the player sees. The area lives all the same.
+    is_absent: bool,
     /// The modules in which the player was, one after the other.
     stretches: Vec<Stretch>,
 }

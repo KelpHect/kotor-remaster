@@ -1,4 +1,4 @@
-{"kind":"header","payload":{"schema":"kotor.retail-semantic/3","modules":["stunt_14"],"save":"hideout","before":[["tar_m02af",18984],["m12ab",1986],["stunt_00",2016],["stunt_03a",2020],["stunt_06",2035],["stunt_07",2010],["stunt_12",2011]]}}
+{"kind":"header","payload":{"schema":"kotor.retail-semantic/3","modules":["stunt_14"],"save":"hideout","before":[["tar_m02af",18984],["m12ab",1986],["stunt_00",2016],["stunt_03a",2020],["stunt_06",2035],["stunt_07",2010],["stunt_12",2011]],"absent":true}}
 {"kind":"kotor.action","payload":{"action":680,"at":2396,"args":[{"object":5},62,1],"answer":[]}}
 {"kind":"kotor.action","payload":{"action":175,"at":2429,"args":[{"object":5},1],"answer":[]}}
 {"kind":"kotor.action","payload":{"action":176,"at":2468,"args":[{"object":5},"GEN_I_WAS_ATTACKED",1],"answer":[]}}

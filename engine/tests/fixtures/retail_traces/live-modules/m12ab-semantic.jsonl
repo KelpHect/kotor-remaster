@@ -1,4 +1,4 @@
-{"kind":"header","payload":{"schema":"kotor.retail-semantic/3","modules":["m12ab"],"save":"hideout","before":[["tar_m02af",18984]]}}
+{"kind":"header","payload":{"schema":"kotor.retail-semantic/3","modules":["m12ab"],"save":"hideout","before":[["tar_m02af",18984]],"absent":true}}
 {"kind":"kotor.action","payload":{"action":581,"at":34,"args":["ebo_num_fighters",0],"answer":[]}}
 {"kind":"kotor.action","payload":{"action":579,"at":64,"args":["ebo_turret_done",0],"answer":[]}}
 {"kind":"kotor.action","payload":{"action":579,"at":93,"args":["M12AB_END_SYNC",0],"answer":[]}}

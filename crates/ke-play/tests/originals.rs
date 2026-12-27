@@ -103,6 +103,28 @@ fn runs_that_go_another_way_are_shown_with_what_came_before() {
 }
 
 #[test]
+fn the_player_stays_away_from_a_module_that_was_left_too_early() {
+    let mut shelf = Shelf::default();
+    shelf.add("before", Code::default());
+    // The guard looks for the nearest character of a player.
+    let look = [0, 0, -1, -1, -1, -1].into_iter().fold(Code::default(), |code, value| code.int(value));
+    let look = look.int(1).object(0).int(1).int(1).call(Action::GetNearestCreature);
+    shelf.add("first", look.int(1).call(Action::Random));
+    let code = code(&mut shelf);
+    let place = |action| {
+        let call = [&[0x05, 0x00][..], &(number(action) as u16).to_be_bytes()].concat();
+        code.windows(4).position(|bytes| bytes == call).expect("the script calls it")
+    };
+    let calls = [Action::GetNearestCreature, Action::Random].map(|action| (action, place(action)));
+    let text = recording(&calls, &[r#""object":7,"calls":[0]"#]);
+    let found = |shelf: &mut Shelf, more: &str| {
+        let text = text.replacen(r#""modules""#, &format!(r#"{more}"before":[["before",1000]],"modules""#), 1);
+        compare(shelf, &text).scripts[0].differences[0].ours_before.clone()
+    };
+    assert_ne!(found(&mut shelf, ""), found(&mut shelf, r#""absent":true,"#));
+}
+
+#[test]
 fn a_missing_save_is_named() {
     let mut shelf = modules();
     let text = recording(&[], &[]).replacen(r#""modules""#, r#""save":"lost","modules""#, 1);
@@ -123,7 +145,7 @@ fn broken_recordings_are_refused() {
 }
 
 /// How many recorded runs go another way, though no random number was another one before. Lower it with every repair.
-const OPEN: u32 = 36;
+const OPEN: u32 = 22;
 
 /// The recordings of the repository, each from the save that it began with. `KOTOR_SAVES` is the folder with these saves:
 /// `hideout`, `lower_city` and `temple_beach`. They were made with the original and aren't in the repository.

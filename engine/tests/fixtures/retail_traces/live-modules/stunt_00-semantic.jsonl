@@ -1,2 +1,2 @@
-{"kind":"header","payload":{"schema":"kotor.retail-semantic/3","modules":["stunt_00"],"save":"hideout","before":[["tar_m02af",18984],["m12ab",1986]]}}
+{"kind":"header","payload":{"schema":"kotor.retail-semantic/3","modules":["stunt_00"],"save":"hideout","before":[["tar_m02af",18984],["m12ab",1986]],"absent":true}}
 {"kind":"kotor.module","ms":20970,"module":"stunt_00","end":20981}

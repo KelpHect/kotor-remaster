@@ -1,4 +1,4 @@
-{"kind":"header","payload":{"schema":"kotor.retail-semantic/3","modules":["stunt_12"],"save":"hideout","before":[["tar_m02af",18984],["m12ab",1986],["stunt_00",2016],["stunt_03a",2020],["stunt_06",2035],["stunt_07",2010]]}}
+{"kind":"header","payload":{"schema":"kotor.retail-semantic/3","modules":["stunt_12"],"save":"hideout","before":[["tar_m02af",18984],["m12ab",1986],["stunt_00",2016],["stunt_03a",2020],["stunt_06",2035],["stunt_07",2010]],"absent":true}}
 {"kind":"kotor.action","payload":{"action":175,"at":2416,"args":[{"object":3},1],"answer":[]}}
 {"kind":"kotor.action","payload":{"action":176,"at":2455,"args":[{"object":3},"GEN_I_WAS_ATTACKED",1],"answer":[]}}
 {"kind":"kotor.action","payload":{"action":176,"at":2489,"args":[{"object":3},"GEN_I_AM_DEAD",3],"answer":[]}}

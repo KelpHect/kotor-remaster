@@ -4,6 +4,7 @@ use std::path::Path;
 use ke_formats::{ResRef, ResType};
 use ke_frame::{Command, ObjectId, StepInput};
 use ke_game::area::Destination;
+use ke_game::module::Stage;
 use ke_game::{Clock, Content, Happening, Output, Time, World, step};
 
 use super::run::{Call, Run, RunKind};
@@ -45,6 +46,10 @@ impl Ours {
         for (module, stay) in recording.before.iter().copied().chain(on_the_way).chain([(last.module, 0)]) {
             if world.module.name != module {
                 open_module(&mut world, library, &Destination::entry(module))?;
+                if recording.is_absent {
+                    // The party arrives as long as the module is opening, and never later.
+                    world.module.stage = Stage::Open;
+                }
             }
             for _ in 0..steps(stay) {
                 let now = world.clock.now();

@@ -10,7 +10,8 @@ the session began with.
 Each line is JSON. `ms` is when the hook saw something, in milliseconds since its first event. The kinds are
 
 - `header`: `modules` in the order in which they opened, `save`, and `before`: the modules that the session went through
-  before these, each with the milliseconds that it stayed there.
+  before these, each with the milliseconds that it stayed there. `absent` means that the player came into none of these but
+  the first: the session went on before the original had loaded what the player sees.
 - `kotor.action`: a call of an action (0x0052c0d0) that the runs below name by its number, counted from 0. Each is there only
   once. `at` is the position in the code, `args` what it took from the stack, the first argument first, `answer` what it left
   there. A vector is three numbers, last to first, a piece of a script is missing, an object is `{"object": number}`, and
@@ -35,6 +36,7 @@ REPO = Path(__file__).resolve().parents[2]
 CURRENT_RE = re.compile(r"currentgame[\\/]([A-Za-z0-9_]+)\.(?:rim|sav|mod|nwm)$", re.I)
 SIGNATURE_RE = re.compile(r"^        (\d+) (?:\d+ )?\w+\([^()]*\)(?: -> (\w+))?;$", re.M)
 ACTION_LIMIT = 12_000
+FIRST_PLAYER = 0x7FFFFFF0
 NAME_RE = re.compile(r"[\w#.\-]{0,40}\Z")
 
 
@@ -156,9 +158,10 @@ def runs_of(rows: list[dict]) -> list[dict]:
     return lines
 
 
-def write(out: Path, save: str | None, modules: list[str], rows: list[dict], before: list[list] | None = None) -> int:
+def write(out: Path, save: str | None, modules: list[str], rows: list[dict], before: list[list] | None = None,
+          absent: bool = False) -> int:
     payload = {"schema": "kotor.retail-semantic/3", "modules": modules}
-    payload |= {name: value for name, value in (("save", save), ("before", before)) if value}
+    payload |= {name: value for name, value in (("save", save), ("before", before), ("absent", absent)) if value}
     lines, calls = runs_of(rows), {}
     for line in lines:
         if line["kind"] == "kotor.run":
@@ -188,8 +191,12 @@ def main(argv=None) -> int:
     else:
         args.out_dir.mkdir(parents=True, exist_ok=True)
         written, before, opened = {}, [], [rows[0]["ms"] for rows in parts.values()]
+        # Characters of the player have the last numbers of all, and their scripts run before they arrive.
+        is_there = [any(row["payload"].get("object", 0) >= FIRST_PLAYER for row in rows) for rows in parts.values()]
+        absent = not any(is_there[1:])
+        assert absent or all(is_there), "the player came into some of the modules only"
         for (module, rows), start, end in zip(parts.items(), opened, [*opened[1:], opened[-1]]):
-            written[module] = write(args.out_dir / f"{module}-semantic.jsonl", args.save, [module], rows, before)
+            written[module] = write(args.out_dir / f"{module}-semantic.jsonl", args.save, [module], rows, before, absent and bool(before))
             before = [*before, [module, end - start]]
     print(json.dumps(written))
     return 0 if any(written.values()) else 1

@@ -1,4 +1,4 @@
-{"kind":"header","payload":{"schema":"kotor.retail-semantic/3","modules":["stunt_03a"],"save":"hideout","before":[["tar_m02af",18984],["m12ab",1986],["stunt_00",2016]]}}
+{"kind":"header","payload":{"schema":"kotor.retail-semantic/3","modules":["stunt_03a"],"save":"hideout","before":[["tar_m02af",18984],["m12ab",1986],["stunt_00",2016]],"absent":true}}
 {"kind":"kotor.action","payload":{"action":25,"at":8,"args":[],"answer":[{"object":2}]}}
 {"kind":"kotor.action","payload":{"action":217,"at":13,"args":[{"object":2}],"answer":[0]}}
 {"kind":"kotor.action","payload":{"action":25,"at":8,"args":[],"answer":[{"object":4}]}}

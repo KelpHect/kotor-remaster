@@ -1,2 +1,2 @@
-{"kind":"header","payload":{"schema":"kotor.retail-semantic/3","modules":["stunt_07"],"save":"hideout","before":[["tar_m02af",18984],["m12ab",1986],["stunt_00",2016],["stunt_03a",2020],["stunt_06",2035]]}}
+{"kind":"header","payload":{"schema":"kotor.retail-semantic/3","modules":["stunt_07"],"save":"hideout","before":[["tar_m02af",18984],["m12ab",1986],["stunt_00",2016],["stunt_03a",2020],["stunt_06",2035]],"absent":true}}
 {"kind":"kotor.module","ms":27041,"module":"stunt_07","end":27068}
