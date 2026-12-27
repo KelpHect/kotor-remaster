@@ -36,7 +36,7 @@ To start: [crates/README.md](crates/README.md) has the commands and the rules fo
 **Remaster look**
 
 - [ ] Water system for both games, brought forward (`crates/ke-render/src/water`, [docs/remaster/water.md](docs/remaster/water.md)): in the Remaster of both games. Left: some areas of K2 to look at, and timings. Every sea, channel, pool, stream and waterfall is found from the games' files and drawn without a hand-made file; waves from a spectrum, colour by depth, reflections, foam and shore, caustics, wet ground, the view from below. The old engine had water in two areas only (`manm26ac`, `unk_m41aa`), and only with private scene files.
-- [ ] R1, materials and light. `--remaster` shows it in both games: materials for 3,025 textures, light worked out from the lightmaps, lamps, probes, bloom, tone curve, exact fog, effects and grass. `crates/ke-render/README.md` has the frame and how the rest is split into lanes: shadows and occlusion first, then anti-aliasing with FSR, sky and weather, light on the screen, skin and cloth, detail of surfaces, HDR.
+- [ ] R1, materials and light. `--remaster` shows it in both games: materials for 3,025 textures, light worked out from the lightmaps, lamps, probes, bloom, tone curve, exact fog, effects and grass. Compared in 17 areas: about as good as Classic, and in most of them hardly different. Now in work: areas with light and shadows of their own instead of the lightmaps, and relief for the textures. The bar is the old renderer's pictures of eight places. `crates/ke-render/README.md` has the frame and how the rest is split into lanes: shadows and occlusion first, then anti-aliasing with FSR, sky and weather, light on the screen, skin and cloth, detail of surfaces, HDR.
   - metallic-roughness materials: albedo, normal, roughness, metallic, occlusion, height; procedural noise detail
   - image-based light with irradiance and prefiltered specular cubemaps
   - soft cascaded sun shadows, screen-space contact shadows, point and spot shadows
@@ -65,7 +65,7 @@ To start: [crates/README.md](crates/README.md) has the commands and the rules fo
 - [x] G2: script virtual machine and action tables, separate from the game world. Every script of both games runs as on the C++ engine.
 - [x] G3: rules, character sheets, items (`crates/ke-rules`), for both games, checked on all 3,700 creature templates. Open: K2's bonus to computer use.
 - [ ] G4: areas, objects, pathfinding, actions, dialogue, combat, party, saves. All state in one `World`, objects by id. Every family is in place and tested with the files of both games. Every script action that a shipped script calls has a handler (`cargo test -p ke-game --test games installs -- --ignored` fails when one lacks it). Saves of K1 made by the original load and go on.
-  - 9,788 of 9,916 recorded runs of scripts call the same as in the original; `crates/ke-play/tests/originals.rs` fails when more go another way
+  - 9,791 of 9,916 recorded runs of scripts call the same as in the original at the first try. Chance or a lost save explains all but 13 of the others. Known and open: after a change of module, creatures begin to act about five seconds earlier than in the original; `crates/ke-play/tests/originals.rs` fails when more go another way
   - open: the camera of a defeat, blows and powers compared with the original side by side
   - developer console: go to any area, set a quest state, give an item, change the party
   - object inspector: click anything to see its state, action queue, effects and variables
