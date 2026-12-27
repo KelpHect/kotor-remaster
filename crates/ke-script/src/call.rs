@@ -25,6 +25,13 @@ pub struct Args {
     pub(crate) list: Vec<Argument>,
 }
 
+impl Args {
+    /// All of them.
+    pub fn list(&self) -> &[Argument] {
+        &self.list
+    }
+}
+
 macro_rules! readers {
     ($($(#[$doc:meta])* $name:ident -> $type:ty: $pattern:pat => $value:expr;)+) => {
         impl Args {

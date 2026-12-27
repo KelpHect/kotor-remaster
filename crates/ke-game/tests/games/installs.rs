@@ -34,7 +34,7 @@ fn play(content: &Content, name: &str, steps: usize) -> Course {
                 let tag = world.objects.get(*object).map(|object| object.tag().to_string());
                 Some((script.to_string(), tag.unwrap_or_default().to_ascii_lowercase()))
             }
-            Happening::Piece { .. } | Happening::Action(_) => None,
+            _ => None,
         });
         started.collect()
     });

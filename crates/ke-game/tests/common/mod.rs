@@ -165,7 +165,7 @@ impl Play {
         let runs = self.output.happenings().iter().filter_map(|happening| match happening {
             Happening::Script { script, object } => Some((script.to_string(), *object)),
             Happening::Piece { script, object } => Some((format!("piece of {script}"), *object)),
-            Happening::Action(_) => None,
+            Happening::Action(_) | Happening::Answer { .. } | Happening::End => None,
         });
         runs.collect()
     }

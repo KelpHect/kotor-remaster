@@ -87,6 +87,7 @@ impl<'a> Ctx<'a> {
         if let Err(error) = &outcome.result {
             self.output.failed(error.clone());
         }
+        self.output.record(|| Happening::End);
         outcome
     }
 }
@@ -103,6 +104,12 @@ impl Host for Stage<'_> {
         self.output.record(|| Happening::Action(action));
         let handler = Table::of(self.content.game()).get(action);
         let handler = handler.ok_or(Fault::Refused("no handler is written for it".into()))?;
-        handler(&mut Ctx { world: self.world, content: self.content, output: self.output, machine }, args)
+        let position = machine.position().unwrap_or_default();
+        let answer = handler(&mut Ctx { world: self.world, content: self.content, output: self.output, machine }, args);
+        self.output.record(|| {
+            let arguments = args.list().to_vec();
+            Happening::Answer { action, position, arguments, answer: answer.as_ref().ok().cloned() }
+        });
+        answer
     }
 }

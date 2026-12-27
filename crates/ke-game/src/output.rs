@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use ke_formats::ResRef;
 use ke_frame::{Notice, ObjectId, SoundEvent};
-use ke_script::{Action, ScriptError};
+use ke_script::{Action, Answer, Argument, ScriptError};
 
 /// What happened in a step, for everybody outside the game.
 #[derive(Debug, Default)]
@@ -24,7 +24,7 @@ pub struct Output {
 }
 
 /// One entry of the record of a step.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Happening {
     /// A script started.
     Script {
@@ -42,6 +42,20 @@ pub enum Happening {
     },
     /// The running script called an action.
     Action(Action),
+    /// What the action called last of those that aren't over has given back to the script. The scripts that it started itself
+    /// come before that.
+    Answer {
+        /// The action.
+        action: Action,
+        /// Where the script calls it, in bytes from the start of its code.
+        position: u32,
+        /// What the script gave it.
+        arguments: Vec<Argument>,
+        /// What it answered. Nothing when the script can't go on.
+        answer: Option<Answer>,
+    },
+    /// The script or piece that started last of those that aren't over has ended.
+    End,
 }
 
 impl Output {

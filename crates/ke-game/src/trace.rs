@@ -64,6 +64,7 @@ impl Trace {
                     self.line(world, "piece", &[script.as_str(), &name]);
                 }
                 Happening::Action(action) => self.action(world, *action),
+                Happening::Answer { .. } | Happening::End => {}
             }
         }
         self.state(world, "area", world.area.object, |world| {
