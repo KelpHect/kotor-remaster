@@ -4,14 +4,33 @@ use std::path::Path;
 use std::{fs, io};
 
 /// Writes a picture. `rgb` has red, green and blue of every pixel, in rows from the top.
-pub fn write(path: &Path, [width, height]: [u32; 2], rgb: &[u8]) -> io::Result<()> {
-    let mut rows = Vec::with_capacity(rgb.len() + height as usize);
-    for row in rgb.chunks(width as usize * 3) {
+///
+/// # Errors
+///
+/// Fails when the file can't be written.
+pub fn write(path: &Path, size: [u32; 2], rgb: &[u8]) -> io::Result<()> {
+    write_as(path, size, [8, 2], 3, rgb)
+}
+
+/// Writes a picture with one number of 16 bits for every pixel, in rows from the top.
+///
+/// # Errors
+///
+/// Fails when the file can't be written.
+pub fn write_gray16(path: &Path, size: [u32; 2], values: &[u16]) -> io::Result<()> {
+    let bytes: Vec<u8> = values.iter().flat_map(|value| value.to_be_bytes()).collect();
+    write_as(path, size, [16, 0], 2, &bytes)
+}
+
+fn write_as(path: &Path, size: [u32; 2], kind: [u8; 2], pixel: usize, bytes: &[u8]) -> io::Result<()> {
+    let [width, height] = size;
+    let mut rows = Vec::with_capacity(bytes.len() + height as usize);
+    for row in bytes.chunks(width as usize * pixel) {
         // Each row says how it differs from the one before: not at all.
         rows.push(0);
         rows.extend(row);
     }
-    let head = [&width.to_be_bytes()[..], &height.to_be_bytes(), &[8, 2, 0, 0, 0]].concat();
+    let head = [&width.to_be_bytes()[..], &height.to_be_bytes(), &kind, &[0, 0, 0]].concat();
     let mut file = b"\x89PNG\r\n\x1a\n".to_vec();
     for (kind, data) in [(b"IHDR", head), (b"IDAT", stored(&rows)), (b"IEND", Vec::new())] {
         file.extend((data.len() as u32).to_be_bytes());

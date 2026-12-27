@@ -6,7 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ke_assets::AssetDesk;
-use ke_formats::ResRef;
+use ke_formats::{ResRef, png};
 use ke_frame::ProgramCommand;
 use ke_graph::Picture;
 use ke_math::Vec2;
@@ -24,7 +24,6 @@ use crate::open_game::OpenGame;
 use crate::options::Options;
 use crate::pace::Pace;
 use crate::painter::Painter;
-use crate::png;
 use crate::program::Program;
 use crate::render::open_device;
 use crate::screens::Glance;

@@ -34,6 +34,7 @@ ke-scene = { path = "crates/ke-scene" }
 ke-script = { path = "crates/ke-script" }
 ke-tools = { path = "crates/ke-tools" }
 ke-ui = { path = "crates/ke-ui" }
+ke-worlds = { path = "crates/ke-worlds" }
 windows = { path = "forks/windows" }
 
 [workspace.lints.rust]
@@ -62,6 +63,7 @@ ke-math = { opt-level = 2 }
 ke-movie = { opt-level = 2 }
 ke-reflect = { opt-level = 2 }
 ke-script = { opt-level = 2 }
+ke-worlds = { opt-level = 3 }
 windows = { opt-level = 2 }
 
 # For measurements and for players. Nothing here slows a build down for the last few per cent; that comes with a release.

@@ -1,5 +1,7 @@
 //! Repository chores that need more than one command.
 
+mod models;
+
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -42,7 +44,11 @@ const PACKAGES: [Package; 4] = [
 fn main() -> ExitCode {
     let done = match env::args().nth(1).as_deref() {
         Some("sdk") => fetch_sdk(),
-        _ => Err("usage: cargo xtask sdk    fetch the pinned DirectX packages into .cache/directx".into()),
+        Some("models") => models::build(env::args().nth(2).as_deref()),
+        _ => Err("usage:
+  cargo xtask sdk              fetch the pinned DirectX packages into .cache/directx
+  cargo xtask models [WORD]    build our own models and worlds, or those with WORD in the name, into KE_MODELS or .cache/models"
+            .into()),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,

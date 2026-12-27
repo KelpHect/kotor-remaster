@@ -28,7 +28,6 @@ mod original;
 mod pace;
 mod pacing;
 mod painter;
-mod png;
 mod program;
 mod render;
 mod screens;

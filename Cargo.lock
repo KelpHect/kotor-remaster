@@ -237,6 +237,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ke-worlds"
+version = "0.1.0"
+dependencies = [
+ "ke-jobs",
+ "ke-math",
+ "ke-reflect",
+]
+
+[[package]]
 name = "windows"
 version = "0.1.0"
 
@@ -245,4 +254,7 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "ke-formats",
+ "ke-jobs",
+ "ke-reflect",
+ "ke-worlds",
 ]

@@ -8,6 +8,9 @@ publish.workspace = true
 
 [dependencies]
 ke-formats.workspace = true
+ke-jobs.workspace = true
+ke-reflect.workspace = true
+ke-worlds.workspace = true
 
 [lints]
 workspace = true

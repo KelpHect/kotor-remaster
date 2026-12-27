@@ -1,0 +1,129 @@
+{
+  "$type": "Moon",
+  "$versions": {
+    "Moon": 1
+  },
+  "seed": 11,
+  "radius": 1900,
+  "crust": 1.1,
+  "highlands": {
+    "color": [
+      0.168,
+      0.141,
+      0.17
+    ],
+    "other": [
+      0.112,
+      0.092,
+      0.122
+    ]
+  },
+  "seas": {
+    "ground": {
+      "color": [
+        0.058,
+        0.047,
+        0.064
+      ],
+      "other": [
+        0.084,
+        0.067,
+        0.085
+      ]
+    },
+    "spread": 0.5,
+    "basins": [
+      {
+        "at": [
+          22,
+          -28
+        ],
+        "diameter": 1250,
+        "filled": 0.6
+      },
+      {
+        "at": [
+          2,
+          -46
+        ],
+        "diameter": 900,
+        "filled": 0.55
+      },
+      {
+        "at": [
+          10,
+          8
+        ],
+        "diameter": 760,
+        "filled": 0.62
+      },
+      {
+        "at": [
+          -6,
+          24
+        ],
+        "diameter": 700,
+        "filled": 0.55
+      },
+      {
+        "at": [
+          33,
+          20
+        ],
+        "diameter": 620,
+        "filled": 0.6
+      },
+      {
+        "at": [
+          -26,
+          -22
+        ],
+        "diameter": 640,
+        "filled": 0.5
+      },
+      {
+        "at": [
+          16,
+          52
+        ],
+        "diameter": 430,
+        "filled": 0.55
+      },
+      {
+        "at": [
+          -55,
+          35
+        ],
+        "diameter": 1000,
+        "filled": 0.12
+      },
+      {
+        "at": [
+          -20,
+          -150
+        ],
+        "diameter": 1500,
+        "filled": 0.2
+      },
+      {
+        "at": [
+          40,
+          120
+        ],
+        "diameter": 600,
+        "filled": 0.25
+      }
+    ]
+  },
+  "craters": {
+    "count": 5200,
+    "largest": 240,
+    "young": 0.07,
+    "rays": 18,
+    "fresh": [
+      0.31,
+      0.275,
+      0.315
+    ]
+  }
+}

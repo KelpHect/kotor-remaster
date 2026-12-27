@@ -31,6 +31,7 @@ pub mod made_up;
 pub mod model;
 mod mods;
 pub mod objects;
+pub mod png;
 mod pth;
 mod reader;
 mod resource;

@@ -1,0 +1,15 @@
+[package]
+name = "ke-worlds"
+description = "Moons and planets of our own, made from a few parameters."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ke-jobs.workspace = true
+ke-math.workspace = true
+ke-reflect.workspace = true
+
+[lints]
+workspace = true
