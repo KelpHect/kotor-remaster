@@ -53,6 +53,7 @@ To start: [crates/README.md](crates/README.md) has the commands and the rules fo
   - animation graphs, blend spaces, additive layers, foot and hand IK
   - facial rigs with better visemes, morph targets for expressions
 - [ ] R4, the remastered world. All scenes of both games are remastered fully, with things that weren't there before; the limits are the lore, the atmosphere of each planet, and that the game plays the same. It no longer waits for K1 to be finished (decided 27 December 2026).
+  - [ ] The way for every planet and every scene, one after another: (1) collect how it is shown: SWTOR first, then KOTOR's own art, Legends, canon (for looking only, outside the repository); (2) a page in words, `docs/remaster/places/<planet>.md`, with what makes one want to live there, or shudder; (3) a plan of its areas like `docs/remaster/dantooine.md`; (4) build it, area by area, against the gate. After Dantooine comes the Unknown World (SWTOR's Rakata Prime: clear sea, beaches, palms, cliffs and ruins), then Tatooine, Taris, Kashyyyk, Manaan and Korriban, then KOTOR II's worlds.
   - Dantooine first, all eight areas of K1 down to the smallest thing. In work: scene files with the live editor, the sky, the plan of the place (`docs/remaster/dantooine.md`), our own models
   - a sky from physics: suns as real light sources with their glare, moons and planets as bodies with a surface of their own, clouds, stars, time of day from the game's clock
   - our own models and textures, made with Blender and Sculta from text sources in this repository
