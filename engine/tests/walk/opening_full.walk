@@ -23,7 +23,7 @@ idle 10
 partyselect timeout=60
 dialogue first timeout=30
 idle 5
-expect near end_trask 3
+expect near end_trask 4
 leader 0
 goto end_door01 stop=1.0 timeout=30
 opendoor end_door01
@@ -178,6 +178,9 @@ autodialogue first
 idle 3
 # The Bek guard will turn the player away in Sith armor.
 equip g_a_clothes01
+# Three Vulkars attack on the way.
+levelup optional
+heal below=90
 goto tar03_hiddenbek stop=3 timeout=400
 idle 10
 talk tar03_hiddenbek timeout=60
