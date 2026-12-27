@@ -10,13 +10,13 @@ use ke_frame::StepInput;
 use ke_game::{Output, World};
 use ke_reflect::{CommandError, Deadline, Reflect, commands};
 
-use crate::files::{Files, Library, make_step};
+use crate::files::{Files, make_step};
 use crate::original::{Comparison, OriginalRecording};
-use crate::player::{LineReport, Player, Sight};
+use crate::player::{LineReport, Player};
 use crate::recording::{Checks, Recorder, Recording, Reload};
 use crate::results::Results;
 use crate::route::Route;
-use crate::start::{RouteStart, Routes, Start};
+use crate::start::{Folders, RouteStart, Routes, Start};
 use crate::together;
 use crate::troubles::{Trouble, Troubles};
 use crate::visit::{Visit, visit_all};
@@ -37,6 +37,8 @@ pub struct Session {
     recorder: Recorder,
     /// Who follows a route that isn't over yet.
     player: Option<Player>,
+    /// The name of the route.
+    name: String,
 }
 
 /// The state of the game after some steps.
@@ -163,7 +165,7 @@ impl Session {
         check_every: u32,
     ) -> Result<State, CommandError> {
         let files = Files::open(folder).map_err(refused)?;
-        self.begin(files, &Start::Campaign(module), Path::new(""), seed, check_every)?;
+        self.begin(files, &Start::Campaign(module), Folders::default(), seed, check_every)?;
         Ok(self.state(0, &Troubles::default()))
     }
 
@@ -200,13 +202,16 @@ impl Session {
         /// The folder of the installed game, to begin anew. Without it the route goes on in the open game.
         #[reflect(default)]
         folder: Option<String>,
-        /// Where to begin: a module, or the folder of a save of the original. Without it it is what
+        /// Where to begin: a route that has left its end in `ends`, a module, or the folder of a save of the original. Without it it is what
         /// `crates/ke-play/routes.json` says for the route.
         #[reflect(default)]
         from: Option<String>,
         /// The folder with the saves that `routes.json` names.
         #[reflect(default)]
         saves: String,
+        /// The folder for the ends of routes: a route that passes leaves its game there, and another one goes on from it.
+        #[reflect(default)]
+        ends: String,
         /// The same seed gives the same campaign.
         #[reflect(default = 1)]
         seed: u32,
@@ -218,14 +223,17 @@ impl Session {
         check_every: u32,
         deadline: Deadline,
     ) -> Result<RouteState, CommandError> {
+        let folders = Folders { saves: Path::new(&saves), ends: Path::new(&ends) };
         if let Some(file) = &file {
             let text = fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
             let route = Route::read(&text).map_err(|error| format!("{file}, {error}"))?;
             if let Some(folder) = folder {
                 let files = Files::open(folder).map_err(refused)?;
-                let start = from.map_or_else(|| start_of(file, files.game()), |from| Ok(start_from(from)))?;
-                self.begin(files, &start, Path::new(&saves), seed, check_every)?;
+                let start = from.map_or_else(|| start_of(file, files.game()), |from| Ok(start_from(from, folders)))?;
+                self.begin(files, &start, folders, seed, check_every)?;
             }
+            folders.forget_end(&route_name(file)).map_err(refused)?;
+            self.name = route_name(file);
             self.player = Some(Player::new(route));
         }
         let files = self.files.as_mut().ok_or(CLOSED)?;
@@ -235,14 +243,15 @@ impl Session {
             if deadline.is_over() {
                 break false;
             }
-            let content = files.module(self.world.module.name).map_err(refused)?;
-            let Some(input) = player.act(Sight { world: &self.world, content, output: &self.output }) else {
-                break true;
-            };
-            make_step(&mut self.world, files, &input, &mut self.output).map_err(refused)?;
-            self.recorder.step(&input, &self.world);
+            match player.go_on(&mut self.world, files, &mut self.output).map_err(refused)? {
+                Some(input) => self.recorder.step(&input, &self.world),
+                None => break true,
+            }
         };
         self.recorder.remember(&self.world);
+        if is_over && player.has_passed() {
+            folders.keep_end(&self.name, &self.world).map_err(refused)?;
+        }
         let lines = player.lines();
         let state = RouteState {
             passed: is_over.then(|| player.has_passed()),
@@ -373,6 +382,9 @@ impl Session {
         /// The folder with the saves that `routes.json` names.
         #[reflect(default)]
         saves: String,
+        /// The folder for the ends of routes, from which others go on.
+        #[reflect(default)]
+        ends: String,
         /// The folder with recordings of the first game. Those in the folders in it count, too.
         #[reflect(default = String::from("engine/tests/fixtures/retail_traces"))]
         recordings: String,
@@ -385,11 +397,15 @@ impl Session {
             let files = Files::open(folder).map_err(refused)?;
             let game = files.game();
             let all = Routes::of_the_repository();
-            let starts: Vec<&RouteStart> = all.iter().filter(|route| route.game == game).collect();
-            let played = together::for_each(&files, &starts, |files, start| {
-                play_route(files, start, &Path::new(&routes).join(format!("{}.walk", start.route)), Path::new(&saves))
+            let groups = all.groups(game);
+            let folders = Folders { saves: Path::new(&saves), ends: Path::new(&ends) };
+            let played = together::for_each(&files, &groups, |files, group| {
+                let play = |start: &&RouteStart| {
+                    play_route(files, start, &Path::new(&routes).join(format!("{}.walk", start.route)), folders)
+                };
+                group.iter().map(play).collect::<Vec<_>>()
             });
-            for (start, played) in starts.iter().zip(played) {
+            for (start, played) in groups.iter().flatten().zip(played.into_iter().flatten()) {
                 match played {
                     Ok(player) => results.add_route(&start.route, &player),
                     Err(problem) => results.add_broken_route(&start.route, problem),
@@ -428,14 +444,22 @@ impl Session {
     }
 }
 
-/// A name of a module, or anything else as the folder of a save.
-fn start_from(text: String) -> Start {
+/// The name of a route that has left its end, the name of a module, or anything else as the folder of a save.
+fn start_from(text: String, folders: Folders<'_>) -> Start {
+    if folders.has_end(&text) {
+        return Start::After(text);
+    }
     ResRef::new(&text).filter(|_| !Path::new(&text).is_dir()).map_or(Start::Save(text), Start::Campaign)
+}
+
+/// The name of a route: that of its file without the extension.
+fn route_name(file: &str) -> String {
+    Path::new(file).file_stem().unwrap_or_default().to_string_lossy().into_owned()
 }
 
 /// Where a route of the repository begins.
 fn start_of(file: &str, game: Game) -> Result<Start, CommandError> {
-    let name = Path::new(file).file_stem().unwrap_or_default().to_string_lossy();
+    let name = route_name(file);
     let routes = Routes::of_the_repository();
     let route = routes.find(&name).ok_or_else(|| format!("nobody says where {name} begins; name a module"))?;
     if route.game == game {
@@ -461,16 +485,17 @@ fn files_in(folder: &Path, extension: &str) -> io::Result<Vec<PathBuf>> {
 }
 
 /// Plays a route from its start to its end.
-fn play_route(files: &mut Files, start: &RouteStart, file: &Path, saves: &Path) -> Result<Player, String> {
+fn play_route(files: &mut Files, start: &RouteStart, file: &Path, folders: Folders<'_>) -> Result<Player, String> {
+    folders.forget_end(&start.route).map_err(|error| error.to_string())?;
     let text = fs::read_to_string(file).map_err(|error| error.to_string())?;
     let mut player = Player::new(Route::read(&text).map_err(|error| error.to_string())?);
-    let mut world = start.start.world(files, saves, 1).map_err(|error| error.to_string())?;
+    let mut world = start.start.world(files, folders, 1).map_err(|error| error.to_string())?;
     let mut output = Output::default();
-    loop {
-        let content = files.module(world.module.name).map_err(|error| error.to_string())?;
-        let Some(input) = player.act(Sight { world: &world, content, output: &output }) else { return Ok(player) };
-        make_step(&mut world, files, &input, &mut output).map_err(|error| error.to_string())?;
+    while player.go_on(&mut world, files, &mut output).map_err(|error| error.to_string())?.is_some() {}
+    if player.has_passed() {
+        folders.keep_end(&start.route, &world).map_err(|error| error.to_string())?;
     }
+    Ok(player)
 }
 
 /// The answer to a command that needs a game.
@@ -488,6 +513,7 @@ impl Default for Session {
             output: Output::default(),
             recorder: Recorder::new(Checks::AtTheEnd),
             player: None,
+            name: String::new(),
         }
     }
 }
@@ -498,11 +524,11 @@ impl Session {
         &mut self,
         mut files: Files,
         start: &Start,
-        saves: &Path,
+        folders: Folders<'_>,
         seed: u32,
         check_every: u32,
     ) -> Result<(), CommandError> {
-        let world = start.world(&mut files, saves, seed).map_err(refused)?;
+        let world = start.world(&mut files, folders, seed).map_err(refused)?;
         let checks = NonZeroU32::new(check_every).map_or(Checks::AtTheEnd, Checks::Every);
         *self = Self { files: Some(files), world, recorder: Recorder::new(checks), ..Self::default() };
         Ok(())

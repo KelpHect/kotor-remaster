@@ -31,6 +31,19 @@ proves less than one without.
 original and belong to whoever made them, so they aren't in the repository: `saves=` names their folder. `from=` lets a route
 begin somewhere else, in the module or the folder of the save that it names.
 
+A route can also begin where another one ended (`"After"`). There are no saves of the second game, so its story is told that
+way from the first module on. A route that passes leaves its game in the folder that `ends=` names, as `<route>.world`, and
+the next one goes on from there:
+
+```bat
+target\debug\ke --time-limit 600 play first.walk folder=C:\Games\swkotor2 from=001ebo ends=C:\Temp\ends
+target\debug\ke --time-limit 600 play second.walk folder=C:\Games\swkotor2 from=first ends=C:\Temp\ends
+```
+
+`check` needs `ends=` for such routes, too, and plays them in the order of the list. The files belong to the program that wrote
+them: when the world has got another shape since, the first route has to be played again. They hold texts of the game, so they
+don't belong into the repository.
+
 ## Record and repeat
 
 An engine that stays open keeps the game between calls:

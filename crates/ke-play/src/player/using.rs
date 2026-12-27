@@ -22,6 +22,8 @@ enum Goal {
     Way,
     /// The lock opens.
     Unlock,
+    /// It breaks.
+    Bash,
 }
 
 /// A line that lets the leader use something.
@@ -90,6 +92,11 @@ impl Using {
         Ok(Self::on(thing, Goal::Unlock, 60.0, sight))
     }
 
+    /// Breaks the nearest door or box with a tag open.
+    pub(super) fn bash(tag: &str, timeout: f32, sight: Sight<'_>) -> Result<Self, String> {
+        Ok(Self::on(nearest(sight, tag)?, Goal::Bash, timeout, sight))
+    }
+
     fn on(thing: &Object, goal: Goal, timeout: f32, sight: Sight<'_>) -> Self {
         Self {
             thing: thing.id(),
@@ -108,6 +115,7 @@ impl Using {
     fn action(&self, thing: &Object) -> PlayerAction {
         match self.goal {
             Goal::Unlock => PlayerAction::Unlock,
+            Goal::Bash => PlayerAction::Bash,
             _ if thing.door().is_some() => PlayerAction::Open,
             _ if thing.trigger().is_some() => PlayerAction::DisableMine,
             _ => PlayerAction::Use,
@@ -130,6 +138,7 @@ impl Using {
                 Some("it talks".to_owned())
             }
             Goal::Unlock => (!is_locked).then(String::new),
+            Goal::Bash => (!is_locked || thing.hit_points <= 0).then(String::new),
             Goal::Way => stands_open(thing).then(String::new),
             // A script often lets somebody say something about a door that doesn't open.
             Goal::Open(DoorResult::Any) if self.asked.is_some() && sight.world.dialogue.is_active() => {
@@ -169,16 +178,26 @@ fn things<'a>(sight: Sight<'a>, tag: &str) -> impl Iterator<Item = &'a Object> {
     // Routes write the tag of what the dead leave behind as one word.
     let tag = if tag.eq_ignore_ascii_case("BodyBag") { "Body Bag" } else { tag };
     let all = world.objects.by_tag(tag.as_bytes()).iter().filter_map(|id| world.objects.get(*id));
-    let things = all.filter(|object| object.door().is_some() || object.placeable().is_some());
-    things.filter(|object| world.objects.placed().contains(&object.id()))
+    let leader = sight.leader();
+    all.filter(move |object| match object.trap() {
+        Some(mine) => mine.is_noticed_by(leader),
+        None => {
+            (object.door().is_some() || object.placeable().is_some()) && world.objects.placed().contains(&object.id())
+        }
+    })
+}
+
+/// The nearest thing with a tag.
+fn nearest<'a>(sight: Sight<'a>, tag: &str) -> Result<&'a Object, String> {
+    let distance = |object: &Object| (object.position() - sight.place()).truncate().length();
+    let nearest = things(sight, tag).min_by(|a, b| distance(a).total_cmp(&distance(b)));
+    nearest.ok_or_else(|| format!("no door or thing has the tag {tag}"))
 }
 
 /// The nearest thing with a tag, when it is within reach.
 fn near<'a>(sight: Sight<'a>, tag: &str) -> Result<&'a Object, String> {
-    let distance = |object: &Object| (object.position() - sight.place()).truncate().length();
-    let nearest = things(sight, tag).min_by(|a, b| distance(a).total_cmp(&distance(b)));
-    let nearest = nearest.ok_or_else(|| format!("no door or thing has the tag {tag}"))?;
-    let distance = distance(nearest);
+    let nearest = nearest(sight, tag)?;
+    let distance = (nearest.position() - sight.place()).truncate().length();
     if distance <= REACH { Ok(nearest) } else { Err(format!("it is {distance:.1} m away, out of reach")) }
 }
 
@@ -278,8 +297,8 @@ impl Work for Using {
             return Progress::Going;
         }
         let done = *self.done.get_or_insert(elapsed);
-        if matches!(self.goal, Goal::Unlock) && self.asks < ASKS {
-            // A lock that didn't open is tried again.
+        if matches!(self.goal, Goal::Unlock | Goal::Bash) && self.asks < ASKS {
+            // A lock that didn't open is tried again, and so is one that somebody was called away from.
             self.asked = None;
             return Progress::Going;
         }

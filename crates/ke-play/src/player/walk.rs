@@ -399,6 +399,8 @@ pub(super) struct Goto {
     peace_until: f32,
     /// Where the leader was when something else held the player up.
     held: Option<Vec3>,
+    /// Since when nothing holds the player up any more, in seconds.
+    free: Option<f32>,
     /// Where the goal was at the beginning. Somebody who falls on the way soon vanishes.
     known: Option<Vec3>,
     /// The module object at the beginning. Another one means that the leader went through a door.
@@ -432,6 +434,7 @@ impl Goto {
             fought: 0.0,
             peace_until: 0.0,
             held: None,
+            free: Some(0.0),
             known,
             module,
         }
@@ -498,6 +501,8 @@ fn inside(object: &Object, sight: Sight<'_>) -> Vec3 {
 
 impl Work for Goto {
     fn go_on(&mut self, sight: Sight<'_>, hands: &mut Hands, elapsed: f32) -> Progress {
+        /// How long a person takes to go on after a conversation, in seconds.
+        const REACTION: f32 = 0.3;
         if sight.world.module.object != self.module && self.walk.is_none() {
             // The leader hasn't gone a step: a scene that was still running has brought him here.
             self.module = sight.world.module.object;
@@ -522,6 +527,11 @@ impl Work for Goto {
                 walk.halt();
             }
             self.held.get_or_insert(sight.place());
+            self.free = None;
+            return Progress::Going;
+        }
+        // The last script of a conversation often moves the leader. A person isn't quick enough to steer him before that.
+        if elapsed - *self.free.get_or_insert(elapsed) < REACTION && self.held.is_some() {
             return Progress::Going;
         }
         if let Some((from, walk)) = self.held.take().zip(self.walk.as_ref())

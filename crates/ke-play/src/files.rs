@@ -52,7 +52,8 @@ impl Files {
     pub fn open(folder: impl Into<PathBuf>) -> Result<Self, PlayError> {
         let install = Install::open(folder)?;
         let texts = Arc::new(install.talk_table()?);
-        Ok(Self::of_open_game(install, texts, Arc::default()))
+        let lengths = Arc::new(Lengths::read(install.resources())?);
+        Ok(Self::of_open_game(install, texts, lengths))
     }
 
     /// The files of a game that is open already. Without the lengths of its recordings lines go by as if nobody spoke them, and
@@ -144,6 +145,8 @@ pub enum PlayError {
     },
     /// A saved game can't be loaded.
     Save(LoadError),
+    /// The route after which another one begins has left no end.
+    NotPlayed(String),
 }
 
 impl fmt::Display for PlayError {
@@ -152,6 +155,7 @@ impl fmt::Display for PlayError {
             Self::Files(error) => error.fmt(f),
             Self::Module { module, cause } => write!(f, "{module}: {cause}"),
             Self::Save(error) => error.fmt(f),
+            Self::NotPlayed(route) => write!(f, "it begins where {route} ends, which has to be played first"),
         }
     }
 }
@@ -162,6 +166,7 @@ impl std::error::Error for PlayError {
             Self::Files(error) => Some(error),
             Self::Module { cause, .. } => Some(cause),
             Self::Save(error) => Some(error),
+            Self::NotPlayed(_) => None,
         }
     }
 }

@@ -27,6 +27,7 @@ use ke_math::Vec3;
 use ke_reflect::Reflect;
 
 pub(crate) use self::tour::Tour;
+use crate::files::{Library, PlayError, make_step};
 use crate::route::{Expectation, Line, Route, Step};
 use crate::troubles::Troubles;
 
@@ -50,6 +51,8 @@ pub struct Player {
     done: Vec<LineReport>,
     helped: Vec<String>,
     troubles: Troubles,
+    /// The world from a save that takes the place of the running one before the next step.
+    loaded: Option<Box<World>>,
 }
 
 /// What became of a line.
@@ -149,7 +152,28 @@ impl Player {
             done: Vec::new(),
             helped: Vec::new(),
             troubles: Troubles::default(),
+            loaded: None,
         }
+    }
+
+    /// Lets the player play for one step, and gives back what he did in it. Nothing any more when the route is over.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a module can't be opened.
+    pub fn go_on(
+        &mut self,
+        world: &mut World,
+        library: &mut impl Library,
+        output: &mut Output,
+    ) -> Result<Option<StepInput>, PlayError> {
+        let content = library.module(world.module.name)?;
+        let Some(input) = self.act(Sight { world, content, output }) else { return Ok(None) };
+        if let Some(loaded) = self.loaded.take() {
+            *world = *loaded;
+        }
+        make_step(world, library, &input, output)?;
+        Ok(Some(input))
     }
 
     /// What the player does in the next step. Nothing any more when the route is over.
@@ -294,6 +318,14 @@ impl Player {
             Step::List { kinds, range } => return Progress::Done(look::list(sight, kinds, *range)),
             Step::Sheet => return Progress::Done(look::sheet(sight)),
             Step::Globals { words } => return Progress::Done(look::globals(sight.world, words)),
+            Step::Save => match World::restore(&sight.world.store()) {
+                Ok(world) if world.hash() == sight.world.hash() => {
+                    self.loaded = Some(Box::new(world));
+                    return Progress::Done(String::new());
+                }
+                Ok(_) => return Progress::Failed("the save holds another world".to_owned()),
+                Err(problem) => return Progress::Failed(problem.to_string()),
+            },
             Step::Script { name } => {
                 hands.help(Command::RunScript { script: *name, object: sight.leader() });
                 return Progress::Done(String::new());
@@ -317,6 +349,10 @@ impl Player {
                 Ok(work) => Box::new(work),
                 Err(problem) => return Progress::Failed(problem),
             },
+            Step::Bash { tag, timeout } => match using::Using::bash(tag, *timeout, sight) {
+                Ok(work) => Box::new(work),
+                Err(problem) => return Progress::Failed(problem),
+            },
             Step::Unlock { tag } => match using::Using::unlock(tag, sight) {
                 Ok(work) => Box::new(work),
                 Err(problem) => return Progress::Failed(problem),
@@ -336,6 +372,10 @@ impl Player {
             Step::Race { highest_gear, timeout } => Box::new(ride::Race::new(*highest_gear, *timeout)),
             Step::Turret { timeout } => Box::new(ride::Turret::new(*timeout)),
             Step::Cast { power, target } => match powers::Casting::new(power, target.as_deref(), sight) {
+                Ok(work) => Box::new(work),
+                Err(problem) => return Progress::Failed(problem),
+            },
+            Step::Item { item, target } => match things::Applying::new(item, target.as_deref(), sight) {
                 Ok(work) => Box::new(work),
                 Err(problem) => return Progress::Failed(problem),
             },

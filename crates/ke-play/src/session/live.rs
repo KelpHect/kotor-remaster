@@ -1,7 +1,6 @@
 //! A session in the running program: it makes one step at a time, and another thread opens the module that the party goes to.
 
 use std::mem;
-use std::path::Path;
 use std::sync::Arc;
 
 use ke_formats::ResRef;
@@ -11,7 +10,7 @@ use ke_game::{Content, Output, World, module, step};
 
 use super::Session;
 use crate::files::{Files, Library, PlayError, open_module};
-use crate::start::Start;
+use crate::start::{Folders, Start};
 
 /// A game between two modules, or on its way into the first one.
 #[derive(Debug)]
@@ -83,7 +82,7 @@ impl Journey {
     ///
     /// Fails when the first module can't be opened.
     pub fn begin(mut files: Files, module: ResRef, seed: u32) -> Result<Self, PlayError> {
-        let world = Start::Campaign(module).world(&mut files, Path::new(""), seed)?;
+        let world = Start::Campaign(module).world(&mut files, Folders::default(), seed)?;
         Ok(Self { files, world, input: None })
     }
 

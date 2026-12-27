@@ -9,6 +9,7 @@ use ke_game::{Clock, Content, Happening, Output, Time, World, step};
 use super::run::{Call, Run, RunKind};
 use super::{OriginalRecording, Recorded, name};
 use crate::files::{Library, PlayError, make_step, open_module};
+use crate::start::Folders;
 
 /// What our engine did in a module.
 #[derive(Default)]
@@ -36,7 +37,7 @@ impl Ours {
         let steps = |milliseconds: u32| u64::from(milliseconds) * Clock::STEPS_PER_SECOND / 1000;
         let last = recording.last();
         let mut output = Output::recording();
-        let mut world = recording.start(saves).world(library, saves, 1)?;
+        let mut world = recording.start(saves).world(library, Folders { saves, ..Folders::default() }, 1)?;
         let stretches = recording.stretches.iter().map(|stretch| (stretch.module, stretch.start));
         let ends = recording.stretches.iter().skip(1).map(|stretch| stretch.start);
         let on_the_way = stretches.zip(ends).map(|((module, start), end)| (module, end - start));

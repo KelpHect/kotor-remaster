@@ -1,9 +1,10 @@
 //! Containers and what the party wears.
 
-use ke_frame::{Command, ItemCommand, ObjectId};
-use ke_game::item::{self, Screen};
+use ke_frame::{Command, ItemCommand, ObjectId, PlayerAction};
+use ke_game::item::{self, Item, Screen};
 use ke_game::object::Object;
 
+use super::walk::hindrance;
 use super::{Hands, Progress, Sight, Work};
 
 /// The container that the player looks into.
@@ -74,6 +75,74 @@ pub(super) fn close(sight: Sight<'_>, hands: &mut Hands) -> Progress {
     }
     hands.give(Command::Item(ItemCommand::Close));
     Progress::Done(String::new())
+}
+
+/// A line that lets the leader use an item.
+#[derive(Debug)]
+pub(super) struct Applying {
+    item: ObjectId,
+    /// The item before that. Whatever is used up shows that it worked.
+    before: Item,
+    /// What it is for, when it isn't for the leader.
+    target: Option<ObjectId>,
+    /// How often the player has asked for it, and whether the leader is about it.
+    asks: u32,
+    is_asked: bool,
+    /// Since when the leader has done nothing.
+    done: Option<f32>,
+}
+
+impl Applying {
+    /// Uses an item of the party on the leader or on the nearest object with a tag.
+    pub(super) fn new(template: &str, tag: Option<&str>, sight: Sight<'_>) -> Result<Self, String> {
+        let objects = &sight.world.objects;
+        let item = find(sight, sight.leader(), template).ok_or_else(|| format!("the party has no {template}"))?;
+        let before = objects.get(item).and_then(Object::item).cloned().unwrap_or_default();
+        let nearest = |tag: &str| {
+            let all = objects.by_tag(tag.as_bytes()).iter().filter_map(|id| objects.get(*id));
+            let distance = |object: &Object| (object.position() - sight.place()).length();
+            let nearest = all.min_by(|a, b| distance(a).total_cmp(&distance(b)));
+            nearest.map(Object::id).ok_or_else(|| format!("nothing has the tag {tag}"))
+        };
+        Ok(Self { item, before, target: tag.map(nearest).transpose()?, asks: 0, is_asked: false, done: None })
+    }
+}
+
+impl Work for Applying {
+    fn go_on(&mut self, sight: Sight<'_>, hands: &mut Hands, elapsed: f32) -> Progress {
+        /// After how many idle seconds nothing comes of it any more, and how often the player asks for it. Somebody who says
+        /// something on the way takes the leader's tasks away.
+        const ANSWER: f32 = 1.0;
+        const ASKS: u32 = 3;
+        let item = sight.world.objects.get(self.item).and_then(Object::item);
+        if self.is_asked && item != Some(&self.before) {
+            return Progress::Done(String::new());
+        }
+        if let Some(hindrance) = hindrance(sight) {
+            return if elapsed < 60.0 { Progress::Going } else { Progress::Failed(hindrance) };
+        }
+        if !self.is_asked {
+            self.is_asked = true;
+            self.asks += 1;
+            hands.give(match self.target {
+                Some(target) => Command::Act { action: PlayerAction::Item(self.item), target },
+                None => Command::Item(ItemCommand::Use(self.item)),
+            });
+            return Progress::Going;
+        }
+        if sight.world.objects.get(sight.leader()).is_some_and(|leader| !leader.tasks.is_empty()) {
+            self.done = None;
+            return Progress::Going;
+        }
+        if elapsed - *self.done.get_or_insert(elapsed) < ANSWER {
+            return Progress::Going;
+        }
+        if self.asks < ASKS {
+            (self.is_asked, self.done) = (false, None);
+            return Progress::Going;
+        }
+        Progress::Failed("nothing is used up".to_owned())
+    }
 }
 
 /// Puts on one item after the other.

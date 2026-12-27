@@ -79,6 +79,13 @@ pub enum Step {
         /// Its tag.
         tag: String,
     },
+    /// Break a door or a box open.
+    Bash {
+        /// Its tag.
+        tag: String,
+        /// How long that may take, in seconds.
+        timeout: f32,
+    },
     /// Take everything out of the open container.
     Loot {
         /// Items that must be in it.
@@ -227,7 +234,7 @@ pub enum Step {
         /// The script.
         name: ResRef,
     },
-    /// Save the game.
+    /// Save the game and go on from the save, which must be the same world.
     Save,
 }
 
@@ -478,6 +485,7 @@ fn step(verb: &str, mut words: Words<'_>) -> Result<Step, String> {
             },
         },
         "unlock" => Step::Unlock { tag: words.need("a tag")? },
+        "bash" => Step::Bash { timeout: words.option("timeout")?.unwrap_or(60.0), tag: words.need("a tag")? },
         "loot" => Step::Loot { timeout: words.option("timeout")?.unwrap_or(5.0), wanted: texts(words.rest()) },
         "deposit" => Step::Deposit { item: words.need("an item")? },
         "closeloot" => Step::CloseLoot,

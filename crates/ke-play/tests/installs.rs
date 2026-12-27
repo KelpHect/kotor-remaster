@@ -1,12 +1,11 @@
 //! A look at every module of both games, with the player's own files.
 
 use std::env;
-use std::path::Path;
 
 use ke_formats::ResRef;
 use ke_game::{Global, Output, World};
 use ke_play::route::Route;
-use ke_play::{Files, Library, Player, Sight, Start, make_step, visit_all};
+use ke_play::{Files, Folders, Library, Player, Sight, Start, make_step, visit_all};
 
 /// Every module opens and goes on for some seconds, and the same campaign goes the same way three times.
 fn every_module_goes_on(variable: &str) {
@@ -35,7 +34,7 @@ fn play(variable: &str, module: &str, route: &str) -> (Player, World) {
     let mut files =
         Files::open(env::var(variable).expect("the variable names the folder of the game")).expect("a game");
     let start = Start::Campaign(ResRef::new(module).expect("short"));
-    let mut world = start.world(&mut files, Path::new("no saves"), 1).expect("the module opens");
+    let mut world = start.world(&mut files, Folders::default(), 1).expect("the module opens");
     let (mut player, mut output) = (Player::new(Route::read(route).expect("a route")), Output::default());
     loop {
         let content = files.module(world.module.name).expect("the module is there");

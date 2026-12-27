@@ -8,7 +8,7 @@ use std::path::Path;
 use common::{Code, Shelf, resref};
 use ke_formats::dlg::{Dlg, DlgCondition, DlgLink, DlgNode};
 use ke_formats::gff::{LocString, Struct};
-use ke_formats::{CodePage, ResId, ResRef, ResType, TwoDa};
+use ke_formats::{CodePage, Game, ResId, ResRef, ResType, TwoDa};
 use ke_frame::{ObjectId, StepInput};
 use ke_game::area::{self, Arrival};
 use ke_game::door::Door;
@@ -19,6 +19,7 @@ use ke_game::{Output, World};
 use ke_math::{Vec2, Vec3};
 use ke_play::route::{Choice, DoorResult, Fight, Hint, Place, Policy, Route, Step};
 use ke_play::{Library, Player, Sight, make_step};
+use ke_rules::{Rules, testing};
 use ke_script::Action;
 
 fn read(line: &str) -> Step {
@@ -61,6 +62,9 @@ fn lines_say_what_to_do() {
         (read("equip all"), read("leader player")),
         (Step::Equip { item: None }, Step::Leader { companion: None })
     );
+    assert_eq!(read("bash MedBayDoor timeout=20"), Step::Bash { tag: "MedBayDoor".into(), timeout: 20.0 });
+    let item = |target: Option<&str>| Step::Item { item: "a_mine".into(), target: target.map(Into::into) };
+    assert_eq!((read("item a_mine"), read("item a_mine on=gate")), (item(None), item(Some("gate"))));
 }
 
 #[test]
@@ -130,9 +134,9 @@ fn follow_in(mut shelf: Shelf, mut world: World, route: &str) -> (Player, World)
     let mut output = Output::default();
     let mut player = Player::new(Route::read(route).expect("a route"));
     for _ in 0..60 * 60 {
-        let content = shelf.module(world.module.name).expect("the module is there");
-        let Some(input) = player.act(Sight { world: &world, content, output: &output }) else { return (player, world) };
-        make_step(&mut world, &mut shelf, &input, &mut output).expect("the module is there");
+        if player.go_on(&mut world, &mut shelf, &mut output).expect("the module is there").is_none() {
+            return (player, world);
+        }
     }
     panic!("the route has no end: {:?}", player.lines());
 }
@@ -294,6 +298,54 @@ fn the_player_uses_doors_and_boxes() {
         (false, "it is locked, key gate_key"),
     ];
     assert_eq!(lines, expected);
+}
+
+#[test]
+fn the_player_breaks_open_what_is_locked() {
+    let mut shelf = Shelf::default();
+    shelf.add("first", Code::default());
+    let read = |name: &str| {
+        let table = testing::tables(name)?;
+        shelf.content("first").insert(ResId::new(resref(name), ResType::TWO_DA), table.clone());
+        Some(table)
+    };
+    Rules::load(Game::K1, read).expect("the made-up tables are whole");
+    let mut world = shelf.begin("first");
+    let leader = world.objects.get_mut(world.party.leader()).and_then(Object::creature_mut);
+    leader.expect("the player").sheet = testing::sheet(0, 1);
+    let mut locked = Door::default();
+    locked.lock.locked = true;
+    let mut gate = Object::new(Kind::Door(Box::new(locked)), "gate").at(Vec3::new(1.0, 0.0, 0.0));
+    gate.hit_points = 1;
+    let gate = world.add(gate);
+    area::enter(&mut world, gate, Arrival::New);
+    let (player, _) = follow_in(shelf, world, "bash gate timeout=30\nbash wall");
+    let lines: Vec<(bool, &str)> = player.lines().iter().map(|line| (line.passed, line.detail.as_str())).collect();
+    assert_eq!(lines, [(true, ""), (false, "no door or thing has the tag wall")]);
+}
+
+#[test]
+fn nobody_uses_what_he_does_not_have() {
+    let (player, _) = follow("item a_mine");
+    assert_eq!(player.lines()[0].detail, "the party has no a_mine");
+}
+
+#[test]
+fn a_route_goes_on_from_the_game_that_it_saves() {
+    let mut shelf = Shelf::default();
+    shelf.add("first", Code::count_beats(1));
+    let (mut world, mut twin) = (shelf.begin("first"), shelf.begin("first"));
+    let (mut player, mut output) =
+        (Player::new(Route::read("idle 10\nsave\nidle 10").expect("a route")), Output::default());
+    let mut steps = Vec::new();
+    while let Some(input) = player.go_on(&mut world, &mut shelf, &mut output).expect("the module is there") {
+        steps.push(input);
+    }
+    assert!(player.has_passed(), "{:?}", player.lines());
+    for input in &steps {
+        make_step(&mut twin, &mut shelf, input, &mut output).expect("the module is there");
+    }
+    assert_eq!(world.hash(), twin.hash(), "saving and loading changes nothing");
 }
 
 /// A thing beside the party that runs a script when somebody uses it.
