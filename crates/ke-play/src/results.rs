@@ -257,14 +257,22 @@ fn write_visits(page: &mut String, game: Game, visits: &[Visit]) -> fmt::Result 
         let led_to = visit.led_to.map(|module| format!(", led to {module}")).unwrap_or_default();
         let troubles = visit.error.as_ref().map(|error| format!("**{}**", cell(error)));
         let troubles = troubles.unwrap_or_else(|| count(&visit.troubles));
-        let growth = f64::from(*late_size) / f64::from((*early_size).max(1)) * 100.0 - 100.0;
+        let growth = growth(*early_size, *late_size);
         writeln!(
             page,
-            "| {module} | {reached}/{points}{led_to} | {troubles} | {mean:.3} | {longest:.2} | {slow} | {longest_first:.1} | {growth:.0} % | {loading:.0} | {} |",
+            "| {module} | {reached}/{points}{led_to} | {troubles} | {mean:.3} | {longest:.2} | {slow} | {longest_first:.1} | {growth} | {loading:.0} | {} |",
             cell(missed)
         )?;
     }
     Ok(())
+}
+
+/// How much bigger the state got. A visit that soon led to another module has nothing to compare with.
+fn growth(early: u32, late: u32) -> String {
+    if early == 0 {
+        return "-".to_owned();
+    }
+    format!("{:.0} %", f64::from(late) / f64::from(early) * 100.0 - 100.0)
 }
 
 /// The first few names of a list.
@@ -293,6 +301,11 @@ mod tests {
 
     fn visit(module: &str, troubles: Vec<Trouble>) -> Visit {
         Visit { module: ResRef::new(module).expect("a short name"), troubles, ..Visit::default() }
+    }
+
+    #[test]
+    fn a_visit_without_a_beginning_shows_no_growth() {
+        assert_eq!((growth(200, 210), growth(200, 190), growth(0, 5000)), ("5 %".into(), "-5 %".into(), "-".into()));
     }
 
     #[test]
