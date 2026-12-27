@@ -211,7 +211,8 @@ mod tests {
 
     #[test]
     fn every_route_in_the_list_has_a_file() {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/tests/walk");
+        let folder = Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("cargo runs the tests"))
+            .join("../../engine/tests/walk");
         for RouteStart { route, .. } in Routes::of_the_repository().iter() {
             assert!(folder.join(format!("{route}.walk")).exists(), "{route}");
         }

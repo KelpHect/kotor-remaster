@@ -155,7 +155,8 @@ fn no_more_scripts_go_another_way_than_known() {
     let folder = |name: &str| env::var(name).unwrap_or_else(|_| panic!("{name} names no folder"));
     let files = Files::open(folder("KOTOR_INSTALL")).and_then(Files::with_lengths).expect("a game");
     let saves = PathBuf::from(folder("KOTOR_SAVES"));
-    let traces = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/tests/fixtures/retail_traces");
+    let traces = Path::new(&env::var("CARGO_MANIFEST_DIR").expect("cargo runs the tests"))
+        .join("../../engine/tests/fixtures/retail_traces");
     let mut recordings = Vec::new();
     for folder in [traces.join("live-modules"), traces] {
         for entry in fs::read_dir(folder).expect("a folder of the repository") {
