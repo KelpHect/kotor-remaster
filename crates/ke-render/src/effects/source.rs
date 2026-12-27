@@ -1,4 +1,4 @@
-use ke_anim::{Pose, Skeleton};
+use ke_anim::{Moment, Pose, Skeleton};
 use ke_formats::ResRef;
 use ke_formats::model::{Blend, NodeKind};
 use ke_math::{Affine3, Vec3};
@@ -17,6 +17,8 @@ struct Part {
     emitter: Emitter,
     /// Its numbers in the last step.
     values: EmitterValues,
+    /// Those that it has while no clip changes them. Most emitters have no others.
+    rest: EmitterValues,
     /// Whether the camera saw anything of it then.
     is_seen: bool,
     node: usize,
@@ -71,10 +73,12 @@ impl Source {
             NodeKind::Emitter(emitter) => Some((index, node.parent, emitter)),
             _ => None,
         });
+        let rest = Pose::new(skeleton, &[], None, Moment::default());
         let parts: Vec<Part> = emitters
             .map(|(node, parent, emitter)| Part {
                 emitter: Emitter::new(emitter, seed.wrapping_add((node as u32).wrapping_mul(0x9e37_79b9))),
                 values: EmitterValues::read(|_, default| default, |_, default| default),
+                rest: read(&rest, node),
                 is_seen: false,
                 node,
                 parent,
@@ -109,10 +113,7 @@ impl Source {
         let in_world = |node: usize| Placement::from(nodes[node]);
         for part in &mut self.parts {
             let node = part.node;
-            part.values = EmitterValues::read(
-                |property, default| pose.scalar(node, property, default),
-                |property, default| pose.vector(node, property, default),
-            );
+            part.values = if pose.moves(node) { read(pose, node) } else { part.rest };
             let place = in_world(node);
             let target = input.target.or_else(|| part.hook.map(in_world));
             let reach = part.emitter.reach(&part.values, around.wind.strength(), place.position, target.as_ref());
@@ -145,6 +146,14 @@ impl Source {
             part.emitter.pieces(share).map(move |piece| (model, part.node, piece))
         })
     }
+}
+
+/// The numbers of an emitter in a pose.
+fn read(pose: &Pose<'_>, node: usize) -> EmitterValues {
+    EmitterValues::read(
+        |property, default| pose.scalar(node, property, default),
+        |property, default| pose.vector(node, property, default),
+    )
 }
 
 /// Adds the particles and bolts of all sources to a list. `share` is how far the moment is on the way from the step before

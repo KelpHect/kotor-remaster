@@ -78,6 +78,11 @@ impl<'a> Pose<'a> {
         }
     }
 
+    /// Whether anything that plays has a say in a node. Of all others the values are those at rest.
+    pub fn moves(&self, node: usize) -> bool {
+        self.running.iter().flatten().any(|running| running.clip.tracks(node).next().is_some())
+    }
+
     /// A number that belongs to a node, such as the alpha of a mesh or the birth rate of an emitter. `default` is for
     /// models that don't say it.
     pub fn scalar(&self, node: usize, property: Property, default: f32) -> f32 {
