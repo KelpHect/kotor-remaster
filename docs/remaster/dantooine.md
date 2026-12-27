@@ -225,10 +225,261 @@ slow line across the floor, moonlight at night.
 | Landing court: paving with markings without writing, fuel lines, a low parapet with view over the plains | round (193,81) | about 60 x 40 m | arrival and departure | model, surface | relief, plus new beyond the parapet | the ship and the ramp untouched |
 | Ceilings: beams, grilles that stay dull, light wells with sky | all rooms | | seen in every conversation shot | model | new | no glint (see WORSE 3) |
 | Hanging ivy and creepers where courts are open | drum walls of the courts | 1 to 4 m long | life on stone | plant | new | sways; never across a door |
-| Door frames and leaves: 26 doors, jambs, sills, a small status lamp, seals | every door | 2.3 to 5 m | 26 of them | model | rework | opening and closing as before |
+| Door frames and leaves: 18 doors, jambs, sills, a small status lamp, seals | every door | 2.3 to 5 m | the most seen made things | model | rework | opening and closing as before |
 | Furniture: footlockers, chairs, the repair table, the training computer | (55,62..77) (56,40) (80,41) (79,50) | 0.4 to 1.5 m | handled from near | model | rework | shape and screen as before; usable things still stand out |
 | Garden beds with herbs and small flowers, seed trays, watering droid's rail | western court, off the walkmesh | beds 0.5 m high | the Enclave's gardens of lore | plant, model | new | no bed where one walks |
 | Small things of study: datapads on benches, scrolls in wall niches, meditation mats, pots, a training remote on its stand | niches and ledges | 0.1 to 0.6 m | people live here | model | new | nothing looks like something to pick up: in niches, behind rails |
 | Lamps: strip lights of the benches and planters, wall lamps, soft ceiling coves | about 155 lights | | today flat | light | keep places, new fixtures | dark corners stay dark, faces are lit in conversations |
 | Dust in the light shafts, moths at the lamps at night, steam at the vents as now | shafts, lamps, (200,66..85) | | stillness with movement | effect | new, keep | seen only close |
 | Sounds: water in the ponds, leaves, far voices of training, wind at the outer doors | | | | sound | keep, plus new | never over dialogue |
+
+### danm14ab, the Matale grounds
+
+**Idea.** Working land of a rich family: open meadow, a deep-cut stream, and on the rise the house with its two rose
+towers. It should look wealthy, tended near the house and wild at the banks.
+
+**Great views.** The house from the meadow before it (from 373,133, looking south-west): towers, masts, the band of
+lit windows, the sun behind. From the bridge along the stream.
+
+**From the sky lane:** evening sun behind the towers, long shadows over the meadow, the larger moon low, clouds that
+move, far farmland and hills.
+
+| What | Where | Size | Why | Work | Road | Right when |
+|---|---|---|---|---|---|---|
+| Banks, meadow, trees, stones, land beyond | all 104,900 m2; trunks from x 100 to 550 | as section 2 | the largest area | model, plant | new | as courtyard |
+| Far fields outside the banks: plowed strips, tall crops, a harvester droid at work, a silo, vaporators, stone walls, fences | beyond the banks, seen over them | silo 8 m, vaporator 3 m | the Matales farm; today nothing shows it | model, plant | new | out of reach; no light or shine that draws the player |
+| Matale towers: rose stone in courses, window bands with depth, masts with stays and small red lamps | about (340,100) | towers about 8 m across | the landmark of the area | model | new on the outline | silhouette as today, windows lit at night |
+| House front, doors, terraces, planters and copings | (333,99) (350,116) | | where the players talk and fight | model, surface | rework | planters hold trimmed plants; the walkmesh untouched |
+| Gardens in the raised beds: clipped hedges, flowering shrubs, a small water basin with a sound | planters off the walkmesh | to 1 m | wealth | plant, effect, sound | new | doors stay clear to see |
+| Stream: stony bed, wet edge, reeds, clear water, foam under the fall | x 224 to 290 | across the area | today dark and flat | effect, surface, plant | relief, new | depth readable; bridge unchanged |
+| Bridge and its rails | over the stream | | crossed every visit | model, surface | rework | outline unchanged |
+| Landspeeder, swoop, pack at the Duros' camp; a cold fire, crates | (193,156) (199,158) (194,159) | | the raiders' camp; war's leftovers | model | rework, new (fire) | the pack still reads as something to open |
+| Scorch marks, a broken fence, a burned field corner near the camp | by (195,160) | decals | the raids the story tells of | surface | new | flat, not solid |
+| Matale droid and war droids | (322,105) | | characters | | keep | |
+| Lamps: at the doors, tower masts, path posts beside the paving | house | | night | light | new | warm windows, dark fields |
+| Sounds: farm machine far off, stream, fall, roof wind | | | | sound | keep, plus new | far and quiet |
+
+### danm14ac, the grove
+
+**Idea.** The oldest, quietest place of the planet outdoors: blba trees and tall lichened stones round a stream that
+falls from the bank. Something is wrong at its far end, where the fallen ruin stands and the kath are restless.
+
+**Great views.** The stream with its row of stones up to the waterfall (from high at 330,395, looking north-east). The
+ring of broken stones when one enters it (about 441,382).
+
+**From the sky lane:** flat grey-gold light under high cloud, mist only on the water, brith against a bright west.
+
+| What | Where | Size | Why | Work | Road | Right when |
+|---|---|---|---|---|---|---|
+| Ring of broken stones: today plain dark slabs; remade as the fallen Rakata shrine, carved, cracked, half sunk, moss and dead grass, a darker stain in the soil | about (441,382), 37 pieces, and the ruins about (373,344) | to 4.4 m | the worst thing in the area and the place of Juhani's fight | model, surface | new on the same footprints | stone reads at once; the fight's ground is as clear as before |
+| Great blba: the densest planting of trees, some ancient ones with swollen trunks and hollows | 22 near trunks; (381,435) (332,344) (448,384) (269,387) and others | to 8 m, crown to 10 m | "grove" | plant | new | under the crowns it is shaded, the path visible |
+| Standing stones by the stream and in the ring, leaning, with offerings' remains worn to nothing | groups at (374,403) (292,381) (351,448) (326,411) (403,445) | 2.8 to 6.7 m | the grove's rhythm | model | new | same outline |
+| Waterfall: layered sheets, spray, wet dark rock, a pool edge with ferns | (351,450), 57 to 69 high | 12 m | the eye's goal | effect, surface | new (water lane) | moves, sounds, no blinding white |
+| Stream and bed, stepping stones outside the walkmesh, roots into the water | x 299 to 361 | | | surface, plant | relief, new | clear water over stones |
+| Undergrowth: ferns, shade flowers, mushrooms on fallen wood; fallen leaves under crowns | under the trees | to 0.4 m | a grove's floor differs from the meadow | plant | new | bodies and packs stay visible |
+| Raiders' camp with speeder; the two dead Mandalorians' gear; kath lairs as trampled grass and bones | (349,360) (439,377) | | the story told by the ground | model, surface | rework, new | nothing looks lootable that is not |
+| Motes and falling leaves in the crowns, birds that fly up far off | grove | | | effect, animal | new | near only |
+| Sounds: fewer birds, wind in leaves, water | | | the quiet is the mood | sound | keep, plus new | |
+
+### danm14ad, the Sandral grounds
+
+**Idea.** The other family's land, closed and watchful: a stream and bridge before a walled, lamp-lit estate with a
+ship on its roof. Its meadow is rougher and more trampled than the Matales'.
+
+**Great views.** From the meadow east of the stream looking west over the bridge to the estate and its ship (about
+420,150). The gap between the banks at the north gate that opens to the plain.
+
+**From the sky lane:** late dusk, the estate's lamps against it, both moons.
+
+| What | Where | Size | Why | Work | Road | Right when |
+|---|---|---|---|---|---|---|
+| Banks, meadow, trees, stones, land beyond | 22,400 m2 | as section 2 | | model, plant | new | |
+| Estate front and roof: walls in courses, barred windows, security posts, the parked ship made in full | x 310 to 355, y 100 to 160 | front about 40 m, ship about 20 m | landmark and goal | model | rework (front), new (ship) | outline as today; doors at (337,139) and (354,122) easy to find |
+| Courtyard planters with trees and basins | before the doors | | ties to the inside | plant, model | rework | |
+| Bridge, stream, fall | x 391 to 410 | | | surface, effect | relief, new | |
+| Wrecked swoop camp: bent frames, oil with a dull sheen, crates, tarp on poles outside the walkmesh | (471..481, 106..113) | | the camp of the raiders | model | rework (bikes), new (tarp) | the footlocker, case and bag still read as openable |
+| Fences and a watch mast along the banks' tops | above the banks | 2 to 10 m | a family at odds with its neighbours | model | new | unreachable |
+| Lamps at doors and on posts; windows | estate | | | light | new | the brightest warm point of the planet at night |
+| Sounds: stream, fall, vents, a far generator | | | | sound | keep, plus new | |
+
+### danm14ae, the crystal cave
+
+**Idea.** A wet black cave that the crystals light: each cluster a small room of its own colour, the kinrath's eggs and
+silk between them. Dark between, never unreadable.
+
+**Great views.** The first cluster seen from the passage (from 107,185); the pool with the blue crystals mirrored.
+
+**From the sky lane:** only the daylight at the mouth.
+
+| What | Where | Size | Why | Work | Road | Right when |
+|---|---|---|---|---|---|---|
+| Fix the two WORSE entries first: crystal glow and pool | | | the gate | light, surface | | nothing worse than Classic |
+| Cave walls and floor: layered wet rock, flowstone, columns, stalactites above head height; today a ruin floor texture and a rock wall texture | 990 m2 of ground | 3 to 8 m high | the whole view | model, surface | new on the original's walls | no flat plane; no new obstacle below 2.5 m over the walkmesh |
+| Crystal clusters: true faceted crystals, clear with light inside, small ones along the cracks | six usable clusters in five colours, and small ones | 0.2 to 2 m | why one comes | model, light | new | facets and hue seen; the usable ones stand out as today |
+| Pool: clear black water with a true mirror of the crystals, pale pebbles at the rim, drips with rings | x 100 to 122, y 168 to 181 | 296 m2, 1.9 m deep | | effect | new (water lane) | the mirror shows the crystals |
+| Kinrath eggs as leathery shells with a faint inner glow, silk on walls and between columns, shed husks | 21 eggs at (106..126, 180..200) | 0.8 m | their nest | model | rework (eggs), new (silk) | breakable eggs behave as today |
+| Roots from the plain hanging through cracks, pale cave moss, fungus with a weak light | ceiling and damp corners | | the surface above | plant | new | above the walkmesh |
+| Small life: cave insects on the walls, a few winged things at the mouth | walls | 0.05 m | | animal | new | seen only close |
+| Fill light: a low cold bounce so that rock forms and kinrath are just seen | all | | today unreadable | light | new | a kinrath at 8 m is seen |
+| Sounds: drips where drops fall, water, kinrath, deep air | | | | sound | keep, plus new | |
+
+### danm15, the ancient ruin
+
+**Idea.** A Rakata hall that has stood sealed for thousands of years: exact stone, deep carving, a power that still
+hums. Dust and silence until the machine at the far end wakes.
+
+**Great views.** The long hall from the entry (147,92, looking north). The star map opening.
+
+**From the sky lane:** nothing; light comes from the ruin's own sources and the open door.
+
+| What | Where | Size | Why | Work | Road | Right when |
+|---|---|---|---|---|---|---|
+| Stone kit: blocks with tight joints and broken corners, carved friezes with real depth, the stepped balconies and corbels | 2,640 m2 floor | halls 6 to 12 m | 47,000 triangles of flat carving today | model, surface | new on the original's forms | carving casts shade; rooms unchanged |
+| Floor: large worn slabs, dust drifts at the walls, footprints of the first visitors | all | | | surface | relief | matte |
+| Star map and its stand | (148,191) | | the planet's turning point | model, effect | rework | shape and opening as today |
+| Obelisks, pillars, computers, the flags of the corpse's kit | 32 things | 0.5 to 4.2 m | | model | rework | usable ones still read as such |
+| The fins by the doors and seven doors | | | | model | rework | |
+| Droids: the old overseer and the guardians | (147,135) and the sides | | | | keep, relief | |
+| Cracks with roots and one thread of daylight, fallen blocks outside the walkmesh | ceiling, corners | | age | model, plant | new | the blocks do not look passable or blocking |
+| Light: faint violet from seams in the stone, the map's blue, the player's side dim | | | today an even grey-violet | light | new | depth: three planes of brightness |
+| Sounds: hum, far stone, voices as now; dust falls | | | | sound, effect | keep | |
+
+### danm16, the Sandral estate
+
+**Idea.** A rich farming family's house, lived in and on edge: red wood, round doors, paddle lamps, a tended court with
+two trees, and behind the doors the rooms of a father, a daughter and their prisoner.
+
+**Great views.** The court with its two trees from the entry (45,31, looking north).
+
+**From the sky lane:** sky through the opening above the court; night outside the windows.
+
+| What | Where | Size | Why | Work | Road | Right when |
+|---|---|---|---|---|---|---|
+| Wall kit: wood slats and panels with depth, stone base, round-topped door frames | 1,950 m2, halls of 3 to 4 m | | every view | model, surface | new on the original's planes | warm, matte; no glossy wood |
+| Court: the two trees in stone beds, basins, fallen leaves, moths | (40,40) (50,40) | 5 m | the heart of the house | plant, model, effect | new, rework | |
+| Floors and rugs with our own patterns | all | | homes have rugs | model, surface | new, relief | rugs flat |
+| Doors (22) | all | 2.3 to 5 m | | model | rework | opening as today; locked ones read as before |
+| Furniture: footlockers, large lockers, beds, desk, computer panel, power conductors | 14 things and in-room meshes | | handled from near | model | rework | |
+| A lived-in house: plates and jars on shelves, boots by a door, farm tools in a rack, plant pots, a child's drawing replaced by a toy skimmer | walls and corners off the walkmesh | 0.1 to 1 m | who lives here | model | new | nothing looks like loot |
+| War droids and their wreck | | | | | keep, relief | |
+| Lamps: the paddle lamps as fixtures, soft pools, dark between | 144 lights | | today flat and even | light | new fixtures | faces lit, corners dim |
+| Sounds: court birds, clock-like machines, voices behind doors | | | | sound | keep, plus new | |
+
+## 6. What was never there: the life of the place
+
+Ordered by what a player gains. None of it has collision, can be clicked, is known to scripts or saves, or stands where
+it hides a person, a door or a thing: it is drawn only (`content/scenes`, scatters and things with `passable`).
+
+| # | Life | What it adds | Why it cannot disturb the game |
+|---|---|---|---|
+| 1 | **Wind** through grass, leaves, ivy, cloth and water, in gusts that cross the meadow | the plain becomes alive in every outdoor view | drawing only; nothing moves that has collision |
+| 2 | **Sky life:** brith as true flying rays where the game already flies its birds, flocks that rise far off, a few small birds hopping on copings and banks that fly up | scale and distance; lore's animals | above head height or out of reach; no names, no health bars |
+| 3 | **Flowers** in drifts, lavender first, with a few other small colours by water; one season, the end of the spring rains, with fresh and seeding plants side by side | the planet's colour | low, passable, kept a metre from anything usable |
+| 4 | **Insects:** motes over flowers by day, mace flies over water, moths at lamps at night, mantis-like ones on stones | life at arm's length | a few pixels; fade with distance |
+| 5 | **Farms at work** beyond the banks: crops moving, a harvester droid on a far field, vaporators with blinking lamps, smoke from a far homestead | the planet is lived on, as the story's quarrels need | outside every walkmesh; no dialogue |
+| 6 | **Grazers far off:** iriaz on the distant plain, small thune trains near the far farms | lore's animals keep their distance | beyond the banks, never near enough to seem a fight. The areas hold walks for iriaz in 14aa and 14ab (waypoints); whether a script puts animals on them was not checked. If the game does, only their models are replaced |
+| 7 | **Running water:** wet banks, foam, reeds, small shadows of fish (our invention; no source names fish) | streams worth stopping at | water stays where the original has it |
+| 8 | **Lights of evening:** lit windows with shadows of furniture, path lamps, a lamp on the harvester, the Enclave's soft coves | night has places | light only; night stays dark between |
+| 9 | **Gardens** of the Enclave and the estates: beds, herbs, pots, a watering droid on its rail behind a parapet | the Jedi tend what they live in | off the walkmesh |
+| 10 | **Day and night** as the sky lane offers it: the same places under morning, noon, dusk and two moons | a reason to come back | the game has no time of day of its own here; scripts never read ours |
+| 11 | **What the war left:** scorch marks, a broken fence, an abandoned cart, the raiders' cold fires; the Republic's wars are far, the raiders are near | the story in the ground | flat or outside reach |
+| 12 | **Weather:** a passing shower with wet paving and drips, rare | variety | drawing only; never during a fight, when it could hide someone |
+
+## 7. The seams between the areas
+
+How the game joins them (all without a loading screen once the streaming of ADR 0006, decision 5, exists):
+
+| From | To | Gate (x, y) | Arrival in the other | Width | Arrival minus gate |
+|---|---|---|---|---|---|
+| 14aa | 14ab, west | 169,69 | 151,164 | 7 m | -18, +95, +4 |
+| 14aa | 14ab, east | 287,54 | 501,131 | 9 m | +214, +77, +4 |
+| 14ab | 14ac, west | 139,98 | 285,431 | 8 m | +146, +332, +50 |
+| 14ab | 14ac, east | 513,45 | 408,435 | 15 m | -105, +390, +56 |
+| 14ac | 14ad, west | 278,384 | 357,203 | 6 m | +79, -181, -3 |
+| 14ac | 14ad, east | 371,348 | 528,150 | 7 m | +157, -198, -6 |
+| 14ad | 14ae | 563,117 | 15,153 | 4 m | -548, +36, -47 |
+
+Each has its way back; 14ab to the grove's west side runs a script of its own (`temp_transition2`), which must run at
+the crossing as today. The doors: danm13 `dan13_door03` to the courtyard (locked until the story opens it) and the
+Ebon Hawk's ramp by a trigger; courtyard `man14aa_door03` to the Enclave and `man14aa_door04` (locked) with the trigger
+`dan14_tombtrig` to the ruin; Sandral grounds `dan14ad_door01` and `door02` to the estate, and back by
+`dan16_door03` and `door04`; the ruin back by `man15_door02`.
+
+- **The outdoor areas have no common map.** The two gates between a pair of areas give offsets that differ by 80 to
+  260 m, so one placing cannot join both. No turn is needed: one walks south out of one and south into the next.
+- **What to build.** (a) The far view of a neighbour is placed by one gate (the one on the main road) and drawn simply.
+  (b) The stretch between the banks at each gate is made identical on both sides, about 20 m of passage with a bend, so
+  that at the trigger the party and camera move by that gate's own offset without a visible step. (c) The
+  neighbour's room models, textures and scatter are loaded when the player is within some 60 m of a gate; the exit
+  and entry scripts run once at the crossing; the other area's creatures wait at their posts, drawn but not thinking.
+- **The interiors do not fit their outsides.** The Enclave is some 200 x 130 m inside and turned a quarter against the
+  courtyard; the building outside is about 70 m. The same holds in part for the estate and the ruin. They stay places
+  of their own behind the door: seen through an open door, the other side is drawn from its own place (a view through a
+  portal), never fitted into the shell.
+- **What one should see of the neighbours:** from the courtyard the Matale towers to the south; from the Matale grounds
+  the Enclave's fins; from there the crowns and stones of the grove; from the grove the Sandral ship and lamps; in the
+  Sandral east bank the cave's mouth with a weak coloured light; from inside the Enclave's door the meadow.
+
+## 8. The order of work
+
+Sizes: S one or two models or textures, M a kit of up to about ten, L more. Models go to `content/models`, what is
+placed and hidden to `content/scenes` (one file per area, named like its layout), light to `content/light`: two lanes
+do not meet in one file.
+
+**First, the gate** (lane remaster): the four WORSE entries of section 3.
+
+**What it needs of the engine** (lanes scene, remaster). `ke-scene` already describes things, lamps, scatters and
+covers in `content/scenes`; drawing them with many copies and levels of detail, wind, small moving life and views
+through doors is what the content waits for.
+
+**Then what every area needs**, each piece alone:
+
+| Piece | Size | Lane | Waits for |
+|---|---|---|---|
+| Blba trees, three ages | M | models | |
+| Standing stones and boulders | M | models | |
+| Earth banks as a kit along an outline, with roots and foot | L | models, relief | covering room meshes |
+| Meadow grass, flowers, seed heads | M | models, scene | scatters, wind |
+| Shrubs, ivy, ferns, fallen leaves | M | models | |
+| Paving, stone and wood surfaces; painted shade out of bank and bark | M | relief | |
+| Land beyond the banks, far hills | M | sky, models | |
+| Water: stream, fall, pool, fountain | M | water | |
+| Doors and lamps | M | models | |
+| The bench, then the footlocker (the rework trial) | S | models | |
+
+**Then area by area**, in the order players see them and spend time there:
+
+1. danm14aa (L): banks and meadow placed, then the Enclave's outside, then plaza, ruin avenue, speeders.
+2. danm13 (L): wall and floor kit, council chamber, courts, furniture.
+3. danm14ab (M): house and towers, stream, far fields, camp.
+4. danm14ac (M): the broken ring first, trees, waterfall.
+5. danm14ad (M): estate front and ship, camp.
+6. danm16 (M): wall kit (shares the doors), court.
+7. danm14ae (M): cave walls, crystals.
+8. danm15 (M): stone kit and star map (shares the avenue's stone with 14aa).
+9. Life (section 6, in its order) and the seams (section 7), which need the streaming.
+
+Every piece ends with the same proof: both looks from the area's viewpoints beside Classic, nothing worse anywhere, and
+a walk with the walkmesh drawn that shows nothing solid in the way and no way where there is none.
+
+## 9. Dantooine of KOTOR II
+
+Five years on, after the bombing. Its areas and what they share with the above:
+
+| Module | Place | Walkable m2 | Same as | What changed | Reuse |
+|---|---|---|---|---|---|
+| 601dan, 603dan | Khoonda plains (one shape, two states) | 31,200 | the grounds of 14 | darker olive grass, slate-violet sky, salvagers | banks, grass, stones, trees, far land, with a duller season |
+| 602dan | Khoonda, the house | 2,400 | the Matale house | plain stone and metal, an office of a young town | doors, lamps, furniture |
+| 604dan | crystal cave | 3,600 | 14ae | a larger cave of its own shape, more water | rock kit, crystals, eggs |
+| 605dan | Enclave courtyard | 22,700 | 14aa | a crater's edge: rubble, camp fires, dung heaps, wrecked swoops, kinrath | everything of 14aa as ruin: broken copings, fallen fins, burned trees, regrowth |
+| 610dan | Enclave sublevel | 13,900 | under 13 | vaults, laigreks, bodies | stone kit of the Enclave, broken |
+| 650dan | rebuilt Enclave | 3,100 | 13 | green again | the Enclave's kit and gardens, young trees |
+
+The textures of the plains are KOTOR's own, repainted (`dan_grass07`, `dan_rock04`, `dan_rock06`, `dan_bark04`,
+`dan_leaf02`), so the models made for the first game fit with new surfaces. Its own to make: the ruin of the Enclave,
+the camp clutter, the sublevel. Its stock has been read; viewpoints beyond the arrivals are still to be taken.
+
+## How to take the stock again
+
+The numbers come from throwaway programs that read every module's layout, models, textures, walkmeshes and object files
+and write one line per thing; the pictures from ke-render's `picture` example over lists of viewpoints.
