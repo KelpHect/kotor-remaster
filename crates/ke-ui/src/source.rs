@@ -122,6 +122,39 @@ impl Library {
     }
 
     pub(crate) fn text(&mut self, strref: u32) -> Arc<str> {
-        self.texts.entry(strref).or_insert_with(|| self.source.text(strref).into()).clone()
+        let (game, source) = (self.game, &mut self.source);
+        let mut read = || {
+            let text = source.text(strref);
+            if game == Game::K2 { without_notes(&text) } else { text }.into()
+        };
+        self.texts.entry(strref).or_insert_with(&mut read).clone()
+    }
+}
+
+/// A text of K2 without what its writers noted in braces for others. `{{` stands for `{` (K2 0x0071ebd0).
+fn without_notes(text: &str) -> String {
+    let mut parts = text.split('{');
+    let mut rest = String::from(parts.next().unwrap_or_default());
+    while let Some(part) = parts.next() {
+        if part.is_empty()
+            && let Some(behind) = parts.next()
+        {
+            rest.extend(["{", behind]);
+        } else if let Some((_, behind)) = part.split_once('}') {
+            rest.push_str(behind);
+        }
+    }
+    rest
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notes_of_the_writers_are_left_out() {
+        for (text, seen) in [("a {b} c", "a  c"), ("{b}", ""), ("a {{b} c", "a {b} c"), ("a {b", "a "), ("a}", "a}")] {
+            assert_eq!(without_notes(text), seen);
+        }
     }
 }

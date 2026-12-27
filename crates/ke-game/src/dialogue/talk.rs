@@ -437,6 +437,8 @@ fn speak(ctx: &mut Ctx<'_>, file: &Dlg, number: u32) -> Spoken {
     cinema::give_back_picture(ctx.world);
     let raw = ctx.content.words(&entry.text, words::gender(ctx.world));
     let line = words::fill(ctx.world, ctx.content, &raw);
+    // K2 knows what the player reads, K1 only what the file says (K2 0x007358d0).
+    let to_read = if ctx.content.game() == Game::K2 { words::trimmed(&line) } else { raw };
     let (now, step) = (ctx.world.clock.now(), ctx.world.clock.step());
     let content = ctx.content;
     let Some(talk) = talk(ctx) else { return Spoken::Never };
@@ -467,7 +469,7 @@ fn speak(ctx: &mut Ctx<'_>, file: &Dlg, number: u32) -> Spoken {
         (Some(_), None) => Voice::Missing,
         (Some(_), Some(_)) => Voice::Recorded,
     };
-    let Pace { waits, millis } = line::pace_of_entry(file, entry, voice, &raw);
+    let Pace { waits, millis } = line::pace_of_entry(file, entry, voice, &to_read);
     (talk.entry, talk.line, talk.waits, talk.until) = (number, line, waits, now + millis);
     talk.offers.clear();
     talk.missed = None;
@@ -574,12 +576,17 @@ fn is_missing_somebody(ctx: &mut Ctx<'_>, line: &DlgNode) -> bool {
 fn offer(ctx: &mut Ctx<'_>, file: &Dlg) {
     let Some(entry) = talk(ctx).and_then(|talk| file.entries.get(talk.entry as usize)) else { return };
     let gender = words::gender(ctx.world);
+    let is_k2 = ctx.content.game() == Game::K2;
     let (mut open, mut shut) = (Vec::new(), Vec::new());
+    let (mut has_words, mut has_none) = (false, false);
     for (link, number) in entry.links.iter().zip(0..) {
         let is_open = is_open(ctx, link);
         if is_open || link.shows_inactive {
             let words = ctx.content.words(&file.replies[link.node].text, gender);
+            *(if words.is_empty() { &mut has_none } else { &mut has_words }) = true;
             let text = words::fill(ctx.world, ctx.content, &words);
+            // K2 0x007cc5c0.
+            let text = if is_k2 { words::trimmed(&text) } else { text };
             let list = if is_open { &mut open } else { &mut shut };
             list.push(Offer { link: number, reply: link.node as u32, text, is_open });
         }
@@ -601,8 +608,9 @@ fn offer(ctx: &mut Ctx<'_>, file: &Dlg) {
             let link = only.link;
             take(ctx, file, link, Taken::ByItself);
         }
-        // Replies with and without words together are a mistake, and the original ends the conversation (K1 0x005a1c00).
-        offers if offers.iter().any(|offer| offer.text.is_empty()) => finish(ctx, file),
+        // Replies with and without words together are a mistake, and the original ends the conversation. A note of the
+        // writers counts as words here (K1 0x005a1c00, K2 0x006cae20).
+        _ if has_words && has_none => finish(ctx, file),
         _ => {
             talk.offers = open;
             talk.fade = None;

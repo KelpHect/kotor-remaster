@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 
+use ke_formats::Game;
 use ke_formats::gff::Gender;
 use ke_rules::AlignmentGroup;
 use ke_script::Text;
@@ -22,25 +23,45 @@ pub(crate) fn reading_time(text: &Text) -> u32 {
     if text.is_empty() { 0 } else { (text.len() as f64 * f64::from(0.11_f32) + 1.0) as u32 }
 }
 
+/// The text without the spaces around it.
+pub(super) fn trimmed(text: &Text) -> Text {
+    let mut rest = text.as_bytes();
+    while let [b' ', inner @ ..] | [inner @ .., b' '] = rest {
+        rest = inner;
+    }
+    Text::new(rest)
+}
+
 /// Puts the words in for the tokens of a text (K1 0x0041dd30). `<<` stands for `<`.
+///
+/// The writers of K2 put notes for others into braces, which nobody sees in the game. `{{` stands for `{` there
+/// (K2 0x0071ebd0).
 ///
 /// Tokens for keys and buttons stay as they are, because only the interface knows the settings of the player.
 pub(crate) fn fill(world: &World, content: &Content, text: &Text) -> Text {
     let mut rest = text.as_bytes();
-    if !rest.contains(&b'<') {
+    let has_notes = content.game() == Game::K2;
+    let is_mark = |letter: &u8| *letter == b'<' || has_notes && *letter == b'{';
+    if !rest.iter().any(is_mark) {
         return text.clone();
     }
     let mut filled = Vec::with_capacity(rest.len());
-    while let Some(open) = rest.iter().position(|letter| *letter == b'<') {
+    while let Some(open) = rest.iter().position(is_mark) {
+        let mark = rest[open];
         filled.extend_from_slice(&rest[..open]);
         rest = &rest[open + 1..];
-        if let Some(behind) = rest.strip_prefix(b"<") {
-            filled.push(b'<');
+        if let Some(behind) = rest.strip_prefix(&[mark]) {
+            filled.push(mark);
             rest = behind;
             continue;
         }
-        let close = rest.iter().position(|letter| *letter == b'>');
+        let end = if mark == b'<' { b'>' } else { b'}' };
+        let close = rest.iter().position(|letter| *letter == end);
         let (token, behind) = close.map_or((rest, &[][..]), |close| (&rest[..close], &rest[close + 1..]));
+        if mark == b'{' {
+            rest = behind;
+            continue;
+        }
         match close.map(|_| words_for(world, content, token)).unwrap_or_default() {
             Words::These(words) => filled.extend_from_slice(words.as_bytes()),
             Words::OfTheInterface => {

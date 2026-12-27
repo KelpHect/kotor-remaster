@@ -150,6 +150,22 @@ fn a_reply_without_words_is_taken_by_itself() {
 }
 
 #[test]
+fn nobody_sees_what_the_writers_of_the_second_game_noted() {
+    let entries = vec![
+        DlgNode { links: vec![to(0)], ..line("One.{She turns to the camera and waits for a while}") },
+        DlgNode { links: vec![to(1), to(2)], ..line("{Slowly}Two {{x}.") },
+    ];
+    let replies = vec![DlgNode { links: vec![to(1)], ..line("{camera 24}") }, line("{Angry} Yes."), line("{Leaves}")];
+    let mut scene = Scene::with(Game::K2, dlg(vec![to(0)], entries, replies));
+    scene.start();
+    assert_eq!(scene.shown(), says("One."));
+    assert_eq!(scene.wait(), 60, "nobody has to read the note");
+    assert_eq!(scene.shown(), says("Two {x}."), "a reply that is only a note is taken by itself");
+    scene.wait();
+    assert_eq!(scene.shown(), asks(&["Yes.", ""]));
+}
+
+#[test]
 fn a_mix_of_words_and_silence_breaks_the_conversation_off() {
     let entry = DlgNode { links: vec![to(0), to(1)], ..line("Well?") };
     let file = Dlg {
