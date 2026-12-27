@@ -26,6 +26,8 @@ pub trait Source {
 /// Everything that has been asked of a [`Source`].
 pub(crate) struct Library {
     pub game: Game,
+    /// The player wants the small letters.
+    has_small_letters: bool,
     source: Box<dyn Source>,
     images: HashMap<Box<str>, Option<Image>>,
     fonts: HashMap<Box<str>, Option<Arc<Font>>>,
@@ -37,6 +39,7 @@ impl Library {
     pub(crate) fn new(source: Box<dyn Source>) -> Self {
         Self {
             game: source.game(),
+            has_small_letters: false,
             source,
             images: HashMap::new(),
             fonts: HashMap::new(),
@@ -54,6 +57,17 @@ impl Library {
             self.tables.insert(name.into(), table.into());
         }
         self.tables.get(name).cloned()
+    }
+
+    /// Uses the small letters from now on, or the large ones, and says whether that is new. Whoever has a font already keeps
+    /// it.
+    pub(crate) fn use_small_letters(&mut self, small: bool) -> bool {
+        let is_new = self.has_small_letters != small;
+        if is_new {
+            self.has_small_letters = small;
+            self.fonts.clear();
+        }
+        is_new
     }
 
     /// A layout by the name it has in K1. K2 has the same names with `_p` behind them, for which some had to be cut.
@@ -91,15 +105,15 @@ impl Library {
     /// The font a layout names.
     ///
     /// Every font but the console's exists in a small and a large version, with `a` and `b` after the name (K1
-    /// 0x0040b360). The setting for small fonts chooses, and the games ship with the large ones (0x0061e4ec). Where a
-    /// game has no large version, the font itself is used.
+    /// 0x0040b360). The option for small letters chooses, and the games ship with the large ones (0x0061e4ec). Where a
+    /// game has no such version, the font itself is used.
     pub(crate) fn font(&mut self, name: &str) -> Option<Arc<Font>> {
         if let Some(font) = self.fonts.get(name) {
             return font.clone();
         }
-        let large =
-            (!name.eq_ignore_ascii_case("fnt_console")).then(|| self.source.font(&format!("{name}b"))).flatten();
-        let font = large.or_else(|| self.source.font(name)).map(Arc::new);
+        let version = if self.has_small_letters { 'a' } else { 'b' };
+        let sized = (!name.eq_ignore_ascii_case("fnt_console")).then(|| self.source.font(&format!("{name}{version}")));
+        let font = sized.flatten().or_else(|| self.source.font(name)).map(Arc::new);
         if font.is_none() {
             ke_log::warn!("the interface has no font {name}");
         }

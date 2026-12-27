@@ -206,8 +206,18 @@ impl Panel {
             (self.home, self.extent, self.picture) = (other.home, other.extent, other.picture);
             for (control, other) in self.controls.iter_mut().zip(&other.controls) {
                 (control.home, control.window) = (other.home, other.window);
-                if let (Some(list), Some(other)) = (control.as_list_mut(), other.as_list()) {
-                    list.chain = other.chain;
+                match (&mut control.kind, &other.kind) {
+                    (Kind::Face(face), Kind::Face(other) | Kind::Edit(other) | Kind::Stage(other, _))
+                    | (Kind::Edit(face) | Kind::Stage(face, _), Kind::Face(other)) => {
+                        face.text.use_font_of(&other.text);
+                    }
+                    (Kind::List(list), Kind::List(other)) => {
+                        list.chain = other.chain;
+                        if list.face.text.use_font_of(&other.face.text) {
+                            list.measured = None;
+                        }
+                    }
+                    _ => {}
                 }
             }
         }

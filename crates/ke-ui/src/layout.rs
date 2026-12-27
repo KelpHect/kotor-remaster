@@ -266,7 +266,7 @@ impl Loader<'_> {
             states: Vec::new(),
             column: 0,
             chain: None,
-            measured: 0,
+            measured: None,
         }
     }
 }

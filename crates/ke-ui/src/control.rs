@@ -127,7 +127,7 @@ pub(crate) struct List {
     /// How wide a chain is, when it isn't as wide as the list.
     pub chain: Option<i32>,
     /// How wide the rows were when they were measured.
-    pub measured: i32,
+    pub measured: Option<i32>,
 }
 
 /// A part of a slider under the pointer.
@@ -182,10 +182,10 @@ impl List {
         if self.list.is_uneven {
             place.width = self.list.inside().width - 2 * self.list.padding;
         }
-        if self.content == rows && self.measured == place.width {
+        if self.content == rows && self.measured == Some(place.width) {
             return;
         }
-        self.measured = place.width;
+        self.measured = Some(place.width);
         rows.clone_into(&mut self.content);
         self.states = self.content.iter().map(|row| row.state(&self.face, library)).collect();
         let heights =

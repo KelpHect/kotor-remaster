@@ -4,8 +4,8 @@
 //! when it adds up widths, and 100 times 0.0999999 is not quite 10.
 
 use ke_formats::gff::Value;
-use ke_frame::{DrawItem, Filter, ImageId};
-use ke_ui::{Interface, Look, Screen, Ui};
+use ke_frame::{DrawItem, Filter, ImageId, InterfaceView, ProgramView};
+use ke_ui::{Interface, Look, Screen, Ui, View};
 
 use crate::memory::{self, Memory, control, with, with_text};
 
@@ -107,4 +107,22 @@ fn enlarged_letters_are_sharp() {
     assert_eq!((found[0].2, filters), (16.0, vec![Filter::Linear]), "as the picture of the letters says");
     let (found, filters) = lines("abc", [100, 20], CENTER, [1920, 1080]);
     assert_eq!((found[0].2, filters), (24.0, vec![Filter::Sharp]));
+}
+
+#[test]
+fn an_option_makes_the_letters_of_open_screens_small_and_large_again() {
+    let label = with_text(control(4, 0, "LABEL", [0, 0, 100, 20]), "");
+    let source = Memory { has_small_letters: true, ..Memory::with_layout("label", [640, 480], vec![label]) };
+    let mut interface = Interface::new(source);
+    interface.open(Label("abc"));
+    let mut height = |small| {
+        let (mut program, game) = (ProgramView::default(), InterfaceView::default());
+        program.settings.feedback.small_font = small;
+        let view = View::new(&program, &game);
+        let (list, _) = interface.frame(view, &[], 0.0, DISPLAY);
+        let DrawItem::Quad(quad) = &list.items[0] else { panic!("no letter") };
+        assert_eq!(list.items.len(), 3);
+        quad.corners[1].y - quad.corners[0].y
+    };
+    assert_eq!([height(false), height(true), height(false)], [16.0, 8.0, 16.0]);
 }

@@ -18,6 +18,8 @@ pub struct Memory {
     pub texts: HashMap<u32, String>,
     /// The text of tables, from their columns on.
     pub tables: HashMap<&'static str, &'static str>,
+    /// There are also small letters, which are half as wide and tall.
+    pub has_small_letters: bool,
 }
 
 impl Memory {
@@ -66,7 +68,15 @@ impl Source for Memory {
     }
 
     fn font(&mut self, name: &str) -> Option<Font> {
-        (name == "font").then(|| Font::new(letters_image(), metrics(), CodePage::Western))
+        let small = || {
+            let metrics = metrics();
+            Metrics { height: metrics.height / 2.0, texture_width: metrics.texture_width / 2.0, ..metrics }
+        };
+        match name {
+            "font" => Some(Font::new(letters_image(), metrics(), CodePage::Western)),
+            "fonta" if self.has_small_letters => Some(Font::new(letters_image(), small(), CodePage::Western)),
+            _ => None,
+        }
     }
 
     fn text(&mut self, strref: u32) -> String {

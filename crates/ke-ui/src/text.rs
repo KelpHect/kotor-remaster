@@ -97,6 +97,19 @@ impl Text {
         }
     }
 
+    /// Takes the font of another text, and says whether that is a new one.
+    pub(crate) fn use_font_of(&mut self, other: &Self) -> bool {
+        let is_new = self.font.as_ref().map(Arc::as_ptr) != other.font.as_ref().map(Arc::as_ptr);
+        if is_new {
+            self.font.clone_from(&other.font);
+            let content = std::mem::take(&mut self.content);
+            self.letters.clear();
+            (self.width, self.fitted) = (None, None);
+            self.set(&content);
+        }
+        is_new
+    }
+
     /// How many letters it has.
     pub(crate) fn len(&self) -> usize {
         self.letters.len()

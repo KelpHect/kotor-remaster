@@ -203,7 +203,7 @@ impl Interface {
     /// Shows the screens for one frame: hands them what the player did since the last one, and draws them on a display of
     /// `size` pixels.
     pub fn frame(&mut self, view: View, inputs: &[Input], seconds: f32, size: [u32; 2]) -> (DrawList, Output) {
-        self.resize(size);
+        self.resize(size, view.program.settings.feedback.small_font);
         self.map_keys(view);
         self.told_pause = self.told_pause.filter(|told| *told != view.game.paused);
         let mut output = Output::default();
@@ -270,13 +270,15 @@ impl Interface {
     }
 
     /// Lays out anew what depends on the size of the display.
-    fn resize(&mut self, size: [u32; 2]) {
+    fn resize(&mut self, size: [u32; 2], has_small_letters: bool) {
         let fit = Fit::new(self.library.game, size);
-        if self.fit == fit {
+        // All open screens change at once (K1 0x0040b420).
+        let has_new_letters = self.library.use_small_letters(has_small_letters);
+        if self.fit == fit && !has_new_letters {
             return;
         }
         self.fit = fit;
-        let is_fitted = |look: &Look| look.placement == Placement::Spread || fit.game == Game::K2;
+        let is_fitted = |look: &Look| has_new_letters || look.placement == Placement::Spread || fit.game == Game::K2;
         for layer in self.layers.iter_mut().filter(|layer| is_fitted(&layer.look)) {
             if let Some(panel) = load(&mut self.library, &fit, &*layer.screen)
                 && !layer.panel.move_to(&panel)
