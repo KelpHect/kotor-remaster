@@ -100,7 +100,7 @@ pub struct GraphicsSettings {
     pub shadows: bool,
     /// Grass grows where an area has it.
     pub grass: bool,
-    /// Flares, noise and blur, which need the finished picture.
+    /// Blur, the look of cameras, and the picture that bends behind somebody who hides. They need the finished picture.
     pub frame_buffer_effects: bool,
     /// Blur the picture as long as Force Speed is at work. Only K2 has this.
     #[reflect(default = true)]
@@ -109,7 +109,7 @@ pub struct GraphicsSettings {
     pub soft_shadows: bool,
     /// Show a picture only when the display is ready for it.
     pub vertical_sync: bool,
-    /// How many samples smooth an edge: 0, 2, 4, 6 or 8.
+    /// How many samples smooth an edge: 0, 2, 4 or 8.
     #[reflect(range = 0..=8)]
     pub antialiasing: u8,
     /// How many samples sharpen a texture seen from the side: 1, 2, 4, 8 or 16.
@@ -220,7 +220,8 @@ impl Default for GraphicsSettings {
             frame_buffer_effects: true,
             force_speed_blur: true,
             soft_shadows: false,
-            vertical_sync: false,
+            // The original's file turns it off, for the slow computers of its time.
+            vertical_sync: true,
             antialiasing: 0,
             anisotropy: 1,
             texture_quality: 2,

@@ -64,6 +64,8 @@ pub enum Command {
     ShowPage(Option<u8>),
     /// Make fights easier or harder: the row in `difficultyopt.2da`, which the player sets in the options.
     SetDifficulty(u8),
+    /// Let the player steer the leader away from what it does in a fight, or not: an option.
+    SetWalkingInFights(bool),
     /// Start with a new character: six figures to choose from.
     NewCharacter,
     /// Let somebody take a new level with the player's choices.

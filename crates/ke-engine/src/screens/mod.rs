@@ -20,7 +20,8 @@ use ke_assets::{Handle, Texture};
 use ke_audio::Setting;
 use ke_formats::{ResRef, TwoDa};
 use ke_frame::{
-    Activity, Command, DrawList, KeySetting, Listener, MovieView, ObjectId, ProgramCommand, ProgramView, Settings,
+    Activity, Command, DrawList, GraphicsSettings, KeySetting, Listener, MovieView, ObjectId, ProgramCommand,
+    ProgramView, Settings,
 };
 use ke_jobs::Background;
 use ke_math::{Vec2, Vec3};
@@ -64,6 +65,8 @@ pub struct Screens {
     pointer: Option<Vec2>,
     /// What tools do in the place of the player.
     made_up: Vec<Event>,
+    /// How the player wants the picture.
+    graphics: GraphicsSettings,
 }
 
 struct Open {
@@ -107,6 +110,8 @@ pub struct Seen<'a> {
     pub pointer: Option<Vec2>,
     /// What the pointer looks like.
     pub look: Look,
+    /// How the player wants the picture.
+    pub graphics: &'a GraphicsSettings,
 }
 
 impl Screens {
@@ -122,6 +127,7 @@ impl Screens {
             list: DrawList::default(),
             pointer: None,
             made_up: Vec::new(),
+            graphics: GraphicsSettings::default(),
         }
     }
 
@@ -129,6 +135,7 @@ impl Screens {
     pub fn frame(&mut self, glance: &Glance) -> Wishes {
         let Moments { now: moment, notices, .. } = glance.moments;
         let view = &*moment.program;
+        self.graphics.clone_from(&view.settings.graphics);
         let made_up = std::mem::take(&mut self.made_up);
         let events: Vec<Event> = glance.events.iter().copied().chain(made_up).collect();
         let deeds = self.controls.take_in(&events, glance.pad, &view.settings, glance.seconds);
@@ -172,7 +179,8 @@ impl Screens {
                     Steering::default()
                 }
                 None => {
-                    let steering = keys.map(|keys| Steering::read(&self.controls, keys, settings, glance.size[0]));
+                    let steering =
+                        keys.map(|keys| Steering::read(&self.controls, keys, settings, glance.size[0], game));
                     let steering = steering.unwrap_or_default();
                     self.look.is_looking = steering.is_looking;
                     steering
@@ -214,6 +222,7 @@ impl Screens {
             pictures: self.open.as_ref().map(|open| open.pictures.handles()).unwrap_or_default(),
             pointer: self.pointer,
             look: self.look,
+            graphics: &self.graphics,
         }
     }
 

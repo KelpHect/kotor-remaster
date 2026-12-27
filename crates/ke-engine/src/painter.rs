@@ -58,8 +58,12 @@ impl Painter {
     /// Draws into `image`. On demand it also hands out a copy of the picture.
     pub fn paint(&mut self, seen: &Seen, image: &Texture, wants_copy: bool) -> Result<Option<Capture>, Failure> {
         self.follow(seen.game)?;
+        if let Some((game, renderer)) = &mut self.renderer {
+            renderer.set_graphics(seen.graphics, game.game())?;
+        }
         let mut frame = self.graph.begin(Extent::new(image.width(), image.height()))?;
-        let output = frame.output(image);
+        let display = frame.output(image);
+        let output = self.renderer.as_ref().map_or(display, |(_, renderer)| renderer.canvas(&mut frame, display));
         match (&mut self.renderer, seen.movie) {
             (Some((_, renderer)), Some(picture)) => renderer.draw_movie(&mut frame, picture, output)?,
             (Some((_, renderer)), None) => {
@@ -76,6 +80,10 @@ impl Painter {
                 pass.record(|_| ());
             }
         }
+        if let Some((_, renderer)) = &self.renderer {
+            renderer.show(&mut frame, output, display);
+        }
+        let output = display;
         let copy = if wants_copy { Some(frame.capture(output)?) } else { None };
         frame.run(&self.workers)?;
         Ok(copy)

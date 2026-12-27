@@ -18,6 +18,8 @@ pub struct FreeCamera {
     heading: f32,
     /// How fast it turns, in degrees per second against the clock.
     speed: f32,
+    /// How far the player has tilted it up from where the area has it, in degrees. Only in K2.
+    tilt: f32,
     /// Where it was in the last picture.
     eye: Option<Vec3>,
     dash: Option<Dash>,
@@ -84,6 +86,10 @@ const FASTEST: f32 = 200.0;
 const ACCELERATION: f32 = 500.0;
 const DECELERATION: f32 = 2000.0;
 
+/// How fast the stick tilts the camera, in degrees per second, and how far it goes up and down (K2 0x007e08a0).
+const TILTING: f32 = 50.0;
+const MOST_TILT: f32 = 30.0;
+
 impl FreeCamera {
     /// Which way it looks, in radians against the clock from +X.
     pub fn heading(&self) -> f32 {
@@ -98,7 +104,7 @@ impl FreeCamera {
             // Whoever arrives somewhere is seen from behind.
             let ahead = leader.place.turn * Vec3::Y;
             (self.area, self.speed, self.heading) = (followed.area, 0.0, ahead.y.atan2(ahead.x));
-            self.eye = None;
+            (self.tilt, self.eye) = (0.0, None);
         }
         self.turn(steering, seconds);
         let style = Style::of(followed.area, followed.content);
@@ -115,7 +121,7 @@ impl FreeCamera {
         let eye = head - ahead * distance + Vec3::Z * style.height;
         let eye = keep_clear(head, pass_by(head, eye, followed.crowd), |line| followed.end(line));
         self.eye = Some(eye);
-        let (sin, cos) = style.down.to_radians().sin_cos();
+        let (sin, cos) = (style.down - self.tilt).to_radians().sin_cos();
         Camera {
             eye,
             forward: ahead * cos - Vec3::Z * sin,
@@ -149,6 +155,8 @@ impl FreeCamera {
         if steering.turn == 0.0 && self.speed.abs() < 0.1 {
             self.speed = 0.0;
         }
+        let tilted = steering.tilt * TILTING * seconds + steering.mouse_tilt;
+        self.tilt = (self.tilt + tilted).clamp(-MOST_TILT, MOST_TILT);
         self.heading = (self.heading + (turned + steering.mouse).to_radians()).rem_euclid(std::f32::consts::TAU);
     }
 }
@@ -372,6 +380,17 @@ mod tests {
         assert_eq!(pass_by(head, eye, &[(Vec3::new(0.1, 0.0, 0.0), 0.5)]), eye, "in one with the leader");
         let near = pass_by(head, eye, &[(Vec3::new(0.0, -4.2, 0.0), 0.5), (Vec3::new(0.0, -3.5, 0.0), 0.5)]);
         assert!((near.y + 3.0).abs() < 0.01 && (1.7..1.8).contains(&near.z), "{near:?}");
+    }
+
+    #[test]
+    fn it_tilts_only_so_far() {
+        let mut camera = FreeCamera::default();
+        let mut tilt = |tilt, mouse_tilt| {
+            camera.turn(&Steering { tilt, mouse_tilt, ..Steering::default() }, 0.1);
+            camera.tilt
+        };
+        assert_eq!([tilt(1.0, 0.0), tilt(-0.5, 0.0), tilt(0.0, 9.0), tilt(0.0, 50.0)], [5.0, 2.5, 11.5, 30.0]);
+        assert_eq!(tilt(0.0, -90.0), -30.0);
     }
 
     #[test]

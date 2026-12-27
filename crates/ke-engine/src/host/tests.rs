@@ -21,6 +21,7 @@ use crate::made_up::Folder;
 use crate::program::Wanted;
 
 mod rides;
+mod settings;
 
 const DISPLAY: [u32; 2] = [1280, 720];
 

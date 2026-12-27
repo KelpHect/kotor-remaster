@@ -398,7 +398,7 @@ static GRAPHICS_ADVANCED: Page = Page {
                 (0, Both(47996, 48738)),
                 (2, Both(47997, 48739)),
                 (4, Both(47999, 48741)),
-                (6, Both(49124, 48744)),
+                // The original also has 6, and leaves out what the card can't do. No card can do that with Direct3D 12.
                 (8, Both(49125, 48745)),
             ],
             setting: |settings| &mut settings.graphics.antialiasing,
@@ -426,7 +426,7 @@ static GRAPHICS_ADVANCED: Page = Page {
         let graphics = &mut settings.graphics;
         graphics.frame_buffer_effects = first.frame_buffer_effects;
         graphics.soft_shadows = true;
-        graphics.vertical_sync = first.vertical_sync;
+        graphics.vertical_sync = Both(false, true).of(game);
         (graphics.antialiasing, graphics.anisotropy, graphics.texture_quality) = Both((0, 1, 0), (4, 4, 2)).of(game);
     },
     is_draft: true,

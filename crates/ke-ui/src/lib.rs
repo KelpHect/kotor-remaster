@@ -63,7 +63,7 @@ pub use font::Font;
 pub use image::Image;
 pub use input::{Input, PadButton};
 pub use interface::{Interface, View};
-pub use keys::KeyMap;
+pub use keys::{KeyMap, of_keymap as key_of_keymap};
 pub use learned::{About, Learned};
 pub use mark::Spot;
 pub use panel::Direction;

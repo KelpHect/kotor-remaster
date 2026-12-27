@@ -28,6 +28,9 @@ pub struct OfGame {
     /// What the player has set.
     #[reflect(default)]
     pub settings: Settings,
+    /// Whether the options of the original have been looked at, which happens once.
+    #[reflect(default)]
+    pub knows_original: bool,
     /// The movies that the player has seen while playing, which the main menu shows again.
     #[reflect(default)]
     pub seen_movies: BTreeSet<String>,

@@ -5,12 +5,13 @@ use crate::common::goods::{SWORD, fields};
 use crate::common::{Code, nothing, ran, resref};
 use ke_formats::Game;
 use ke_formats::gff::Value;
-use ke_frame::{ActionView, Alert, Command, FightNews, Notice, ObjectId, PlayerAction};
+use ke_frame::{ActionView, Alert, Command, FightNews, Notice, ObjectId, PlayerAction, StepInput};
 use ke_game::animation::Animation;
 use ke_game::combat::{self, Role};
 use ke_game::effect::State;
 use ke_game::object::{Hook, Kind, by_rules};
-use ke_game::view;
+use ke_game::{step, view};
+use ke_math::Vec2;
 use ke_rules::{Abilities, FeatId, Skill};
 use ke_script::Action;
 
@@ -25,6 +26,30 @@ fn the_players_character_strikes_every_three_seconds_until_told_otherwise() {
     fight.command(Command::Disengage);
     let later = fight.times(9 * SECOND, "attacked", foe);
     assert_eq!(later, [], "nothing more was ordered");
+}
+
+/// How far the player's character gets in a second when the player steers away from an enemy.
+fn walks_away(walks_in_fights: bool) -> f32 {
+    let mut fight = Fight::new(Game::K1);
+    let foe = fight.foe("foe", 2.2);
+    fight.settle();
+    fight.command(Command::SetWalkingInFights(walks_in_fights));
+    fight.attack(foe);
+    fight.times(SECOND, "attacked", foe);
+    assert!(fight.state(fight.hero).is_alert());
+    let away = StepInput { movement: Vec2::NEG_Y, ..StepInput::default() };
+    let place = |fight: &Fight| fight.play.world.objects.get(fight.hero).expect("it is there").position();
+    let from = place(&fight);
+    for _ in 0..SECOND {
+        step(&mut fight.play.world, &fight.play.content, &away, &mut fight.play.output);
+    }
+    from.distance(place(&fight))
+}
+
+#[test]
+fn an_option_says_whether_the_player_can_walk_away_from_a_fight() {
+    assert!(walks_away(true) > 1.0);
+    assert_eq!(walks_away(false), 0.0);
 }
 
 #[test]

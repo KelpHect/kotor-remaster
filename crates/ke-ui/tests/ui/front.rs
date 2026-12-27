@@ -182,7 +182,7 @@ fn the_first_settings_show_on_the_pages() {
     // End of a round, enemy, mine, party, action menu, target.
     assert_eq!(on(PAGES[4]), [false, true, true, true, false, true]);
     // Frame buffer effects, soft shadows, V-Sync.
-    assert_eq!(on(PAGES[6]), [true, false, false]);
+    assert_eq!(on(PAGES[6]), [true, false, true]);
 }
 
 #[test]
@@ -262,12 +262,12 @@ fn the_advanced_pages_keep_nothing_when_they_are_cancelled() {
     player.press("BTN_CANCEL");
     assert_eq!((player.screen().as_str(), &player.view.settings), ("optgraphics", &Settings::default()));
     player.press("BTN_ADVANCED");
-    assert_eq!(player.find("CB_VSYNC").and_then(|check| check.is_on), Some(false));
+    assert_eq!(player.find("CB_VSYNC").and_then(|check| check.is_on), Some(true));
     player.press("CB_VSYNC");
     player.press("BTN_ANTIALIASRIGHT");
     player.press("BTN_BACK");
     let graphics = &player.view.settings.graphics;
-    assert_eq!((graphics.vertical_sync, graphics.antialiasing), (true, 2));
+    assert_eq!((graphics.vertical_sync, graphics.antialiasing), (false, 2));
     assert_eq!(player.commands().len(), 1);
 }
 

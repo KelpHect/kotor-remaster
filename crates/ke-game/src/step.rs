@@ -98,6 +98,7 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
         Command::Pazaak(play) => pazaak::obey(ctx, *play),
         Command::SetPaused(paused) => clock::pause(ctx.world, *paused),
         Command::SetDifficulty(difficulty) => ctx.world.combat.difficulty = *difficulty,
+        Command::SetWalkingInFights(walks) => ctx.world.combat.is_leader_bound = !walks,
         Command::Party(command) => party::obey(ctx, command),
         Command::Planet(command) => party::galaxy::obey(ctx, command),
         Command::Item(command) => item::obey(ctx, command),

@@ -1,5 +1,6 @@
 //! The render thread.
 
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
@@ -61,6 +62,8 @@ struct Loop<'a> {
     chain: Option<SwapChain>,
     anti_lag: Option<AntiLag>,
     pacer: Pacer,
+    /// Whether pictures wait for the display.
+    pacing: Pacing,
     pads: Pads,
     /// The open game, and what the pointer looks like in it.
     look: (Option<usize>, Look),
@@ -78,6 +81,9 @@ struct Loop<'a> {
 
 /// The picture is dark for as long as this at most before the next look at the window, when nobody can see it.
 const UNSEEN: Duration = Duration::from_millis(50);
+
+/// How many pictures there are in a second at most when they don't wait for the display. More would only make noise.
+const MOST_PICTURES: u32 = 300;
 
 /// No picture brings more time than this to the screens, whatever has held up the program.
 const LONGEST_FRAME: f32 = 0.25;
@@ -102,6 +108,7 @@ impl<'a> Loop<'a> {
             chain: None,
             anti_lag,
             pacer: Pacer::default(),
+            pacing: Pacing::VSync,
             pads: Pads::default(),
             look: (None, Look::default()),
             step: 0,
@@ -132,8 +139,9 @@ impl<'a> Loop<'a> {
     /// Waits until the display can take another picture. Says whether it can.
     fn wait_for_display(&mut self) -> Result<bool, Failure> {
         let Some(chain) = self.chain.as_ref().filter(|_| !self.view.is_hidden()) else { return Ok(true) };
-        if let Some(cap) = self.options.cap {
-            self.pacer.wait(Duration::from_secs(1) / cap.get());
+        let cap = self.options.cap.map(NonZeroU32::get);
+        if let Some(cap) = cap.or((self.pacing == Pacing::Immediate).then_some(MOST_PICTURES)) {
+            self.pacer.wait(Duration::from_secs(1) / cap);
         }
         let is_ready = chain.wait_ready(Duration::from_secs(1));
         if let Some(anti_lag) = &self.anti_lag {
@@ -184,6 +192,7 @@ impl<'a> Loop<'a> {
         self.exchange.wish(wishes);
         self.step = moments.now.number;
         let seen = self.front.screens.seen();
+        self.pacing = if seen.graphics.vertical_sync { Pacing::VSync } else { Pacing::Immediate };
         if let Some(place) = seen.pointer {
             self.window.move_pointer([place.x as i32, place.y as i32]);
         }
@@ -221,7 +230,7 @@ impl<'a> Loop<'a> {
         if let (Some(answer), Some(copy)) = (wants_picture, copy) {
             let _ = answer.try_send(copy);
         }
-        let presented = chain.present(Pacing::VSync)?;
+        let presented = chain.present(self.pacing)?;
         self.frames += 1;
         self.front.timeline.sent(presented.frame, input_read);
         self.front.timeline.worked(input_read, input_read.elapsed(), self.painter.drawing_time());

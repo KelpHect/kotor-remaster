@@ -59,6 +59,9 @@ pub struct Steering {
     pub turn: f32,
     /// How far the mouse turns the camera to the left, in degrees.
     pub mouse: f32,
+    /// How the camera tilts, from -1, which is down, to 1, and how far the mouse tilts it up, in degrees. Only in K2.
+    pub tilt: f32,
+    pub mouse_tilt: f32,
     /// The mouse turns the camera and moves no pointer.
     pub is_looking: bool,
 }
@@ -112,7 +115,7 @@ impl Riding {
 
 impl Steering {
     /// What the keys, the mouse and the controller say on a display of this width.
-    pub fn read(controls: &Controls, keys: &Keys, settings: &Settings, width: u32) -> Self {
+    pub fn read(controls: &Controls, keys: &Keys, settings: &Settings, width: u32, game: Game) -> Self {
         let [ahead, back, left, right, turn_left, turn_right, look, look_too, walk] =
             keys.walking.map(|key| key.is_some_and(|key| controls.is_down(key)));
         let axis = |more: bool, less: bool| f32::from(i8::from(more) - i8::from(less));
@@ -123,17 +126,26 @@ impl Steering {
         // K1 0x006391a0. The setting makes looking around the usual, and the keys for it do the opposite then.
         let is_looking = (look || look_too) != settings.gameplay.mouse_look;
         let turn = axis(turn_left, turn_right) - right_stick[0];
+        // K2 0x0078c350. The option turns the mouse and the stick round, each from its own side.
+        let upright = if settings.gameplay.reverse_view { 1.0 } else { -1.0 };
+        let tilt = if game == Game::K2 { -upright * right_stick[1] } else { 0.0 };
         if !is_looking {
             let turn = if turn == 0.0 { at_edge(controls.pointer(), width) } else { turn };
-            return Self { movement, turn: turn.clamp(-1.0, 1.0), ..Self::default() };
+            return Self { movement, turn: turn.clamp(-1.0, 1.0), tilt, ..Self::default() };
         }
-        let mouse = -controls.mouse()[0] as f32 / COUNTS * (10.0 + 0.45 * f32::from(settings.mouse.sensitivity));
+        let degrees = (10.0 + 0.45 * f32::from(settings.mouse.sensitivity)) / COUNTS;
+        let [mouse, down] = controls.mouse().map(|counts| counts as f32 * degrees);
+        let mouse_tilt = if game == Game::K2 { -down * upright * TILT } else { 0.0 };
         // The main button makes the leader go where the player looks (K1 0x006227e0).
         let goes = controls.is_pressed() && movement.y >= 0.0;
         let movement = if goes { Vec2::new(movement.x, 1.0).normalize() } else { movement };
-        Self { movement, turn: turn.clamp(-1.0, 1.0), mouse, is_looking }
+        Self { movement, turn: turn.clamp(-1.0, 1.0), mouse: -mouse, tilt, mouse_tilt, is_looking }
     }
 }
+
+/// How far the mouse tilts the camera when the same way would turn it by a degree. In the original it depends on how many
+/// pictures there are: this is for 60 in a second (K2 0x007e08a0).
+const TILT: f32 = 1.0 / 6.0;
 
 /// How many counts of the mouse are the unit of the original (K1 0x007a2278). The setting says how many degrees that is (K1
 /// 0x0061d5b0).
@@ -170,7 +182,7 @@ mod tests {
         let keys = Keys::new(&TwoDa::read(TABLE.as_bytes()).expect("a table"), settings);
         let mut controls = Controls::default();
         controls.take_in(events, None, settings, 0.0);
-        Steering::read(&controls, &keys, settings, 1000)
+        Steering::read(&controls, &keys, settings, 1000, Game::K1)
     }
 
     #[test]
@@ -182,6 +194,28 @@ mod tests {
         let walking = Steering { movement: Vec2::Y * WALK, ..ahead };
         assert_eq!(steer(&[Event::KeyDown(W), Event::KeyDown(B)], &settings), walking);
         assert_eq!(steer(&[Event::KeyDown(W), Event::KeyUp(W)], &settings), Steering::default());
+    }
+
+    #[test]
+    fn only_k2_tilts_the_view_and_an_option_turns_that_round() {
+        let keys = Keys::new(&TwoDa::read(TABLE.as_bytes()).expect("a table"), &Settings::default());
+        let mut controls = Controls::default();
+        let mut settings = Settings::default();
+        settings.gameplay.mouse_look = true;
+        settings.mouse.sensitivity = 0;
+        let mut stick = Pad::default();
+        stick.right_stick = [0.0, 1.0];
+        controls.take_in(&[Event::MouseMoved([0, 60])], Some(stick), &settings, 0.0);
+        let mut read = |reverse_view, game| {
+            settings.gameplay.reverse_view = reverse_view;
+            let steering = Steering::read(&controls, &keys, &settings, 1000, game);
+            (steering.mouse_tilt, steering.tilt)
+        };
+        assert_eq!(read(false, Game::K1), (0.0, 0.0));
+        // 60 counts are 6 degrees at this speed, and a sixth of that is one.
+        let ((mouse, stick), (other_mouse, other_stick)) = (read(false, Game::K2), read(true, Game::K2));
+        assert!((mouse - 1.0).abs() < 1e-5 && (other_mouse + 1.0).abs() < 1e-5, "{mouse} {other_mouse}");
+        assert_eq!((stick, other_stick), (1.0, -1.0));
     }
 
     #[test]

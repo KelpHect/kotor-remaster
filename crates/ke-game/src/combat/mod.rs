@@ -157,6 +157,9 @@ pub enum DeedKind {
 pub struct Field {
     /// How hard fights are: the row in `difficultyopt.2da`. It only changes how much damage the party takes.
     pub difficulty: u8,
+    /// The player can't steer the leader away from what it does in a fight.
+    #[reflect(default)]
+    pub is_leader_bound: bool,
     /// When members of the party get up who lie on the ground.
     pub recovery: Recovery,
     /// Whether the whole party lies on the ground, which ends the game.
@@ -171,6 +174,7 @@ impl Default for Field {
     fn default() -> Self {
         Self {
             difficulty: 1,
+            is_leader_bound: false,
             recovery: Recovery::default(),
             is_lost: false,
             fallen: ObjectId::INVALID,

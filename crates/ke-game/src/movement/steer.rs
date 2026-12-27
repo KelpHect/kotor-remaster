@@ -137,6 +137,7 @@ fn leave_tasks(world: &mut World, wish: Vec2) -> Vec2 {
     const PATIENCE: f32 = 0.3;
     /// So much longer it takes for somebody who hardly steers.
     const AGAIN: f32 = 0.1;
+    let is_leader_bound = world.combat.is_leader_bound;
     let control = &mut world.control;
     let creature = control.creature;
     let object = world.objects.get(creature).filter(|object| !object.tasks.is_empty() && wish != Vec2::ZERO);
@@ -144,6 +145,10 @@ fn leave_tasks(world: &mut World, wish: Vec2) -> Vec2 {
         control.wait = 0.0;
         return wish;
     };
+    if is_leader_bound && object.creature().is_some_and(|creature| creature.combat.is_alert()) {
+        control.wait = 0.0;
+        return Vec2::ZERO;
+    }
     let wait = if control.wait > 0.0 { control.wait } else { PATIENCE };
     control.wait = wait - STEP;
     if control.wait > 0.0 {

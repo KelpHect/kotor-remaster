@@ -14,11 +14,11 @@ use std::sync::mpsc::SyncSender;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use ke_assets::{Assets, Priority, module_assets};
-use ke_audio::Setting;
-use ke_formats::{Game, Install, ReadError, ResRef, Screen};
+use ke_audio::{Echoes, Setting};
+use ke_formats::{Game, Install, ReadError, ResRef, Screen, TextureQuality, TwoDa};
 use ke_frame::{
-    Activity, Command, InterfaceView, LoadingView, MusicChange, Notice, PartyCommand, ProgramCommand, ProgramView,
-    Settings, SoundEvent, SoundMode, StepInput,
+    Activity, Command, GraphicsSettings, InterfaceView, LoadingView, MusicChange, Notice, PartyCommand, ProgramCommand,
+    ProgramView, Settings, SoundEvent, SoundMode, SoundSettings, StepInput,
 };
 use ke_game::ambience::heard;
 use ke_game::save::{Header, LoadError, Save, Slot};
@@ -35,6 +35,7 @@ use crate::host::STEP;
 use crate::installs::Places;
 use crate::kept::Keeper;
 use crate::open_game::OpenGame;
+use crate::original;
 use crate::pace::Pace;
 use crate::speakers::Speakers;
 use hearing::Hearing;
@@ -96,6 +97,8 @@ pub struct Program {
     /// The conversations of the module are decoded while the player already plays, so that none keeps the game waiting when it
     /// begins.
     decoding: Option<Requests<()>>,
+    /// Another texture pack is opened.
+    changing_textures: Option<Requests<()>>,
     /// What the next step tells the speakers.
     sounds: Vec<SoundEvent>,
     is_ending: bool,
@@ -175,6 +178,7 @@ impl Program {
             photo: None,
             hearing: Hearing::default(),
             decoding: None,
+            changing_textures: None,
             sounds: Vec::new(),
             is_ending: false,
             workers,
@@ -405,11 +409,27 @@ impl Program {
 
     /// Goes on with a game that has just been opened.
     fn enter(&mut self, game: OpenGame, all: Vec<Install>) -> Result<(), Failure> {
-        let kept = self.keeper.now.of(game.game()).clone();
+        let before = self.first_settings().graphics.clone();
+        let kept = self.keeper.now.of_mut(game.game());
+        if !std::mem::replace(&mut kept.knows_original, true) {
+            let is_untouched = GraphicsSettings { vertical_sync: true, ..kept.settings.graphics.clone() }
+                == GraphicsSettings::default()
+                && Settings { graphics: GraphicsSettings::default(), ..kept.settings.clone() } == Settings::default();
+            // Until now it was always on, whatever the option said.
+            kept.settings.graphics.vertical_sync = true;
+            if is_untouched {
+                let keymap = ResRef::new("keymap").and_then(|name| TwoDa::read(game.interface.table(name)?).ok());
+                original::take_over(&mut kept.settings, game.install.root(), game.game(), keymap.as_ref());
+            }
+        }
+        let kept = kept.clone();
+        self.change_window(&before, &kept.settings.graphics);
         // The sound of the other game ends before a new one begins.
         (self.speakers, self.hearing) = (None, Hearing::default());
         if !self.wanted.is_silent && self.pace == Pace::Live {
-            self.speakers = Some(Arc::new(Speakers::start(&game, &kept.settings.sound)?));
+            let speakers = Speakers::start(&game, &kept.settings.sound)?;
+            speakers.audio.set(Setting::Echoes(echoes(&kept.settings.sound, game.game())));
+            self.speakers = Some(Arc::new(speakers));
         }
         let movies = game.movies.clone();
         let window_sizes = self.window.map(|window| window_sizes(window.display_size())).unwrap_or_default();
@@ -419,6 +439,9 @@ impl Program {
         });
         self.shelf = Some(Shelf::new(&game, &self.workers));
         self.game = Some(Arc::new(game));
+        if self.view.settings.graphics.texture_quality < 2 {
+            self.change_textures(self.view.settings.graphics.texture_quality);
+        }
         if all.is_empty() {
             self.enter_menu(true);
         } else {
@@ -724,25 +747,51 @@ impl Program {
     /// Lets the settings take effect at once and keeps them.
     fn change_settings(&mut self, settings: Settings) {
         let Some(game) = &self.game else { return };
-        let old = &self.view.settings;
+        let game = game.game();
+        let old = self.view.settings.clone();
         if let Some(speakers) = &self.speakers
             && old.sound != settings.sound
         {
             speakers.audio.set(Setting::Player(settings.sound.clone()));
+            speakers.audio.set(Setting::Echoes(echoes(&settings.sound, game)));
         }
-        if let Some(window) = self.window {
-            if old.graphics.window != settings.graphics.window {
-                window.resize(settings.graphics.window);
-            }
-            if old.graphics.full_screen != settings.graphics.full_screen {
-                window.cover_display(settings.graphics.full_screen);
-            }
+        self.change_window(&old.graphics, &settings.graphics);
+        if old.graphics.texture_quality != settings.graphics.texture_quality {
+            self.change_textures(settings.graphics.texture_quality);
         }
-        self.keeper.now.of_mut(game.game()).settings = settings.clone();
+        self.keeper.now.of_mut(game).settings = settings.clone();
         if old.gameplay != settings.gameplay {
             self.commands = for_the_game(&settings);
         }
         self.show(|view| view.settings = settings);
+    }
+
+    fn change_window(&self, old: &GraphicsSettings, new: &GraphicsSettings) {
+        let Some(window) = self.window else { return };
+        if old.window != new.window {
+            window.resize(new.window);
+        }
+        if old.full_screen != new.full_screen {
+            window.cover_display(new.full_screen);
+        }
+    }
+
+    /// Mounts another texture pack, and loads what is shown again from there. The old textures stay until then.
+    fn change_textures(&mut self, quality: u8) {
+        let Some(game) = &self.game else { return };
+        let quality = match quality {
+            0 => TextureQuality::Low,
+            1 => TextureQuality::Medium,
+            _ => TextureQuality::High,
+        };
+        let assets = game.assets.clone();
+        self.changing_textures.insert(self.workers.requests()).ask(move || {
+            let mut resources = assets.layers().game().clone();
+            match resources.set_texture_quality(quality) {
+                Ok(()) => assets.change_layers(|layers| layers.set_game(resources)),
+                Err(error) => ke_log::error!("the textures stay as they are: {error}"),
+            }
+        });
     }
 
     /// What may be heard now when something covers the game or takes its place.
@@ -774,8 +823,16 @@ fn mount(assets: &Assets, screen: Screen) -> Result<(), ReadError> {
 fn for_the_game(settings: &Settings) -> Vec<Command> {
     vec![
         Command::SetDifficulty(settings.gameplay.difficulty),
+        Command::SetWalkingInFights(settings.gameplay.movement_in_combat),
         Command::Party(PartyCommand::SetAutoLevelUp(settings.gameplay.auto_level_up)),
     ]
+}
+
+/// How rooms echo. The original does it by itself unless a sound card with EAX is there and the player wants that, whose three
+/// versions sound the same here. K2 has no page for it.
+fn echoes(settings: &SoundSettings, game: Game) -> Echoes {
+    let is_rich = game == Game::K1 && settings.environment > 0 && !settings.force_software;
+    if is_rich { Echoes::Rich } else { Echoes::Original }
 }
 
 /// The usual sizes of windows that fit a display of this size.
