@@ -1,0 +1,65 @@
+# The prologue of KOTOR 2, which a new game begins with: T3-M4 repairs the Ebon Hawk (001ebo, 002ebo) and flies it to Peragus
+# (101per), where the player wakes up.
+autodialogue first
+expect module 001ebo
+dialogue first timeout=200
+idle 3
+# What the cockpit has: spikes for the locked door and the course.
+use PlsCylSpk
+loot
+use Comcon
+idle 6
+goto 001EBODr1 stop=1.5
+idle 3
+goto mn_security stop=1.5
+use bDroid01
+loot
+goto 001EBODrSec stop=1.5
+unlock 001EBODrSec
+opendoor 001EBODrSec must
+use lift_to_002 timeout=30
+module 002ebo timeout=40
+idle 12
+# Outside, the hatches of the hull hold the parts.
+use openhatch
+loot
+use openhatch nth=1
+loot
+use openhatch nth=2
+loot
+use openhatch nth=3
+loot
+use eng_port
+loot
+save
+use door_override
+idle 5
+use Quad
+loot
+# The mine is harmless first, and then T3-M4 takes it along.
+goto HintDem stop=2
+idle 6
+use G_T_TRAP004
+use G_T_TRAP004
+use ProtonMis
+loot
+expect item g_i_trapkit004 = 1
+expect journal tutorial_fix_ebo >= 30
+use lift_to_001
+module 001ebo timeout=40
+idle 4
+# It breaks the door to the engine open.
+goto engine_door stop=2 timeout=40
+item g_i_trapkit004 on=engine_door
+idle 6
+use Hyperdrive timeout=60
+idle 5
+expect global 001EBO_HyperDrive = 2
+use Galaxymap timeout=60
+galaxy 8
+module 101per timeout=120
+idle 5
+expect journal tutorial_fix_ebo = 90
+expect global 001EBO_End = 1
+expect scriptfailures = 0
+end

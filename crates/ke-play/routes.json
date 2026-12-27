@@ -74,6 +74,9 @@
     {"route": "finale_approach", "game": "K1", "start": {"Save": "My kotor saves 1.1/6. Unknown world + star forge/000545 - Game544"}},
     {"route": "finale_duel", "game": "K1", "start": {"Save": "My kotor saves 1.1/6. Unknown world + star forge/000545 - Game544"}},
     {"route": "finale_malak", "game": "K1", "start": {"Save": "My kotor saves 1.1/6. Unknown world + star forge/000548 - Game547"}},
-    {"route": "k2_intro", "game": "K2", "start": {"Campaign": "001ebo"}}
+    {"route": "k2_intro", "game": "K2", "start": {"Campaign": "001ebo"}},
+    {"route": "k2_skip", "game": "K2", "start": {"Campaign": "001ebo"}},
+    {"route": "k2_prologue", "game": "K2", "start": {"Campaign": "001ebo"}},
+    {"route": "k2_peragus_a", "game": "K2", "start": {"After": "k2_prologue"}}
   ]
 }

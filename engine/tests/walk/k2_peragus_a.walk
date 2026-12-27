@@ -1,0 +1,67 @@
+# Peragus A: the administration level (101per). The medical bay with Kreia in the morgue, the droids, the security office, the console
+# that switches the droids off, Atton in his cell, and the comm to T3-M4 in the hangar bay (106per).
+autodialogue first
+idle 2
+dialogue first timeout=60 optional
+idle 3
+# The computer opens the door to the morgue, where the torch lies.
+use MedCom
+dialogue hint medlog:0=3,medlog:1=2,medlog:5=5 timeout=60
+goto MorgueDoor stop=1.5
+goto MN_MORGUE stop=1
+use LowCorpse plasmatorch
+loot
+dialogue first timeout=60
+idle 3
+expect journal RecoverEbonHawk = 10 timeout=20
+idle 2
+equip plasmatorch
+goto MedBayDoor stop=2
+bash MedBayDoor timeout=60
+idle 2
+use LowCorpse w_melee_05
+loot
+equip w_melee_05
+use MilLowPlstcCylin
+loot
+save
+goto -19.5,-21 stop=1
+use PeragusDoor1
+goto -8,-29 stop=2
+fight range=20 heal=50 optional
+goto -2,-34 stop=2
+use PeragusDoor1
+goto 5,-36 stop=2
+fight range=20 heal=50 optional
+goto 38,-50 stop=2
+fight range=15 heal=50 optional
+goto GuardRoomDr stop=2 timeout=60
+use GuardRoomDr
+goto 50,-35 stop=2
+fight range=15 heal=50 optional
+goto 71,-42 stop=2
+fight range=20 heal=50 optional
+goto 83,-55 stop=2
+fight range=20 heal=50 optional
+goto WP_ADMCON stop=2 timeout=60
+fight range=20 heal=50 optional
+# The first use of the console switches the droids off and opens the prison.
+use Adm_Console
+dialogue first timeout=60
+idle 3
+expect global 101PER_Switch = 2
+goto 74,-10.5 stop=1 timeout=100
+idle 5
+levelup optional
+use PrisonRoomDr
+dialogue first timeout=200
+idle 5
+expect global 101PER_Know_Adm_Code >= 1
+# Now it reaches the hangar bay.
+autodialogue hint admlog:7=1,admlog:8=1
+use Adm_Console
+module 106per timeout=150
+idle 5
+expect alive T3M4 count=1
+expect scriptfailures = 0
+end

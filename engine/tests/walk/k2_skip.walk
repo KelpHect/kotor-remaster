@@ -1,0 +1,7 @@
+# KOTOR 2 without its prologue: the player says so at its beginning and wakes up on Peragus.
+autodialogue hint intro:21=1,intro:1=1
+module 101per timeout=200
+idle 5
+expect global 001EBO_End = 1
+expect scriptfailures = 0
+end
