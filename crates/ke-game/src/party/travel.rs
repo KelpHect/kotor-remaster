@@ -3,10 +3,11 @@
 use ke_frame::ObjectId;
 
 use super::lead::{self, LEADER_RANGE};
-use super::{puppets, roster, stealth};
+use super::{Party, puppets, roster, stealth};
 use crate::content::Content;
 use crate::movement;
 use crate::object::Object;
+use crate::script::Ctx;
 use crate::world::World;
 
 /// Stores every companion who is in the world, and takes those of the party out of it. The player's character leads again and
@@ -52,6 +53,20 @@ pub(crate) fn enter_module(world: &mut World, content: &Content) {
         }
     }
     puppets::enter_module(world, content);
+}
+
+/// Lets everybody follow the leader, now that the party is there. The companions of a loaded game are there before the player,
+/// who then takes the lead from them and hears of it (K1 0x006364c0, 0x00635480).
+pub(crate) fn arrive(ctx: &mut Ctx<'_>) {
+    let Party { members, player, .. } = &ctx.world.party;
+    let (player, leader) = (*player, ctx.world.party.leader());
+    let followers: Vec<_> = members.iter().copied().filter(|member| *member != leader).collect();
+    if ctx.world.campaign.is_loaded && leader == player && !followers.is_empty() {
+        lead::hear_of_lead(ctx, player);
+    }
+    for member in followers {
+        roster::follow_leader(ctx.world, member);
+    }
 }
 
 /// Puts the companions beside the player's character, who has arrived. Nobody hides, and nobody stays behind any more

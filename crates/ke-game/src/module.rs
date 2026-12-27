@@ -32,7 +32,6 @@ use crate::item::{Furnish, News};
 use crate::map::Explored;
 use crate::minigame::pazaak;
 use crate::object::{Ghosts, Hook, Hooks, Kind, Object, ObjectType, look, template};
-use crate::output::Output;
 use crate::party;
 use crate::random::Random;
 use crate::save::Numbers;
@@ -235,6 +234,7 @@ pub fn open(world: &mut World, content: &Content, destination: &Destination) -> 
         }
     };
     world.area.scenery = Scenery::new(world.clock.step());
+    world.module.stage = Stage::Opening;
     party::enter_module(world, content);
     world.module = Module {
         name: destination.module,
@@ -512,9 +512,9 @@ fn leave_behind(world: &mut World, content: &Content, next: ResRef) {
         }
     }
     let mut visited = pack(world);
-    // Like the companions, the player's character is another creature when it comes again (K1 0x004d80e0).
+    // When the party comes back, everybody is put into the area anew and has noticed nobody (K1 0x004fa100, 0x004f0fd0).
     for creature in visited.objects.iter_mut().filter_map(Object::creature_mut) {
-        creature.routine.senses.forget(|other| other == player);
+        creature.routine.senses.forget(|_| true);
     }
     let name = world.module.name;
     if !name.is_empty() && is_kept(content, name) {
@@ -624,7 +624,8 @@ pub(crate) fn start_anew(object: &mut Object, random: &mut Random) {
 ///
 /// The original goes on with the area while the player's side still loads, usually for some seconds, and which
 /// creatures come to life before the player arrives depends on the speed of the computer. Here it is always all.
-pub(crate) fn finish_opening(world: &mut World, content: &Content, output: &mut Output) {
+pub(crate) fn finish_opening(ctx: &mut Ctx<'_>) {
+    let world = &mut *ctx.world;
     let all_live = world.objects.of_type(ObjectType::Creature).all(|object| {
         !world.objects.placed().contains(&object.id())
             || object.creature().is_some_and(|creature| creature.routine.spawned)
@@ -632,21 +633,23 @@ pub(crate) fn finish_opening(world: &mut World, content: &Content, output: &mut 
     if world.module.stage != Stage::Opening || !all_live {
         return;
     }
+    // The player's character comes to life before it is in the area.
+    let player = world.party.player;
+    if world.objects.get(player).and_then(Object::creature).is_some_and(|creature| !creature.routine.spawned) {
+        ai::spawn(ctx, player);
+    }
+    party::arrive(ctx);
+    let Ctx { world, content, output, .. } = ctx;
     world.module.stage = Stage::Open;
     dialogue::arrive(world);
     cinema::arrive(world);
     let (entry, direction) = (world.module.entry, world.module.entry_direction);
-    let player = world.party.player;
     if world.objects.contains(player) {
         world.events.signal(world.clock.now(), player, world.module.object, Signal::PlayerEnter(player));
         look::tell_apart(world, content, player);
     }
-    // Triggers around the entry hear of it before the area does (K1 0x004b3d10).
-    if world.campaign.is_loaded {
-        trigger::settle(world, player, entry);
-    } else {
-        trigger::jump(world, player, entry);
-    }
+    // Triggers around the entry hear of it before the area does, also in a loaded game (K1 0x004b3d10, 0x0051b940).
+    trigger::jump(world, player, entry);
     if let Some(object) = world.objects.get_mut(player) {
         object.orientation = direction;
     }

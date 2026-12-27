@@ -18,7 +18,7 @@ use crate::effect;
 use crate::faction;
 use crate::growth;
 use crate::item::{self, Furnish};
-use crate::module;
+use crate::module::{self, Stage};
 use crate::movement::{self, Line, Order};
 use crate::object::{Object, Objects, template};
 use crate::script::{Ctx, Table};
@@ -279,10 +279,18 @@ pub(super) fn enlist(world: &mut World, content: &Content, id: ObjectId) {
     world.party.join(id);
     let leads = world.party.leader() == id;
     lead::set_range(world, content, id, if leads { lead::LEADER_RANGE } else { lead::MEMBER_RANGE });
-    if let Some(object) = world.objects.get_mut(id).filter(|_| !leads) {
-        object.tasks.push(Task::Move(Order::FollowLeader));
+    // While a module opens, nobody follows yet: the player's side doesn't know the party before it is there.
+    if !leads && world.module.stage != Stage::Opening {
+        follow_leader(world, id);
     }
     world.turns.set(id, Level::Party);
+}
+
+/// Lets a member of the party follow whoever leads (K1 0x006364c0).
+pub(super) fn follow_leader(world: &mut World, id: ObjectId) {
+    if let Some(object) = world.objects.get_mut(id) {
+        object.tasks.push(Task::Move(Order::FollowLeader));
+    }
 }
 
 /// Lets a companion go. All effects on it end, whether it travels along or not. When it led, the player's character leads

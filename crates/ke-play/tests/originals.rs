@@ -123,7 +123,7 @@ fn broken_recordings_are_refused() {
 }
 
 /// How many recorded runs go another way, though no random number was another one before. Lower it with every repair.
-const OPEN: u32 = 106;
+const OPEN: u32 = 46;
 
 /// The recordings of the repository, each from the save that it began with. `KOTOR_SAVES` is the folder with these saves:
 /// `hideout`, `lower_city` and `temple_beach`. They were made with the original and aren't in the repository.

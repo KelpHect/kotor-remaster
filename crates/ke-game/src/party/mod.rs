@@ -33,9 +33,10 @@ pub(crate) use alignment::follow_player;
 pub use lead::{lead, lead_next, lead_next_living, lead_own, set_solo};
 pub(crate) use lead::{order_solo, release};
 pub(crate) use orders::obey;
-pub(crate) use travel::{enter_module, gather, leave_module};
+pub(crate) use travel::{arrive, enter_module, gather, leave_module};
 
 use crate::content::Content;
+use crate::module::Stage;
 use crate::script::{Ctx, Table};
 use crate::world::World;
 
@@ -196,7 +197,7 @@ pub(crate) fn register(table: &mut Table) {
     table.add(Action::GetFirstPC, get_first_pc);
     table.k1(Action::GetNextPC, |_: &mut Ctx<'_>| ObjectId::INVALID);
     table.k2(Action::GetNextPC, get_next_pc);
-    table.add(Action::GetPartyMemberCount, |ctx: &mut Ctx<'_>| ctx.world.party.members.len() as i32);
+    table.add(Action::GetPartyMemberCount, |ctx: &mut Ctx<'_>| present(ctx.world).len() as i32);
     table.add(Action::GetPartyMemberByIndex, get_party_member_by_index);
     table.add(Action::IsObjectPartyMember, |ctx: &mut Ctx<'_>, creature: ObjectId| ctx.world.party.contains(creature));
     table.add(Action::GetPartyAIStyle, |ctx: &mut Ctx<'_>| ctx.world.party.style);
@@ -249,7 +250,14 @@ fn get_next_pc(ctx: &mut Ctx<'_>) -> ObjectId {
 }
 
 /// Counts from 0. The first is the one that the player controls (K1 0x0053c870).
+/// The members of the party that the player's side of the game knows. It knows none before they are in the module, and these
+/// two actions ask it (K1 0x0053c870, 0x0053c8f0, K2 0x006874f0, 0x00687590). `IsObjectPartyMember` asks the creature
+/// itself (K1 0x0053f160).
+fn present(world: &World) -> &[ObjectId] {
+    if world.module.stage == Stage::Opening { &[] } else { &world.party.members }
+}
+
 fn get_party_member_by_index(ctx: &mut Ctx<'_>, index: i32) -> ObjectId {
-    let member = usize::try_from(index).ok().and_then(|index| ctx.world.party.members.get(index));
+    let member = usize::try_from(index).ok().and_then(|index| present(ctx.world).get(index));
     member.copied().unwrap_or_default()
 }

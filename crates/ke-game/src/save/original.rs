@@ -19,6 +19,7 @@ use crate::content::Content;
 use crate::faction::Factions;
 use crate::item::Furnish;
 use crate::module;
+use crate::object::Object;
 use crate::object::template;
 use crate::world::World;
 
@@ -153,6 +154,10 @@ impl OriginalSave {
             }
             // On an ordinary way into a module the party forgets all of this.
             give_state(&mut world, id, player, content, numbers);
+            // Its script for coming to life runs again every time, as those of companions do.
+            if let Some(creature) = world.objects.get_mut(id).and_then(Object::creature_mut) {
+                creature.routine.spawned = false;
+            }
             party::settle(&mut world, &table, content);
         }
         Ok(world)

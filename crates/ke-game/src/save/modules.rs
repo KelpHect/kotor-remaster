@@ -10,7 +10,6 @@ use ke_script::{Machine, Text};
 
 use super::numbers::Numbers;
 use super::{action, state};
-use crate::ai::Noticed;
 use crate::animation::{self, Animation};
 use crate::content::Content;
 use crate::effect;
@@ -155,7 +154,7 @@ pub(super) fn give_state(world: &mut World, id: ObjectId, from: &Struct, content
         encounter.ended = is_waiting.then_some(ended);
     }
     if object.creature().is_some() {
-        give_creature_state(object, from, numbers, most);
+        give_creature_state(object, from, most);
     }
     for item in ["Equip_ItemList", "ItemList"].iter().flat_map(|list| from.list(list)) {
         let id = numbers.find(item.u32("ObjectId").map_or(ObjectId::INVALID, ObjectId::new));
@@ -166,7 +165,7 @@ pub(super) fn give_state(world: &mut World, id: ObjectId, from: &Struct, content
     }
 }
 
-fn give_creature_state(object: &mut Object, from: &Struct, numbers: &Numbers, most: Option<(i32, i32)>) {
+fn give_creature_state(object: &mut Object, from: &Struct, most: Option<(i32, i32)>) {
     let flag = |label: &str, without: bool| from.u8(label).map_or(without, |flag| flag != 0);
     object.remains.destroyable = flag("IsDestroyable", true);
     object.remains.raiseable = flag("IsRaiseable", true);
@@ -186,14 +185,9 @@ fn give_creature_state(object: &mut Object, from: &Struct, numbers: &Numbers, mo
         creature.force_points = points(from, ["ForcePoints", "CurrentForce"], most_force);
     }
     creature.membership.brought_experience = from.i32("JoiningXP").unwrap_or_default() as u32;
+    // Whom it had noticed is in the save, too, but the original forgets that at once, because it puts everybody into the area
+    // anew (K1 0x005afce0, 0x004fa100, 0x004f0fd0).
     creature.routine.spawned = flag("CreatnScrptFird", false);
-    for noticed in from.list("PerceptionList") {
-        let (Some(number), Some(how)) = (noticed.u32("ObjectId"), noticed.u8("PerceptionData")) else { continue };
-        let other = numbers.find(ObjectId::new(number));
-        if other.is_valid() {
-            creature.routine.senses.remember(Noticed { creature: other, seen: how & 1 != 0, heard: how & 2 != 0 });
-        }
-    }
 }
 
 /// The hit points or Force points that a creature has now. A save counts them without what abilities, feats and items add to

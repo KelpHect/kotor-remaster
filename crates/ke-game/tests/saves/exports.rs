@@ -136,13 +136,15 @@ impl Differences {
         let known = |what: &str| {
             // Companions come into the module anew. They and what they wear get new numbers then, look around again and
             // come to life once more.
-            let anew = ["/ObjectId", "/AreaId", "/PerceptionList", "/CreatnScrptFird", "/ZPosition"];
+            let anew = ["/ObjectId", "/AreaId", "/CreatnScrptFird", "/ZPosition"];
             if what.starts_with("availnpc") && anew.iter().any(|part| what.contains(part)) {
                 return true;
             }
             let parts = [
                 // A walk to an object needs no second action that looks whether it is there.
                 "/ActionList",
+                // Everybody has forgotten whom it had noticed.
+                "/PerceptionList",
                 // Nobody reads it: see Continuation::to_save.
                 "/StackSize",
                 // Numbers go on through all modules.
@@ -150,8 +152,8 @@ impl Differences {
                 "/Mod_Effect_NxtId",
                 // The player's character had this number in an earlier module.
                 "/EffectList/CreatorId",
-                // Whoever leads knows what the character knew who led before.
-                "ifo/Mod_PlayerList/PerceptionList",
+                // It comes to life again in every loaded game.
+                "ifo/Mod_PlayerList/CreatnScrptFird",
                 // Somebody has given the character another name. The original then takes the one before it for another
                 // player.
                 "ifo/Mod_PlayerList (length)",

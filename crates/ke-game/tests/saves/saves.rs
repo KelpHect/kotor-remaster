@@ -6,10 +6,10 @@ use std::path::Path;
 
 use crate::common::saved::{PLAYER, fields, gff, list, new_module, object, read, save_files, saves, text};
 use crate::common::{Code, Play, resref};
-use ke_formats::gff::Value;
+use ke_formats::gff::{Gff, Value};
 use ke_formats::{Game, Install};
 use ke_frame::{Lesson, NoticeView, PazaakCard, QuestOrder, StepInput, TalkView};
-use ke_game::object::{Object, ObjectType};
+use ke_game::object::{Hook, Kind, Object, ObjectType};
 use ke_game::save::{LoadError, OriginalSave};
 use ke_game::{Content, Output, World, module, step, view};
 use ke_math::Vec3;
@@ -42,8 +42,7 @@ fn a_save_becomes_a_world() {
     assert_eq!([0, 1, 95].map(|switch| guard.locals.switch(switch)), [1, 0, i32::MIN]);
     assert_eq!((guard.locals.number(1), guard.ears.patterns.clone()), (200, vec![(9, "help".into())]));
     let noticed = &guard.creature().expect("a creature").routine.senses;
-    let of = |id| noticed.of(id).map(|noticed| (noticed.seen, noticed.heard));
-    assert_eq!((of(cook.id()), of(player)), (Some((true, false)), Some((true, true))));
+    assert_eq!([cook.id(), player].map(|id| noticed.of(id)), [None; 2], "everybody looks around anew");
     assert_eq!(guard.tasks.waiting().len(), 2, "what nobody knows is left out");
     assert_eq!(gate.position(), Vec3::new(9.0, 0.0, 0.0));
     assert!(world.area.restricted && world.area.unescapable);
@@ -138,16 +137,81 @@ fn both_modules_have_the_same_numbers_in_the_save_but_not_in_the_world() {
     module::open(&mut play.world, &play.content, &destination).expect("the module opens");
     let guard = one(&play.world, "guard");
     assert!(guard.id() != first, "{first}");
-    let cook = one(&play.world, "cook").id();
-    let senses = &guard.creature().expect("a creature").routine.senses;
-    assert!(senses.of(cook).is_some());
-    assert_eq!(senses.of(play.world.party.player), None, "the player had that number on an earlier visit");
     let mut printed = Vec::new();
     for _ in 0..5 {
         play.step();
         printed.append(&mut play.output.printed);
     }
     assert_eq!(printed, ["0"], "nobody loads a game by walking");
+}
+
+#[test]
+fn whoever_was_noticed_is_new_when_the_party_comes_back() {
+    let mut play = play(&save_files());
+    let guard = one(&play.world, "guard").id();
+    play.object(guard).creature_mut().expect("a creature").routine.senses.sight = 20.0;
+    let has_noticed = |play: &Play| {
+        let (guard, cook) = (one(&play.world, "guard"), one(&play.world, "cook").id());
+        guard.creature().expect("a creature").routine.senses.of(cook).is_some()
+    };
+    for _ in 0..1200 {
+        play.step();
+    }
+    assert!(has_noticed(&play));
+    for name in ["second", "first"] {
+        play.content = new_module(name);
+        let destination = ke_game::area::Destination::entry(resref(name));
+        module::open(&mut play.world, &play.content, &destination).expect("the module opens");
+        assert!(!has_noticed(&play), "in {name}");
+        for _ in 0..5 {
+            play.step();
+        }
+    }
+}
+
+/// In a loaded game the player's character comes to life, takes the lead from the companions and only then arrives. Until then
+/// scripts find nobody in the party, and nobody follows.
+#[test]
+fn the_player_takes_the_lead_of_a_loaded_party() {
+    let mut files = save_files();
+    let mut table = Gff::read(&files["PARTYTABLE.res"]).expect("a party table");
+    let Some(Value::List(members)) = table.root.get_mut("PT_MEMBERS") else { panic!("it has members") };
+    members.iter_mut().for_each(|member| member.set("PT_IS_LEADER", Value::U8(0)));
+    files.insert("PARTYTABLE.res", table.write());
+    let mut play = play(&files);
+    let trigger =
+        play.ground(Kind::Trigger(Box::default()), "trigger", &[(4.0, -1.0), (6.0, -1.0), (6.0, 1.0), (4.0, 1.0)]);
+    play.hook(trigger, Hook::Enter, "trigger");
+    play.hook(play.world.party.player, Hook::Spawn, "life");
+    let tell = |what: &str| {
+        let code = Code::new().string(what).call(Action::PrintString);
+        let code = code.call(Action::GetPartyMemberCount).call(Action::PrintInteger);
+        code.object(0).call(Action::GetCurrentAction).call(Action::PrintInteger)
+    };
+    play.script("life", tell("life").call(Action::ActionFollowLeader).end());
+    for name in ["spawn", "k_hen_leadchng", "trigger", "enter"] {
+        play.script(name, tell(name).end());
+    }
+    let mut printed = Vec::new();
+    for _ in 0..5 {
+        play.step();
+        printed.append(&mut play.output.printed);
+    }
+    let said: Vec<_> = printed.chunks(3).map(|said| said.join(" ")).collect();
+    // 38 is following the leader, 65534 is nothing. The fallen pilot and the cook come to life like the friend.
+    let expected = [
+        "spawn 0 65534",
+        "life 0 65534",
+        "spawn 0 65534",
+        "spawn 0 65534",
+        "k_hen_leadchng 0 38",
+        "trigger 3 65534",
+        "enter 3 65534",
+    ];
+    assert_eq!(said, expected);
+    let friend = one(&play.world, "friend").id();
+    let action = Code::new().object(0).call(Action::GetCurrentAction).call(Action::PrintInteger);
+    assert_eq!(play.printed(friend, action.end()), ["38"], "now it follows");
 }
 
 #[test]

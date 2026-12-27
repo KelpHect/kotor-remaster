@@ -24,7 +24,12 @@ pub fn lead(ctx: &mut Ctx<'_>, id: ObjectId) {
     let before = members[0];
     members.rotate_left(place);
     hand_over_senses(ctx.world, ctx.content, before, id);
-    ctx.run(ResRef::new("k_hen_leadchng").unwrap_or_default(), id);
+    hear_of_lead(ctx, id);
+}
+
+/// Runs the script for a new leader.
+pub(super) fn hear_of_lead(ctx: &mut Ctx<'_>, leader: ObjectId) {
+    ctx.run(ResRef::new("k_hen_leadchng").unwrap_or_default(), leader);
 }
 
 /// Makes the next one in the ring the leader.

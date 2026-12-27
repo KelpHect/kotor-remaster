@@ -59,7 +59,7 @@ pub fn step(world: &mut World, content: &Content, input: &StepInput, output: &mu
     let now = ctx.world.clock.now();
     ctx.world.ghosts.settle(now);
     ctx.world.messages.settle(now);
-    module::finish_opening(ctx.world, content, ctx.output);
+    module::finish_opening(&mut ctx);
     target::choose(&mut ctx);
     animation::advance(&mut ctx);
     effect::sound(&mut ctx);

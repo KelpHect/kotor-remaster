@@ -121,8 +121,12 @@ pub(crate) fn obey(ctx: &mut Ctx<'_>, id: ObjectId, order: &mut Order) -> Progre
         Order::Flee { .. } => flee(world, content, id, order),
         Order::Wander { around } => wander(world, content, id, around),
         Order::FacePlace(place) => super::face_place(world, id, place),
-        // It moves on with those who walk (K1 0x00511130).
-        Order::FollowLeader if world.party.contains(id) && world.party.leader() != id => return Progress::Going,
+        // It moves on with those who walk. Whoever leads has nobody to follow, but knows that only in an area (K1 0x00511130).
+        Order::FollowLeader
+            if world.party.contains(id) && (world.party.leader() != id || !world.objects.placed().contains(&id)) =>
+        {
+            return Progress::Going;
+        }
         Order::FollowLeader => {}
         Order::Follow { object, range } => return go_after(world, id, object, range, order),
         Order::FollowOwner { range } => {
