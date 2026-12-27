@@ -1,0 +1,39 @@
+# The Harbinger, the engine deck (153har): Darth Sion comes and Kreia stays behind. The control room opens the way to the
+# engines, and through a fuel line the way goes back into Peragus (103per).
+autodialogue first
+levelup optional
+goto 25,-1 stop=1.5 timeout=60
+idle 70
+save
+goto 45,-2 stop=2 timeout=60
+fight range=25 heal=60 optional
+goto 49.5,-2 stop=1 timeout=60
+bash Hammerhead1
+goto 59,1 stop=2 timeout=60
+fight range=25 heal=60 optional
+idle 40
+save
+autodialogue hint maincon:0=0,maincon:6=0,maincon:7=0
+use MainCon
+idle 15
+autodialogue first
+goto 47,-23 stop=2 timeout=60
+fight range=25 heal=60 optional
+goto EngCom stop=2 timeout=150
+fight range=25 heal=60 optional
+heal below=60
+save
+use EngCom
+idle 10
+goto 100,33 stop=1.5 timeout=90
+idle 60
+goto TO_103PER through timeout=120
+module 103per timeout=60
+idle 15
+save
+expect module 103per
+expect global 152HAR_Sion_Spawn = 1
+expect global 152HAR_Atton_Fuel = 1
+expect party atton
+expect scriptfailures = 0
+end

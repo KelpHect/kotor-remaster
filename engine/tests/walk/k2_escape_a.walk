@@ -1,0 +1,154 @@
+# Back in Peragus with Atton: T3-M4 lies in the fuel line. He takes the charges out of it, and the field to the hangar bay goes
+# down (103per). The console of the hangar gets its conduit back, and the way leads round the bay, past mines and through the
+# chamber where the gas comes in, to the hangar (106per).
+autodialogue first
+levelup optional
+goto -43.3,-11.2 stop=1 timeout=60
+idle 20
+expect party t3m4
+expect journal RescueT3 = 99
+save
+fight range=30 heal=60 optional
+use OddCase
+loot
+goto -48,-1 stop=2 timeout=60
+fight range=30 heal=60 optional
+save
+leader 8
+idle 6
+use G_T_SONIC02_EMER1
+leader player
+save
+goto -30,-9 stop=2 timeout=60
+fight range=20 heal=60 optional
+goto -21,2 stop=2 timeout=60
+fight range=20 heal=60 optional
+save
+goto -17,7 stop=2 timeout=60
+leader 8
+idle 6
+use G_T_SONIC02_EMER2 optional
+leader player
+save
+goto -9,17 stop=2 timeout=60
+fight range=20 heal=60 optional
+goto -2,26 stop=2 timeout=60
+fight range=20 heal=60 optional
+save
+goto 3,31 stop=2 timeout=60
+leader 8
+idle 6
+use G_T_SONIC02_EMER3 optional
+leader player
+goto EmerStation stop=2 timeout=60
+fight range=20 heal=60 optional
+save
+autodialogue hint emerstat:0=0,emerstat:1=0,emerstat:2=0
+use EmerStation
+idle 10
+autodialogue first
+idle 60
+idle 60
+save
+equip a_shield_01
+item a_shield_01
+goto -29,20.5 stop=2 timeout=120
+fight range=25 heal=60 powers=droid_stun optional
+idle 60
+save
+goto -8,56 stop=2 timeout=120
+expect party t3m4
+save
+goto AreaTransition through timeout=90
+module 106per timeout=60
+idle 10
+fight range=30 heal=60 optional
+heal below=50
+idle 40
+save
+goto MN_HANGCON stop=3 timeout=150
+fight range=25 heal=60 optional
+save
+leader 8
+autodialogue hint hangterm:9=0,hangterm:33=1,hangterm:34=0,hangterm:38=0,hangterm:39=0,hangterm:2=0,hangterm:3=1
+use HangarTer
+idle 25
+autodialogue first
+leader player
+expect global 106PER_Hangar_Door = 1
+idle 60
+idle 60
+save
+goto 9.5,46 stop=3 timeout=60
+fight range=25 heal=60 optional
+idle 60
+idle 60
+idle 40
+save
+goto 33,46.5 stop=1 timeout=60
+fight range=22 heal=60 powers=droid_stun optional timeout=120
+goto 42,57 stop=2 timeout=60
+fight range=20 heal=60 powers=droid_stun optional timeout=120
+idle 60
+idle 60
+idle 30
+save
+goto 53,59.5 stop=1 timeout=60
+fight range=25 heal=60 optional
+leader 8
+idle 6
+use G_T_SONIC02 optional
+idle 3
+leader player
+idle 15
+fight range=25 heal=60 powers=droid_stun optional timeout=120
+leader 8
+idle 6
+use G_T_SONIC02 optional
+idle 6
+use G_T_SONIC02 optional
+leader player
+goto 75,53 stop=2 timeout=60
+fight range=30 heal=60 optional
+idle 60
+save
+goto 73,46.5 stop=1 timeout=60
+leader 8
+idle 6
+use G_T_SONIC02 optional
+idle 6
+use G_T_SONIC02 optional
+idle 6
+use G_T_SONIC02 optional
+leader player
+goto 52,42 stop=2 timeout=60
+fight range=25 heal=60 optional
+idle 60
+save
+idle 60
+idle 60
+save
+goto 60,29 stop=2 timeout=60
+fight range=20 heal=60 optional
+leader 8
+autodialogue hint deccon:5=2
+use DecCon
+idle 12
+autodialogue first
+leader player
+equip 100_mask01
+goto 57,5 stop=2 timeout=60
+fight range=20 heal=60 optional
+leader 8
+goto 50.6,4.7 stop=0.5 timeout=60
+unlock PeragusDoor1
+leader player
+goto 41,6 stop=2 timeout=90
+fight range=20 heal=60 optional
+save
+expect module 106per
+expect party t3m4
+expect party atton
+expect global 106PER_Hangar_Door = 1
+expect scriptfailures = 0
+end

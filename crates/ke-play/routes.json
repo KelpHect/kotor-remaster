@@ -82,6 +82,10 @@
     {"route": "k2_peragus_tunnels", "game": "K2", "start": {"After": "k2_peragus_t3"}},
     {"route": "k2_peragus_fuel", "game": "K2", "start": {"After": "k2_peragus_tunnels"}},
     {"route": "k2_peragus_dorms", "game": "K2", "start": {"After": "k2_peragus_fuel"}},
-    {"route": "k2_peragus_dock", "game": "K2", "start": {"After": "k2_peragus_dorms"}}
+    {"route": "k2_peragus_dock", "game": "K2", "start": {"After": "k2_peragus_dorms"}},
+    {"route": "k2_harbinger_a", "game": "K2", "start": {"After": "k2_peragus_dock"}},
+    {"route": "k2_harbinger_b", "game": "K2", "start": {"After": "k2_harbinger_a"}},
+    {"route": "k2_escape_a", "game": "K2", "start": {"After": "k2_harbinger_b"}},
+    {"route": "k2_escape_b", "game": "K2", "start": {"After": "k2_escape_a"}}
   ]
 }

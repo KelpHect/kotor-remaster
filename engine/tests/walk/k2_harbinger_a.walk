@@ -1,0 +1,104 @@
+# The Harbinger (151har, 152har): the command deck with the charts of the asteroids in the navicomputer, and the crew deck with
+# the medical bay. Its computer knows what became of the ship. Assassins wait on the way, whom nobody sees.
+autodialogue first
+goto 48,123 stop=1.5 timeout=60
+idle 60
+heal below=70
+idle 60
+goto 34.3,149.3 stop=2 timeout=120
+fight range=25 heal=60 optional
+heal below=70
+save
+autodialogue hint navcom:0=0,navcom:5=0,navcom:9=0,navcom:11=1
+use NavcomI
+idle 15
+expect journal OrbitalDriftCharts = 99
+save
+autodialogue first
+idle 30
+goto 26,122 stop=2 timeout=90
+goto 19,111 stop=2 timeout=60
+fight range=25 heal=60 optional
+heal below=60
+idle 40
+save
+goto 8.5,92 stop=2 timeout=60
+fight range=25 heal=60 optional
+goto 5.8,72 stop=2 timeout=60
+fight range=25 heal=60 optional
+heal below=60
+idle 60
+save
+goto 48.5,118 stop=1 timeout=90
+bash Hammerhead1
+goto 53,103 stop=1.5 timeout=60
+fight range=25 heal=60 optional
+bash Hammerhead1
+goto 50,90 stop=2 timeout=60
+fight range=25 heal=60 optional
+goto 39,80 stop=2 timeout=60
+fight range=25 heal=60 optional
+heal below=60
+idle 60
+save
+goto BrfRoomCon stop=2 timeout=90
+fight range=25 heal=60 optional
+goto 24.5,75 stop=2 timeout=90
+fight range=25 heal=60 optional
+idle 40
+save
+goto 23,49 stop=1.5 timeout=60
+use To_152HAR
+module 152har timeout=60
+idle 10
+save
+idle 40
+goto 22,18 stop=2 timeout=90
+fight range=25 heal=60 optional
+goto 18.8,13 stop=1.5 timeout=60
+idle 20
+goto 9,12 stop=2 timeout=60
+use MilLowFootLker
+loot
+save
+goto 22,2 stop=2 timeout=60
+fight range=25 heal=60 optional
+goto 22,-8 stop=2 timeout=60
+fight range=25 heal=60 optional
+heal below=50
+save
+goto 41,-17 stop=2 timeout=60
+fight range=25 heal=60 optional
+goto MedCon stop=1.5 timeout=60
+use KolTank2
+idle 10
+save
+autodialogue hint medcon:0=0,medcon:7=3
+use MedCon
+idle 12
+expect journal RecentHistory = 50
+autodialogue hint medcon:0=2
+use MedCon
+idle 10
+autodialogue hint medcon:0=3,medcon:1=2,medcon:2=2
+idle 40
+autodialogue first
+save
+goto 41,-42 stop=2 timeout=120
+fight range=25 heal=60 optional
+heal below=50
+goto 27,-43 stop=2 timeout=60
+fight range=25 heal=60 optional
+idle 30
+save
+goto 22,-45 stop=1.5 timeout=60
+use Door_To_153HAR
+module 153har timeout=60
+idle 10
+save
+expect module 153har
+expect journal OrbitalDriftCharts = 99
+expect journal RecentHistory = 50
+expect party kreia
+expect scriptfailures = 0
+end

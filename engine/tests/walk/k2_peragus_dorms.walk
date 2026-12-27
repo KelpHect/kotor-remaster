@@ -39,7 +39,7 @@ goto 40,30 stop=2 timeout=60
 idle 45
 heal below=70
 goto 23,9.8 stop=2 timeout=60
-fight range=30 heal=60 optional
+fight range=20 heal=60 optional
 idle 60
 goto 14,-3 stop=3 timeout=120
 fight range=15 heal=60 optional
@@ -47,6 +47,10 @@ goto 7,-13 stop=3 timeout=120
 fight range=15 heal=60 optional
 save
 idle 40
+levelup optional
+# The shield takes what the turrets shoot.
+equip a_shield_01
+item a_shield_01
 goto -4,-11 stop=1 timeout=60
 # One droid repairs the others, so it goes first.
 fight range=20 heal=60 targets=g_assassindrd01 optional timeout=60
