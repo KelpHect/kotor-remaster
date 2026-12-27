@@ -204,7 +204,7 @@ fn near<'a>(sight: Sight<'a>, tag: &str) -> Result<&'a Object, String> {
 }
 
 /// Whether a door leads to another module.
-fn leads_away(thing: &Object) -> bool {
+pub(super) fn leads_away(thing: &Object) -> bool {
     let passage = thing.door().and_then(|door| door.passage.as_ref());
     passage.is_some_and(|passage| !passage.module.is_empty())
 }

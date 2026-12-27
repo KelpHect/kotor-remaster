@@ -11,9 +11,10 @@ use ke_game::object::reach::Reach;
 use ke_game::object::{Object, ObjectType};
 use ke_math::{Vec2, Vec3};
 
+use super::company::Fetching;
 use super::eyes;
 use super::fight::{Fighting, View};
-use super::using::Using;
+use super::using::{Using, leads_away};
 use super::{Hands, Progress, Sight, Work};
 use crate::route::Place;
 
@@ -196,7 +197,9 @@ impl Walk {
         let distance = |object: &Object| flat(object.position(), sight.place()).length();
         let is_shut = |object: &&Object| {
             let is_locked = object.lock().is_some_and(|lock| lock.locked);
-            !is_locked && object.door().is_some_and(|door| !door.fixed && door.goal() == Leaf::Closed)
+            !is_locked
+                && !leads_away(object)
+                && object.door().is_some_and(|door| !door.fixed && door.goal() == Leaf::Closed)
         };
         let doors = world.objects.of_type(ObjectType::Door).filter(is_shut);
         let doors = doors.filter(|door| !self.tried.contains(&door.id()) && distance(door) <= SIGHT);
@@ -240,7 +243,7 @@ impl Walk {
 pub(super) struct Approach {
     /// How many metres farther away than others the leader may stand to do it.
     slack: f32,
-    /// Where the leader stands, and since when, in seconds.
+    /// Where the leader stays, and since when, in seconds.
     rests: Option<(Vec3, f32)>,
     walk: Option<Box<Walk>>,
     tries: u32,
@@ -262,9 +265,11 @@ impl Approach {
     }
 
     pub(super) fn go_on(&mut self, thing: ObjectId, sight: Sight<'_>, hands: &mut Hands, elapsed: f32) -> Help {
-        /// How long the leader may stand still, in seconds, and how often the player helps.
+        /// How long the leader may stay at one spot, in seconds, and how often the player helps.
         const PATIENCE: f32 = 1.5;
         const TRIES: u32 = 3;
+        /// How far the leader may go to and fro between his companions without getting on, in metres.
+        const SPOT: f32 = 1.0;
         if let Some(walk) = &mut self.walk {
             if sight.world.dialogue.is_active() {
                 // The leader still wants to talk. Whoever steers him for a moment makes him give that up.
@@ -280,7 +285,7 @@ impl Approach {
         }
         let place = sight.place();
         let since = match self.rests {
-            Some((at, since)) if flat(at, place).length() < 0.2 => since,
+            Some((at, since)) if flat(at, place).length() < SPOT => since,
             _ => self.rests.insert((place, elapsed)).1,
         };
         let Some(Reach { place: goal, range }) = Reach::of(sight.world, sight.content, sight.leader(), thing) else {
@@ -397,6 +402,7 @@ pub(super) struct Goto {
     fought: f32,
     /// Until when the leader doesn't look back.
     peace_until: f32,
+    fetching: Fetching,
     /// Where the leader was when something else held the player up.
     held: Option<Vec3>,
     /// Since when nothing holds the player up any more, in seconds.
@@ -433,6 +439,7 @@ impl Goto {
             turned: 0.0,
             fought: 0.0,
             peace_until: 0.0,
+            fetching: Fetching::default(),
             held: None,
             free: Some(0.0),
             known,
@@ -530,6 +537,10 @@ impl Work for Goto {
             self.free = None;
             return Progress::Going;
         }
+        if self.fetching.go_on(sight, hands, elapsed) {
+            self.walk = None;
+            return Progress::Going;
+        }
         // The last script of a conversation often moves the leader. A person isn't quick enough to steer him before that.
         if elapsed - *self.free.get_or_insert(elapsed) < REACTION && self.held.is_some() {
             return Progress::Going;
@@ -554,7 +565,7 @@ impl Work for Goto {
                 walk.push_on(sight, hands);
                 Progress::Going
             }
-            Stride::Arrived => Progress::Done(String::new()),
+            Stride::Arrived => Progress::Done(self.fetching.report(sight)),
             Stride::Stuck(problem) => Progress::Failed(problem),
         }
     }

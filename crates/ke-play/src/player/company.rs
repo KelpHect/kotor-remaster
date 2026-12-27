@@ -3,9 +3,87 @@
 use ke_frame::{Command, ObjectId, PartyCommand, PlanetCommand, VisitView};
 use ke_game::object::Object;
 use ke_game::party::Companion;
-use ke_game::{World, growth, view};
+use ke_game::{World, combat, growth, view};
+use ke_math::Vec3;
 
+use super::walk::{Stride, Walk};
 use super::{Hands, Progress, Sight, wait};
+
+/// Fetches a companion who doesn't come along. In the original somebody who stands around can keep a companion where it is
+/// for as long as both stay there, and a person has to lead it past him.
+#[derive(Debug, Default)]
+pub(super) struct Fetching {
+    /// The companions who stay behind, where that is, and since when, in seconds.
+    behind: Vec<(ObjectId, Vec3, f32)>,
+    /// Who led the party, and the way of the one who leads it meanwhile.
+    walk: Option<(ObjectId, Box<Walk>)>,
+    /// When that began, in seconds.
+    since: f32,
+    /// Whom the player has fetched.
+    fetched: Vec<ObjectId>,
+}
+
+impl Fetching {
+    /// Whether somebody is being fetched now.
+    pub(super) fn go_on(&mut self, sight: Sight<'_>, hands: &mut Hands, elapsed: f32) -> bool {
+        /// How near the companion comes to the others, in metres.
+        const NEAR: f32 = 5.0;
+        /// How long the game may take to change the leader, and the player to bring the companion, in seconds.
+        const CHANGE: f32 = 1.0;
+        const PATIENCE: f32 = 120.0;
+        if let Some((leader, walk)) = &mut self.walk {
+            let spent = elapsed - self.since;
+            if sight.leader() == *leader {
+                if spent > CHANGE {
+                    // The game doesn't allow it.
+                    self.walk = None;
+                }
+                return self.walk.is_some();
+            }
+            if spent <= PATIENCE && walk.go_on(sight, hands, elapsed) == Stride::Going {
+                return true;
+            }
+            hands.give(Command::Lead { member: *leader });
+            (self.walk, self.behind) = (None, Vec::new());
+            return true;
+        }
+        let Some(straggler) = self.straggler(sight, elapsed) else { return false };
+        self.fetched.push(straggler);
+        self.since = elapsed;
+        self.walk = Some((sight.leader(), Box::new(Walk::to(sight.place(), NEAR))));
+        hands.give(Command::Lead { member: straggler });
+        true
+    }
+
+    /// Whom the player has fetched, for the report.
+    pub(super) fn report(&self, sight: Sight<'_>) -> String {
+        let tags =
+            self.fetched.iter().filter_map(|id| sight.world.objects.get(*id)).map(|object| object.tag().to_string());
+        let tags = tags.collect::<Vec<_>>().join(", ");
+        if tags.is_empty() { tags } else { format!("fetched {tags}") }
+    }
+
+    /// Somebody who has been far away for a while without coming any nearer.
+    fn straggler(&mut self, sight: Sight<'_>, elapsed: f32) -> Option<ObjectId> {
+        /// How far away, in metres, and for how long, in seconds.
+        const FAR: f32 = 25.0;
+        const PATIENCE: f32 = 8.0;
+        let Sight { world, .. } = sight;
+        let place = |id: ObjectId| world.objects.get(id).map(Object::position);
+        let is_behind = |id: &ObjectId| {
+            let is_far = place(*id).is_some_and(|place| place.distance(sight.place()) > FAR);
+            is_far && !world.party.solo && !self.fetched.contains(id) && !combat::is_out(world, *id)
+        };
+        let behind: Vec<ObjectId> = world.party.members().iter().copied().filter(is_behind).collect();
+        self.behind.retain(|(id, at, _)| behind.contains(id) && place(*id).is_some_and(|now| now.distance(*at) < 1.0));
+        for id in behind {
+            if !self.behind.iter().any(|(known, ..)| *known == id) {
+                self.behind.extend(place(id).map(|place| (id, place, elapsed)));
+            }
+        }
+        self.behind.iter().find(|(.., since)| elapsed - since > PATIENCE).map(|(id, ..)| *id)
+    }
+}
 
 /// Lets another member lead: a companion by its number, or the player's own character.
 pub(super) fn lead(companion: Option<i32>, sight: Sight<'_>, hands: &mut Hands, elapsed: f32) -> Progress {
