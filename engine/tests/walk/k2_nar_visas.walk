@@ -1,0 +1,7 @@
+# The Ebon Hawk (003ebo): Visas Marr comes aboard, loses the fight and stays.
+fights heal=60 powers=force_scream,stun
+autodialogue first
+goto 77,52 timeout=90
+idle 3
+fight heal=60 optional range=30 timeout=200
+idle 10

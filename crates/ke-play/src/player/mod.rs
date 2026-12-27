@@ -29,7 +29,7 @@ use ke_reflect::Reflect;
 
 pub(crate) use self::tour::Tour;
 use crate::files::{Library, PlayError, make_step};
-use crate::route::{Choice, Expectation, Line, Policy, Route, Step};
+use crate::route::{Choice, Expectation, Line, Policy, Route, Step, Style};
 use crate::troubles::Troubles;
 
 /// Follows a route from its first line to its last, or to the first one that fails.
@@ -51,6 +51,8 @@ pub struct Player {
     /// For how many steps nobody of the party has stood.
     beaten: u32,
     habits: habits::Habits,
+    /// How to fight when a line doesn't say it.
+    style: Style,
     /// Whether the player has already done what the next line about companions says.
     has_company: bool,
     fallen: fight::Fallen,
@@ -156,6 +158,7 @@ impl Player {
             interrupted: 0,
             beaten: 0,
             habits: habits::Habits::default(),
+            style: Style::default(),
             has_company: false,
             fallen: fight::Fallen::default(),
             done: Vec::new(),
@@ -382,11 +385,16 @@ impl Player {
                 return Progress::Done("the leader went through already".to_owned());
             }
             Step::Goto { place, stop, slowly, through, timeout } => {
-                Box::new(walk::Goto::new(place.clone(), *stop, *slowly, *through, *timeout, sight))
+                let goto = walk::Goto::new(place.clone(), *stop, *slowly, *through, *timeout, sight);
+                Box::new(goto.fighting(self.style.clone()))
             }
             Step::Leader { companion } => return company::lead(*companion, sight, hands, elapsed),
             Step::Solo(solo) => return company::go_alone(*solo, sight, hands, elapsed),
-            Step::Fight(how) => Box::new(fight::Fighting::new(how.clone(), sight, &mut self.fallen)),
+            Step::Fight(how) => Box::new(fight::Fighting::new(how.clone(), &self.style, sight, &mut self.fallen)),
+            Step::Style(style) => {
+                self.style = style.clone();
+                return Progress::Done(String::new());
+            }
             Step::Use { tag, optional: true, .. } if sight.world.objects.by_tag(tag.as_bytes()).is_empty() => {
                 return Progress::Done("it is gone".to_owned());
             }
@@ -432,7 +440,7 @@ impl Player {
                 Err(problem) => return Progress::Failed(problem),
             },
             Step::Heal { below } => Box::new(remedy::Healing::new(*below)),
-            Step::Equip { item } => Box::new(things::Dressing::new(item.as_deref(), sight)),
+            Step::Equip { item, left } => Box::new(things::Dressing::new(item.as_deref(), *left, sight)),
             _ => return Progress::Failed("this engine can't do that yet".to_owned()),
         };
         self.work.insert(work).go_on(sight, hands, elapsed)

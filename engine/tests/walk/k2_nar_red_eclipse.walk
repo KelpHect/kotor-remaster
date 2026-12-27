@@ -1,0 +1,9 @@
+# The Ebon Hawk (004ebo): the slavers aboard and their captain. Then the ship belongs to the party again (003ebo).
+fights heal=60 powers=force_scream,stun
+autodialogue hint cahhmakt:*=r2
+item a_shield_05
+fight range=14 heal=60 through timeout=500
+module 003ebo timeout=60
+autodialogue first
+expect journal LandingRights >= 90
+idle 5

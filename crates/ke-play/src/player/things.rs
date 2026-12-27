@@ -3,6 +3,7 @@
 use ke_frame::{Command, ItemCommand, ObjectId, PlayerAction};
 use ke_game::item::{self, Item, Screen, store};
 use ke_game::object::Object;
+use ke_rules::Slot;
 
 use super::walk::hindrance;
 use super::{Hands, Progress, Sight, Work};
@@ -203,6 +204,8 @@ impl Work for Applying {
 pub(super) struct Dressing {
     /// The items that are still to put on, the next one last.
     waiting: Vec<ObjectId>,
+    /// Where they go. Without it that is where they fit first.
+    slot: Option<u8>,
     /// The one that was put on in the last step: its number and its name.
     last: Option<(ObjectId, String)>,
     /// Whether it has to work, because the line names one item.
@@ -211,8 +214,8 @@ pub(super) struct Dressing {
 }
 
 impl Dressing {
-    /// For one item, or for everything that the party carries.
-    pub(super) fn new(template: Option<&str>, sight: Sight<'_>) -> Self {
+    /// For one item, or for everything that the party carries. A weapon can go to the left hand.
+    pub(super) fn new(template: Option<&str>, is_left: bool, sight: Sight<'_>) -> Self {
         let waiting = match template {
             Some(template) => find(sight, sight.leader(), template).into_iter().collect(),
             None => {
@@ -221,7 +224,8 @@ impl Dressing {
                 carried.collect::<Vec<_>>().into_iter().rev().collect()
             }
         };
-        Self { waiting, last: None, is_needed: template.is_some(), worn: Vec::new() }
+        let slot = is_left.then_some(Slot::LeftWeapon as u8);
+        Self { waiting, slot, last: None, is_needed: template.is_some(), worn: Vec::new() }
     }
 }
 
@@ -248,7 +252,7 @@ impl Work for Dressing {
         }
         let Some(item) = self.waiting.pop() else { return Progress::Done(self.worn.join(", ")) };
         self.last = sight.world.objects.get(item).map(|object| (item, label(object)));
-        hands.give(Command::Item(ItemCommand::PutOn { creature: sight.leader(), item, slot: None }));
+        hands.give(Command::Item(ItemCommand::PutOn { creature: sight.leader(), item, slot: self.slot }));
         Progress::Going
     }
 }

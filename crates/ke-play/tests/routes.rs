@@ -19,7 +19,7 @@ use ke_game::object::{Creature, Hook, Kind, Object};
 use ke_game::placeable::Placeable;
 use ke_game::{Output, World};
 use ke_math::{Vec2, Vec3};
-use ke_play::route::{Choice, DoorResult, Fight, Hint, Place, Policy, Route, Step};
+use ke_play::route::{Choice, DoorResult, Fight, Hint, Pick, Place, Policy, Route, Step, Style};
 use ke_play::{Library, Player, Sight, make_step};
 use ke_rules::{Rules, testing};
 use ke_script::Action;
@@ -68,8 +68,11 @@ fn lines_say_what_to_do() {
     );
     assert_eq!(
         (read("equip all"), read("leader player")),
-        (Step::Equip { item: None }, Step::Leader { companion: None })
+        (Step::Equip { item: None, left: false }, Step::Leader { companion: None })
     );
+    assert_eq!(read("equip a_sword left"), Step::Equip { item: Some("a_sword".into()), left: true });
+    let style = Style { heal: Some(60.0), powers: vec!["stun".into()] };
+    assert_eq!(read("fights heal=60 powers=stun"), Step::Style(style));
     assert_eq!(read("bash MedBayDoor timeout=20"), Step::Bash { tag: "MedBayDoor".into(), timeout: 20.0 });
     let item = |target: Option<&str>| Step::Item { item: "a_mine".into(), target: target.map(Into::into) };
     assert_eq!((read("item a_mine"), read("item a_mine on=gate")), (item(None), item(Some("gate"))));
@@ -88,8 +91,8 @@ fn replies_are_chosen_by_a_rule() {
     );
     let hint = |entry, reply| Hint { dialogue: "kas23_chuunda_01".into(), entry, reply };
     assert_eq!(
-        choice("autodialogue hint Kas23_chuunda_01:130=1,kas23_chuunda_01:*=0").choice,
-        Choice::Hints(vec![hint(Some(130), 1), hint(None, 0)])
+        choice("autodialogue hint Kas23_chuunda_01:130=1,kas23_chuunda_01:*=r7").choice,
+        Choice::Hints(vec![hint(Some(130), Pick::Place(1)), hint(None, Pick::Reply(7))])
     );
     assert_eq!(read("autodialogue off"), Step::AutoDialogue(None));
 }
@@ -254,6 +257,9 @@ fn the_player_talks_and_answers_by_a_rule() {
         ("dialogue index 2", 0),
         ("dialogue index 1 1 2", 20),
         ("dialogue hint talk:*=0,talk:0=2", 0),
+        // Replies by their numbers in the file, each once.
+        ("dialogue hint talk:*=r2", 0),
+        ("dialogue hint talk:*=r1,talk:*=r2", 10),
     ] {
         let mut shelf = Shelf::default();
         shelf.add("first", Code::default());

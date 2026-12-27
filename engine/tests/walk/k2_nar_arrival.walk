@@ -1,0 +1,44 @@
+# Nar Shaddaa, the docks (301nar): the flight there, the landing pad, the refugees and the traders. It starts after
+# Telos.
+autodialogue first
+module 003ebo timeout=400
+equip a_light_06
+equip a_shield_05
+equip a_gloves_01
+equip a_belt_03
+equip w_melee_13
+equip w_melee_10 left
+fights heal=60 powers=force_scream,stun
+idle 15
+use Galaxymap
+galaxy 6
+module 301nar timeout=200
+idle 20
+partyselect atton kreia
+autodialogue off
+idle 3
+goto 301AttonWarn2 timeout=60
+dialogue first optional timeout=5
+talk refugee2 timeout=90
+expect dialogue refenc
+dialogue first
+fight kills=2 heal=50
+talk refugee2
+dialogue first
+talk refugee3
+dialogue first
+talk kodin
+dialogue first
+idle 60
+talk rutum
+dialogue first
+fight heal=50
+talk rutum
+dialogue first
+talk geeda
+dialogue first
+goto 23,7 timeout=60
+talk oondar timeout=60
+dialogue first optional
+talk oondar timeout=60
+dialogue first

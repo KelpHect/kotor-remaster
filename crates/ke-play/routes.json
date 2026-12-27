@@ -88,6 +88,14 @@
     {"route": "k2_escape_a", "game": "K2", "start": {"After": "k2_harbinger_b"}},
     {"route": "k2_escape_b", "game": "K2", "start": {"After": "k2_escape_a"}},
     {"route": "k2_telos_a", "game": "K2", "start": {"After": "k2_escape_b"}},
-    {"route": "k2_telos_b", "game": "K2", "start": {"After": "k2_telos_a"}}
+    {"route": "k2_telos_b", "game": "K2", "start": {"After": "k2_telos_a"}},
+    {"route": "k2_nar_arrival", "game": "K2", "start": {"Midway": "k2_after_telos"}},
+    {"route": "k2_nar_trade", "game": "K2", "start": {"After": "k2_nar_arrival"}},
+    {"route": "k2_nar_refugees", "game": "K2", "start": {"After": "k2_nar_trade"}},
+    {"route": "k2_nar_family", "game": "K2", "start": {"After": "k2_nar_refugees"}},
+    {"route": "k2_nar_docks", "game": "K2", "start": {"After": "k2_nar_family"}},
+    {"route": "k2_nar_ramp", "game": "K2", "start": {"After": "k2_nar_docks"}},
+    {"route": "k2_nar_red_eclipse", "game": "K2", "start": {"After": "k2_nar_ramp"}},
+    {"route": "k2_nar_visas", "game": "K2", "start": {"After": "k2_nar_red_eclipse"}}
   ]
 }

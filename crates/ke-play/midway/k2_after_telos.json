@@ -39,8 +39,12 @@
   "items": [
     {"item": "w_melee_05", "count": 1, "from": "101per, 153har: in boxes"},
     {"item": "a_belt_03", "count": 1, "from": "101per: in a box"},
+    {"item": "a_light_06", "count": 1, "from": "k_plc_tresmilmid: one of those that it puts into boxes by chance at levels 10 to 12, as in 231tel"},
+    {"item": "w_melee_10", "count": 1, "from": "k_plc_tresmilmid: one of those that it puts into boxes by chance at levels 10 to 12, as in 231tel"},
+    {"item": "w_melee_13", "count": 1, "from": "k_plc_tresmilmid: one of those that it puts into boxes by chance at levels 10 to 12, as in 231tel"},
+    {"item": "a_shield_05", "count": 2, "from": "k_plc_tresmilmid: one of those that it puts into boxes by chance at levels 10 to 12, as in 231tel"},
     {"item": "a_gloves_01", "count": 1, "from": "105per: in a box"},
-    {"item": "g_i_medeqpmnt01", "count": 20, "from": "101per to 232tel: in boxes"},
+    {"item": "g_i_medeqpmnt01", "count": 40, "from": "101per to 232tel: in boxes, and as many as somebody wants in the shop m_202_001"},
     {"item": "g_i_medeqpmnt02", "count": 10, "from": "231tel: in boxes"},
     {"item": "g_i_medeqpmnt03", "count": 5, "from": "231tel: in boxes"},
     {"item": "g_i_drdrepeqp001", "count": 5, "from": "103per, 106per: in boxes"},

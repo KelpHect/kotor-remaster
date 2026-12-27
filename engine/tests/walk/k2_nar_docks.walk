@@ -1,0 +1,21 @@
+# Nar Shaddaa: back to the docks, where the Red Eclipse has taken the Ebon Hawk meanwhile. Kreia is fetched from
+# behind a refugee first.
+fights heal=60 powers=force_scream,stun
+autodialogue first
+goto -17,89 timeout=20
+idle 3
+goto -20,103 timeout=20
+idle 3
+goto -38,176 timeout=60
+idle 2
+goto TO_301NAR through timeout=60
+module 301nar
+dialogue first optional timeout=8
+idle 3
+goto -4,-51 timeout=20
+goto 0,-45 timeout=20
+dialogue first optional timeout=5
+goto -59,9 timeout=120
+dialogue first optional timeout=20
+fight heal=60 optional
+idle 3

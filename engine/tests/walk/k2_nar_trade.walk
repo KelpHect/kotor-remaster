@@ -1,0 +1,19 @@
+# Nar Shaddaa: the two traders of the docks come to terms, then the thugs at the door of the refugee sector (302nar).
+fights heal=60 powers=force_scream,stun
+autodialogue hint geeda:5=3,oondar:24=2,excthg1:10=2,excthg1:23=0
+talk geeda
+idle 2
+talk oondar
+idle 2
+talk geeda
+idle 2
+talk oondar
+idle 2
+expect journal TradeWar >= 91
+use RefugeeSector
+goto TO_302NAR through timeout=60
+module 302nar
+idle 5
+autodialogue off
+talk ExchangeThug302_1
+dialogue hint excthg1:10=2,excthg1:23=0

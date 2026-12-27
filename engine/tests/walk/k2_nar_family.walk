@@ -1,0 +1,12 @@
+# Nar Shaddaa, the refugee sector: a mother and a father who lost each other.
+fights heal=60 powers=force_scream,stun
+autodialogue hint kahranna:*=r19,kahranna:*=r8,odis:*=r8,odis:*=r11,odis:*=r12
+talk Aaida timeout=90
+dialogue first optional timeout=3
+talk Aaida
+dialogue first optional timeout=3
+talk Kahranna timeout=60
+dialogue first optional timeout=3
+talk Odis timeout=60
+dialogue first optional timeout=3
+expect journal 30008 >= 1

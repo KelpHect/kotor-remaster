@@ -16,7 +16,7 @@ use super::remedy::Healing;
 use super::using::Using;
 use super::walk::hindrance;
 use super::{Hands, Progress, Sight, Work};
-use crate::route::Fight;
+use crate::route::{Fight, Style};
 
 /// Who has fallen. The party fights on its own while other lines are worked on, and a fight that follows them counts those,
 /// too.
@@ -157,23 +157,27 @@ pub(super) struct Fighting {
 
 impl Fighting {
     /// A fight that comes in between, against whoever attacks the party. Its victims still count for the next line.
-    pub(super) fn on_the_way(sight: Sight<'_>, elapsed: f32) -> Self {
+    pub(super) fn on_the_way(style: &Style, sight: Sight<'_>, elapsed: f32) -> Self {
         /// How long the player fights before he goes on, in seconds.
         const PATIENCE: f32 = 60.0;
         let how = Fight {
             range: 20.0,
             kills: None,
-            heal: Some(50.0),
+            heal: style.heal.or(Some(50.0)),
             powers: Vec::new(),
             targets: Vec::new(),
             through: false,
             optional: true,
             timeout: elapsed + PATIENCE,
         };
-        Self::new(how, sight, &mut Fallen::default())
+        Self::new(how, style, sight, &mut Fallen::default())
     }
 
-    pub(super) fn new(how: Fight, sight: Sight<'_>, before: &mut Fallen) -> Self {
+    pub(super) fn new(mut how: Fight, style: &Style, sight: Sight<'_>, before: &mut Fallen) -> Self {
+        how.heal = how.heal.or(style.heal);
+        if how.powers.is_empty() {
+            how.powers.clone_from(&style.powers);
+        }
         let counts = |id: &ObjectId| sight.world.objects.get(*id).is_none_or(|fallen| is_wanted(&how, fallen));
         let fallen = std::mem::take(&mut before.new).into_iter().filter(counts).collect();
         let (module, healing) = (sight.world.module.object, how.heal.map(Healing::new));

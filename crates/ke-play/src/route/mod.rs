@@ -117,6 +117,8 @@ pub enum Step {
     Equip {
         /// The item.
         item: Option<String>,
+        /// Into the left hand.
+        left: bool,
     },
     /// Take the levels that the experience allows, with the recommended choices.
     LevelUp {
@@ -150,6 +152,8 @@ pub enum Step {
     AutoDialogue(Option<Policy>),
     /// Fight until no enemy is near.
     Fight(Fight),
+    /// Fight like this from now on, also when somebody attacks the party on the way.
+    Style(Style),
     /// Use a Force power.
     Cast {
         /// Its number, or a part of its name.
@@ -307,8 +311,17 @@ pub struct Hint {
     pub dialogue: String,
     /// The entry. Without one it is every other one of the conversation.
     pub entry: Option<u32>,
-    /// The position in the list of replies, from 0.
-    pub reply: usize,
+    pub reply: Pick,
+}
+
+/// Which reply to give.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    /// The one at this position in the list that the player sees, from 0.
+    Place(usize),
+    /// The one with this number in the file, once and as soon as the player can say it. Of several such hints the first
+    /// counts that fits.
+    Reply(u32),
 }
 
 /// How to fight.
@@ -330,6 +343,15 @@ pub struct Fight {
     pub optional: bool,
     /// How long it may take.
     pub timeout: f32,
+}
+
+/// What the player does in all fights whose line doesn't say it otherwise.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Style {
+    /// Heal members of the party that have at most this many percent of their hit points.
+    pub heal: Option<f32>,
+    /// Force powers to use in turn.
+    pub powers: Vec<String>,
 }
 
 /// What has to be true.
@@ -515,7 +537,10 @@ fn step(verb: &str, mut words: Words<'_>) -> Result<Step, String> {
         "closeloot" => Step::CloseLoot,
         "buy" => trade(words, Deal::Buy)?,
         "sell" => trade(words, Deal::Sell)?,
-        "equip" => Step::Equip { item: Some(words.need::<String>("an item or `all`")?).filter(|item| item != "all") },
+        "equip" => Step::Equip {
+            left: words.flag("left"),
+            item: Some(words.need::<String>("an item or `all`")?).filter(|item| item != "all"),
+        },
         "levelup" => Step::LevelUp { optional: words.flag("optional") },
         "leader" => Step::Leader {
             companion: if words.flag("player") { None } else { Some(words.need("`player` or a number")?) },
@@ -539,6 +564,10 @@ fn step(verb: &str, mut words: Words<'_>) -> Result<Step, String> {
             powers: list(words, "powers")?,
             targets: list(words, "targets")?,
             timeout: words.option("timeout")?.unwrap_or(180.0),
+        }),
+        "fights" => Step::Style(Style {
+            heal: words.option("heal")?,
+            powers: list(words, "powers")?,
         }),
         "cast" => Step::Cast { target: words.option("on")?, power: words.need("a power")? },
         "item" => Step::Item { target: words.option("on")?, item: words.need("an item")? },
@@ -655,13 +684,17 @@ fn policy(words: &mut Words<'_>) -> Result<Policy, String> {
     Ok(Policy { choice, patient })
 }
 
-/// Reads `conversation:entry=position`, with `*` for every entry.
+/// Reads `conversation:entry=position`, with `*` for every entry, and `r` before the number of a reply in the file.
 fn hint(text: &str) -> Result<Hint, String> {
     let parse = || {
         let (dialogue, rest) = text.split_once(':')?;
         let (entry, reply) = rest.split_once('=')?;
         let entry = if entry == "*" { None } else { Some(entry.parse().ok()?) };
-        Some(Hint { dialogue: dialogue.to_ascii_lowercase(), entry, reply: reply.parse().ok()? })
+        let reply = match reply.strip_prefix('r') {
+            Some(number) => Pick::Reply(number.parse().ok()?),
+            None => Pick::Place(reply.parse().ok()?),
+        };
+        Some(Hint { dialogue: dialogue.to_ascii_lowercase(), entry, reply })
     };
     parse().ok_or_else(|| format!("`{text}` isn't of the form conversation:entry=position"))
 }

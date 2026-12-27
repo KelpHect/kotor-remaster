@@ -16,7 +16,7 @@ use super::eyes;
 use super::fight::{Fighting, View};
 use super::using::{Using, leads_away};
 use super::{Hands, Progress, Sight, Work};
-use crate::route::Place;
+use crate::route::{Place, Style};
 
 /// Steers the leader to a place, and lets it open the doors that are closed on the way.
 #[derive(Debug)]
@@ -396,6 +396,7 @@ pub(super) struct Goto {
     walk: Option<Walk>,
     /// Which enemies the leader can get at.
     view: View,
+    style: Style,
     /// A fight that came in between, when it began, and how long all of them took, in seconds.
     fight: Option<Fighting>,
     turned: f32,
@@ -435,6 +436,7 @@ impl Goto {
             timeout,
             walk: None,
             view: View::default(),
+            style: Style::default(),
             fight: None,
             turned: 0.0,
             fought: 0.0,
@@ -447,12 +449,17 @@ impl Goto {
         }
     }
 
+    /// With fights on the way in this style.
+    pub(super) fn fighting(self, style: Style) -> Self {
+        Self { style, ..self }
+    }
+
     /// Lets the leader fight when somebody attacks the party. A person doesn't leave the others behind either.
     fn turns_back(&mut self, sight: Sight<'_>, hands: &mut Hands, elapsed: f32) -> bool {
         /// How long the leader goes on after a fight that he couldn't win, in seconds.
         const PEACE: f32 = 10.0;
         if self.fight.is_none() && elapsed >= self.peace_until && self.view.is_attacked(sight, elapsed) {
-            self.fight = Some(Fighting::on_the_way(sight, elapsed));
+            self.fight = Some(Fighting::on_the_way(&self.style, sight, elapsed));
             self.turned = elapsed;
         }
         let Some(fight) = &mut self.fight else { return false };

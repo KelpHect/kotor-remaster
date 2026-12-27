@@ -9,7 +9,7 @@ use ke_game::object::Object;
 
 use super::walk::{Approach, Help, hindrance};
 use super::{Hands, Progress, Sight, Work, fight, seconds};
-use crate::route::{Choice, Policy};
+use crate::route::{Choice, Pick, Policy};
 
 /// Answers in conversations by a rule.
 #[derive(Debug)]
@@ -66,34 +66,36 @@ impl Answers {
             }
             return Ok(());
         }
-        let wanted = wanted(&self.policy.choice, &mut self.used, file, line.0);
         let can = |place: &usize| replies.get(*place).is_some_and(|(_, is_open)| *is_open);
         // A person says what is new, and then goes by the last reply, which leads out of most conversations.
         let is_new = |place: &usize| can(place) && !seen.said.contains(&replies[*place].0);
         let usual = || (0..replies.len()).find(is_new).or_else(|| (0..replies.len()).rfind(can));
-        if let Some(place) = wanted.filter(can).or_else(usual) {
+        let place = |pick: Pick| match pick {
+            Pick::Place(place) => Some(place).filter(can),
+            Pick::Reply(number) => (0..replies.len()).find(|place| replies[*place].0 == number && is_new(place)),
+        };
+        let wanted = match &self.policy.choice {
+            Choice::First => None,
+            Choice::Index(places) => {
+                self.used += 1;
+                places.get(self.used - 1).copied().filter(can)
+            }
+            Choice::Hints(hints) => {
+                let of = |entry: Option<u32>| {
+                    hints
+                        .iter()
+                        .filter(move |hint| file.as_str().eq_ignore_ascii_case(&hint.dialogue) && hint.entry == entry)
+                };
+                of(Some(line.0)).chain(of(None)).find_map(|hint| place(hint.reply))
+            }
+        };
+        if let Some(place) = wanted.or_else(usual) {
             seen.answers += 1;
             seen.said.insert(replies[place].0);
             ke_log::info!("{file} entry {} reply {}", line.0, replies[place].0);
             hands.give(Command::ChooseReply { index: place.try_into().unwrap_or(u8::MAX) });
         }
         Ok(())
-    }
-}
-
-/// The place in the list that the rule names for a line.
-fn wanted(choice: &Choice, used: &mut usize, file: ResRef, entry: u32) -> Option<usize> {
-    match choice {
-        Choice::First => None,
-        Choice::Index(places) => {
-            *used += 1;
-            places.get(*used - 1).copied()
-        }
-        Choice::Hints(hints) => {
-            let mut fitting = hints.iter().filter(|hint| file.as_str().eq_ignore_ascii_case(&hint.dialogue));
-            let exact = fitting.clone().find(|hint| hint.entry == Some(entry));
-            exact.or_else(|| fitting.find(|hint| hint.entry.is_none())).map(|hint| hint.reply)
-        }
     }
 }
 

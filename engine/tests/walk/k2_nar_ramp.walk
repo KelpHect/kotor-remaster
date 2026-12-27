@@ -1,0 +1,8 @@
+# Nar Shaddaa: the guards at the ramp of the Ebon Hawk, and aboard (004ebo).
+fights heal=60 powers=force_scream,stun
+goto -112,26 timeout=60
+fight range=20 heal=60 optional timeout=100
+heal below=80
+goto -121,27.5 through timeout=30
+module 004ebo timeout=30
+autodialogue first

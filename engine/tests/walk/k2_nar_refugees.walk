@@ -1,0 +1,17 @@
+# Nar Shaddaa, the refugee sector (302nar): what the refugees suffer from, and the bargain with the overseer of the
+# Exchange.
+fights heal=60 powers=force_scream,stun
+autodialogue hint saquesh:*=r34,saquesh:*=r45,saquesh:*=r53,saquesh:*=r59,nadaa:7=2,nadaa:22=0,nadaa:17=0
+goto -38,167 timeout=20
+idle 3
+goto Nadaa timeout=60
+talk Nadaa
+dialogue first optional timeout=3
+expect journal 30001 >= 10
+talk Geriel timeout=90
+dialogue first optional timeout=8
+goto -38,59 timeout=120
+goto -70,68 timeout=60
+goto Overseer timeout=150
+talk Overseer timeout=120
+idle 4
