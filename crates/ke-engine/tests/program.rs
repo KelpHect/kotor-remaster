@@ -154,7 +154,8 @@ fn tools_reach_a_program_that_was_started_for_them() {
             assert!(screens.contains("BTN_EXIT"), "{screens}");
             break;
         }
-        assert!(started.elapsed() < Duration::from_secs(30), "{screens}");
+        // It takes a while on a machine that also builds.
+        assert!(started.elapsed() < Duration::from_secs(120), "{screens}");
     }
     let picture = data.0.join("menu.png");
     ask(&mut engine, "window_picture", &format!(r#"{{"file": {picture:?}}}"#));
