@@ -4,6 +4,8 @@
 #define KE_WATER_BODY_HLSLI
 
 static const float GRAVITY = 9.81;
+// Only the bounds of a sea reach farther: `CardBody::new` in frame.rs.
+static const float ENDLESS = 1e8;
 
 // `BodyRow` in frame.rs.
 struct Body {
@@ -46,6 +48,8 @@ struct Body {
     float2 heights;
     // 1 if the fog of the area lies over it, 0 if it belongs to the scenery beyond the fog.
     float has_fog;
+    // Nothing further below its surface than this lies in it.
+    float deepest;
 };
 
 struct Ground {
@@ -75,12 +79,19 @@ Ground ground_at(Body body, float2 at)
     SamplerState ends = SamplerDescriptorHeap[body.ends];
     const float2 uv = (at - body.ground_origin) / body.ground_size;
     const float4 texel = picture.SampleLevel(ends, float3(uv, 0), 0);
-    // Beyond the picture lies the open sea, whose ground goes on falling.
     const float beyond = length((uv - saturate(uv)) * body.ground_size);
     Ground ground;
-    ground.depth = body.depth - (body.depth - texel.x) * exp(-beyond * body.falls / body.depth);
-    ground.shore = texel.y + beyond;
-    ground.edge = texel.z + beyond;
+    if (body.bounds.z >= ENDLESS) {
+        // Beyond the picture lies the open sea, whose ground goes on falling.
+        ground.depth = body.depth - (body.depth - texel.x) * exp(-beyond * body.falls / body.depth);
+        ground.shore = texel.y + beyond;
+        ground.edge = texel.z + beyond;
+    } else {
+        // Every other water ends within its picture.
+        ground.depth = beyond > 0 ? min(texel.x, 0) : texel.x;
+        ground.shore = texel.y - beyond;
+        ground.edge = texel.z - beyond;
+    }
     ground.level = texel.w;
     return ground;
 }
@@ -220,17 +231,30 @@ Surf surf_at(Body body, float2 at, Ground ground, float seconds)
     return surf;
 }
 
+// Whether a place so far above the surface lies in the water, and not on the shore or below a basin.
+bool is_in_water(Body body, Ground ground, float above)
+{
+    return ground.depth > 0 && ground.edge > 0 && above < 0 && -above < body.deepest;
+}
+
+// How far beside the water the ground can be wet at most, in metres.
+static const float SPLASHED = 0.6;
+
 // How wet the ground is at a place above still water: 0 dry, 1 just washed over.
 float wet_at(Body body, float3 at, float seconds)
 {
     const Ground ground = ground_at(body, at.xy);
     const float above = at.z - body.level - ground.level;
-    // What lies lower beside the water is dry: the floor around a raised basin.
-    if (ground.edge < -1.5 || (ground.edge < 0 && above < -0.02)) {
+    // What lies lower beside the water or below it is dry: the floor around a raised basin, and its foot.
+    if (ground.edge < -SPLASHED || (ground.edge < 0 && above < -0.02) || -above >= body.deepest) {
         return 0;
     }
+    // Beside it only the rim is wet, a hand's width around still water and further where waves lap or something falls in.
+    const float laps = min(0.1 + body.wet, 0.4);
+    const float reach = lerp(laps, SPLASHED, saturate(current_at(body, at.xy).stir));
+    const float beside = 1 - smoothstep(0.3, 1, -ground.edge / reach);
     const float ragged = 0.75 + 0.3 * noise(at.xy / 2.3) + 0.15 * noise(at.xy / 0.6);
-    return 1 - smoothstep(0.55, 1, above / max(body.wet * ragged, 1e-3));
+    return beside * (1 - smoothstep(0.55, 1, above / max(body.wet * ragged, 1e-3)));
 }
 
 #endif

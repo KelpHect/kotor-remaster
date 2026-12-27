@@ -44,7 +44,8 @@ Everything is a function of the clock, so the same second of a replay shows the 
 - Foam lies on crests that break, in the surf, along edges and where falls land.
 - Two nets that the waves bend draw the caustics, sharp in shallow water and soft in deep water. They fall on the ground,
   and in the open from below on walls and beams.
-- Sand and stone are darker and glossier up to where the waves reach.
+- Sand and stone are darker and glossier up to where the waves reach. Beside other water only the rim is wet: a hand's
+  width at a still pond, up to 60 cm where something falls in. The floor around a raised basin and below it stays dry.
 - Under water, colour and light fade with the way and the depth, shafts of light come down, and motes drift by. That is the
   sea floor of Manaan (m28ab, m28ad), and every body that somebody walks into.
 - Falls run down the original's sheets with threads that get faster on their way.

@@ -159,6 +159,13 @@ fn a_sea_washes_a_beach_and_reaches_the_horizon() {
     assert!(apart(land, without) < 12, "the beach is dry 0.35 m above the sea: {land:?}, {without:?}");
     let [sea, without] = at(Vec3::new(1.0, 14.0, 0.0));
     assert!(apart(sea, without) > 20, "{sea:?}, {without:?}");
+    // Waves have washed over the lowest part of the beach.
+    let [x, y] = pixel_of(Vec3::new(1.0, -1.0, 0.05), &view).map(|along| along as u32);
+    let [wet, sand] = ["full", "dry"].map(|name| {
+        studio.picture(&area(name), &area(name), 1.0, view);
+        studio.buffer("albedo", &area(name), view).texel(x, y)[1]
+    });
+    assert!(wet + 8 < sand, "the sand is wet at the edge of the sea: {wet}, dry {sand}");
     // The sheet of the original ends 200 m away. Depth is 0 where nothing is.
     let view = camera(Vec3::new(0.0, -12.0, 12.0), Vec3::new(0.0, 60.0, 0.0));
     let [x, y] = pixel_of(Vec3::new(0.0, 350.0, 0.0), &view).map(|along| along as u32);
@@ -168,6 +175,54 @@ fn a_sea_washes_a_beach_and_reaches_the_horizon() {
         f32::from_le_bytes(depth.texel(x, y).try_into().expect("a number"))
     });
     assert!(sea > 0.0 && nothing == 0.0, "the sea goes on: {sea}, {nothing}");
+    studio.assert_clean();
+}
+
+#[test]
+fn the_floor_around_a_basin_stays_as_it_is() {
+    // The floor lies lower than the water in one basin, and just above the water in the other.
+    let floor = |height: f32| Sheet { glow: Vec3::ZERO, ..level("sand", 14.0, height) };
+    let water = || level("water", 1.0, 0.5);
+    let rooms = [
+        ("raised", vec![floor(0.0), water()]),
+        ("sunk", vec![floor(0.52), water()]),
+        ("low", vec![floor(0.0)]),
+        ("high", vec![floor(0.52)]),
+        ("bowl", vec![floor(0.0), level("red", 1.2, 0.4), water()]),
+        ("table", vec![floor(0.0), level("red", 1.2, 0.4)]),
+    ];
+    let lamp = Lamp {
+        texture: "",
+        position: Vec3::new(0.0, 0.0, 6.0),
+        color: Vec3::splat(4.0),
+        radius: 0.0,
+        size: 0.0,
+        along: 0.0,
+    };
+    let mut studio = studio(Validation::Calls, "water_floor", &rooms, &[lamp]);
+    let view = camera(Vec3::new(0.0, -5.0, 5.0), Vec3::ZERO);
+    for ([with, without], height) in [(["raised", "low"], 0.0), (["sunk", "high"], 0.52)] {
+        let [with, without] = [with, without].map(|name| {
+            let picture = studio.picture(&area(name), &area(name), 1.0, view);
+            (picture, studio.buffer("albedo", &area(name), view))
+        });
+        for x in [1.6_f32, 2.2, 2.8, 3.4, 3.9] {
+            let [x_pixel, y_pixel] = pixel_of(Vec3::new(x, 0.0, height), &view).map(|along| along as u32);
+            let texels = [&with, &without].map(|(_, albedo)| color(albedo, x_pixel, y_pixel));
+            assert!(apart(texels[0], texels[1]) < 6, "it is wet {x} m from the middle, {height} m high: {texels:?}");
+            let colors = [&with, &without].map(|(picture, _)| color(picture, x_pixel, y_pixel));
+            assert!(apart(colors[0], colors[1]) < 12, "its light changes {x} m from the middle: {colors:?}");
+        }
+    }
+    // Under a bowl the floor is as dry as under a table.
+    let view = camera(Vec3::new(0.0, -5.0, 0.35), Vec3::ZERO);
+    let [bowl, table] = ["bowl", "table"].map(|name| {
+        studio.picture(&area(name), &area(name), 1.0, view);
+        studio.buffer("albedo", &area(name), view)
+    });
+    let [x, y] = pixel_of(Vec3::new(0.0, -0.5, 0.0), &view).map(|along| along as u32);
+    let colors = [&bowl, &table].map(|albedo| color(albedo, x, y));
+    assert!(apart(colors[0], colors[1]) < 6, "under the bowl it is wet: {colors:?}");
     studio.assert_clean();
 }
 

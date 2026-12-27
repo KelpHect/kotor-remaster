@@ -97,7 +97,7 @@ WaterLight water_light(WaterAround around, float3 at, float3 normal, float3 sun_
             const Body body = load_body(around.table, around.bodies, i);
             const Ground ground = ground_at(body, at.xy);
             const float above = at.z - body.level - ground.level;
-            if (above < 0 && ground.depth > 0 && ground.edge > 0) {
+            if (is_in_water(body, ground, above)) {
                 // The sun comes down more steeply under water than above it.
                 const float down = sqrt(1 - (1 - sun_way.z * sun_way.z) / (SLOWER * SLOWER));
                 const float3 lost = body.absorption + body.scattering * (1 - body.forwards);
@@ -131,12 +131,12 @@ float2 wetness(WaterAround around, float3 at)
     ByteAddressBuffer rows = ResourceDescriptorHeap[around.table];
     for (uint i = 0; i < around.count; ++i) {
         const float4 bounds = rows.Load<float4>(around.bodies + i * sizeof(Body));
-        if (all(at.xy > bounds.xy - 2) && all(at.xy < bounds.zw + 2)) {
+        if (all(at.xy > bounds.xy - SPLASHED) && all(at.xy < bounds.zw + SPLASHED)) {
             const Body body = load_body(around.table, around.bodies, i);
             const Ground ground = ground_at(body, at.xy);
-            const float deep = body.level + ground.level - at.z;
-            const bool is_under = ground.depth > 0 && ground.edge > 0;
-            wet = max(wet, float2(wet_at(body, at, around.seconds), is_under ? smoothstep(0, 0.05, deep) : 0));
+            const float above = at.z - body.level - ground.level;
+            const float under = is_in_water(body, ground, above) ? smoothstep(0, 0.05, -above) : 0;
+            wet = max(wet, float2(wet_at(body, at, around.seconds), under));
         }
     }
     return wet;

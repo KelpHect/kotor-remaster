@@ -218,6 +218,18 @@ fn the_sea_gets_deeper_where_nobody_has_modelled_its_floor() {
 }
 
 #[test]
+fn a_lake_gets_deeper_where_its_modelled_floor_ends() {
+    let floor = part("floor", "mud", slope([-1.0, 0.0], [21.0, 6.0], 0.3, -0.5));
+    let scenery = area(vec![water("lake", sheet([0.0, 0.0], [20.0, 20.0], 0.0)), floor]);
+    let mut water = survey(&scenery);
+    water.bodies[0].depth = 3.0;
+    let ground = Ground::new(&scenery, &water, &water.bodies[0]);
+    let depths: Vec<f32> = (3..20).map(|step| ground.at(Vec2::new(10.0, step as f32)).depth).collect();
+    assert!(depths.windows(2).all(|pair| (pair[1] - pair[0]).abs() < 0.8), "without a step: {depths:?}");
+    assert!((depths[16] - 3.0).abs() < 0.02, "{depths:?}");
+}
+
+#[test]
 fn a_room_below_the_sea_stays_dry() {
     let mut scenery = beach();
     let floor = sheet([20.0, 0.0], [24.0, 3.0], -5.0);

@@ -22,6 +22,8 @@ pub(super) struct CardBody {
     pub(super) bounds: Vec4,
     /// How high its lowest and its highest place stand.
     pub(super) heights: [f32; 2],
+    /// Nothing further below its surface than this lies in it.
+    deepest: f32,
     /// Whether the fog of the area lies over it.
     has_fog: bool,
     /// How high streams stand, for every few metres, row by row. Empty for water that is level.
@@ -98,6 +100,7 @@ rows! {
         is_open: f32,
         heights: Vec2,
         has_fog: f32,
+        deepest: f32,
     }
 }
 
@@ -126,6 +129,10 @@ impl CardBody {
         };
         let shown = ground.cells.iter().filter(|cell| cell.edge > 0.0);
         let heights = shown.fold([body.level; 2], |[low, high], cell| [low.min(cell.level), high.max(cell.level)]);
+        // Where nobody has modelled its floor, or in a sea, it goes down without an end.
+        let shown = ground.cells.iter().filter(|cell| cell.edge > 0.0);
+        let depths = shown.map(|cell| if cell.modelled > 0.0 { cell.depth } else { far });
+        let deepest = if body.kind == Kind::Sea { far } else { depths.fold(0.0, f32::max) + 0.05 };
         let count = if matches!(body.kind, Kind::Stream { .. }) { LEVELS * LEVELS } else { 0 };
         let levels = (0..count).map(|index| {
             let share = Vec2::new((index % LEVELS) as f32 + 0.5, (index / LEVELS) as f32 + 0.5) / LEVELS as f32;
@@ -133,6 +140,7 @@ impl CardBody {
         });
         Ok(Self {
             heights,
+            deepest,
             has_fog,
             levels: levels.collect(),
             body: body.clone(),
@@ -206,6 +214,7 @@ impl CardBody {
             is_open: if room_light.is_none() { 1.0 } else { 0.0 },
             heights: Vec2::from_array(self.heights),
             has_fog: if self.has_fog { 1.0 } else { 0.0 },
+            deepest: self.deepest,
         }
     }
 }

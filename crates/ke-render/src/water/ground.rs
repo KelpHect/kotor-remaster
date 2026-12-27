@@ -206,7 +206,12 @@ fn depths(grid: &Grid, body: &Body, levels: &[f32], heights: &[f32], has_water: 
         }
     };
     if body.kind != Kind::Sea {
-        return (0..known.len()).map(|cell| depth(cell, body.depth)).collect();
+        // The bed goes on as it was last seen and falls to the full depth. A bank says nothing about it.
+        let is_bed: Vec<bool> = known.iter().zip(has_water).map(|(depth, water)| *water && *depth > 0.0).collect();
+        let nearest = grid.nearest(&is_bed);
+        let guess =
+            |cell: usize| nearest[cell].map_or(body.depth, |(bed, distance)| goes_on(known[bed], body.depth, distance));
+        return (0..known.len()).map(|cell| depth(cell, guess(cell))).collect();
     }
     // The ground goes on as it was last seen, and further out falls away from the shore until the water has its full depth.
     let start: Vec<f32> = known.iter().map(|depth| if depth.is_nan() { f32::NAN } else { depth.max(0.0) }).collect();
@@ -216,18 +221,23 @@ fn depths(grid: &Grid, body: &Body, levels: &[f32], heights: &[f32], has_water: 
     let guess = |cell: usize| {
         let far = body.depth * (1.0 - (-falling[cell] / body.depth).exp());
         let Some((ground, distance)) = nearest[cell] else { return body.depth };
-        let share = (distance / GOES_ON).min(1.0);
-        start[ground] + (far - start[ground]) * share * share * (3.0 - 2.0 * share)
+        goes_on(start[ground], far, distance)
     };
     let guesses: Vec<f32> = (0..known.len()).map(guess).collect();
     let guesses = grid.smooth(&guesses, 1.0);
     (0..known.len()).map(|cell| depth(cell, guesses[cell])).collect()
 }
 
+/// The depth so many metres beyond the last ground that is modelled, between the depth there and the one far out.
+fn goes_on(last: f32, far: f32, distance: f32) -> f32 {
+    let share = (distance / GOES_ON).min(1.0);
+    last + (far - last) * share * share * (3.0 - 2.0 * share)
+}
+
 /// Over how many metres before its edge the ground of the area gives way to the guess.
 const FADES: f32 = 1.6;
 
-/// How far out the last ground that is modelled still says how deep a sea is, in metres.
+/// How far out the last ground that is modelled still says how deep the water is, in metres.
 const GOES_ON: f32 = 5.0;
 
 /// How strongly the falls of the area stir the water. It gets still over about a metre.
