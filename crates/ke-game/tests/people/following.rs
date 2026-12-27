@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::common::{Code, Play, resref};
 use ke_formats::{Game, ResId, ResType, WalkFace, Walkmesh};
-use ke_frame::{ObjectId, StepInput};
+use ke_frame::{Command, ObjectId, StepInput};
 use ke_game::movement::{Line, Order, Target};
 use ke_game::object::{Kind, Object};
 use ke_game::task::Task;
@@ -212,4 +212,35 @@ fn who_stops_following_stays() {
     steer(&mut play, Vec2::Y, 240, |_| ());
     assert_eq!(position(&play, first), place);
     assert!(position(&play, second).x > place.x + 5.0, "the other goes on");
+}
+
+/// K1 0x00621210, 0x0063fe10.
+#[test]
+fn a_leader_whose_eyes_the_player_looks_with_turns_and_stays_where_it_is() {
+    let (mut play, [leader, ..]) = play();
+    let act = |play: &mut Play, commands: Vec<Command>, heading: f32| {
+        let input = StepInput { movement: Vec2::Y, heading, commands, ..StepInput::default() };
+        step(&mut play.world, &play.content, &input, &mut play.output);
+        play.world.control.is_free_look()
+    };
+    assert!(act(&mut play, vec![Command::SetFreeLook(true)], 1.0));
+    for _ in 0..60 {
+        assert!(act(&mut play, vec![], 2.0));
+    }
+    assert_eq!(position(&play, leader), Vec3::ZERO);
+    let facing = play.object(leader).orientation.truncate().to_angle();
+    assert!((facing - 2.0).abs() < 1e-5, "{facing}");
+    // A page of the menu ends it, and so does a second press of the key.
+    assert!(!act(&mut play, vec![Command::ShowPage(Some(0))], 2.0));
+    assert!(act(&mut play, vec![Command::SetFreeLook(true)], 2.0));
+    assert!(!act(&mut play, vec![Command::SetFreeLook(false)], 2.0));
+    for _ in 0..60 {
+        act(&mut play, vec![], 2.0);
+    }
+    assert!(position(&play, leader).length() > 1.0, "it walks again");
+    // Nobody looks around who has something to do.
+    play.object(leader).tasks.push(Task::Move(Order::Follow { object: leader, range: 2.5 }));
+    let input = StepInput { commands: vec![Command::SetFreeLook(true)], ..StepInput::default() };
+    step(&mut play.world, &play.content, &input, &mut play.output);
+    assert!(!play.world.control.is_free_look());
 }

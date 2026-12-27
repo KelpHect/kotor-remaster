@@ -102,6 +102,8 @@ pub enum Command {
     SetHiding(bool),
     /// Make the next member that still stands the leader.
     NextLeader,
+    /// Let the player look around with the leader's own eyes, or no longer.
+    SetFreeLook(bool),
     /// Remember that the player has had a lesson, so that it doesn't come again.
     EndLesson(Lesson),
     /// Press a button of the race or the turret that goes on.

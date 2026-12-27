@@ -29,6 +29,8 @@ pub struct PlayingView {
     pub way_out: Option<WayOutView>,
     /// The lessons that the player has had, one bit for each [`Lesson`].
     pub lessons: u128,
+    /// The player looks around with the leader's own eyes, and the leader stays where it is.
+    pub is_free_look: bool,
 }
 
 /// Something the leader can do now, or could if nothing hindered it.

@@ -23,6 +23,8 @@ pub struct FreeCamera {
     /// Where it was in the last picture.
     eye: Option<Vec3>,
     dash: Option<Dash>,
+    /// It is where the eyes of the leader are.
+    has_own_eyes: bool,
 }
 
 /// The leader has begun to run with the Force. For a moment the view gets very wide, and the camera comes so near that the
@@ -47,6 +49,19 @@ struct Style {
     /// How far it looks down, in degrees.
     down: f32,
     field_of_view: f32,
+    eyes: Eyes,
+}
+
+/// How the player looks around with the leader's own eyes, by the same table.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Eyes {
+    /// How far the view turns and tilts when the mouse would turn the usual camera by a degree. In the original it depends on
+    /// how many pictures there are: this is for 60 in a second (K1 0x00639d00, 0x0063fe10).
+    turning: f32,
+    tilting: f32,
+    /// How far it goes up and down, in degrees.
+    up: f32,
+    down: f32,
 }
 
 /// What the camera follows.
@@ -65,6 +80,8 @@ pub struct Followed<'a> {
     pub crowd: &'a [(Vec3, f32)],
     /// How high the leader's head is.
     pub head: f32,
+    /// Where the leader's eyes are, seen from where it stands, when the player looks through them.
+    pub eyes: Option<Vec3>,
     pub effects: &'a [VisualEffect],
     /// The step that this picture shows, with the part of the way to the next one.
     pub step: f64,
@@ -106,8 +123,18 @@ impl FreeCamera {
             (self.area, self.speed, self.heading) = (followed.area, 0.0, ahead.y.atan2(ahead.x));
             (self.tilt, self.eye) = (0.0, None);
         }
-        self.turn(steering, seconds);
         let style = Style::of(followed.area, followed.content);
+        if self.has_own_eyes != followed.eyes.is_some() {
+            self.has_own_eyes = followed.eyes.is_some();
+            // It begins with what the leader looks at, and ends behind the leader (K1 0x006413c0).
+            let ahead = followed.leader.map(|leader| leader.place.turn * Vec3::Y);
+            self.heading = ahead.map_or(self.heading, |ahead| ahead.y.atan2(ahead.x));
+            (self.tilt, self.speed, self.eye) = (0.0, 0.0, None);
+        }
+        if let Some(eyes) = followed.eyes {
+            return self.look_around(followed.place, eyes, style, steering, seconds);
+        }
+        self.turn(steering, seconds);
         self.dash = self.dash_now(followed);
         let style = self.dash.map_or(style, |dash| dash.widen(style, followed.step));
         let ahead = Vec3::new(self.heading.cos(), self.heading.sin(), 0.0);
@@ -126,6 +153,27 @@ impl FreeCamera {
             eye,
             forward: ahead * cos - Vec3::Z * sin,
             up: ahead * sin + Vec3::Z * cos,
+            field_of_view: style.field_of_view,
+            ..Camera::default()
+        }
+    }
+
+    /// Looks from the eyes of the leader, who turns with the view.
+    fn look_around(&mut self, place: Vec3, eyes: Vec3, style: Style, steering: &Steering, seconds: f32) -> Camera {
+        let Eyes { turning, tilting, up, down } = style.eyes;
+        let mouse = steering.mouse * turning;
+        // The keys tilt it as far in a second as it goes.
+        let mouse_tilt = steering.tilt * up.max(down) * seconds + steering.mouse_tilt * tilting;
+        let tilt = (self.tilt + mouse_tilt).clamp(-down, up);
+        self.turn(&Steering { mouse, tilt: 0.0, mouse_tilt: 0.0, ..*steering }, seconds);
+        self.tilt = tilt;
+        let ahead = Vec3::new(self.heading.cos(), self.heading.sin(), 0.0);
+        let right = ahead.cross(Vec3::Z);
+        let (sin, cos) = tilt.to_radians().sin_cos();
+        Camera {
+            eye: place + right * eyes.x + ahead * eyes.y + Vec3::Z * eyes.z,
+            forward: ahead * cos + Vec3::Z * sin,
+            up: Vec3::Z * cos - ahead * sin,
             field_of_view: style.field_of_view,
             ..Camera::default()
         }
@@ -232,14 +280,30 @@ fn keep_clear(head: Vec3, eye: Vec3, end: impl Fn(Segment) -> Option<Vec3>) -> V
 
 impl Style {
     /// The first row of both games.
-    const USUAL: Self = Self { distance: 3.2, height: 0.45, down: 7.0, field_of_view: 55.0 };
+    const USUAL: Self = Self {
+        distance: 3.2,
+        height: 0.45,
+        down: 7.0,
+        field_of_view: 55.0,
+        eyes: Eyes { turning: 25.0 / 120.0, tilting: 12.0 / 60.0, up: 15.0, down: 20.0 },
+    };
 
     /// The style of an area (K1 0x00508c50, 0x00638070).
     fn of(area: ResRef, content: &Content) -> Self {
         let Some(table) = content.table("camerastyle") else { return Self::USUAL };
         let row = content.get::<Are>(ResId::new(area, ResType::ARE)).map_or(0, |area| area.camera_style);
         let read = |column: &str| table.float(usize::try_from(row).ok()?, table.column(column));
+        // K2 has a column each for the two machines it was made for.
+        let speed = |column: &str| read(&format!("fl_{column}")).or_else(|| read(&format!("fl_pc_{column}")));
+        let usual = Self::USUAL.eyes;
+        let eyes = Eyes {
+            turning: speed("rotatespeed").map_or(usual.turning, |speed| speed / 120.0),
+            tilting: speed("tiltspeed").map_or(usual.tilting, |speed| speed / 60.0),
+            up: read("fl_lookup").unwrap_or(usual.up),
+            down: read("fl_lookdown").unwrap_or(usual.down),
+        };
         Self {
+            eyes,
             distance: read("distance").unwrap_or(Self::USUAL.distance),
             height: read("height").unwrap_or(Self::USUAL.height),
             down: read("pitch").map_or(Self::USUAL.down, |pitch| 90.0 - pitch),
@@ -274,6 +338,7 @@ mod tests {
             place: Vec3::new(1.0, 2.0, 0.5),
             crowd: &[],
             head: 1.5,
+            eyes: None,
             effects: &[],
             step: 0.0,
             is_paused: false,
@@ -288,6 +353,46 @@ mod tests {
         let mouse = Steering { mouse: -180.0, ..Steering::default() };
         let seen = camera.follow(&Followed { leader: None, ..followed }, &mouse, 0.1);
         assert!(seen.eye.distance(Vec3::new(-2.2, 2.0, 2.45)) < 1e-4, "{seen:?}");
+    }
+
+    #[test]
+    fn the_player_looks_with_the_eyes_of_the_leader_and_comes_back_behind_it() {
+        let content = Content::new(Game::K1);
+        // The leader looks to the west.
+        let west = Place { turn: Quat::from_rotation_z(FRAC_PI_2), ..Place::default() };
+        let leader = Instance { place: west, ..Instance::default() };
+        let usual = Followed {
+            area: ResRef::new("yard").expect("short"),
+            content: &content,
+            walls: &Walls::default(),
+            renderer: None,
+            leader: Some(&leader),
+            place: Vec3::new(1.0, 2.0, 0.0),
+            crowd: &[],
+            head: 1.5,
+            eyes: None,
+            effects: &[],
+            step: 0.0,
+            is_paused: false,
+        };
+        let looking = Followed { eyes: Some(Vec3::new(0.0, 0.1, 1.6)), ..usual };
+        let mut camera = FreeCamera::default();
+        // The camera has been turned away from where the leader looks.
+        camera.follow(&usual, &Steering { mouse: 90.0, ..Steering::default() }, 0.1);
+        let still = Steering::default();
+        let seen = camera.follow(&looking, &still, 0.1);
+        assert!(
+            seen.eye.distance(Vec3::new(0.9, 2.0, 1.6)) < 1e-5 && seen.forward.distance(-Vec3::X) < 1e-5,
+            "{seen:?}"
+        );
+        // The keys and the mouse tilt it, but not farther than the table says.
+        let mut pitch = |tilt, mouse_tilt| {
+            let seen = camera.follow(&looking, &Steering { tilt, mouse_tilt, ..still }, 0.1);
+            seen.forward.z.asin().to_degrees().round()
+        };
+        assert_eq!([pitch(1.0, 0.0), pitch(0.0, 20.0), pitch(0.0, 100.0), pitch(0.0, -900.0)], [2.0, 6.0, 15.0, -20.0]);
+        let after = camera.follow(&usual, &still, 0.1);
+        assert!(after.eye.x > 4.0 && after.forward.distance(-Vec3::X) < 0.2, "{after:?}");
     }
 
     #[test]
@@ -308,6 +413,7 @@ mod tests {
             place,
             crowd: &[],
             head,
+            eyes: None,
             effects: &[],
             step: 0.0,
             is_paused: false,
@@ -349,6 +455,7 @@ mod tests {
             place: Vec3::ZERO,
             crowd: &[],
             head: 1.5,
+            eyes: None,
             effects: &others,
             step: 645.0,
             is_paused: false,

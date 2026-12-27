@@ -48,7 +48,7 @@ const PUSHED: f32 = 0.5;
 const ESCAPE: Key = Key(0x01);
 
 /// The buttons of the controller by their names here and there.
-const BUTTONS: [(PadKey, PadButton); 12] = [
+const BUTTONS: [(PadKey, PadButton); 13] = [
     (PadKey::A, PadButton::A),
     (PadKey::B, PadButton::B),
     (PadKey::X, PadButton::X),
@@ -57,6 +57,7 @@ const BUTTONS: [(PadKey, PadButton); 12] = [
     (PadKey::Back, PadButton::Back),
     (PadKey::LeftShoulder, PadButton::LeftShoulder),
     (PadKey::RightShoulder, PadButton::RightShoulder),
+    (PadKey::RightStick, PadButton::RightStick),
     (PadKey::Up, PadButton::Up),
     (PadKey::Down, PadButton::Down),
     (PadKey::Left, PadButton::Left),

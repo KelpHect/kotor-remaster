@@ -50,6 +50,8 @@ pub enum PadButton {
     Back,
     LeftShoulder,
     RightShoulder,
+    /// The right stick, pressed.
+    RightStick,
     /// The directions of the cross and of the left stick.
     Up,
     Down,

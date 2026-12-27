@@ -85,6 +85,8 @@ pub(crate) struct Look {
     pub sounds: Option<i32>,
     /// K2: the places for equipment where nothing can be changed, as bits (0x008ab3f0).
     pub locked_places: i32,
+    /// The row of `videoeffects.2da` through which the player sees when he looks around with the eyes of this creature.
+    pub free_look: Option<u8>,
 }
 
 /// A body of a creature with a separate head. The names of textures go on with a number of two digits.
@@ -188,6 +190,7 @@ impl Looks {
         let arcs = ["head_arc_h", "head_arc_v"].map(|column| table.column(column));
         let hides_wounds = table.column("disableinjuredanim");
         let locked_places = table.column("equipslotslocked");
+        let free_look = table.column("freelookeffect");
         let look = |row: usize| {
             let name = |column| table.text(row, column).and_then(ResRef::new);
             let [walk, run] = strides.map(|column| table.float(row, column));
@@ -220,6 +223,7 @@ impl Looks {
                 sounds: table.int(row, sounds),
                 hides_wounds: table.int(row, hides_wounds).is_some_and(|value| value != 0),
                 locked_places: table.int(row, locked_places).unwrap_or(0),
+                free_look: table.int(row, free_look).and_then(|effect| u8::try_from(effect).ok()),
             }
         };
         (0..table.rows()).map(look).collect()

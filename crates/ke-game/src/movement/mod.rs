@@ -46,6 +46,7 @@ pub(crate) use order::obey;
 pub use order::{Order, Target};
 pub(crate) use shape::Shapes;
 pub use steer::Control;
+pub(crate) use steer::look_around;
 pub(crate) use terrain::EYES;
 pub use terrain::Line;
 pub use walk::{Gait, Search, Walk};

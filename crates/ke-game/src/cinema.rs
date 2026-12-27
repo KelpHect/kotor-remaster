@@ -16,6 +16,7 @@ use crate::clock::Clock;
 use crate::content::Content;
 use crate::dialogue;
 use crate::messages;
+use crate::object::Object;
 use crate::output::Output;
 use crate::script::{Ctx, Table};
 use crate::world::World;
@@ -169,7 +170,10 @@ pub(crate) fn see_clearly(world: &mut World) {
 
 /// What the video effect makes of the picture, if there is one (K1 0x005f7710, K2 0x0079e550).
 pub(crate) fn video(world: &World, content: &Content) -> Option<VideoEffect> {
-    let row = usize::from(world.cinema.video?);
+    // Whoever looks around with the eyes of a droid sees what it sees (K1 0x00610490).
+    let leader = world.objects.get(world.party.leader()).filter(|_| world.control.is_free_look());
+    let look = leader.and_then(Object::creature).and_then(|leader| content.looks().creature(leader.appearance));
+    let row = usize::from(look.and_then(|look| look.free_look).or(world.cinema.video)?);
     let table = content.table("videoeffects")?;
     let number = |column: &str| table.int(row, table.column(column)).unwrap_or(0);
     // K2 has other colours for television sets in the same table.

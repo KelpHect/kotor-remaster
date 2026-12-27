@@ -542,6 +542,27 @@ fn a_key_is_taken_from_the_action_that_had_it() {
     assert_eq!(player.view.settings.keys, []);
 }
 
+/// K2 0x00900940, 0x00901150, 0x00901590.
+#[test]
+#[ignore = "needs KOTOR2_INSTALL"]
+fn the_keys_of_k2_are_changed_in_the_same_way() {
+    let mut player = Player::k2(KeyMapping::default(), SIZE);
+    let rows = player.rows("LST_EventList").len();
+    assert!(rows > 5, "{rows}");
+    // Backwards has S. Walking forwards takes it.
+    player.press_row("LST_EventList", 0);
+    player.key(0x1F);
+    player.press("BTN_Accept");
+    let mut keys: Vec<Option<u8>> = player.view.settings.keys.iter().map(|KeySetting { key, .. }| *key).collect();
+    keys.sort();
+    assert_eq!(keys, [None, Some(0x1F)]);
+    player.interface.open(KeyMapping::default());
+    player.wait(0.0);
+    player.press("BTN_Default");
+    player.press("BTN_Accept");
+    assert_eq!(player.view.settings.keys, []);
+}
+
 #[test]
 #[ignore = "needs KOTOR_INSTALL"]
 fn the_key_mappings_have_three_pages() {

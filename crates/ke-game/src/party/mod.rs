@@ -165,6 +165,7 @@ pub(crate) fn playing(world: &World, content: &Content) -> PlayingView {
         is_solo: (!party.joined.is_empty()).then_some(party.solo),
         is_hiding: stealth::leader(world, content),
         lessons: lessons.fold(0, |all, one| all | one),
+        is_free_look: world.control.is_free_look(),
         ..PlayingView::default()
     }
 }

@@ -112,7 +112,11 @@ fn obey(ctx: &mut Ctx<'_>, command: &Command) {
         Command::NewCharacter => creation::begin(ctx),
         Command::LevelUp(creature) => creation::begin_level(ctx, *creature),
         Command::Creation(command) => creation::obey(ctx, command),
-        Command::ShowPage(page) => campaign::show_page(ctx, *page),
+        Command::SetFreeLook(looks) => movement::look_around(ctx.world, *looks),
+        Command::ShowPage(page) => {
+            movement::look_around(ctx.world, false);
+            campaign::show_page(ctx, *page);
+        }
     }
 }
 

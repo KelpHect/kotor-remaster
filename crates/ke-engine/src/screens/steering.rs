@@ -133,7 +133,7 @@ impl Steering {
             let turn = if turn == 0.0 { at_edge(controls.pointer(), width) } else { turn };
             return Self { movement, turn: turn.clamp(-1.0, 1.0), tilt, ..Self::default() };
         }
-        let degrees = (10.0 + 0.45 * f32::from(settings.mouse.sensitivity)) / COUNTS;
+        let degrees = degrees_per_count(settings);
         let [mouse, down] = controls.mouse().map(|counts| counts as f32 * degrees);
         let mouse_tilt = if game == Game::K2 { -down * upright * TILT } else { 0.0 };
         // The main button makes the leader go where the player looks (K1 0x006227e0).
@@ -141,6 +141,35 @@ impl Steering {
         let movement = if goes { Vec2::new(movement.x, 1.0).normalize() } else { movement };
         Self { movement, turn: turn.clamp(-1.0, 1.0), mouse: -mouse, tilt, mouse_tilt, is_looking }
     }
+}
+
+impl Steering {
+    /// The same while the player looks around with the leader's own eyes. The leader goes nowhere, the keys for that tilt the
+    /// view or turn it, and so does the mouse, for which there is no pointer (K1 0x006227e0, 0x005f5e10).
+    pub fn with_own_eyes(controls: &Controls, keys: &Keys, settings: &Settings, game: Game) -> Self {
+        let [ahead, back, left, right, turn_left, turn_right, ..] =
+            keys.walking.map(|key| key.is_some_and(|key| controls.is_down(key)));
+        let axis = |more: bool, less: bool| f32::from(i8::from(more) - i8::from(less));
+        let degrees = degrees_per_count(settings);
+        let [across, down] = controls.mouse().map(|counts| counts as f32 * degrees);
+        // The option of K2 turns this round too.
+        let upright = if settings.gameplay.reverse_view && game == Game::K2 { -1.0 } else { 1.0 };
+        let Pad { left_stick, right_stick, .. } = controls.pad();
+        let turn = axis(turn_left || left, turn_right || right) - left_stick[0] - right_stick[0];
+        Self {
+            movement: Vec2::ZERO,
+            turn: turn.clamp(-1.0, 1.0),
+            mouse: -across,
+            tilt: (axis(ahead, back) + left_stick[1] + right_stick[1] * upright).clamp(-1.0, 1.0),
+            mouse_tilt: -down * upright,
+            is_looking: true,
+        }
+    }
+}
+
+/// How many degrees one count of the mouse is.
+fn degrees_per_count(settings: &Settings) -> f32 {
+    (10.0 + 0.45 * f32::from(settings.mouse.sensitivity)) / COUNTS
 }
 
 /// How far the mouse tilts the camera when the same way would turn it by a degree. In the original it depends on how many

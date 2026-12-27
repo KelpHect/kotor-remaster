@@ -20,6 +20,7 @@ use super::*;
 use crate::made_up::Folder;
 use crate::program::Wanted;
 
+mod keys;
 mod rides;
 mod settings;
 

@@ -13,6 +13,7 @@ use super::sweep::Contact;
 use super::terrain::{Line, Terrain, Walker, Way};
 use super::walk::STEP;
 use crate::animation::{self, Animation};
+use crate::combat::is_down;
 use crate::content::Content;
 use crate::object::Object;
 use crate::script::Ctx;
@@ -32,9 +33,16 @@ pub struct Control {
     speed: f32,
     /// How many seconds more the player has to hold on before the creature leaves its tasks. 0 when the player doesn't.
     wait: f32,
+    /// The player looks around with the eyes of the creature.
+    looks: bool,
 }
 
 impl Control {
+    /// Whether the player looks around with the leader's own eyes.
+    pub fn is_free_look(&self) -> bool {
+        self.looks
+    }
+
     /// How fast the player lets the leader go, in metres per second. When something is in the way he runs on the spot. 0
     /// when he stands or does something else.
     pub fn speed(&self) -> f32 {
@@ -46,6 +54,22 @@ impl Control {
 const TOO_SLOW: f32 = 1.0;
 /// Up to this share of its top speed it walks, and runs above (K1 0x007a22f4).
 const WALKING: f32 = 0.6;
+
+/// Lets the player look around with the leader's own eyes, unless the leader does something, lies on the ground or talks (K1
+/// 0x00621210, K2 0x007b12c0).
+pub(crate) fn look_around(world: &mut World, looks: bool) {
+    let leader = world.party.leader();
+    let is_idle = world.objects.get(leader).is_some_and(|leader| leader.tasks.is_empty());
+    let looks = looks && is_idle && can_look(world, leader);
+    if world.control.creature != leader {
+        world.control = Control { creature: leader, ..Control::default() };
+    }
+    world.control.looks = looks;
+}
+
+fn can_look(world: &World, leader: ObjectId) -> bool {
+    !world.dialogue.holds_leader() && !is_down(world, leader) && world.minigame.ride.is_none()
+}
 
 /// Moves the leader as the player steers. It turns towards where the player wants to go, faster when it is slow, and always
 /// goes where it faces.
@@ -60,6 +84,13 @@ pub(crate) fn steer(ctx: &mut Ctx<'_>, input: &StepInput) {
     };
     // Whoever goes through a door to another module can't turn back (K1 0x00506b30), and nobody walks away from a talk.
     let is_free = ctx.world.area.crossing.is_none() && !ctx.world.dialogue.holds_leader();
+    let looks = ctx.world.control.looks && can_look(ctx.world, leader);
+    ctx.world.control.looks = looks;
+    // The leader looks where the player does, and goes nowhere (K1 0x0063fe10).
+    let is_free = is_free && !looks;
+    if looks && let Some(leader) = ctx.world.objects.get_mut(leader) {
+        leader.orientation = Vec2::from_angle(input.heading).extend(0.0);
+    }
     let wish = if is_free { input.movement } else { Vec2::ZERO };
     let wish = if wish.length_squared() > 1.0 { wish.normalize() } else { wish };
     let wish = leave_tasks(ctx.world, wish);

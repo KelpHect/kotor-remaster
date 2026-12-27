@@ -822,6 +822,9 @@ impl Playing {
         if ui.action(actions::USUAL) {
             self.do_usual(ui);
         }
+        if ui.action(actions::FREE_LOOK) || ui.pad_pressed(PadButton::RightStick) {
+            ui.command(Command::SetFreeLook(!ui.game.playing.is_free_look));
+        }
         if ui.action(actions::FLOURISH) {
             ui.command(Command::Flourish);
         }

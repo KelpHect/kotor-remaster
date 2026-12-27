@@ -20,8 +20,8 @@ use ke_assets::{Handle, Texture};
 use ke_audio::Setting;
 use ke_formats::{ResRef, TwoDa};
 use ke_frame::{
-    Activity, Command, DrawList, GraphicsSettings, KeySetting, Listener, MovieView, ObjectId, ProgramCommand,
-    ProgramView, Settings,
+    Activity, Command, DrawList, GraphicsSettings, InterfaceView, KeySetting, Listener, MovieView, ObjectId,
+    ProgramCommand, ProgramView, Settings,
 };
 use ke_jobs::Background;
 use ke_math::{Vec2, Vec3};
@@ -179,14 +179,17 @@ impl Screens {
                     Steering::default()
                 }
                 None => {
-                    let steering =
-                        keys.map(|keys| Steering::read(&self.controls, keys, settings, glance.size[0], game));
+                    let controls = &self.controls;
+                    let steering = keys.map(|keys| match moment.play.playing.is_free_look {
+                        true => Steering::with_own_eyes(controls, keys, settings, game),
+                        false => Steering::read(controls, keys, settings, glance.size[0], game),
+                    });
                     let steering = steering.unwrap_or_default();
                     self.look.is_looking = steering.is_looking;
                     steering
                 }
             };
-            let listener = open.follow_leader(scene, &mut self.camera, &steering, glance, moment.play.paused);
+            let listener = open.follow_leader(scene, &mut self.camera, &steering, glance, &moment.play);
             if let Some(speakers) = &moment.speakers {
                 speakers.audio.set(Setting::Listener(listener));
             }
@@ -338,13 +341,18 @@ impl Open {
         camera: &mut FreeCamera,
         steering: &Steering,
         glance: &Glance,
-        is_paused: bool,
+        play: &InterfaceView,
     ) -> Listener {
         /// The height of the head of a man, until the model is loaded.
         const USUAL_HEAD: f32 = 1.68;
+        /// And that of the eyes of whoever has no node for them.
+        const EYES: f32 = 2.0;
         let follow = scene.after.snapshot.follow;
         let leader = follow.and_then(|follow| scene.instance(follow.object));
-        let head = leader.and_then(|leader| self.bodies.node(&self.game.assets, leader.model, "camerahook"));
+        let node = |name| leader.and_then(|leader| self.bodies.node(&self.game.assets, leader.model, name));
+        let head = node("camerahook");
+        // K1 0x00639d00.
+        let eyes = play.playing.is_free_look.then(|| node("freelookhook").or(head).unwrap_or(Vec3::Z * EYES));
         let higher = follow.map_or(0.0, |follow| follow.height);
         let (area, content) = (scene.after.snapshot.area.layout, &scene.after.content);
         let (place, head) = (scene.focus(), head.map_or(USUAL_HEAD, |head| head.z) + higher);
@@ -359,9 +367,10 @@ impl Open {
             place,
             crowd,
             head,
+            eyes,
             effects: &scene.after.snapshot.effects,
             step: scene.step(),
-            is_paused,
+            is_paused: play.paused,
         };
         let own = camera.follow(&followed, steering, glance.seconds);
         // It hears from between the camera and the head of the leader, nearer to that (K1 0x005f5370). A camera of the game
