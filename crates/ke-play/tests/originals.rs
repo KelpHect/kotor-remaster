@@ -57,6 +57,45 @@ fn compare(shelf: &mut Shelf, text: &str) -> Comparison {
     recording.compare(shelf, Path::new("no saves"), 1, 1).expect("the module is there")
 }
 
+/// A guard asks for a flag that nobody has set. In the original it is set, and what comes next is left out.
+fn flag_run(save: &str, is_set_later: bool) -> Comparison {
+    let mut shelf = Shelf::default();
+    let ask = Code::default().int(9).object(0).call(Action::GetLocalBoolean);
+    shelf.add("first", ask.int(1).call(Action::Random));
+    let code = code(&mut shelf);
+    let place = |action| {
+        let call = [&[0x05, 0x00][..], &(number(action) as u16).to_be_bytes()].concat();
+        code.windows(4).position(|bytes| bytes == call).expect("the guard's script calls it")
+    };
+    let call = |action, place: usize, arguments: &str, answer: &str| {
+        let action = number(action);
+        format!(
+            r#"{{"kind":"kotor.action","payload":{{"action":{action},"at":{place},"args":[{arguments}],"answer":[{answer}]}}}}"#
+        )
+    };
+    let flag = r#"{"object":7},9"#;
+    let mut lines = vec![
+        format!(r#"{{"kind":"header","payload":{{"modules":["first"]{save}}}}}"#),
+        call(Action::GetLocalBoolean, place(Action::GetLocalBoolean), flag, "512"),
+        call(Action::SetLocalBoolean, 13, &format!("{flag},1"), ""),
+        r#"{"kind":"kotor.module","ms":500,"module":"first","end":10500}"#.to_owned(),
+        r#"{"kind":"kotor.run","ms":600,"object":7,"calls":[0]}"#.to_owned(),
+    ];
+    if is_set_later {
+        lines.push(r#"{"kind":"kotor.run","ms":700,"object":7,"length":7,"calls":[1]}"#.to_owned());
+    }
+    compare(&mut shelf, &lines.join("\n"))
+}
+
+#[test]
+fn a_flag_that_only_a_missing_save_can_have_set_explains_another_way() {
+    let lost = r#","save":"lost""#;
+    let of = |comparison: Comparison| (comparison.runs, comparison.same, comparison.by_chance, comparison.by_save);
+    assert_eq!(of(flag_run(lost, false)), (1, 0, 0, 1));
+    assert_eq!(of(flag_run("", false)), (1, 0, 0, 0), "a new campaign has nothing from before");
+    assert_eq!(of(flag_run(lost, true)), (2, 0, 0, 0), "a script sets it, so ours has to do so too");
+}
+
 #[test]
 fn what_needs_another_random_number_is_not_the_same_at_once() {
     let mut shelf = modules();
@@ -108,6 +147,7 @@ fn runs_that_go_another_way_are_shown_with_what_came_before() {
         original: "it ends".to_owned(),
         ours: "SetGlobalNumber".to_owned(),
         after_chance: false,
+        after_save: false,
         original_before: vec![r#"GetGlobalNumber("beats")"#.to_owned()],
         ours_before: vec![r#"GetGlobalNumber("beats") = 1"#.to_owned()],
     };
@@ -159,8 +199,8 @@ fn broken_recordings_are_refused() {
     }
 }
 
-/// How many recorded runs go another way, though no random number was another one before. Lower it with every repair.
-const OPEN: u32 = 18;
+/// How many recorded runs go another way for no known reason. Lower it with every repair.
+const OPEN: u32 = 13;
 
 /// How many recorded runs ours is like when it plays every module once. Raise it with every repair: more tries hide a fault
 /// that only makes a run rarer.
@@ -211,8 +251,9 @@ fn no_more_scripts_go_another_way_than_known() {
         runs.same += comparison.same;
         runs.at_once += comparison.at_once;
         runs.by_chance += comparison.by_chance;
+        runs.by_save += comparison.by_save;
     }
-    let open = runs.all - runs.same - runs.by_chance;
+    let open = runs.open();
     println!("{runs:?}, {open} open");
     assert!(runs.at_once >= AT_ONCE, "{} runs are the same at once, {AT_ONCE} were", runs.at_once);
     assert!(open <= OPEN, "{open} runs go another way, {OPEN} are known");

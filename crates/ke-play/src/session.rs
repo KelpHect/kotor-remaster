@@ -147,6 +147,8 @@ struct Checked {
     at_once: u32,
     /// How many of the others got another random number before they went another way.
     by_chance: u32,
+    /// How many of the others found a flag that only a missing saved game can have set.
+    by_save: u32,
 }
 
 #[commands]
@@ -455,6 +457,7 @@ impl Session {
             same: runs.same,
             at_once: runs.at_once,
             by_chance: runs.by_chance,
+            by_save: runs.by_save,
         })
     }
 }

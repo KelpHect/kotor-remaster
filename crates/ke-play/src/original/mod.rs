@@ -14,7 +14,7 @@ mod ours;
 mod read;
 mod run;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use ke_formats::{Game, ResRef};
@@ -73,6 +73,9 @@ pub struct Comparison {
     pub at_once: u32,
     /// How many of the others got another random number before they went another way.
     pub by_chance: u32,
+    /// How many of the others found a flag that was set before the recording began, in a saved game that isn't there. Nothing
+    /// in ours can be like them.
+    pub by_save: u32,
     /// The saved game that the recording began with, when it isn't there. Then ours began a new campaign instead, and not every
     /// difference is a fault.
     pub missing_save: Option<String>,
@@ -109,6 +112,9 @@ pub struct RunDifference {
     pub ours: String,
     /// Whether a random number was another one before. Then chance is the reason.
     pub after_chance: bool,
+    /// Whether a flag of an object (K1 0x0053b760) was set in the original before, but not in ours, and only the missing saved
+    /// game can have set it: no script does in the whole recording.
+    pub after_save: bool,
     /// The last calls that were the same, with their arguments and answers, in the first of these runs of the original.
     pub original_before: Vec<String>,
     /// The same calls in our run that is most like it.
@@ -188,7 +194,9 @@ impl OriginalRecording {
         }
         let at_once = first.iter().filter(|(_, is_same)| *is_same).count() as u32;
         let mut scripts: BTreeMap<String, ScriptComparison> = BTreeMap::new();
-        let (mut runs, mut same, mut by_chance) = (0, 0, 0);
+        let (mut runs, mut same, mut by_chance, mut by_save) = (0, 0, 0, 0);
+        let missing_save = self.missing_save(saves).cloned();
+        let flags_set = stretch.flags_set(game);
         for (recorded, (count, _)) in recorded_runs().zip(first) {
             let (name, candidates) = ours.runs_of(recorded, library.module(stretch.module)?);
             let script = scripts.entry(name.clone()).or_insert_with(|| ScriptComparison {
@@ -199,10 +207,12 @@ impl OriginalRecording {
                 differences: Vec::new(),
             });
             (runs, script.recorded) = (runs + 1, script.recorded + 1);
-            match difference(game, &recorded.run, &candidates, calls, [&tags, &ours.tags]) {
+            match difference(game, &recorded.run, &candidates, calls, [&tags, &ours.tags], &flags_set) {
                 None => (same, script.same) = (same + 1, script.same + 1),
-                Some(new) => {
+                Some(mut new) => {
+                    new.after_save &= missing_save.is_some() && !new.after_chance;
                     by_chance += u32::from(new.after_chance);
+                    by_save += u32::from(new.after_save);
                     match script.differences.iter_mut().find(|known| known.is_like(&new)) {
                         Some(known) => known.runs += 1,
                         None => script.differences.push(new),
@@ -216,13 +226,20 @@ impl OriginalRecording {
             same,
             at_once,
             by_chance,
-            missing_save: self.missing_save(saves).cloned(),
+            by_save,
+            missing_save,
             scripts: scripts.into_values().collect(),
         })
     }
 }
 
 impl Stretch {
+    /// The flags that scripts change, whatever they had been.
+    fn flags_set(&self, game: Game) -> BTreeSet<(ObjectId, i32)> {
+        let calls = self.runs.iter().flat_map(|recorded| &recorded.run.calls);
+        calls.filter(|call| action(game, call.action) == Some(Action::SetLocalBoolean)).filter_map(flag).collect()
+    }
+
     /// The tags of objects, as far as scripts have asked for them.
     fn tags(&self, game: Game) -> BTreeMap<ObjectId, String> {
         let mut tags = BTreeMap::new();
@@ -242,10 +259,18 @@ impl Stretch {
     }
 }
 
+/// The object and the number of a flag that a script asks for or sets.
+fn flag(call: &Call) -> Option<(ObjectId, i32)> {
+    match call.arguments[..] {
+        [Cell::Object(object), Cell::Int(number), ..] => Some((object, number)),
+        _ => None,
+    }
+}
+
 impl RunDifference {
     /// Whether the same thing went another way.
     fn is_like(&self, other: &Self) -> bool {
-        let way = |of: &Self| (of.same_actions, of.after_chance, of.original.clone(), of.ours.clone());
+        let way = |of: &Self| (of.same_actions, of.after_chance, of.after_save, of.original.clone(), of.ours.clone());
         way(self) == way(other)
     }
 }
@@ -257,6 +282,7 @@ fn difference(
     ours: &[&Run],
     calls: usize,
     [tags, our_tags]: [&BTreeMap<ObjectId, String>; 2],
+    flags_set: &BTreeSet<(ObjectId, i32)>,
 ) -> Option<RunDifference> {
     let closest = ours.iter().max_by_key(|run| recorded.likeness(run));
     let (count, is_same) = closest.map_or((0, false), |run| recorded.likeness(run));
@@ -270,12 +296,19 @@ fn difference(
     };
     // Another number after the same question leads another way.
     let is_chance = |(original, ours): (&Call, &Call)| original.is_chance(game) && original.answer != ours.answer;
+    let is_set = |call: &Call| call.answer.first().is_some_and(|answer| *answer != Cell::Int(0));
+    let is_from_save = |(original, ours): (&Call, &Call)| {
+        action(game, original.action) == Some(Action::GetLocalBoolean)
+            && (is_set(original) && !is_set(ours))
+            && flag(original).is_some_and(|flag| !flags_set.contains(&flag))
+    };
     Some(RunDifference {
         runs: 1,
         same_actions: count as u32,
         original: next(recorded),
         ours: closest.map_or_else(|| "it never runs".to_owned(), |run| next(run)),
         after_chance: closest.is_some_and(|run| recorded.calls[..count].iter().zip(&run.calls).any(is_chance)),
+        after_save: closest.is_some_and(|run| recorded.calls[..count].iter().zip(&run.calls).any(is_from_save)),
         original_before: before(recorded, tags),
         ours_before: closest.map_or_else(Vec::new, |run| before(run, our_tags)),
     })

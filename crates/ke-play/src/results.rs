@@ -27,6 +27,15 @@ pub struct Runs {
     pub at_once: u32,
     /// How many of the others got another random number before they went another way.
     pub by_chance: u32,
+    /// How many of the others found a flag that only a missing saved game can have set.
+    pub by_save: u32,
+}
+
+impl Runs {
+    /// How many go another way for no known reason.
+    pub fn open(&self) -> u32 {
+        self.all - self.same - self.by_chance - self.by_save
+    }
 }
 
 /// How a route ended.
@@ -88,6 +97,7 @@ impl Results {
             same: runs.same + module.same,
             at_once: runs.at_once + module.at_once,
             by_chance: runs.by_chance + module.by_chance,
+            by_save: runs.by_save + module.by_save,
         })
     }
 
@@ -134,30 +144,42 @@ impl Results {
         if self.comparisons.is_empty() {
             return Ok(());
         }
-        let Runs { all, same, at_once, by_chance } = self.runs();
+        let runs = self.runs();
+        let Runs { all, same, at_once, by_chance, by_save } = runs;
         writeln!(page, "\n## Compared with the original: {same} of {all} runs of scripts call the same\n")?;
         writeln!(
             page,
             "{at_once} of them did so when ours played the modules for the first time, the rest when it played them again with other \
-             random numbers, up to {} times in all. {by_chance} others got another random number before they went another way. {} \
-             are open.\n",
+             random numbers, up to {} times in all. {by_chance} others got another random number before they went another way. \
+             {by_save} found a flag of an object set (K1 0x0053b760) that no script of the recording sets, so it came with a saved \
+             game that is missing. {} are open.\n",
             crate::OriginalRecording::TRIES,
-            all - same - by_chance
+            runs.open()
         )?;
         writeln!(
             page,
-            "| module | runs | the same | at the first time | by chance | began with |\n|---|---|---|---|---|---|"
+            "| module | runs | the same | at the first time | by chance | by the save | began with |\n|---|---|---|---|---|---|---|"
         )?;
-        for Comparison { module, runs, same, at_once, by_chance, missing_save, .. } in &self.comparisons {
+        for Comparison { module, runs, same, at_once, by_chance, by_save, missing_save, .. } in &self.comparisons {
             let start = missing_save.as_ref().map(|save| format!("a new campaign, the save {save} is missing"));
-            writeln!(page, "| {module} | {runs} | {same} | {at_once} | {by_chance} | {} |", start.unwrap_or_default())?;
+            writeln!(
+                page,
+                "| {module} | {runs} | {same} | {at_once} | {by_chance} | {by_save} | {} |",
+                start.unwrap_or_default()
+            )?;
         }
         let mut differences: BTreeMap<_, (u32, Vec<&str>)> = BTreeMap::new();
         for module in &self.comparisons {
             for script in &module.scripts {
                 for difference in &script.differences {
                     let after = cell(&difference.original_before.join(", "));
-                    let key = (difference.after_chance, &script.script, after, &difference.original, &difference.ours);
+                    let key = (
+                        (difference.after_chance, difference.after_save),
+                        &script.script,
+                        after,
+                        &difference.original,
+                        &difference.ours,
+                    );
                     let entry = differences.entry(key).or_default();
                     entry.0 += difference.runs;
                     entry.1.push(module.module.as_str());
@@ -165,15 +187,19 @@ impl Results {
             }
         }
         let mut differences: Vec<_> = differences.into_iter().collect();
-        differences.sort_by_key(|((after_chance, ..), (count, _))| (*after_chance, std::cmp::Reverse(*count)));
+        differences.sort_by_key(|((reason, ..), (count, _))| (*reason, std::cmp::Reverse(*count)));
         writeln!(
             page,
-            "\nThe ways that other runs went, with the last calls before in the original. Those by chance come last.\n"
+            "\nThe ways that other runs went, with the last calls before in the original. Those with a known reason come last.\n"
         )?;
         writeln!(page, "| script | after | the original | ours | runs | in |\n|---|---|---|---|---|---|")?;
-        for ((after_chance, script, after, original, ours), (count, modules)) in differences {
-            let chance = if after_chance { " (chance)" } else { "" };
-            writeln!(page, "| {script} | {after}{chance} | {original} | {ours} | {count} | {} |", first(&modules))?;
+        for ((reason, script, after, original, ours), (count, modules)) in differences {
+            let reason = match reason {
+                (true, _) => " (chance)",
+                (_, true) => " (the save)",
+                _ => "",
+            };
+            writeln!(page, "| {script} | {after}{reason} | {original} | {ours} | {count} | {} |", first(&modules))?;
         }
         Ok(())
     }
