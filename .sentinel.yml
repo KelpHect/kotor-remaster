@@ -10,7 +10,8 @@ jobs:
     resources: { cpu: 4, memory: "8GiB", disk: "35GiB" }
     timeout: 1h30m
     env:
-      # CARGO_HOME stays as it is: tools/windows/headers.py looks there for rustc.
+      # Where the machine has rustc.exe, which tools/windows/headers.py runs from there.
+      CARGO_HOME: C:/rust/cargo
       CARGO_TERM_COLOR: always
       # Links in a fraction of the time that Microsoft's linker takes. It comes with the Rust toolchain.
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe
