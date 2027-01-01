@@ -10,15 +10,11 @@ jobs:
     resources: { cpu: 4, memory: "8GiB", disk: "35GiB" }
     timeout: 1h30m
     env:
-      CARGO_HOME: C:/cache/cargo
+      # CARGO_HOME stays as it is: tools/windows/headers.py looks there for rustc.
       CARGO_TERM_COLOR: always
       # Links in a fraction of the time that Microsoft's linker takes. It comes with the Rust toolchain.
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe
     cache:
-      - name: crates-windows
-        class: downloads
-        key: "crates-windows-${{ hash_files('Cargo.lock') }}"
-        paths: [/cache/cargo]
       - name: directx
         key: "directx-${{ hash_files('xtask/src/main.rs') }}"
         paths: [.cache/directx]
