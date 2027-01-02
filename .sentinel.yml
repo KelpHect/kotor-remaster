@@ -1,0 +1,31 @@
+schema: 1
+on:
+  push: {}
+  pull_request: {}
+jobs:
+  # The software graphics adapter and the Direct3D runtime come from pinned packages, so no graphics card is needed.
+  # Tests that need the games are marked `ignore` and don't run here.
+  windows:
+    runs_on: { os: windows, labels: [egress] }
+    resources: { cpu: 4, memory: "8GiB", disk: "35GiB" }
+    timeout: 1h30m
+    env:
+      # Where the machine has rustc.exe, which tools/windows/headers.py runs from there.
+      CARGO_HOME: C:/rust/cargo
+      CARGO_TERM_COLOR: always
+      # Links in a fraction of the time that Microsoft's linker takes. It comes with the Rust toolchain.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe
+    cache:
+      - name: directx
+        key: "directx-${{ hash_files('xtask/src/main.rs') }}"
+        paths: [.cache/directx]
+    steps:
+      # The version and the components are in rust-toolchain.toml.
+      - { id: toolchain, run: rustup toolchain install --profile minimal }
+      - { id: fmt, run: cargo fmt --all --check }
+      - { id: sdk, run: cargo xtask sdk }
+      # The bindings are what the tool writes for our crates, and agree with Microsoft's headers.
+      - { id: bindings, run: python tools/windows/bindings.py --check }
+      - { id: headers, run: python tools/windows/test_headers.py }
+      - { id: clippy, run: cargo clippy --workspace --all-targets --locked -- -D warnings }
+      - { id: test, run: cargo test --workspace --locked --no-fail-fast }
